@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use axum::extract::{Path, Query};
+use axum::extract::{OriginalUri, Path, Query};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use loco_rs::prelude::*;
@@ -164,6 +164,7 @@ pub fn start_retention() -> Result<(), String> {
 #[debug_handler]
 async fn kickoff(
     Path(version): Path<String>,
+    OriginalUri(uri): OriginalUri,
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
 ) -> AxumResponse {
@@ -199,7 +200,15 @@ async fn kickoff(
     for (k, v) in &params {
         match k.as_str() {
             "_type" => {
-                for t in v.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+                for t in v.split(',').map(str::trim) {
+                    if t.is_empty() {
+                        return outcome(
+                            StatusCode::BAD_REQUEST,
+                            "error",
+                            "invalid",
+                            "_type requires a resource type in each list entry",
+                        );
+                    }
                     if !store.map().resources.contains_key(t) {
                         return outcome(
                             StatusCode::BAD_REQUEST,
@@ -255,7 +264,10 @@ async fn kickoff(
     let cancelled = Arc::new(AtomicBool::new(false));
     let job = Job {
         version: version.clone(),
-        request_url: format!("/{version}/$export"),
+        request_url: uri
+            .path_and_query()
+            .map_or(uri.path(), |pq| pq.as_str())
+            .to_owned(),
         transaction_time: jiff::Timestamp::now().to_string(),
         status: JobStatus::Running {
             done: 0,

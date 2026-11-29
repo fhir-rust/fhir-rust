@@ -12,7 +12,8 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use snomed::core::sctid::SctId;
+use jiff::civil::Date;
+use snomed::core::sctid::{ComponentType, SctId};
 use snomed::rf2::ReleaseType;
 use snomed::store::{SnapshotStore, SnapshotStoreBuilder};
 
@@ -114,16 +115,31 @@ fn parse_version(raw: &str) -> Result<String, String> {
         .strip_prefix("http://snomed.info/sct/")
         .ok_or_else(malformed)?;
     let (edition, date) = rest.split_once("/version/").ok_or_else(malformed)?;
-    let valid_date = date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit());
-    if SctId::parse(edition).is_err() || !valid_date {
-        return Err(malformed());
+    if concept_id(edition).is_none() {
+        return Err(format!(
+            "{ENV_VERSION} edition must be a concept SCTID, got {edition:?}"
+        ));
+    }
+    if date.len() != 8
+        || !date.bytes().all(|b| b.is_ascii_digit())
+        || Date::strptime("%Y%m%d", date).is_err()
+    {
+        return Err(format!(
+            "{ENV_VERSION} release date must be a valid YYYYMMDD date, got {date:?}"
+        ));
     }
     Ok(raw.to_string())
 }
 
 fn parse_refset(raw: &str) -> Result<SctId, String> {
-    SctId::parse(raw.trim())
-        .map_err(|_| format!("{ENV_LANGUAGE_REFSET} must be an SCTID, got {raw:?}"))
+    concept_id(raw.trim())
+        .ok_or_else(|| format!("{ENV_LANGUAGE_REFSET} must be a concept SCTID, got {raw:?}"))
+}
+
+fn concept_id(raw: &str) -> Option<SctId> {
+    SctId::parse(raw)
+        .ok()
+        .filter(|id| id.component_type() == Some(ComponentType::Concept))
 }
 
 #[cfg(test)]
@@ -146,6 +162,37 @@ mod tests {
         ] {
             let err = parse_version(bad).expect_err(bad);
             assert!(err.starts_with(ENV_VERSION), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_release_date_must_be_a_calendar_date() {
+        for date in ["20000229", "20240229", "20240430"] {
+            let uri = format!("http://snomed.info/sct/900000000000207008/version/{date}");
+            assert_eq!(parse_version(&uri).as_deref(), Ok(uri.as_str()));
+        }
+        for date in [
+            "19000229", "20230229", "20240431", "20240001", "20240100", "20241301",
+        ] {
+            let uri = format!("http://snomed.info/sct/900000000000207008/version/{date}");
+            assert!(parse_version(&uri).expect_err(date).contains(ENV_VERSION));
+        }
+    }
+
+    #[test]
+    fn edition_and_language_refset_require_concept_ids() {
+        let extension = SctId::compose(1001, ComponentType::Concept, Some(1000123)).unwrap();
+        let uri = format!("http://snomed.info/sct/{extension}/version/20240101");
+        assert_eq!(parse_version(&uri).as_deref(), Ok(uri.as_str()));
+        assert_eq!(parse_refset(&extension.to_string()), Ok(extension));
+
+        for kind in [ComponentType::Description, ComponentType::Relationship] {
+            let id = SctId::compose(1001, kind, None).unwrap().to_string();
+            let uri = format!("http://snomed.info/sct/{id}/version/20240101");
+            assert!(parse_version(&uri).expect_err(&id).contains(ENV_VERSION));
+            assert!(parse_refset(&id)
+                .expect_err(&id)
+                .contains(ENV_LANGUAGE_REFSET));
         }
     }
 

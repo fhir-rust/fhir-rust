@@ -1565,8 +1565,9 @@ async fn export_serves_the_async_bulk_data_contract() {
         }
 
         // Kick-off: 202 + Content-Location, per the Bulk Data contract.
+        let kickoff = "/r5/$export?_type=Patient&_type=Patient";
         let res = request
-            .get("/r5/$export?_type=Patient")
+            .get(kickoff)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("prefer", "respond-async")
             .await;
@@ -1597,6 +1598,7 @@ async fn export_serves_the_async_bulk_data_contract() {
             }
         }
         let manifest = manifest.expect("the export should complete");
+        assert_eq!(manifest["request"], kickoff);
         assert_eq!(manifest["requiresAccessToken"], true);
         let output = manifest["output"].as_array().expect("output array");
         let patient_output = output
@@ -1608,10 +1610,7 @@ async fn export_serves_the_async_bulk_data_contract() {
             count >= 2,
             "at least the two patients created above: {count}"
         );
-        assert!(
-            !output.iter().any(|o| o["type"] == "Observation"),
-            "_type=Patient must filter: {output:?}"
-        );
+        assert_eq!(output.len(), 1, "expected one Patient file: {output:?}");
 
         // Fetch the NDJSON. Every line parses, is a Patient, and the line
         // count equals the manifest count — the manifest is a promise.
@@ -1693,6 +1692,27 @@ async fn export_kickoff_refuses_rather_than_ignores() {
             .await;
         assert_eq!(res.status_code(), 400);
         assert!(res.text().contains("NotAResource"), "{}", res.text());
+
+        for query in [
+            "_type=",
+            "_type=%20",
+            "_type=Patient,,Observation",
+            "_type=Patient&_type=",
+        ] {
+            let res = request
+                .get(&format!("/r5/$export?{query}"))
+                .add_header("authorization", &bearer("dr-who"))
+                .add_header("prefer", "respond-async")
+                .await;
+            assert_eq!(res.status_code(), 400, "{query}");
+            let outcome = body_of(&res.text());
+            assert_eq!(outcome["resourceType"], "OperationOutcome");
+            assert_eq!(outcome["issue"][0]["code"], "invalid");
+            assert!(outcome["issue"][0]["diagnostics"]
+                .as_str()
+                .unwrap()
+                .contains("_type"));
+        }
     })
     .await;
 }
