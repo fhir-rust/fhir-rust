@@ -13,15 +13,13 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/mysql:8.4` |
-| Host port | `13306` |
+| Default image | `mcr.microsoft.com/mssql/server:2022-latest` |
+| Host port | `11433` |
 | Container | `fhir-mssql-db` |
 
-MySQL 8.4 specifically. This port uses MySQL-only syntax — notably the
-`utf8mb4_0900_bin` collation, which does not exist in MariaDB — so verifying
-against a MariaDB instance is not a substitute (spec M14.0a, M14.0b). The live
-tests shell out to a `mysql` or `mariadb` client on the host; install one, or
-use `scripts/db.sh client` for manual work.
+The script creates the `fhir_mssql` database and enables snapshot isolation
+for the store tests (M14.25). On arm64, `FHIR_MSSQL_IMAGE` can select the
+`mcr.microsoft.com/azure-sql-edge` image for testing against that engine (M14.31).
 
 ## Usage
 
@@ -30,7 +28,7 @@ scripts/db.sh up        # start it, wait until it actually answers
 scripts/db.sh test      # up, lay out the corpus, run the live suite
 scripts/db.sh dsn       # print the exports for a manual run
 scripts/db.sh corpus    # lay out the FHIR definitions and examples
-scripts/db.sh client    # interactive client inside the container
+scripts/db.sh client    # interactive SQL client, one statement per line
 scripts/db.sh status    # running? accepting connections?
 scripts/db.sh logs      # follow the server log
 scripts/db.sh down      # stop and remove
@@ -42,12 +40,13 @@ The usual loop is one command:
 scripts/db.sh test
 ```
 
-To run a subset by hand, take the environment from the script and then use
-`cargo test` directly:
+The runner uses one test thread because concurrent schema changes can
+deadlock the shared database. To run just the upgrade suite by hand, use
+the same setting.
 
 ```sh
 eval "$(scripts/db.sh dsn)"
-cargo test -p fhir-mssql-store --test live -- --nocapture --test-threads=1
+cargo test -p fhir-mssql-store --test upgrade -- --nocapture --test-threads=1
 ```
 
 ## Spec and example inputs
@@ -84,7 +83,7 @@ that finishes in 0.00s did not run.
 
 | Variable | Meaning |
 |---|---|
-| `FHIR_MSSQL_TEST_DSN` | Set by `dsn`. Without it the live tests skip. |
+| `FHIR_MSSQL_TEST_DSN` | Set by `dsn`. The store suite also detects the local container on port 11433. |
 | `FHIR_MSSQL_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_MSSQL_CORPUS_DIR` | Example corpus directory. |
 | `FHIR_MSSQL_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
@@ -100,21 +99,18 @@ unconditionally, not gated by any variable. See `audit.md` **F-70**.
 
 ## Why the readiness probe uses TCP
 
-The official PostgreSQL and MySQL images run a *temporary* server while they
-initialize, with networking disabled. A readiness probe that accepts a Unix
-socket therefore reports success while the port the tests connect to is still
-closed, and the first test to connect fails for no visible reason. `db.sh`
-probes over TCP inside the container specifically to avoid that false ready —
-it was an actual flake here before it was a comment.
+The probe connects from the host to port 11433 and executes `SELECT 1`.
+This checks that SQL Server accepts a login and executes a query before
+database setup starts. Both the probe and `scripts/db.sh client` use the
+SQL Server driver pinned in the store workspace's lockfile.
 
 ## Troubleshooting
 
 **`podman is installed but not responding`** — the VM is not running:
 `podman machine start`.
 
-**Port already in use** — something else is on `13306`, often a
-Homebrew-installed server. Stop it, or edit `PORT` at the top of
-`scripts/db.sh`.
+**Port already in use** — check which process or container owns TCP port
+11433 before starting the test database.
 
 **A live test passes in 0.00s** — it skipped. Check `scripts/db.sh status` and
 that `scripts/db.sh corpus` has been run.
