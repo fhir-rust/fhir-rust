@@ -10,6 +10,8 @@
 //! See spec 02 (R2.2) for why the representation is lexical.
 
 use ::serde::{Deserialize, Serialize};
+use num_bigint::{BigInt, Sign};
+use std::cmp::Ordering;
 
 /// A rational number with implicit precision, used to represent measurement
 /// values and other quantities where the number of significant digits carries
@@ -157,8 +159,66 @@ impl std::str::FromStr for Decimal {
 /// Numeric ordering over lexically distinct values: `1.0` and `1.00` are the
 /// same quantity even though they are not the same assertion.
 impl PartialOrd for Decimal {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        self.as_f64().partial_cmp(&other.as_f64())
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let left = NumericParts::parse(self.as_str())?;
+        let right = NumericParts::parse(other.as_str())?;
+        let signs = left.sign.cmp(&right.sign);
+        if signs != Ordering::Equal || left.sign == Sign::NoSign {
+            return Some(signs);
+        }
+        let magnitude = left
+            .order
+            .cmp(&right.order)
+            .then_with(|| left.digits().cmp(right.digits()));
+        Some(if left.sign == Sign::Minus {
+            magnitude.reverse()
+        } else {
+            magnitude
+        })
+    }
+}
+
+struct NumericParts<'a> {
+    sign: Sign,
+    // Power of ten of the first nonzero digit.
+    order: BigInt,
+    significand: &'a str,
+}
+
+impl<'a> NumericParts<'a> {
+    fn parse(lexeme: &'a str) -> Option<Self> {
+        if !is_fhir_decimal(lexeme) {
+            return None;
+        }
+        let (sign, unsigned) = match lexeme.strip_prefix('-') {
+            Some(rest) => (Sign::Minus, rest),
+            None => (Sign::Plus, lexeme),
+        };
+        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+            Some((mantissa, exponent)) => (mantissa, exponent.parse::<BigInt>().ok()?),
+            None => (unsigned, BigInt::default()),
+        };
+        let significand = mantissa.trim_matches(['0', '.']);
+        let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let order = if integer == "0" {
+            let leading_zeros = fraction.len() - fraction.trim_start_matches('0').len();
+            exponent - leading_zeros - 1
+        } else {
+            exponent + (integer.len() - 1)
+        };
+        Some(Self {
+            sign: if significand.is_empty() {
+                Sign::NoSign
+            } else {
+                sign
+            },
+            order,
+            significand,
+        })
+    }
+
+    fn digits(&self) -> impl Iterator<Item = u8> + '_ {
+        self.significand.bytes().filter(|&b| b != b'.')
     }
 }
 
@@ -277,6 +337,41 @@ mod tests {
         assert_ne!(one_dp, two_dp);
         assert_eq!(one_dp.partial_cmp(&two_dp), Some(std::cmp::Ordering::Equal));
         assert!(Decimal::new("2").expect("valid") > one_dp);
+    }
+
+    #[test]
+    fn ordering_distinguishes_decimal_values_outside_float_precision() {
+        for (lower, higher) in [
+            ("9007199254740992", "9007199254740993"),
+            ("1.00000000000000000001", "1.00000000000000000002"),
+            ("-1.00000000000000000002", "-1.00000000000000000001"),
+            ("-1e-400", "-0.00"),
+            ("0", "1e-400"),
+            ("9e999999999999999999999", "1e1000000000000000000000"),
+            ("1e-1000000000000000000000", "9e-999999999999999999999"),
+        ] {
+            let a = Decimal::new(lower).unwrap();
+            let b = Decimal::new(higher).unwrap();
+            assert!(a < b && b > a, "{lower} < {higher}");
+        }
+    }
+
+    #[test]
+    fn equivalent_decimal_spellings_have_the_same_numeric_order() {
+        for (left, right) in [
+            ("-0.000", "0e9999"),
+            ("10.00", "1e+1"),
+            ("0.0001200", "12e-5"),
+            ("-100e999999999999999999999", "-1e1000000000000000000001"),
+        ] {
+            let a = Decimal::new(left).unwrap();
+            let b = Decimal::new(right).unwrap();
+            assert_eq!(
+                a.partial_cmp(&b),
+                Some(std::cmp::Ordering::Equal),
+                "{left} and {right}"
+            );
+        }
     }
 
     #[test]

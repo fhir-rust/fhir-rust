@@ -249,6 +249,70 @@ async fn a_same_origin_next_link_is_followed_with_the_token() {
     assert!(client.next_page(&third).await.unwrap().is_none());
 }
 
+#[tokio::test]
+async fn relative_next_links_resolve_against_the_service_base() {
+    use wiremock::matchers::query_param;
+
+    let server = MockServer::start().await;
+    for (link, expected_path) in [
+        ("Patient?page=2", "/fhir/r5/Patient"),
+        ("?page=2", "/fhir/r5"),
+        ("/pages?page=2", "/pages"),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(expected_path))
+            .and(query_param("page", "2"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(::serde_json::json!({
+                    "resourceType": "Bundle", "type": "searchset"
+                })),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let first = ::serde_json::from_value(page_linking_to(link)).unwrap();
+        for suffix in ["/fhir/r5", "/fhir/r5/"] {
+            let client = Client::new(format!("{}{suffix}", server.uri()));
+            assert!(client.next_page(&first).await.unwrap().is_some());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_zero_page_budget_sends_no_request() {
+    let server = MockServer::start().await;
+    let pages = Client::new(server.uri())
+        .search_all("Patient", &[], 0)
+        .await
+        .unwrap();
+    assert!(pages.is_empty());
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn search_all_stops_when_the_last_page_has_no_next_link() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/fhir/r5/Patient"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(page_linking_to("pages/2")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/fhir/r5/pages/2"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(::serde_json::json!({
+                "resourceType": "Bundle", "type": "searchset"
+            })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = Client::new(format!("{}/fhir/r5", server.uri()));
+    let pages = client.search_all("Patient", &[], 5).await.unwrap();
+    assert_eq!(pages.len(), 2);
+}
+
 /// R13.9 "bounded": `max_pages` is the number of requests, not one fewer.
 /// Against a server whose paging never ends, `search_all(.., 2)` must issue
 /// exactly two requests. Mutation-verified: checking the budget after the

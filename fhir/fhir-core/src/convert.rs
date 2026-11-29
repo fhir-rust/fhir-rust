@@ -289,7 +289,7 @@ fn convert_resource(
         path.to_string()
     };
 
-    if !has_type(target, type_name) {
+    if !meta::has_children(target, type_name) {
         losses.push(Loss {
             path: here,
             kind: LossKind::ResourceRemoved,
@@ -304,12 +304,6 @@ fn convert_resource(
         losses,
     };
     Some(Value::Object(ctx.object(obj, type_name, type_name, &here)))
-}
-
-/// Whether a release's table knows a resource or datatype by name.
-fn has_type(table: &'static [ElementMeta], name: &str) -> bool {
-    let prefix = format!("{name}.");
-    table.iter().any(|e| e.path.starts_with(&prefix))
 }
 
 /// The walk's fixed state: the two tables and the accumulating report.
@@ -335,8 +329,8 @@ impl Ctx<'_> {
         // A recursive backbone re-enters an ancestor rather than nesting for
         // ever, so `QuestionnaireResponse.item.answer.item` has no children of
         // its own and must be read as `QuestionnaireResponse.item`.
-        let src_context = resolve_recursion(self.source, src_context);
-        let tgt_context = resolve_recursion(self.target, tgt_context);
+        let src_context = meta::resolve_content_reference(self.source, src_context);
+        let tgt_context = meta::resolve_content_reference(self.target, tgt_context);
         let mut out = Map::new();
 
         for (key, value) in obj {
@@ -374,8 +368,8 @@ impl Ctx<'_> {
                 continue;
             };
 
-            let src_type = src_meta.and_then(|m| chosen_type(m, base));
-            let tgt_type = chosen_type(tgt_meta, base);
+            let src_type = src_meta.and_then(|m| m.chosen_type(base));
+            let tgt_type = tgt_meta.chosen_type(base);
 
             // A choice whose variant the target does not offer.
             if tgt_meta.is_choice() && tgt_type.is_none() {
@@ -420,15 +414,17 @@ impl Ctx<'_> {
                     child_context(tgt_meta, tgt_type),
                 )
             };
-            let converted = self.value(&value, child_src, child_tgt, tgt_type, &here);
-            out.insert(key.clone(), converted);
+            if let Some(converted) = self.value(&value, child_src, child_tgt, tgt_type, &here) {
+                out.insert(key.clone(), converted);
+            }
         }
 
         self.check_required(&out, tgt_context, path);
         out
     }
 
-    /// Convert one value: recurse into objects and arrays, pass scalars through.
+    /// A removed resource is absent. A JSON null can be a positional
+    /// placeholder in a repeating primitive and must survive conversion.
     fn value(
         &mut self,
         value: &Value,
@@ -436,28 +432,33 @@ impl Ctx<'_> {
         tgt_context: &str,
         type_code: Option<&str>,
         path: &str,
-    ) -> Value {
+    ) -> Option<Value> {
         match value {
-            Value::Array(items) => Value::Array(
-                items
+            Value::Array(items) => {
+                let kept: Vec<_> = items
                     .iter()
                     .enumerate()
-                    .map(|(i, item)| {
+                    .filter_map(|(i, item)| {
                         let at = format!("{path}[{i}]");
                         self.value(item, src_context, tgt_context, type_code, &at)
                     })
-                    .collect(),
-            ),
+                    .collect();
+                (items.is_empty() || !kept.is_empty()).then_some(Value::Array(kept))
+            }
             Value::Object(obj) => {
                 // `contained`, and `Bundle.entry.resource`, hold whole resources
                 // whose context is their own `resourceType`, not this path.
                 if type_code == Some("Resource") || obj.contains_key("resourceType") {
-                    return convert_resource(self.source, self.target, value, path, self.losses)
-                        .unwrap_or(Value::Null);
+                    return convert_resource(self.source, self.target, value, path, self.losses);
                 }
-                Value::Object(self.object(obj, src_context, tgt_context, path))
+                Some(Value::Object(self.object(
+                    obj,
+                    src_context,
+                    tgt_context,
+                    path,
+                )))
             }
-            other => other.clone(),
+            other => Some(other.clone()),
         }
     }
 
@@ -567,56 +568,16 @@ impl Ctx<'_> {
     }
 }
 
-/// Follow a recursive backbone back to the path it re-enters.
-///
-/// FHIR expresses recursion with `contentReference`: `Questionnaire.item.item`
-/// does not restate the item's elements, it points at `Questionnaire.item`. The
-/// generated table therefore has no children under the deeper path, and a walk
-/// that took that at face value would report every element of every nested item
-/// as missing from the target — which is what it did before this existed.
-///
-/// The element's own `contentReference` says where, so this is a lookup, not a
-/// guess. Guessing was tried: matching on the final path segment resolves
-/// `Questionnaire.item.item` correctly but sends
-/// `TestScript.test.action.operation` to whichever `…operation` it finds first,
-/// and `QuestionnaireResponse.item.item` to `Claim.item`.
-///
-/// References can chain, so this follows them, with a bound in case a future
-/// specification ever ships a cycle.
-fn resolve_recursion<'a>(table: &'static [ElementMeta], context: &'a str) -> &'a str {
-    let mut at = context;
-    for _ in 0..8 {
-        if has_type(table, at) {
-            return at;
-        }
-        match meta::find(table, at).and_then(|e| e.content_reference) {
-            Some(target) => at = target,
-            None => return at,
-        }
-    }
-    at
-}
-
 /// The context a child of this element sits in: a named datatype switches to
 /// that type, a backbone keeps the element's own path.
 /// A `contentReference` element (a recursive backbone) declares no type at all;
-/// its own path is the right answer there too, because [`resolve_recursion`]
+/// its own path is the right answer there too, because [`meta::resolve_content_reference`]
 /// maps that path back to the one it re-enters.
 fn child_context(el: &'static ElementMeta, type_code: Option<&'static str>) -> &'static str {
     match type_code {
         Some(code) if meta::is_datatype(code) => code,
         _ => el.path,
     }
-}
-
-/// The single type this key selects: for a choice, the one its suffix names;
-/// otherwise the element's only type.
-fn chosen_type(el: &'static ElementMeta, key: &str) -> Option<&'static str> {
-    if el.is_choice() {
-        let suffix = meta::choice_suffix(el, key)?;
-        return el.type_codes().find(|c| c.eq_ignore_ascii_case(suffix));
-    }
-    el.types.first().map(|t| t.code)
 }
 
 /// A value-set URL without its `|version` suffix, so R4's

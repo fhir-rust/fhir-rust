@@ -297,3 +297,52 @@ fn a_resource_the_target_release_lacks_is_reported_not_silently_emptied() {
     );
     assert_eq!(out.report.of_kind(LossKind::ResourceRemoved).count(), 1);
 }
+
+#[test]
+fn removed_nested_resources_are_omitted_at_their_source_paths() {
+    let device = json!({
+        "resourceType": "DeviceComponent", "id": "legacy",
+        "identifier": {"value": "fixture"}, "type": {"text": "fixture"}
+    });
+    let practitioner = json!({"resourceType": "Practitioner", "id": "retained"});
+    let name = json!([{"given": [null, "Second"], "_given": [{"id": "first"}, null]}]);
+    let source = json!({
+        "resourceType": "Bundle", "type": "collection",
+        "entry": [
+            {"resource": {"resourceType": "Patient", "contained": [device, practitioner], "name": name}},
+            {"resource": {"resourceType": "Patient", "contained": [device]}},
+            {"fullUrl": "urn:uuid:da370032-7c3f-45cd-bf5b-6c4c76158f21", "resource": device}
+        ]
+    });
+    serde_json::from_value::<fhir::r3::resources::Resource>(source.clone()).expect("R3 input");
+
+    let out = convert::between::<R3, R5>(&source);
+    let paths: Vec<_> = out
+        .report
+        .of_kind(LossKind::ResourceRemoved)
+        .map(|loss| loss.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "Bundle.entry[0].resource.contained[0]",
+            "Bundle.entry[1].resource.contained[0]",
+            "Bundle.entry[2].resource",
+        ]
+    );
+
+    let entries = &out.value["entry"];
+    let patient = &entries[0]["resource"];
+    assert_eq!(patient["contained"], json!([practitioner]));
+    assert_eq!(
+        patient["name"], name,
+        "primitive placeholders must stay aligned"
+    );
+    serde_json::from_value::<fhir::r5::resources::Patient>(patient.clone()).expect("R5 Patient");
+    assert!(entries[1]["resource"].get("contained").is_none());
+    assert_eq!(
+        entries[2],
+        json!({"fullUrl": source["entry"][2]["fullUrl"]})
+    );
+    serde_json::from_value::<fhir::r5::resources::Resource>(out.value).expect("R5 Bundle");
+}

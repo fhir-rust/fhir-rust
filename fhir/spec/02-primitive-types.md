@@ -87,11 +87,11 @@ FHIR JSON they serialize as bare scalars â€” a JSON string, number, or boolean â
   lexeme-preserving and `Number` arithmetic goes through `as_f64()`. For a
   library whose numbers are doses and lab results, that is the correct side to
   err on. See spec 13.
-- **R2.2a** `Decimal` MUST offer explicit, lossy-by-request conversions
-  (`as_f64`, `to_string`, and a `PartialOrd` that compares numerically rather
-  than lexically), so that `1.0` and `1.00` compare equal in value while
-  remaining distinguishable on the wire. Equality is lexical; ordering is
-  numeric; both are documented at the type.
+- **R2.2a** `Decimal` MUST offer an explicit lossy conversion through
+  `as_f64`. Display and equality preserve the lexical form. `PartialOrd`
+  compares the exact numeric values even outside the precision and range of
+  `f64`. Thus `1.0` and `1.00` compare equal in value while remaining
+  distinguishable on the wire.
 - **R2.3** `integer64` MUST serialize and deserialize as a JSON **string**
   (FHIR encodes 64-bit integers as strings so they survive consumers whose
   numbers are 64-bit floats). Implemented with `serde_with`'s `DisplayFromStr`.

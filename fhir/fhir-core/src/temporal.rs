@@ -22,6 +22,24 @@
 
 use std::cmp::Ordering;
 
+fn parse_digits<T: std::str::FromStr>(s: &str, width: usize) -> Option<T> {
+    if s.len() != width || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    s.parse().ok()
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
 /// The calendar precision of a `date`/`dateTime` value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DatePrecision {
@@ -65,13 +83,13 @@ impl DateParts {
     #[must_use]
     pub fn parse(s: &str) -> Option<Self> {
         let mut it = s.split('-');
-        let year: i32 = it.next()?.parse().ok()?;
-        if !(1..=9999).contains(&year) {
+        let year: u16 = parse_digits(it.next()?, 4)?;
+        if year == 0 {
             return None;
         }
         let month = match it.next() {
             Some(m) => {
-                let m: u8 = m.parse().ok()?;
+                let m: u8 = parse_digits(m, 2)?;
                 if !(1..=12).contains(&m) {
                     return None;
                 }
@@ -81,9 +99,8 @@ impl DateParts {
         };
         let day = match it.next() {
             Some(d) => {
-                month?; // a day without a month is malformed
-                let d: u8 = d.parse().ok()?;
-                if !(1..=31).contains(&d) {
+                let d: u8 = parse_digits(d, 2)?;
+                if !(1..=days_in_month(year, month?)).contains(&d) {
                     return None;
                 }
                 Some(d)
@@ -93,7 +110,11 @@ impl DateParts {
         if it.next().is_some() {
             return None; // trailing junk
         }
-        Some(DateParts { year, month, day })
+        Some(DateParts {
+            year: i32::from(year),
+            month,
+            day,
+        })
     }
 }
 
@@ -151,9 +172,9 @@ impl TimeParts {
             None => (s, None),
         };
         let mut it = hms.split(':');
-        let hour: u8 = it.next()?.parse().ok()?;
-        let minute: u8 = it.next()?.parse().ok()?;
-        let second: u8 = it.next()?.parse().ok()?;
+        let hour = parse_digits(it.next()?, 2)?;
+        let minute = parse_digits(it.next()?, 2)?;
+        let second = parse_digits(it.next()?, 2)?;
         if it.next().is_some() || hour > 23 || minute > 59 || second > 60 {
             return None;
         }
@@ -199,6 +220,34 @@ mod tests {
     }
 
     #[test]
+    fn dates_require_fixed_width_components_and_a_calendar_day() {
+        for invalid in [
+            "1",
+            "02024",
+            "+024",
+            "2024-2",
+            "2024-002",
+            "2024-+2",
+            "2024-02-3",
+            "2024-02-+3",
+            "2024-04-31",
+            "1900-02-29",
+            "2023-02-29",
+        ] {
+            assert_eq!(DateParts::parse(invalid), None, "{invalid}");
+        }
+        for valid in [
+            "0001-01-01",
+            "1900-02-28",
+            "2000-02-29",
+            "2024-02-29",
+            "9999-12-31",
+        ] {
+            assert!(DateParts::parse(valid).is_some(), "{valid}");
+        }
+    }
+
+    #[test]
     fn date_ordering_same_precision() {
         let a = DateParts::parse("2024-03").unwrap();
         let b = DateParts::parse("2024-05").unwrap();
@@ -228,5 +277,22 @@ mod tests {
             Some("250".into())
         );
         assert!(TimeParts::parse("25:00:00").is_none());
+    }
+
+    #[test]
+    fn clock_fields_require_two_digits_and_preserve_fractional_precision() {
+        for invalid in [
+            "1:02:03",
+            "01:2:03",
+            "01:02:3",
+            "+1:02:03",
+            "01:002:03",
+            "01:02:+3",
+        ] {
+            assert_eq!(TimeParts::parse(invalid), None, "{invalid}");
+        }
+        let leap_second = TimeParts::parse("23:59:60.00010").unwrap();
+        assert_eq!(leap_second.second, 60);
+        assert_eq!(leap_second.fraction.as_deref(), Some("00010"));
     }
 }

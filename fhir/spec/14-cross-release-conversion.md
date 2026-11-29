@@ -130,8 +130,10 @@ releases and account for every difference**.
    report naming it (R14.7).
 4. `Observation.valueAttachment` (admitted in R3, not in R4) is dropped and
    reported as an unsupported choice variant (R14.7).
-5. A resource type the target lacks yields a null document and a
-   `ResourceRemoved` entry, rather than an empty object (R14.7).
+5. A resource type the target lacks produces a `ResourceRemoved` entry at its
+   source path (R14.7). A removed root yields a null document. A removed
+   nested resource is omitted from its parent field or array. Surviving array
+   entries keep their order, and an array emptied by removal is omitted.
 6. The element table carries `contentReference`, and the generator emits it
    (R14.12).
 7. Strict mode passes a lossless conversion through, refuses one that dropped

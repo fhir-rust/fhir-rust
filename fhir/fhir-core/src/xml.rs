@@ -19,8 +19,10 @@
 use ::serde::Serialize;
 use ::serde::de::DeserializeOwned;
 use ::serde_json::{Map, Value};
+use quick_xml::XmlVersion;
+use quick_xml::events::attributes::Attribute;
 
-use crate::meta::{ElementMeta, is_datatype, resolve as element_meta};
+use crate::meta::{ElementMeta, is_datatype, resolve as element_meta, resolve_content_reference};
 
 const FHIR_NS: &str = "http://hl7.org/fhir";
 
@@ -42,11 +44,13 @@ pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
     out
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+fn write_attribute(out: &mut String, name: &str, value: &str) {
+    let attribute = Attribute::from((name, value));
+    out.push(' ');
+    out.push_str(name);
+    out.push_str("=\"");
+    out.push_str(&attribute.value);
+    out.push('"');
 }
 
 fn scalar_str(v: &Value) -> Option<String> {
@@ -65,22 +69,16 @@ fn write_complex(out: &mut String, name: &str, obj: &Map<String, Value>, is_reso
     out.push('<');
     out.push_str(name);
     if is_resource_root {
-        out.push_str(" xmlns=\"");
-        out.push_str(FHIR_NS);
-        out.push('"');
+        write_attribute(out, "xmlns", FHIR_NS);
     }
     if (name == "extension" || name == "modifierExtension")
         && let Some(Value::String(url)) = obj.get("url")
     {
-        out.push_str(" url=\"");
-        out.push_str(&escape(url));
-        out.push('"');
+        write_attribute(out, "url", url);
         consumed.push("url");
     }
     if !is_resource_root && let Some(Value::String(id)) = obj.get("id") {
-        out.push_str(" id=\"");
-        out.push_str(&escape(id));
-        out.push('"');
+        write_attribute(out, "id", id);
         consumed.push("id");
     }
 
@@ -114,9 +112,8 @@ fn write_child(out: &mut String, key: &str, value: &Value) {
             if let Some(s) = scalar_str(scalar) {
                 out.push('<');
                 out.push_str(key);
-                out.push_str(" value=\"");
-                out.push_str(&escape(&s));
-                out.push_str("\"/>");
+                write_attribute(out, "value", &s);
+                out.push_str("/>");
             }
         }
     }
@@ -201,48 +198,58 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(xml);
     reader.config_mut().trim_text(true);
+    let mut version = XmlVersion::Implicit1_0;
 
     // Find the root start element (the resourceType).
-    loop {
+    let (root, is_empty) = loop {
         match reader.read_event()? {
-            Event::Start(e) => {
-                let name = e.name().as_ref().to_owned();
-                let (id, _url, _val) = read_attrs(&e);
-                let mut obj = Map::new();
-                obj.insert("resourceType".to_string(), Value::String(name.clone()));
-                if let Some(id) = id {
-                    obj.insert("id".to_string(), Value::String(id));
-                }
-                read_children(table, &mut reader, &name, &name, &mut obj, 0)?;
-                return Ok(Value::Object(obj));
-            }
+            Event::Decl(decl) => version = decl.xml_version()?,
+            Event::Start(e) => break (e, false),
+            Event::Empty(e) => break (e, true),
             Event::Eof => return Err(XmlError::Custom("no root element".into())),
             _ => {}
         }
+    };
+    let name = root.name();
+    let name = name.as_ref();
+    let mut obj = Map::new();
+    obj.insert("resourceType".to_string(), Value::String(name.to_owned()));
+    if let Some(id) = read_attrs(&root, version)?.id {
+        obj.insert("id".to_string(), Value::String(id));
     }
+    if !is_empty {
+        read_children(table, &mut reader, name, name, &mut obj, 0, version)?;
+    }
+    Ok(Value::Object(obj))
 }
 
-/// Read the `value`, `id`, and `url` attributes of an element.
+#[derive(Default)]
+struct ElementAttributes {
+    id: Option<String>,
+    url: Option<String>,
+    value: Option<String>,
+}
+
 fn read_attrs(
     e: &quick_xml::events::BytesStart,
-) -> (Option<String>, Option<String>, Option<String>) {
-    let (mut id, mut url, mut val) = (None, None, None);
-    for attr in e.attributes().flatten() {
-        let key = attr.key.as_ref();
-        let value = attr.value.to_string();
-        match key {
-            "id" => id = Some(value),
-            "url" => url = Some(value),
-            "value" => val = Some(value),
+    version: XmlVersion,
+) -> quick_xml::Result<ElementAttributes> {
+    let mut attrs = ElementAttributes::default();
+    for attr in e.attributes() {
+        let attr = attr?;
+        let value = attr.normalized_value(version)?;
+        match attr.key.as_ref() {
+            "id" => attrs.id = Some(value.into_owned()),
+            "url" => attrs.url = Some(value.into_owned()),
+            "value" => attrs.value = Some(value.into_owned()),
             _ => {}
         }
     }
-    (id, url, val)
+    Ok(attrs)
 }
 
 /// Read child elements of a complex element into `obj`, until the matching end
-/// tag. `elem_name` is the current element's tag; `context` is its FHIR type
-/// path (for metadata lookups).
+/// tag. Returns whether any child elements were present.
 fn read_children(
     table: &'static [ElementMeta],
     reader: &mut quick_xml::Reader<&[u8]>,
@@ -250,31 +257,29 @@ fn read_children(
     context: &str,
     obj: &mut Map<String, Value>,
     depth: usize,
-) -> Result<(), XmlError> {
+    version: XmlVersion,
+) -> Result<bool, XmlError> {
     use quick_xml::events::Event;
     if depth > MAX_DEPTH {
         return Err(XmlError::TooDeep { limit: MAX_DEPTH });
     }
+    let context = resolve_content_reference(table, context);
+    let mut has_children = false;
     loop {
-        match reader.read_event()? {
-            Event::Start(e) => {
-                let name = e.name().as_ref().to_owned();
-                let child = read_element(table, reader, &name, context, &e, false, depth + 1)?;
-                insert_child(table, obj, &name, context, child);
+        let (start, is_empty) = match reader.read_event()? {
+            Event::Start(e) => (e, false),
+            Event::Empty(e) => (e, true),
+            Event::End(e) if e.name().as_ref() == elem_name => return Ok(has_children),
+            Event::Eof => {
+                return Err(XmlError::Custom(
+                    "unexpected end of XML inside element".into(),
+                ));
             }
-            Event::Empty(e) => {
-                let name = e.name().as_ref().to_owned();
-                let child = read_element(table, reader, &name, context, &e, true, depth + 1)?;
-                insert_child(table, obj, &name, context, child);
-            }
-            Event::End(e) => {
-                if e.name().as_ref() == elem_name {
-                    return Ok(());
-                }
-            }
-            Event::Eof => return Ok(()),
-            _ => {}
-        }
+            _ => continue,
+        };
+        let child = read_element(table, reader, context, &start, is_empty, depth + 1, version)?;
+        insert_child(table, obj, start.name().as_ref(), context, child);
+        has_children = true;
     }
 }
 
@@ -282,56 +287,49 @@ fn read_children(
 fn read_element(
     table: &'static [ElementMeta],
     reader: &mut quick_xml::Reader<&[u8]>,
-    name: &str,
     parent_context: &str,
     start: &quick_xml::events::BytesStart,
     is_empty: bool,
     depth: usize,
+    version: XmlVersion,
 ) -> Result<Value, XmlError> {
     if depth > MAX_DEPTH {
         return Err(XmlError::TooDeep { limit: MAX_DEPTH });
     }
-    let (id, url, val) = read_attrs(start);
+    let name = start.name().into_inner();
+    let attrs = read_attrs(start, version)?;
     let path = format!("{parent_context}.{name}");
-    let el = element_meta(table, &path, parent_context, name);
-    let type_code = el
-        .as_ref()
-        .and_then(|e| e.types.first().map(|t| t.code))
+    let type_code = element_meta(table, &path, parent_context, name)
+        .and_then(|el| el.chosen_type(name))
         .unwrap_or("");
 
-    // A leaf primitive: a `value` attribute and (when Empty) no children.
-    if is_empty {
-        if let Some(v) = val {
-            return Ok(coerce(&v, type_code));
-        }
-        // Empty element with only id/url (e.g. an extension with a nested value
-        // that was itself empty) — represent as an object.
-        let mut obj = Map::new();
-        if let Some(id) = id {
-            obj.insert("id".to_string(), Value::String(id));
-        }
-        if let Some(url) = url {
-            obj.insert("url".to_string(), Value::String(url));
-        }
-        return Ok(Value::Object(obj));
-    }
-
-    // A complex element: gather id/url attributes plus children.
     let mut obj = Map::new();
-    if let Some(id) = id {
+    if let Some(id) = attrs.id {
         obj.insert("id".to_string(), Value::String(id));
     }
-    if let Some(url) = url {
+    if let Some(url) = attrs.url {
         obj.insert("url".to_string(), Value::String(url));
     }
     // The child context: a named datatype switches context to that type; a
     // backbone (or unknown) keeps the path.
     let child_context = if is_datatype(type_code) {
-        type_code.to_string()
+        type_code
     } else {
-        path
+        &path
     };
-    read_children(table, reader, name, &child_context, &mut obj, depth + 1)?;
+    let has_children = !is_empty
+        && read_children(
+            table,
+            reader,
+            name,
+            child_context,
+            &mut obj,
+            depth + 1,
+            version,
+        )?;
+    if !has_children && let Some(v) = attrs.value {
+        return Ok(coerce(&v, type_code));
+    }
     Ok(Value::Object(obj))
 }
 

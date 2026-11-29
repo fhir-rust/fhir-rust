@@ -1,15 +1,16 @@
 //! An async FHIR REST client (feature `client`).
 //!
-//! [`Client`] wraps a [`reqwest`] client and speaks the FHIR RESTful API:
+//! [`ReleaseClient`] wraps a [`reqwest`] client and speaks the FHIR RESTful API:
 //! `read`, `vread`, `create`, `update`, `delete`, `search`, and `capabilities`.
-//! Non-success responses are surfaced as [`ClientError`], parsing the server's
+//! Non-success responses are surfaced as [`ReleaseClientError`], parsing the server's
 //! `OperationOutcome` when present.
 //!
 //! ```no_run
-//! # async fn demo() -> Result<(), fhir::client::ClientError> {
-//! use fhir::client::Client;
+//! use fhir::r5::R5;
+//! use fhir_core::client::{ReleaseClient, ReleaseClientError};
 //!
-//! let client = Client::new("https://hapi.fhir.org/baseR5");
+//! # async fn demo() -> Result<(), ReleaseClientError<R5>> {
+//! let client = ReleaseClient::<R5>::new("https://hapi.fhir.org/baseR5");
 //! let patient = client.read("Patient", "example").await?;
 //! println!("{patient:?}");
 //! # Ok(()) }
@@ -19,19 +20,20 @@
 //!
 //! The wire protocol is the same for every FHIR release; only the resource
 //! types differ. [`ReleaseClient<R>`] is therefore generic over a
-//! [`Release`](crate::release::Release), and each release module exposes an
-//! alias for it: [`Client`] here (and [`r5::client::Client`](crate::r5::client))
-//! for R5, [`r4::client::Client`](crate::r4::client) for R4.
+//! [`Release`](crate::release::Release). The `fhir` facade exposes
+//! `fhir::client::Client` for R5 and `fhir::r4::client::Client` for R4
+//! when its `client` feature and the corresponding release are enabled.
 //!
 //! ```no_run
-//! # // Gated: this module compiles whenever `client` is on, but the example
-//! # // names an R4 type. Without the cfg the doctest fails to compile under
-//! # // `--features client` alone, which is a real feature combination.
-//! # #[cfg(feature = "r4")]
-//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
-//! let r4 = fhir::r4::client::Client::new("https://hapi.fhir.org/baseR4");
-//! let bundle = r4.search("Patient", &[("name", "chalmers")]).await?;
-//! # Ok(()) }
+//! use fhir_core::client::{ReleaseClient, ReleaseClientError};
+//! use fhir_core::release::Release;
+//!
+//! async fn patients_named<R: Release>(
+//!     client: &ReleaseClient<R>,
+//!     name: &str,
+//! ) -> Result<R::Bundle, ReleaseClientError<R>> {
+//!     client.search("Patient", &[("name", name)]).await
+//! }
 //! ```
 
 use ::serde::Serialize;
@@ -579,8 +581,14 @@ impl<R: Release> ReleaseClient<R> {
     /// names only the origin, never the link's query, which can carry search
     /// parameters (R13.10).
     fn same_origin(&self, next: &str) -> Result<reqwest::Url, ReleaseClientError<R>> {
-        let base = reqwest::Url::parse(&self.base_url)
+        let mut base = reqwest::Url::parse(&self.base_url)
             .map_err(|e| ReleaseClientError::Url(format!("{}: {e}", self.base_url)))?;
+        // A service base is a directory for path-relative links. URL joining
+        // would otherwise replace its last segment. A query or fragment alone
+        // refers to the base path itself.
+        if !base.path().ends_with('/') && !next.is_empty() && !next.starts_with(['?', '#']) {
+            base.set_path(&format!("{}/", base.path()));
+        }
         let url = base
             .join(next)
             .map_err(|e| ReleaseClientError::Url(format!("next link is not a URL: {e}")))?;
@@ -603,6 +611,7 @@ impl<R: Release> ReleaseClient<R> {
     }
 
     /// Search and follow `next` links, collecting up to `max_pages` bundles.
+    /// A limit of zero returns an empty list without sending a request.
     ///
     /// Bounded on purpose: a server whose paging never terminates should cost
     /// a caller a known number of requests, not an unbounded loop.
@@ -613,22 +622,18 @@ impl<R: Release> ReleaseClient<R> {
         max_pages: usize,
     ) -> Result<Vec<R::Bundle>, ReleaseClientError<R>> {
         let mut pages = Vec::new();
-        let mut current = self.search(resource_type, params).await?;
-        loop {
-            // The budget is checked before the request, not after: fetching a
-            // page only to discard it would spend one request past
-            // `max_pages` on every call that reaches the bound.
-            if pages.len() + 1 >= max_pages {
-                pages.push(current);
-                return Ok(pages);
-            }
-            let next = self.next_page(&current).await?;
-            pages.push(current);
-            match next {
-                Some(b) => current = b,
-                None => return Ok(pages),
-            }
+        while pages.len() < max_pages {
+            let page = if let Some(previous) = pages.last() {
+                let Some(next) = self.next_page(previous).await? else {
+                    break;
+                };
+                next
+            } else {
+                self.search(resource_type, params).await?
+            };
+            pages.push(page);
         }
+        Ok(pages)
     }
 
     /// `GET [base]/metadata` — the server's `CapabilityStatement`.

@@ -135,6 +135,17 @@ impl ElementMeta {
     pub fn type_codes(&self) -> impl Iterator<Item = &'static str> {
         self.types.iter().map(|t| t.code)
     }
+
+    /// The type selected by a JSON or XML element name such as `valueBoolean`.
+    pub(crate) fn chosen_type(&self, name: &str) -> Option<&'static str> {
+        if self.is_choice() {
+            let suffix = choice_suffix(self, name)?;
+            return self
+                .type_codes()
+                .find(|code| code.eq_ignore_ascii_case(suffix));
+        }
+        self.types.first().map(|ty| ty.code)
+    }
 }
 
 /// Look up an element by full FHIR path in a release's table.
@@ -146,6 +157,35 @@ pub fn find(table: &'static [ElementMeta], path: &str) -> Option<&'static Elemen
         .binary_search_by(|e| e.path.cmp(path))
         .ok()
         .map(|i| &table[i])
+}
+
+/// Whether the sorted table contains any elements below this path.
+pub(crate) fn has_children(table: &[ElementMeta], path: &str) -> bool {
+    let prefix = format!("{path}.");
+    let first = table.partition_point(|element| element.path < prefix.as_str());
+    table
+        .get(first)
+        .is_some_and(|element| element.path.starts_with(&prefix))
+}
+
+/// Find the definition to use when reading the children of a backbone.
+/// A reference can point to an ancestor (`Questionnaire.item.item`) or to a
+/// different branch (`TestScript.test.action.operation` reuses the setup operation).
+pub(crate) fn resolve_content_reference<'a>(
+    table: &'static [ElementMeta],
+    mut path: &'a str,
+) -> &'a str {
+    // Bound reference chains in case a metadata table contains a cycle.
+    for _ in 0..8 {
+        let Some(target) = find(table, path).and_then(|element| element.content_reference) else {
+            break;
+        };
+        if has_children(table, path) {
+            break;
+        }
+        path = target;
+    }
+    path
 }
 
 /// Look up an element, resolving a `value[x]` choice key to its choice element.

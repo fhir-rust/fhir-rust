@@ -103,7 +103,9 @@ accepted.
 ## Acceptance criteria
 
 1. Complex and primitive variants round-trip (`valueQuantity`,
-   `valueCodeableConcept`, `valueString`, `valueBoolean`).
+   `valueCodeableConcept`, `valueString`, `valueBoolean`). With the `xml`
+   feature, the element name selects the type used to read a primitive value
+   or the children of a complex datatype.
 2. The paired `_value<Type>` extension round-trips with its value.
 3. The enum flattens onto the parent object rather than nesting.
 4. An absent choice deserializes to `None`, and a set choice serializes to
