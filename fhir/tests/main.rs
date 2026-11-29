@@ -1,0 +1,42 @@
+//! Single integration-test binary: every file under `tests/main/` is a module here.
+//! Run one with `cargo test --test main <module>::`.
+
+#[allow(dead_code)]
+mod common;
+
+#[path = "main/choice_type_prototype.rs"]
+mod choice_type_prototype;
+#[path = "main/client_r5.rs"]
+mod client_r5;
+#[path = "main/coded_bindings.rs"]
+mod coded_bindings;
+#[path = "main/coded_r5.rs"]
+mod coded_r5;
+#[path = "main/content_reference.rs"]
+mod content_reference;
+#[path = "main/convert_releases.rs"]
+mod convert_releases;
+#[path = "main/invariants_corpus.rs"]
+mod invariants_corpus;
+#[path = "main/primitive_extensions_prototype.rs"]
+mod primitive_extensions_prototype;
+#[path = "main/proptest_roundtrip.rs"]
+mod proptest_roundtrip;
+#[path = "main/r5_drift.rs"]
+mod r5_drift;
+#[path = "main/roundtrip_r2_spec.rs"]
+mod roundtrip_r2_spec;
+#[path = "main/roundtrip_r3_examples.rs"]
+mod roundtrip_r3_examples;
+#[path = "main/roundtrip_r4_examples.rs"]
+mod roundtrip_r4_examples;
+#[path = "main/roundtrip_r4b_examples.rs"]
+mod roundtrip_r4b_examples;
+#[path = "main/roundtrip_r5_examples.rs"]
+mod roundtrip_r5_examples;
+#[path = "main/xml_choices.rs"]
+mod xml_choices;
+#[path = "main/xml_depth.rs"]
+mod xml_depth;
+#[path = "main/xml_elements.rs"]
+mod xml_elements;

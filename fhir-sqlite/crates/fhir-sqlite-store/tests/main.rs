@@ -1,0 +1,15 @@
+//! Single integration-test binary: every file under `tests/main/` is a module here.
+//! Run one with `cargo test --test main <module>::`.
+
+#[path = "main/concurrency.rs"]
+mod concurrency;
+#[path = "main/history_page.rs"]
+mod history_page;
+#[path = "main/redaction.rs"]
+mod redaction;
+#[path = "main/roundtrip_types.rs"]
+mod roundtrip_types;
+#[path = "main/sqlite_store.rs"]
+mod sqlite_store;
+#[path = "main/upgrade.rs"]
+mod upgrade;

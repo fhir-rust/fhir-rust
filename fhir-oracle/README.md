@@ -103,7 +103,7 @@ required (see `scripts/db.sh`'s header comment for the download):
 
 ```sh
 DYLD_LIBRARY_PATH=~/lib scripts/db.sh up      # prints FHIR_ORACLE_TEST_*
-DYLD_LIBRARY_PATH=~/lib cargo test -p fhir-oracle-store --test oracle_store
+DYLD_LIBRARY_PATH=~/lib cargo test -p fhir-oracle-store --test main -- oracle_store::
 ```
 
 ```rust

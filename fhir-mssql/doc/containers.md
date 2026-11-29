@@ -46,7 +46,7 @@ the same setting.
 
 ```sh
 eval "$(scripts/db.sh dsn)"
-cargo test -p fhir-mssql-store --test upgrade -- --nocapture --test-threads=1
+cargo test -p fhir-mssql-store --test main -- upgrade:: --nocapture --test-threads=1
 ```
 
 ## Spec and example inputs

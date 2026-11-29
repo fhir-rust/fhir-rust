@@ -134,7 +134,7 @@ jobs:
           FHIR_POSTGRESQL_PROPTEST_CASES: "10000"
         run: |
           set -o pipefail
-          cargo test --release -p fhir-postgresql-gen --test proptest_roundtrip -- --nocapture
+          cargo test --release -p fhir-postgresql-gen --test main -- proptest_roundtrip:: --nocapture
           # One test thread: several of these install a full FHIR schema
           # (5,700-7,300 tables) and two doing so concurrently can exhaust the
           # server's lock budget, which surfaces as an unrelated-looking
@@ -180,7 +180,7 @@ jobs:
         env:
           FHIR_POSTGRESQL_CHAIN_KEY: 4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f
           FHIR_POSTGRESQL_CHAIN_KEY_ID: ci
-        run: cargo test --release -p fhir-postgresql-store --test audit -- --nocapture
+        run: cargo test --release -p fhir-postgresql-store --test main -- audit:: --nocapture
 
   tls-database:
     name: TLS-only PostgreSQL
@@ -284,7 +284,7 @@ jobs:
           # that skipped everything (F-06, F-91).
           FHIR_POSTGRESQL_REQUIRE_DB: "1"
           FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
-        run: cargo test -p fhir-postgresql-store --test live -- --nocapture
+        run: cargo test -p fhir-postgresql-store --test main -- live:: --nocapture
 
   msrv:
     name: Minimum supported Rust version

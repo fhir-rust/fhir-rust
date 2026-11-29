@@ -40,7 +40,7 @@ T28.
 ## Bulk load, reads, and index audit (T15/T28)
 
 Gated benchmark: `FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… cargo test
---release -p fhir-postgresql-store --test bench -- --nocapture`.
+--release -p fhir-postgresql-store --test main -- bench:: --nocapture`.
 
 - **Load: 100,000 resources (50k Patient + 50k Observation) in 16.3 s —
   6,146 resources/s** through full shredding, transactional put with

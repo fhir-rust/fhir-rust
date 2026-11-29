@@ -47,7 +47,7 @@ To run a subset by hand, take the environment from the script and then use
 
 ```sh
 eval "$(scripts/db.sh dsn)"
-cargo test -p fhir-mariadb-store --test live -- --nocapture --test-threads=1
+cargo test -p fhir-mariadb-store --test main -- live:: --nocapture --test-threads=1
 ```
 
 ## Spec and example inputs

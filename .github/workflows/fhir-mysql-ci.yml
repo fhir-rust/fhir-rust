@@ -142,7 +142,7 @@ jobs:
           FHIR_MYSQL_PROPTEST_CASES: "10000"
         run: |
           set -o pipefail
-          cargo test --release -p fhir-mysql-gen --test proptest_roundtrip -- --nocapture
+          cargo test --release -p fhir-mysql-gen --test main -- proptest_roundtrip:: --nocapture
       # The step name used to say "expected to skip until T64" — stale twice
       # over: the store has spoken native MySQL since T64 closed, and the
       # suite never actually ran here anyway because the DDL step ahead of it

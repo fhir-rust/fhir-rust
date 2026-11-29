@@ -48,7 +48,7 @@ This is a real, compiling shape — see `tests/oracle_store.rs` for the exact,
 currently-passing version, and run it yourself:
 
 ```sh
-DYLD_LIBRARY_PATH=~/lib scripts/db.sh test -p fhir-oracle-store --test oracle_store
+DYLD_LIBRARY_PATH=~/lib scripts/db.sh test -p fhir-oracle-store --test main -- oracle_store::
 ```
 
 ## Why the schema must be uppercase

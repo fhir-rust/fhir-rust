@@ -1,0 +1,19 @@
+//! Single integration-test binary: every file under `tests/main/` is a module here.
+//! Run one with `cargo test --test main <module>::`.
+
+#[path = "main/adjuncts_in_ddl.rs"]
+mod adjuncts_in_ddl;
+#[path = "main/assets_current.rs"]
+mod assets_current;
+#[path = "main/corpus.rs"]
+mod corpus;
+#[path = "main/min_cardinality.rs"]
+mod min_cardinality;
+#[path = "main/path_bound.rs"]
+mod path_bound;
+#[path = "main/proptest_roundtrip.rs"]
+mod proptest_roundtrip;
+#[path = "main/roundtrip.rs"]
+mod roundtrip;
+#[path = "main/row_budget.rs"]
+mod row_budget;

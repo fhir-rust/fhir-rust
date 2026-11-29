@@ -1,0 +1,18 @@
+//! Single integration-test binary: every file under `tests/main/` is a module here.
+//! Run one with `cargo test --test main <module>::`.
+
+#[allow(dead_code)]
+mod common;
+
+#[path = "main/concurrency.rs"]
+mod concurrency;
+#[path = "main/mssql_store.rs"]
+mod mssql_store;
+#[path = "main/redaction.rs"]
+mod redaction;
+#[path = "main/roundtrip_types.rs"]
+mod roundtrip_types;
+#[path = "main/ssl_live.rs"]
+mod ssl_live;
+#[path = "main/upgrade.rs"]
+mod upgrade;

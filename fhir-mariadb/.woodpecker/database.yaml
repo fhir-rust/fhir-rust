@@ -70,8 +70,8 @@ steps:
       # Installs the generated schema on the real server and proves the
       # append-only triggers refuse writes. The pipeline's core claim today, and
       # it does not depend on the store port (T64).
-      - cargo test --release --locked -p fhir-mariadb-map --test mariadb_ddl -- --nocapture --test-threads=1
-      - cargo test --release --locked -p fhir-mariadb-gen --test proptest_roundtrip -- --nocapture
+      - cargo test --release --locked -p fhir-mariadb-map --test main -- mariadb_ddl:: --nocapture --test-threads=1
+      - cargo test --release --locked -p fhir-mariadb-gen --test main -- proptest_roundtrip:: --nocapture
       # The store suite still speak tokio-postgres (T64), so they
       # self-skip rather than exercising MariaDB 11.4. Run anyway, so the gap is
       # visible in the log instead of inferred from its absence.

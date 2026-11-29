@@ -50,7 +50,7 @@ has been run against it.
 
 **None of this applies to this port.** The gated-benchmark invocation and
 every number the section here used to carry — 16.3s load, 6,146 resources/s,
-1.18ms reads, `FHIR_MSSQL_BENCH=100000 … --test bench` — were
+1.18ms reads, `FHIR_MSSQL_BENCH=100000 … --test main -- bench::` — were
 `fhir-postgresql`'s, with the crate name swapped into an invocation that does
 not exist. There is no `bench.rs` in this workspace; the store (**F-65**) has
 never been load-benchmarked.

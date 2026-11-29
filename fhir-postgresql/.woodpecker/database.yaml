@@ -76,7 +76,7 @@ steps:
       FHIR_POSTGRESQL_TEST_CORPUS_LIMIT: "400"
       FHIR_POSTGRESQL_PROPTEST_CASES: "10000"
     commands:
-      - cargo test --release --locked -p fhir-postgresql-gen --test proptest_roundtrip -- --nocapture
+      - cargo test --release --locked -p fhir-postgresql-gen --test main -- proptest_roundtrip:: --nocapture
       # One test thread: several of these install a full FHIR schema and two
       # doing so concurrently can exhaust the server's lock budget.
       - cargo test --release --locked -p fhir-postgresql-store -- --nocapture --test-threads=1
@@ -86,4 +86,4 @@ steps:
       # and a real key here would be in reach of every fork's runner.
       - FHIR_POSTGRESQL_CHAIN_KEY=4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f
         FHIR_POSTGRESQL_CHAIN_KEY_ID=ci
-        cargo test --release --locked -p fhir-postgresql-store --test audit
+        cargo test --release --locked -p fhir-postgresql-store --test main -- audit::

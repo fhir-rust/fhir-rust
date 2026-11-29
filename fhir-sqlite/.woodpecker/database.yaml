@@ -56,8 +56,8 @@ steps:
       # Installs every generated schema — all three FHIR versions, thousands of
       # tables each — into a real SQLite database. This is the pipeline's core
       # claim today, and it does not depend on the store port (T64).
-      - cargo test --release --locked -p fhir-sqlite-map --test sqlite_ddl -- --nocapture --test-threads=1
-      - cargo test --release --locked -p fhir-sqlite-gen --test proptest_roundtrip -- --nocapture
+      - cargo test --release --locked -p fhir-sqlite-map --test main -- sqlite_ddl:: --nocapture --test-threads=1
+      - cargo test --release --locked -p fhir-sqlite-gen --test main -- proptest_roundtrip:: --nocapture
       # The store suite still speak tokio-postgres (T64), so they
       # self-skip rather than exercising SQLite. Run anyway, so the gap is
       # visible in the log instead of inferred from its absence.

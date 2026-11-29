@@ -85,8 +85,8 @@ steps:
       FHIR_MSSQL_PROPTEST_CASES: "10000"
     commands:
       # Note the target name: `mssql_ddl`, which is the file that exists.
-      - cargo test --release --locked -p fhir-mssql-map --test mssql_ddl -- --nocapture --test-threads=1
-      - cargo test --release --locked -p fhir-mssql-gen --test proptest_roundtrip -- --nocapture
+      - cargo test --release --locked -p fhir-mssql-map --test main -- mssql_ddl:: --nocapture --test-threads=1
+      - cargo test --release --locked -p fhir-mssql-gen --test main -- proptest_roundtrip:: --nocapture
 
 # There is deliberately no store step. `crates/fhir-mssql-store` contains
 # `lib.rs` and `chain.rs` and no implementation (M14.28), so a step invoking it

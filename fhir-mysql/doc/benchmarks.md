@@ -51,7 +51,7 @@ that is byte-identical across all six ports (`X15.1`) — is kept.
 **There is no `bench.rs` in this port.** The gated-benchmark invocation and
 every number in this section — 16.3s load, 6,146 resources/s, 1.18ms reads —
 were `fhir-postgresql`'s, with `FHIR_POSTGRESQL_BENCH` substituted for
-`FHIR_MYSQL_BENCH`. `cargo test --release -p fhir-mysql-store --test bench`
+`FHIR_MYSQL_BENCH`. `cargo test --release -p fhir-mysql-store --test main -- bench::`
 does not exist and would not run.
 
 An EXPLAIN-style index-usage audit is real work this port has not done.
