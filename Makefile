@@ -18,7 +18,7 @@ ci-minimum-supported-rust-version:
 test-benchmarks:
 	bin/test-benchmarks
 
-# Line coverage for fhir-store with cargo-tarpaulin (cargo install cargo-tarpaulin).
-# Config: fhir-store/tarpaulin.toml; HTML report in fhir-store/target/tarpaulin/.
+# Line coverage for fhir-store with cargo-llvm-cov (cargo install cargo-llvm-cov).
+# Command: bin/test-coverage; HTML report in fhir-store/target/llvm-cov/html/.
 test-coverage:
 	bin/test-coverage

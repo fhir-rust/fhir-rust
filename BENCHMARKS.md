@@ -38,8 +38,8 @@ Not produced by hosted CI. Reproduce with `make test-benchmarks`.
 Verifying a history (link + tag per 1 KiB row) runs at roughly 200,000 rows/s
 (1,000 rows in about 4.6 ms) — far below any store's own per-row cost.
 
-**Coverage:** `make test-coverage` (cargo-tarpaulin, LLVM engine) reports **86.4 %**
-of `fhir-store`'s lines on 2026-11-17; the uncovered lines are the
+**Coverage:** `make test-coverage` (cargo-llvm-cov) reports **99.3 %**
+of `fhir-store`'s lines on 2026-11-29; the uncovered lines are the
 environment-variable key loaders and the `Audit::cli` fallback.
 
 ## Measured — `fhir-postgresql`

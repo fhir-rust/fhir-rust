@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# Line coverage for fhir-store with cargo-tarpaulin (config: fhir-store/tarpaulin.toml).
+# Line coverage for fhir-store with cargo-llvm-cov (cargo install cargo-llvm-cov;
+# rustup component add llvm-tools-preview). Pure library, no database.
+# Reports: fhir-store/target/llvm-cov/html/, cobertura.xml; summary on stdout.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../fhir-store"
-cargo tarpaulin
+out=target/llvm-cov
+ex=(--ignore-filename-regex "(^|/)tests/")
+cargo llvm-cov --lib --tests --no-report "${ex[@]}"
+cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
+cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
+cargo llvm-cov report "${ex[@]}"
