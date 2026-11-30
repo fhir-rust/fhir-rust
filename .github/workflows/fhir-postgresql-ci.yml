@@ -14,6 +14,9 @@ on:
       - 'fhir-store/**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -278,7 +281,7 @@ jobs:
           PGPASSWORD: fhir-postgresql
           PGSSLMODE: require
           # Self-signed, so the server certificate is its own trust anchor.
-          PGSSLROOTCERT: ${{ github.workspace }}/pgtls/server.crt
+          PGSSLROOTCERT: ${{ github.workspace }}/fhir-postgresql/pgtls/server.crt
           FHIR_POSTGRESQL_TEST_DB: fhir-postgresql
           # A live job that reaches no server must be red, not a green run
           # that skipped everything (F-06, F-91).

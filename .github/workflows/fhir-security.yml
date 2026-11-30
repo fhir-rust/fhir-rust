@@ -49,6 +49,9 @@ on:
     # Weekly, Monday 02:00 UTC — catches advisories filed after merge.
     - cron: '0 2 * * 1'
 
+permissions:
+  contents: read
+
 # Every job below that builds Rust starts by removing preinstalled tooling
 # this repository never uses — Android SDK/NDK, .NET, GHC, Swift — which
 # otherwise leaves only ~14 GB free on a stock ubuntu-latest runner before

@@ -132,8 +132,9 @@ Neither is, any longer.** Both reached **Store** level this project
 implementation" — check the [conformance
 matrix](spec/databases/conformance-matrix.md) for what actually remains
 (as of 2026-08-09 both have `upgrade`/`backfill_norm` — **F-15** closed on
-all six ports; `fhir-oracle` still has no working `R4.5` mechanism and no
-concurrency test). Until 2026-07-31 both
+all six ports; `fhir-oracle` verified `R4.5` snapshot reads on Oracle 26ai Free
+via `SERIALIZABLE` (`M14.19`), while racing writers and concurrency tests remain
+unverified). Until 2026-07-31 both
 also provisioned **MySQL** in CI and in `scripts/db.sh` while invoking a
 test target that did not exist, so their database jobs could not pass at
 all (**F-06**, fixed): `fhir-mssql` now provisions SQL Server 2022 and fails

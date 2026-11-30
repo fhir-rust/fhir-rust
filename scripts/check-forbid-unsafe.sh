@@ -65,18 +65,28 @@ while IFS= read -r manifest; do
     continue
   fi
 
-  root=""
+  checked=0
   for candidate in "$dir/src/lib.rs" "$dir/src/main.rs"; do
-    [ -f "$candidate" ] && root="$candidate" && break
+    if [ -f "$candidate" ]; then
+      check_root "$name" "$candidate"
+      checked=$((checked + 1))
+    fi
   done
-
-  if [ -z "$root" ]; then
-    echo "FAIL $name — no crate root found in $dir"
-    fail=$((fail + 1))
-    continue
+  if [ -d "$dir/src/bin" ]; then
+    while IFS= read -r bin; do
+      check_root "$name:$(basename "$bin" .rs)" "$bin"
+      checked=$((checked + 1))
+    done < <(find "$dir/src/bin" -maxdepth 1 -name '*.rs' | sort)
+    while IFS= read -r bin_main; do
+      check_root "$name:$(basename "$(dirname "$bin_main")")" "$bin_main"
+      checked=$((checked + 1))
+    done < <(find "$dir/src/bin" -mindepth 2 -maxdepth 2 -name 'main.rs' | sort)
   fi
 
-  check_root "$name" "$root"
+  if [ "$checked" -eq 0 ]; then
+    echo "FAIL $name — no crate root found in $dir"
+    fail=$((fail + 1))
+  fi
 # -prune, not -not -path: the latter still descends into target/ before
   # filtering, which on a repo with nine cargo workspaces and their build
   # artifacts on disk makes this walk minutes instead of seconds. -prune

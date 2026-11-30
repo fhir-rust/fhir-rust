@@ -74,19 +74,15 @@ as deliberate boundaries, not oversights. Reports of them are welcome as
 ## Known open issues
 
 Honesty here is part of the policy: this section is updated, not decorative.
-As of 2026-08-29, the [audit register](spec/databases/audit.md) has **no
-open finding** — the last one, **F-67** (four TLS advisories reaching the
-shipping `fhir-mssql-store` through its driver stack), was accepted
-formally 2026-08-28 and then closed outright the next day by switching the
-driver from `tiberius` to `mssql`, a fork maintained to carry the fixes
-forward. Full account in `M14.34` (`fhir-mssql/spec/14-mssql-dialect.md`).
+The [audit register](spec/databases/audit.md) is the live list of known
+divergences between specification, documentation, and code — check it before
+deploying (alongside [doc/audits/antigravity.md](doc/audits/antigravity.md)
+for the 2026-11-30 cross-family audit and remediation status). For historical
+reference, **F-67** (TLS advisories in `fhir-mssql-store`'s driver stack) was
+closed on 2026-08-29 by switching from `tiberius` to `mssql` (`M14.34`).
 
-Run `cargo audit` yourself before depending on any port — this statement is
-current as of the date above, not a standing guarantee.
-
-The [audit register](spec/databases/audit.md) is the live list. It records every
-known divergence between specification, documentation and code, with the command
-that demonstrates each — including the ones that are not flattering.
+Run `cargo audit` (or `cargo deny check`) yourself before depending on any
+port — this file is not a standing guarantee.
 
 ## Supported versions
 

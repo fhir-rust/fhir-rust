@@ -35,7 +35,7 @@ fi
 cd "$site_dir"
 
 if [[ ! -d node_modules ]]; then
-  echo "check-site-sync: node_modules missing — run 'npm ci' in $site_dir first." >&2
+  echo "check-site-sync: node_modules missing — run 'pnpm install --frozen-lockfile' in $site_dir first." >&2
   exit 1
 fi
 

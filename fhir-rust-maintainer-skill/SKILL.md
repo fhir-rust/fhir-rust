@@ -1,6 +1,6 @@
 ---
 name: fhir-rust-maintainer-skill
-description: Maintain the fhir-rust monorepo - the spec-driven workflow, shared-core changes that must land across all six database ports at once, the root gate scripts, per-crate release and published-match rules, tasks/plan/audit tracking and repo-specific traps. Use when fixing, extending, reviewing or releasing anything in fhir/, fhir-store/, the six fhir-<engine> ports or fhir-loco/. For using the crates as a dependency or explaining FHIR concepts, see fhir-skill.
+description: Maintain the fhir-rust monorepo - the spec-driven workflow, shared-core changes that must land across all six database ports at once, the root gate scripts, per-crate release and published-match rules, tasks/plan/audit tracking and repo-specific traps. Use when fixing, extending, reviewing or releasing anything in fhir/, fhir-store/, the six fhir-<engine> ports or fhir-loco/. For using the crates as a dependency or explaining FHIR® concepts, see fhir-skill.
 ---
 
 # fhir-rust-maintainer-skill - changing this repository
@@ -70,8 +70,10 @@ A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_T
 - `R4.x` exists in both `fhir/spec/04-resources.md` and `spec/databases/04-...`; cite qualified (`db:R4.2`, `model:R4.2`).
 - `fhir-store` is a library, not the HTTP server (that is `fhir-loco`).
 - README/doc text-substitution across ports (F-01/F-08/F-16): never rename an engine while keeping another engine's claims.
-- Stale `llms.txt` is 22 MB generated; it is excluded from the `fhir` package `include` list.
-- Never real patient data anywhere. Mark HL7/FHIR with the registered mark and disclaimer (run the trademark script).
+- `fhir/fhir.md` is ~22 MB generated (distinct from root `llms.txt`, ~6.6 KB); it is excluded from the `fhir` package `include` list.
+- Never real patient data anywhere. Mark HL7®/FHIR® with the registered mark and disclaimer (run the trademark script).
 - These skills are the repo-root folders `fhir-skill/` and `fhir-rust-maintainer-skill/` (requirement: `spec/agent-skills`); keep them consistent with each other.
 
-HL7(R) and FHIR(R) are registered trademarks of Health Level Seven International; their use does not constitute an endorsement by HL7.
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.

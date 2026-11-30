@@ -181,8 +181,9 @@ Stated here so you find them from this page rather than from an audit:
   ONC/HTI FHIR conformance and Bulk Data are recorded as *partly* satisfied in
   §13 rather than as met.
 - **Test depth is uneven.** Redaction and concurrency tests exist in five of
-  the six ports; `fhir-oracle` has neither, and no working `R4.5` snapshot
-  mechanism. The dedicated audit-chain suites (`audit.rs`,
+  the six ports; `fhir-oracle` has verified `R4.5` snapshot reads (`M14.19`),
+  while racing writers and redaction tests remain unverified. The dedicated
+  audit-chain suites (`audit.rs`,
   `chain_portability.rs`) exist only in `fhir-postgresql`, though every
   port's live suite exercises `verify_audit`. Where the conformance matrix
   shows `?`, the code is shared from a port where it passes and nothing

@@ -1,11 +1,11 @@
 ---
 name: fhir-skill
-description: Help someone use the fhir-rust monorepo as a dependency or as a learning resource - the `fhir` crate (FHIR R2-R6 resources and datatypes as serde Rust types), the six relational database ports (fhir-postgresql, fhir-sqlite, fhir-mysql, fhir-mariadb, fhir-mssql, fhir-oracle), fhir-store, and the fhir-loco REST server - and explain FHIR concepts grounded in this repo. Use when a user asks how to build/parse/validate a FHIR resource in Rust, which crate or database port to choose, how to run the FHIR server, what a FHIR term means, or where this repo shows a concept. Not for changing this repository's own code - see fhir-rust-maintainer-skill for that.
+description: Help someone use the fhir-rust monorepo as a dependency or as a learning resource - the `fhir` crate (FHIR® R2-R6 resources and datatypes as serde Rust types), the six relational database ports (fhir-postgresql, fhir-sqlite, fhir-mysql, fhir-mariadb, fhir-mssql, fhir-oracle), fhir-store, and the fhir-loco REST server - and explain FHIR concepts grounded in this repo. Use when a user asks how to build/parse/validate a FHIR resource in Rust, which crate or database port to choose, how to run the FHIR server, what a FHIR term means, or where this repo shows a concept. Not for changing this repository's own code - see fhir-rust-maintainer-skill for that.
 ---
 
 # fhir-skill - using the fhir-rust crates and understanding FHIR
 
-fhir-rust is a Rust monorepo for the HL7(R) FHIR(R) standard. Four families,
+fhir-rust is a Rust monorepo for the HL7® FHIR® standard. Four families,
 stacked one way (model knows nothing of databases; ports carry no HTTP):
 
 | Family | Crate(s) | What it gives you |
@@ -60,7 +60,7 @@ wrapped in `Coded::Known(..)`.
   `doc/tutorial-02-storage-model.md`, `doc/tutorial-03-querying-sql.md`, `doc/faq.md`.
 - Each port has its own README and `book/`. SQLite is embeddable (no server); the
   others need a running engine - a port's `scripts/db.sh up` starts one in a
-  container (e.g. `fhir-sqlite/scripts/db.sh`).
+  container (e.g. `fhir-postgresql/scripts/db.sh`).
 - A port is a library: no CLI, no HTTP. Operations include put/get/delete/
   history/vread/search/verify_audit/purge/log_access/upgrade.
 
@@ -102,5 +102,6 @@ Site: the `fhir-rust.github.io/` directory.
 - Status claims in a README or `tasks.md` may lag; trust the conformance matrix.
 - Never put real patient data in fixtures, issues or logs.
 
-HL7(R) and FHIR(R) are registered trademarks of Health Level Seven International;
-their use does not constitute an endorsement by HL7.
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.

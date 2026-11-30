@@ -16,6 +16,9 @@ on:
       - '.github/workflows/fhir-store-ci.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
