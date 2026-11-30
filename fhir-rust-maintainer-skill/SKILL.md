@@ -1,81 +1,77 @@
 ---
 name: fhir-rust-maintainer-skill
-description: Technical implementation skill for maintainers and agents working on this repository's code, spec, or docs — checklists and exact commands for shared-core changes across the six database ports, spec-driven changes, verifying a claim before making it, and pre-commit/pre-push checks. Use when the task is contributing to, fixing, or reviewing this repo, as opposed to explaining FHIR® concepts to an end user (that's fhir-skill).
+description: Maintain the fhir-rust monorepo - the spec-driven workflow, shared-core changes that must land across all six database ports at once, the root gate scripts, per-crate release and published-match rules, tasks/plan/audit tracking and repo-specific traps. Use when fixing, extending, reviewing or releasing anything in fhir/, fhir-store/, the six fhir-<engine> ports or fhir-loco/. For using the crates as a dependency or explaining FHIR concepts, see fhir-skill.
 ---
 
-# Maintaining fhir-rust
+# fhir-rust-maintainer-skill - changing this repository
 
-This skill is the **task-oriented layer** on top of the canonical docs — it
-does not restate them, because restating them is exactly how this repository
-got README claims, `tasks.md` checkboxes, and dialect annexes that drifted
-from the truth (see the traps section of [`CLAUDE.md`](../CLAUDE.md)). Read
-the canonical files; use this skill for the checklists and commands that
-turn their rules into steps.
+Use the checklists in `references/` for the step-by-step work: [shared-core](references/shared-core-checklist.md), [spec change](references/spec-change-checklist.md), [verification commands](references/verification-commands.md), [pre-commit](references/pre-commit-checklist.md). Documentation changes go straight to [`../agents/documentation.md`](../agents/documentation.md) (its F-01/F-08/F-16 substitution trap is the point).
 
-**Read first, in this order:**
+Task-oriented layer over the canonical docs. Do not restate them; read them.
+Spec says what must be true; `AGENTS.md` says how to work; when they conflict the spec wins.
 
-1. [`AGENTS.md`](../AGENTS.md) — the five rules, the four families, the
-   commit conventions.
-2. The one file in [`agents/`](../agents/index.md) that matches your change
-   (`spec-workflow.md`, `rust.md`, `testing.md`, `databases.md`,
-   `documentation.md`, `security.md`, `release.md`).
-3. [`CLAUDE.md`](../CLAUDE.md) — repo-specific traps: the F-numbers, the
-   `R4.x` collision, and why `tasks.md`/README claims are not trustworthy on
-   their own.
-4. If a database port is involved: [`spec/databases/index.md`](../spec/databases/index.md)
-   and that port's own `spec/14-<engine>-dialect.md`.
-5. If `fhir/` is involved: [`fhir/spec/index.md`](../fhir/spec/index.md) and
-   [`fhir/AGENTS.md`](../fhir/AGENTS.md) instead of the database rules above.
+## Read first, in order
 
-## Which checklist applies
+1. `AGENTS.md` (root): five rules, four families, commit conventions. `CLAUDE.md` adds agent-harness traps.
+2. The one matching topic file in `agents/`: `spec-workflow.md`, `rust.md`, `testing.md`, `databases.md`, `documentation.md`, `security.md`, `release.md` (index in `agents/index.md`).
+3. `spec/index.md` (root of all specs). Database family: `spec/databases/` (conformance in `00-conformance.md`, `conformance-matrix.md`, `audit.md` with F-numbers, dialect/portability in `15-portability-and-dialects.md`). Model: `fhir/spec/index.md` + `fhir/AGENTS.md`. Server: `fhir-loco/spec/index.md` (SV ids) + `fhir-loco/AGENTS.md`. Each port also has `spec/14-<engine>-dialect.md` annexes and its own `AGENTS.md`.
 
-| Your change touches | Use |
-| --- | --- |
-| `shred.rs`, `reconstruct.rs`, `fold.rs`, `canon.rs`, `model.rs`, `value.rs`, `error.rs`, or anything under `gen/src`/`gen/tests` in a port | [`references/shared-core-checklist.md`](references/shared-core-checklist.md) |
-| A spec requirement (new, amended, or a dialect departure) | [`references/spec-change-checklist.md`](references/spec-change-checklist.md) |
-| A claim you're about to write down ("this works", "this port supports X") | [`references/verification-commands.md`](references/verification-commands.md) |
-| Documentation (README, book, `doc/`, `tasks.md`) | [`agents/documentation.md`](../agents/documentation.md) directly — its substitution trap (F-01/F-08/F-16) is the whole point and is already concrete |
-| You're about to commit or push | [`references/pre-commit-checklist.md`](references/pre-commit-checklist.md) |
+## Layout
 
-## The rules this skill exists to enforce
+- `fhir/` model workspace (members `fhir-core`, `fhir-r1`..`fhir-r6`, name reservations `fhir-r7`..`r10`, `fhir-derive-macros`); `fhir-store/` shared library; `fhir-{postgresql,sqlite,mysql,mariadb,mssql,oracle}/` each its own workspace with `crates/*`, `book/`, `scripts/db.sh`; `fhir-loco/` server.
+- Root: `scripts/` gates, `bin/` (`make-ci-minimum-supported-rust-version`, `make-github-pages`, `test-benchmarks`, `test-coverage`), `Makefile` (targets: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`), `doc/`, `docs/audits`, `audits/`, `fhir-rust.github.io/` (site), `plan.md`, `tasks.md`, `llms.txt`/`llms.json`.
+- There is no root Cargo workspace: build and test inside each crate directory (`cd fhir-sqlite && cargo test`).
 
-From `AGENTS.md`, condensed to what to *do*:
+## The five rules (from AGENTS.md, as actions)
 
-1. Normative text lives once, at `/spec/databases`. Never copy a section into
-   a port.
-2. A change to the shared core is **one commit across all six ports**, not
-   six commits and not a partial rollout.
-3. A dialect difference is a numbered `M14.x` departure in that port's annex,
-   not silent divergence.
-4. Never claim a conformance level the port hasn't earned — check the
-   [conformance matrix](../spec/databases/conformance-matrix.md), don't
-   infer it from the code looking plausible.
-5. State what you didn't verify — a skipped test, an unset DSN, an untried
-   engine — in the commit message, and in `spec/databases/audit.md` if it
-   persists.
+1. Normative text lives once, at `/spec/databases`; never copy a section into a port.
+2. A shared-core change (`shred.rs`, `reconstruct.rs`, `fold.rs`, `canon.rs`, `model.rs`, `value.rs`, `error.rs`, `gen/`) is ONE commit across all six ports. Gate it: `./scripts/check-shared-core.sh --diff`.
+3. A dialect difference is a numbered `M14.x` departure in that port's annex.
+4. Never claim a conformance level not earned - check the conformance matrix.
+5. State what you did not verify (skipped test, unset DSN, untried engine) in the commit message.
 
-## Two traps worth carrying into every session
+## Commands
 
-- **`grep` finds the same string six times.** Scope a search to one port, or
-  expect sixfold results and dedupe mentally before treating "found in N
-  places" as N findings.
-- **`R4.x` is two different requirement sets.** It exists in both
-  `fhir/spec/04-resources.md` and
-  `spec/databases/04-shredding-and-reconstruction.md`. Resolve a bare
-  citation by which file it's in; write new citations qualified
-  (`db:R4.2`, `model:R4.2`).
+```sh
+cd fhir-<engine>            # or fhir/, fhir-store/, fhir-loco/
+cargo build && cargo test   # passes with no database; proves little for ports
+scripts/db.sh up && scripts/db.sh test    # the real gate for a port (live engine in a container)
+cargo clippy --all-targets -- -D warnings && cargo fmt --check
 
-## Scope discipline
+# repo root gates
+./scripts/check-shared-core.sh --diff   # six-port identity of shared files
+./scripts/check-doc-examples.sh         # doc samples compile/match
+./scripts/check-forbid-unsafe.sh
+./scripts/check-trademarks.sh           # HL7(R)/FHIR(R) fair use
+./scripts/check-tags.sh                 # tag naming (TG1.x)
+./scripts/check-site-sync.sh
+./scripts/check-published-match.sh [--diff]   # slow; needs CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
+make ci-minimum-supported-rust-version  # MSRV (1.98) and next release, all workspaces
+```
 
-A one-line fix in a shared-core file is never just one line: it's six
-identical edits, a check against whether it changes `L4`/`L6` (a data
-migration), a backfill story per port (dialect differs, but all six ports
-have `upgrade`/`backfill_norm` as of F-15), and a mutation-verified test.
-Say this before starting work, not after discovering it partway through —
-see [`references/shared-core-checklist.md`](references/shared-core-checklist.md).
+Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/main/<stem>.rs`
+wired with `#[path]`. Run one with `cargo test --test main -- <module>::` (fhir-loco keeps `--test pg_backend`).
+A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_TESTS` in `scripts/check-shared-core.sh`.
 
-## Trademarks
+## Release and versioning
 
-HL7®, and FHIR® are the registered trademarks of Health Level Seven
-International and their use of these trademarks does not constitute an
-endorsement by HL7.
+- Each port/crate versions independently (`W16.11`); read current versions from `Cargo.toml` (e.g. `fhir` 4.2.x, `fhir-store` 0.3.x, `fhir-loco` 0.3.x), not from docs.
+- The gate that matters most (`O10.11`): a published version must match the source that claims it. Adding/moving a `tests/` file changes the packaged crate - bump the version instead of editing toward the published copy.
+- Trusted publishing, tags and publishing history: `agents/release.md`, `spec/publishing.md`, `spec/trusted-publishing`, `spec/git-tags-name-published-versions`. Per `AGENTS.md`, ask before pushing.
+- Cross-cutting policies each have a spec dir under `spec/` (rust-checked-arithmetic, rust-msrv-n-minus-2, licenses, dependabot, llms-json-and-llms-txt, professionalization, agent-skills).
+
+## Tracking
+
+`plan.md`/`tasks.md` at root and per crate; audit findings are F-numbers in `spec/databases/audit.md` (close a finding only by fixing the thing, say `closes F-NN`). Never tick a `tasks.md` box without checking the conformance matrix (F-27 history). Reference requirement ids in commits, e.g. `fix(sqlite): fold NFD before lowercase (L4)`.
+
+## Traps
+
+- `grep` hits the same string six times; scope to one port.
+- `R4.x` exists in both `fhir/spec/04-resources.md` and `spec/databases/04-...`; cite qualified (`db:R4.2`, `model:R4.2`).
+- `fhir-store` is a library, not the HTTP server (that is `fhir-loco`).
+- README/doc text-substitution across ports (F-01/F-08/F-16): never rename an engine while keeping another engine's claims.
+- Stale `llms.txt` is 22 MB generated; it is excluded from the `fhir` package `include` list.
+- Never real patient data anywhere. Mark HL7/FHIR with the registered mark and disclaimer (run the trademark script).
+- These skills are the repo-root folders `fhir-skill/` and `fhir-rust-maintainer-skill/` (requirement: `spec/agent-skills`); keep them consistent with each other.
+
+HL7(R) and FHIR(R) are registered trademarks of Health Level Seven International; their use does not constitute an endorsement by HL7.

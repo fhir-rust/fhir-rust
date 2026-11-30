@@ -1,66 +1,106 @@
 ---
 name: fhir-skill
-description: Explains FHIR® concepts, terminology, and ideas for people using or learning about this repository — resources, datatypes, references, extensions, versions, and the RESTful interactions — and points to real examples in this codebase. Use when someone asks what FHIR is, what a term means, how a concept works, or wants an example grounded in this repo, as opposed to how to build or maintain it.
+description: Help someone use the fhir-rust monorepo as a dependency or as a learning resource - the `fhir` crate (FHIR R2-R6 resources and datatypes as serde Rust types), the six relational database ports (fhir-postgresql, fhir-sqlite, fhir-mysql, fhir-mariadb, fhir-mssql, fhir-oracle), fhir-store, and the fhir-loco REST server - and explain FHIR concepts grounded in this repo. Use when a user asks how to build/parse/validate a FHIR resource in Rust, which crate or database port to choose, how to run the FHIR server, what a FHIR term means, or where this repo shows a concept. Not for changing this repository's own code - see fhir-rust-maintainer-skill for that.
 ---
 
-# FHIR concepts and examples
+# fhir-skill - using the fhir-rust crates and understanding FHIR
 
-This skill is for **end users**: people who want to understand FHIR® itself,
-or who are using this repository's Rust types, database ports, or REST API
-and need a concept explained. It is not the maintainer's guide — for
-implementation, spec compliance, or contribution questions, the
-`fhir-rust-maintainer-skill` covers that instead.
+fhir-rust is a Rust monorepo for the HL7(R) FHIR(R) standard. Four families,
+stacked one way (model knows nothing of databases; ports carry no HTTP):
 
-FHIR (Fast Healthcare Interoperability Resources, pronounced "fire") is the
-HL7® standard for exchanging electronic health records.
+| Family | Crate(s) | What it gives you |
+| --- | --- | --- |
+| Model | `fhir/` (+ `fhir-core`, `fhir-r2` ... `fhir-r6`) | Every resource, datatype, primitive newtype and code system as serde Rust types; one cargo feature per FHIR release |
+| Persistence core | `fhir-store/` | Engine-agnostic audit chain, `Audit`/`AccessRecord`, shared result types. A library, NOT an HTTP server |
+| Databases | `fhir-postgresql` (reference), `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle` | FHIR stored as real relational tables (typed columns, child tables, constraints), read back losslessly |
+| HTTP surface | `fhir-loco/` | A FHIR RESTful API server (Loco/Axum/Tokio) over a store; mounts over `fhir-sqlite` |
 
-## How this repo implements FHIR
+## Pick a model release
 
-Four pieces, stacked one way — see the root [`README.md`](../README.md) and
-[`spec/index.md`](../spec/index.md) for the authoritative version of this:
+`fhir` features: `r2`, `r3`, `r4`, `r4b`, `r5` (default), `r6` (in ballot, off by
+default, can change), plus `client` (async REST client, pulls reqwest+tokio) and
+`xml` (FHIR XML via quick-xml).
 
-1. **[`fhir/`](../fhir/)** — the data model. Every FHIR resource and datatype
-   as a Rust struct, generated from HL7's own specification packages, for
-   releases R2 through R6 (R5 is the default; others are cargo features).
-2. **[`fhir-store/`](../fhir-store/)** — the engine-agnostic half of
-   persistence: the audit chain and shared result types.
-3. **Six database ports** (`fhir-postgresql`, `fhir-sqlite`, `fhir-mysql`,
-   `fhir-mariadb`, `fhir-mssql`, `fhir-oracle`) — the same resources stored as
-   real relational tables, not JSON blobs, and read back losslessly.
-4. **[`fhir-loco/`](../fhir-loco/)** — a FHIR RESTful API server over one of
-   those stores.
+```toml
+[dependencies]
+fhir = { version = "4", features = ["r4"] }   # check crates.io / fhir/Cargo.toml for the current version
+```
 
-A resource never skips a layer: the Rust type is what gets shredded into
-tables, and the REST API is what serves those tables over HTTP.
+Each release is ~135k lines of generated Rust, so enable only what you use.
+Decimal precision is always preserved (`serde_json/arbitrary_precision`).
 
-## Where to go for what
+## Common tasks (runnable examples in `fhir/examples/`)
 
-| You want | Read |
-| --- | --- |
-| A term defined | [`references/glossary.md`](references/glossary.md) |
-| A concept explained (resources, references, extensions, versioning, search) | [`references/concepts.md`](references/concepts.md) |
-| A worked example in this repo's own code | [`references/examples.md`](references/examples.md) |
-| The full, guided walkthroughs | [`doc/`](../doc/index.md) tutorials (database ports), [`fhir/doc/`](../fhir/doc/) (the model crate), [`fhir-loco/`](../fhir-loco/) (the server) |
-| The official standard itself | [hl7.org/fhir](https://hl7.org/fhir/) |
+```sh
+cd fhir
+cargo run --example build_patient        # builder API: Patient::builder()...build()
+cargo run --example read_bundle
+cargo run --example transaction_bundle
+cargo run --example validate_resource
+cargo run --example operation_outcome
+cargo run --example extensions           # also: primitive_extensions, typed_references, code_systems
+cargo run --example search_response
+cargo run --example tutorial             # guided walkthrough
+cargo run --example convert_release      # cross-release conversion (needs r-features; see the file header)
+cargo run --example r4_patient --features r4   # also r3_patient, r4_and_r5_side_by_side
+cargo run --example client_crud --features client
+```
 
-## How to use this skill
+Builders: `Type::builder()` has a chainable setter per field; `build()` fails if a
+required (`1..1`) field is missing. Fields with a required binding are code enums
+wrapped in `Coded::Known(..)`.
 
-- Start from the glossary or concepts reference for a definition or an
-  explanation; both are general FHIR knowledge, not specific to this repo, so
-  they stay correct even as the code changes.
-- Reach for `references/examples.md` when the question is "show me where this
-  shows up in this codebase" — it points at real files rather than repeating
-  code that can drift out of date. Prefer reading the linked file over
-  trusting a remembered snippet, especially for anything version-specific.
-- If a question turns out to be about contributing, fixing a bug, or how a
-  port is implemented, that is the maintainer skill's territory, not this
-  one — say so rather than guessing at implementation details.
-- If a question is about the FHIR standard in general and this repo has no
-  special angle on it, answer from FHIR knowledge directly; there is no need
-  to force a repo reference where none is relevant.
+## Databases
 
-## Trademarks
+- Choose by the conformance matrix, not by the code looking plausible:
+  `spec/databases/conformance-matrix.md`. PostgreSQL is the reference; others are
+  "Store" level. Levels are defined in `spec/databases/00-conformance.md`.
+- Guides: `doc/choosing-an-engine.md`, `doc/storage-model.md`,
+  `doc/trust-boundary.md`, `doc/tutorial-01-getting-started.md`,
+  `doc/tutorial-02-storage-model.md`, `doc/tutorial-03-querying-sql.md`, `doc/faq.md`.
+- Each port has its own README and `book/`. SQLite is embeddable (no server); the
+  others need a running engine - a port's `scripts/db.sh up` starts one in a
+  container (e.g. `fhir-sqlite/scripts/db.sh`).
+- A port is a library: no CLI, no HTTP. Operations include put/get/delete/
+  history/vread/search/verify_audit/purge/log_access/upgrade.
 
-HL7®, and FHIR® are the registered trademarks of Health Level Seven
-International and their use of these trademarks does not constitute an
-endorsement by HL7.
+## The HTTP server
+
+`fhir-loco/README.md` and `fhir-loco/spec/index.md` (ids `SV1.x`-`SV4.x`) are the
+truth. Config lives in `fhir-loco/config/{development,production,test}.yaml`.
+A non-loopback bind refuses to boot unless `FHIR_LOCO_TLS_TERMINATED_UPSTREAM=true`
+(plain HTTP behind a TLS-terminating proxy). `FHIR_LOCO_ADMIN_BIND` exposes
+`/health`, `/ready`, `/metrics` on their own listener; `$export` uses
+`FHIR_LOCO_EXPORT_DIR` / `FHIR_LOCO_EXPORT_TTL_SECS`.
+
+## Key concepts (short)
+
+If a question is about FHIR in general with no repo angle, answer from FHIR knowledge; if it is about contributing or how a port is implemented, hand off to `fhir-rust-maintainer-skill`.
+
+
+Resource (Patient, Observation ...), datatype, primitive, Reference, extension /
+modifierExtension, Bundle (batch/transaction/searchset), OperationOutcome,
+CodeSystem/ValueSet binding strength (required bindings become Rust enums),
+versions (R4 = 4.0.1, R4B = 4.3.0, R5 = 5.0.0). Standard: <https://hl7.org/fhir/>.
+Deeper notes: [`references/concepts.md`](references/concepts.md) (resources, references, extensions, versioning, search), [`references/glossary.md`](references/glossary.md) (terms), and [`references/examples.md`](references/examples.md) (worked examples pointing at real files in this repo; prefer reading the linked file over a remembered snippet). The guided walkthroughs live in [`../doc/`](../doc/index.md), [`../fhir/doc/`](../fhir/doc/) and [`../fhir-loco/`](../fhir-loco/).
+
+## Where the docs are
+
+`README.md`, `spec/index.md` (root of all specs; `R4.x` collides between model and
+database specs - cite as `model:R4.2` / `db:R4.2`), `fhir/README.md`,
+`fhir/doc/`, `doc/`, `book/` inside `fhir/` and each port, `llms.txt`/`llms.json`.
+Site: the `fhir-rust.github.io/` directory.
+
+## Troubleshooting
+
+- Compile is slow / huge: enable one release feature only.
+- `build()` error: a required field is unset; check the resource's `1..1` fields.
+- Port tests "pass" without a database: `cargo test` alone proves little; real
+  behaviour needs the live engine (`scripts/db.sh up` then `scripts/db.sh test`).
+- Server refuses to start on a public bind: set the TLS-upstream acknowledgement
+  variable above, or bind to loopback.
+- Status claims in a README or `tasks.md` may lag; trust the conformance matrix.
+- Never put real patient data in fixtures, issues or logs.
+
+HL7(R) and FHIR(R) are registered trademarks of Health Level Seven International;
+their use does not constitute an endorsement by HL7.
