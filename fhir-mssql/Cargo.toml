@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.4"
+version = "0.6.5"
 keywords = ["fhir", "healthcare", "sqlserver", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
@@ -19,13 +19,11 @@ repository = "https://github.com/fhir-rust/fhir-rust/"
 rust-version = "1.98"
 
 [workspace.dependencies]
-fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.6.4" }
-fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.6.4" }
-fhir-mssql-store = { path = "crates/fhir-mssql-store", version = "0.6.4" }
+fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.6.5" }
+fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.6.5" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"
-anyhow = "1"
 flate2 = "1"
 unicode-normalization = "0.1"
 # FNV-1a for truncated index names (RCA-EXC-3: hashes come from a vetted crate).
@@ -36,7 +34,6 @@ hmac = "0.13"
 subtle = "2"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 getrandom = "0.4"
-clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 # The SQL Server driver: pure Rust TDS, so no ODBC or FreeTDS on the host.
 # `rustls` for TLS because SQL Server negotiates TLS during login even for

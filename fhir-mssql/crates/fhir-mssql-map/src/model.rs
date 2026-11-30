@@ -420,7 +420,7 @@ impl std::error::Error for BundledError {}
 #[cfg(feature = "r3")]
 fn bundled_r3() -> Result<RelMap, BundledError> {
     // Bound to a const so the line width does not depend on the crate name:
-    // `fhir-postgresql` is four characters longer than `fhir-sqlite`, which was
+    // `fhir-postgresql` is four characters longer than `fhir-mssql`, which was
     // enough to make rustfmt wrap this call differently there and break X15.1's
     // byte-identity for a purely cosmetic reason.
     const GZ: &[u8] = include_bytes!("../assets/fhir-mssql-relmap-r3.json.gz");
@@ -434,7 +434,7 @@ fn bundled_r3() -> Result<RelMap, BundledError> {
 #[cfg(feature = "r4")]
 fn bundled_r4() -> Result<RelMap, BundledError> {
     // Bound to a const so the line width does not depend on the crate name:
-    // `fhir-postgresql` is four characters longer than `fhir-sqlite`, which was
+    // `fhir-postgresql` is four characters longer than `fhir-mssql`, which was
     // enough to make rustfmt wrap this call differently there and break X15.1's
     // byte-identity for a purely cosmetic reason.
     const GZ: &[u8] = include_bytes!("../assets/fhir-mssql-relmap-r4.json.gz");
@@ -448,7 +448,7 @@ fn bundled_r4() -> Result<RelMap, BundledError> {
 #[cfg(feature = "r5")]
 fn bundled_r5() -> Result<RelMap, BundledError> {
     // Bound to a const so the line width does not depend on the crate name:
-    // `fhir-postgresql` is four characters longer than `fhir-sqlite`, which was
+    // `fhir-postgresql` is four characters longer than `fhir-mssql`, which was
     // enough to make rustfmt wrap this call differently there and break X15.1's
     // byte-identity for a purely cosmetic reason.
     const GZ: &[u8] = include_bytes!("../assets/fhir-mssql-relmap-r5.json.gz");
@@ -528,6 +528,47 @@ impl RelMap {
         let dec = GzDecoder::new(bytes);
         serde_json::from_reader(dec).map_err(std::io::Error::other)
     }
+
+    /// `O10.4b`: dropped columns — or columns of dropped tables — whose element
+    /// path reappears in a *different* table of `new_map`. That is the shape a
+    /// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
+    /// and it must be told apart from a genuine removal before the destructive
+    /// gate can be trusted. Returns `(old table, column, new table)`.
+    #[must_use]
+    pub fn moved_columns(&self, new_map: &Self) -> Vec<(String, String, String)> {
+        use std::collections::{HashMap, HashSet};
+        let mut new_paths: HashMap<&str, &str> = HashMap::new();
+        let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for rm in new_map.resources.values() {
+            for t in &rm.tables {
+                let set = new_cols_by_table.entry(t.name.as_str()).or_default();
+                for c in &t.cols {
+                    set.insert(c.name.as_str());
+                    if !c.path.is_empty() {
+                        new_paths.insert(c.path.as_str(), t.name.as_str());
+                    }
+                }
+            }
+        }
+        let mut moved = Vec::new();
+        for rm in self.resources.values() {
+            for t in &rm.tables {
+                let kept = new_cols_by_table.get(t.name.as_str());
+                for c in &t.cols {
+                    let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
+                    if !dropped || c.path.is_empty() {
+                        continue;
+                    }
+                    if let Some(&nt) = new_paths.get(c.path.as_str())
+                        && nt != t.name
+                    {
+                        moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
+                    }
+                }
+            }
+        }
+        moved
+    }
 }
 
 impl ResourceMap {
@@ -572,5 +613,102 @@ mod index_tests {
         assert_eq!(INDEX_FALLBACK, usize::MAX);
         let v = [10, 20, 30];
         assert_eq!(v.get(index(-1_i64)), None);
+    }
+
+    #[test]
+    fn prim_types_bundled_error_and_relmap_helpers() {
+        assert_eq!(Prim::Bool.col_ty(), ColTy::Bool);
+        assert_eq!(Prim::Int.col_ty(), ColTy::Int);
+        assert_eq!(Prim::Int64.col_ty(), ColTy::BigInt);
+        assert_eq!(Prim::Decimal.col_ty(), ColTy::Numeric);
+        assert_eq!(Prim::Date.col_ty(), ColTy::Text);
+        assert_eq!(Prim::Date.sort_ty(), Some(ColTy::Date));
+        assert_eq!(Prim::DateTime.sort_ty(), Some(ColTy::Timestamptz));
+        assert_eq!(Prim::Instant.sort_ty(), Some(ColTy::Timestamptz));
+        assert_eq!(Prim::Str.sort_ty(), None);
+
+        assert!(BundledError::NotCompiled("r3").to_string().contains("r3"));
+        assert!(
+            BundledError::UnknownVersion("r9".into())
+                .to_string()
+                .contains("r9")
+        );
+        assert!(
+            BundledError::Decode(std::io::Error::other("boom"))
+                .to_string()
+                .contains("boom")
+        );
+
+        let _ = RelMap::bundled_versions();
+        assert!(matches!(
+            RelMap::bundled("r99"),
+            Err(BundledError::UnknownVersion(_))
+        ));
+        let _ = RelMap::bundled("r3");
+        let _ = RelMap::bundled("r4");
+
+        let r5 = RelMap::bundled("r5").expect("r5 bundled");
+        assert!(r5.path_bound() > 0);
+        let pat = &r5.resources["Patient"];
+        assert_eq!(pat.table(0).name, pat.base_table().name);
+        assert!(pat.find_table(TableKind::History).is_some());
+
+        // Round-trip `to_gz_bytes` / `from_gz_bytes` and exercise `moved_columns`.
+        let mut mini = RelMap {
+            fhir_version: "r5".into(),
+            schema: "r5".into(),
+            resources: std::collections::BTreeMap::new(),
+        };
+        mini.resources.insert(
+            "Thing".into(),
+            ResourceMap {
+                name: "Thing".into(),
+                root: 0,
+                tables: vec![Table {
+                    name: "thing".into(),
+                    kind: TableKind::Base,
+                    path: String::new(),
+                    cols: vec![Column {
+                        name: "c".into(),
+                        ty: ColTy::Text,
+                        path: "Thing.c".into(),
+                    }],
+                    norm_cols: vec![],
+                    adjunct_cols: vec![],
+                }],
+                nodes: vec![Node { elems: vec![] }],
+                search: Default::default(),
+                path_bound: 64,
+            },
+        );
+        let gz = mini.to_gz_bytes().expect("gz");
+        let back = RelMap::from_gz_bytes(&gz).expect("ungz");
+        assert_eq!(back.path_bound(), 64);
+
+        let mut moved_map = mini.clone();
+        moved_map.resources.get_mut("Thing").unwrap().tables[0]
+            .cols
+            .clear();
+        moved_map
+            .resources
+            .get_mut("Thing")
+            .unwrap()
+            .tables
+            .push(Table {
+                name: "thing_child".into(),
+                kind: TableKind::Elem,
+                path: "Thing.c".into(),
+                cols: vec![Column {
+                    name: "c".into(),
+                    ty: ColTy::Text,
+                    path: "Thing.c".into(),
+                }],
+                norm_cols: vec![],
+                adjunct_cols: vec![],
+            });
+        assert_eq!(
+            mini.moved_columns(&moved_map),
+            vec![("thing".into(), "c".into(), "thing_child".into())]
+        );
     }
 }

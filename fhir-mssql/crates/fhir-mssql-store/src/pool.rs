@@ -37,11 +37,18 @@ impl ManageConnection for ConnectionManager {
     }
 
     async fn is_valid(&self, conn: &mut Self::Connection) -> Result<(), Self::Error> {
-        // `SELECT 1` rather than trusting the connection silently: a
-        // half-closed TCP connection can look fine until the next real query
-        // fails partway through a transaction the pool has already handed to a
-        // caller.
-        conn.simple_query("SELECT 1").await?.into_row().await?;
+        // Check liveness AND reset connection state: if a prior task was
+        // cancelled mid-transaction or mid-`purge`, a pooled connection must
+        // never be handed out with an open transaction or an armed
+        // `fhir_mssql_erasure` session-context bypass.
+        conn.simple_query(
+            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION; \
+             EXEC sp_set_session_context @key = N'fhir_mssql_erasure', @value = NULL; \
+             SELECT 1",
+        )
+        .await?
+        .into_row()
+        .await?;
         Ok(())
     }
 

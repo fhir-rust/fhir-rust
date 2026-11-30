@@ -12,6 +12,10 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.6 — 2026-11-30
+
+Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump. **Known gap:** timestamp sort values are now normalized to UTC with six fractional digits and a `Z`; rows written by earlier releases keep their old form and are not rewritten by `upgrade` or `backfill_norm`, so a date search can miss them until a backfill exists.
+
 ## 0.6.5 — 2026-11-27
 
 Writes now enforce minimum cardinality (`V9.1`, **F-111**): a resource

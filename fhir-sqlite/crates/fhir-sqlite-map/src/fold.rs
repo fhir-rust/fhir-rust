@@ -364,5 +364,7 @@ mod adjunct_tests {
             digest(&b),
             "U2: the digest still separates them"
         );
+        // Cover remaining Latin expansions (`ħ`, `ŋ`, `ŧ`, `ĸ`, `ı`).
+        assert_eq!(fold("ħŋŧĸı"), "hntki");
     }
 }

@@ -136,59 +136,6 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `O10.4b`: dropped columns — or columns of dropped tables — whose element
-/// path reappears in a *different* table of the new map. That is the shape a
-/// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
-/// and it must be told apart from a genuine removal before the destructive
-/// gate can be trusted. Returns `(old table, column, new table)`.
-fn moved_columns(old_map: &RelMap, new_map: &RelMap) -> Vec<(String, String, String)> {
-    use std::collections::{HashMap, HashSet};
-    let mut new_paths: HashMap<&str, &str> = HashMap::new();
-    let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for rm in new_map.resources.values() {
-        for t in &rm.tables {
-            let set = new_cols_by_table.entry(t.name.as_str()).or_default();
-            for c in &t.cols {
-                set.insert(c.name.as_str());
-                if !c.path.is_empty() {
-                    new_paths.insert(c.path.as_str(), t.name.as_str());
-                }
-            }
-        }
-    }
-    let mut moved = Vec::new();
-    for rm in old_map.resources.values() {
-        for t in &rm.tables {
-            let kept = new_cols_by_table.get(t.name.as_str());
-            for c in &t.cols {
-                let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
-                if !dropped || c.path.is_empty() {
-                    continue;
-                }
-                if let Some(&nt) = new_paths.get(c.path.as_str())
-                    && nt != t.name
-                {
-                    moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
-                }
-            }
-        }
-    }
-    moved
-}
-
-fn hex_decode(s: &str) -> Result<Vec<u8>, StoreError> {
-    if !s.len().is_multiple_of(2) {
-        return Err(StoreError::Other("bad hex asset".into()));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))
-        })
-        .collect()
-}
-
 /// The table name in a `CREATE TABLE [schema].[name] (…` statement, so
 /// [`MsSqlStore::upgrade_in_tx`] can skip a schema-wide table that already
 /// exists rather than fail (T-SQL's `CREATE TABLE` has no `IF NOT EXISTS`,
@@ -510,8 +457,11 @@ impl MsSqlStore {
                     .into(),
             )
         })?;
-        let old_map = RelMap::from_gz_bytes(&hex_decode(&old_hex)?)
-            .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+        let old_map = RelMap::from_gz_bytes(
+            &crate::chain::hex_decode(&old_hex)
+                .map_err(|_| StoreError::Other("bad hex asset".into()))?,
+        )
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
         let (adds, destructive) = self.diff_maps(&old_map, &schema_name, &esc)?;
         // O10.4b: a moved column is not a drop. A map change that relocates
@@ -521,7 +471,7 @@ impl MsSqlStore {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = moved_columns(&old_map, &self.map);
+        let moved = old_map.moved_columns(&self.map);
         let mut data_bearing: Vec<String> = Vec::new();
         for (t, col, nt) in &moved {
             let has = conn
@@ -1157,7 +1107,7 @@ impl MsSqlStore {
                     "UPDATE {s}.{table} SET {dst_c} = @P1 WHERE {src_c} = @P2 AND {dst_c} IS NULL"
                 );
                 for v in &vals {
-                    let folded = fhir_mssql_map::fold::fold(v);
+                    let folded = fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS);
                     conn.execute(sql.as_str(), &[&folded.as_str(), &v.as_str()])
                         .await
                         .map_err(db_err)?;
@@ -1848,7 +1798,9 @@ impl MsSqlStore {
         let cs_table = qualified(&self.map.schema, "fhir_mssql_countersign");
         let cs = conn
             .query(
-                format!("SELECT [rtype],[id],[version_id],[row_mac] FROM {cs_table}"),
+                format!(
+                    "SELECT [rtype],[id],[version_id],[row_mac] FROM {cs_table} ORDER BY [seq] ASC"
+                ),
                 &[],
             )
             .await
@@ -1887,8 +1839,7 @@ impl MsSqlStore {
                 .await
                 .map_err(db_err)?;
 
-            let mut tip: std::collections::HashMap<String, ChainTip> =
-                std::collections::HashMap::new();
+            let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
             for r in &rows {
                 let id: &str = col(r, 0, "id")?;
                 let version_id: i64 = col(r, 1, "version_id")?;
@@ -1896,10 +1847,7 @@ impl MsSqlStore {
                 // reformatted string MUST reproduce exactly what `put`/
                 // `delete` wrote into the chain pre-image (`utc_micros`'s
                 // `%Y-%m-%dT%H:%M:%S.ffffff`), or every row's chain fails to
-                // verify against itself. Proven by running this against a
-                // live server: `verify_audit` returning zero breaks after a
-                // create, an update and a delete is what confirms the two
-                // formatters agree, not just that each compiles.
+                // verify against itself.
                 let last_updated = fmt_micros(&col::<jiff::civil::DateTime>(r, 2, "last_updated")?);
                 let op: &str = col(r, 3, "op")?;
                 let resource: Option<&str> = col_opt(r, 4, "resource")?;
@@ -1910,85 +1858,28 @@ impl MsSqlStore {
                 let stored_row_3: Option<&[u8]> = col_opt(r, 9, "row_hash_sha3")?;
                 let row_mac: Option<&str> = col_opt(r, 10, "row_mac")?;
 
-                let (expect_prev_256, expect_prev_3) = tip
-                    .get(id)
-                    .map(|(_, a, b)| (a.clone(), b.clone()))
-                    .unwrap_or((None, None));
-
-                // Verified against the row's *stored* `prev_hash`, not the
-                // tip the walk arrived with. They agree for an ordinary row,
-                // and where they do not the link check below is what says
-                // so. Separating them lets an erasure tombstone keep a
-                // meaningful tag: its predecessors were deleted on purpose.
-                let pre =
-                    crate::chain::preimage(id, version_id, &last_updated, op, resource, actor);
-                check_mac(
-                    &self.keys,
-                    &countersigns,
-                    &rm.name,
-                    id,
-                    version_id,
-                    row_mac,
-                    expect_prev_256.as_deref(),
-                    &pre,
+                let countersign = countersigns
+                    .get(&(rm.name.clone(), id.to_string(), version_id))
+                    .map(String::as_str);
+                let verdict = verifier.check_row(
+                    &crate::chain::AuditRow {
+                        rtype: &rm.name,
+                        id,
+                        version_id,
+                        last_updated: &last_updated,
+                        op,
+                        resource,
+                        actor,
+                        prev_sha256: stored_prev_256,
+                        row_sha256: stored_row_256,
+                        prev_sha3: stored_prev_3,
+                        row_sha3: stored_row_3,
+                        row_mac,
+                        countersign,
+                    },
                     &mut breaks,
                 );
-
-                // Rows written before the chain columns existed have no
-                // stored hash at all — not a break, just unwitnessed.
-                let (Some(stored_row_256), Some(stored_row_3)) = (stored_row_256, stored_row_3)
-                else {
-                    tip.insert(id.to_string(), (version_id, None, None));
-                    continue;
-                };
-
-                if expect_prev_256.as_deref() != stored_prev_256 {
-                    breaks.push(crate::ChainBreak::new(
-                        rm.name.clone(),
-                        id.to_string(),
-                        version_id,
-                        "sha256",
-                        "prev_hash does not match the previous row's row_hash".to_string(),
-                    ));
-                }
-                if expect_prev_3.as_deref() != stored_prev_3 {
-                    breaks.push(crate::ChainBreak::new(
-                        rm.name.clone(),
-                        id.to_string(),
-                        version_id,
-                        "sha3-256",
-                        "prev_hash_sha3 does not match the previous row's row_hash_sha3"
-                            .to_string(),
-                    ));
-                }
-                let (want_256, want_3) =
-                    crate::chain::link(expect_prev_256.as_deref(), expect_prev_3.as_deref(), &pre);
-                if want_256 != stored_row_256 {
-                    breaks.push(crate::ChainBreak::new(
-                        rm.name.clone(),
-                        id.to_string(),
-                        version_id,
-                        "sha256",
-                        "row_hash does not match the recomputed chain".to_string(),
-                    ));
-                }
-                if want_3 != stored_row_3 {
-                    breaks.push(crate::ChainBreak::new(
-                        rm.name.clone(),
-                        id.to_string(),
-                        version_id,
-                        "sha3-256",
-                        "row_hash_sha3 does not match the recomputed chain".to_string(),
-                    ));
-                }
-                tip.insert(
-                    id.to_string(),
-                    (
-                        version_id,
-                        Some(stored_row_256.to_vec()),
-                        Some(stored_row_3.to_vec()),
-                    ),
-                );
+                log_mac_warning(&rm.name, id, version_id, verdict);
             }
         }
         Ok(breaks)
@@ -2048,6 +1939,36 @@ impl MsSqlStore {
                 .map_err(db_err)?;
             let versions_erased = u64::try_from(count_of(erased_row, "erased version count")?)
                 .map_err(|_| StoreError::Other("erased version count is negative".into()))?;
+            if !existed && versions_erased == 0 {
+                return Ok::<_, StoreError>(crate::PurgeReport {
+                    versions_erased: 0,
+                    existed: false,
+                });
+            }
+
+            // Capture the chain tip before erasing so the tombstone links to
+            // the terminated chain and advances `version_id` monotonically.
+            let tip_row = conn
+                .query(
+                    format!(
+                        "SELECT TOP (1) [version_id], [row_hash], [row_hash_sha3] \
+                         FROM {s}.{hist} WHERE [id] = @P1 ORDER BY [version_id] DESC"
+                    ),
+                    &[&id],
+                )
+                .await
+                .map_err(db_err)?
+                .into_row()
+                .await
+                .map_err(db_err)?;
+            let (tomb_version, prev_hash, prev_sha3) = match tip_row {
+                Some(r) => (
+                    next_version(Some(col(&r, 0, "version_id")?))?,
+                    r.get::<&[u8], _>(1).map(<[u8]>::to_vec),
+                    r.get::<&[u8], _>(2).map(<[u8]>::to_vec),
+                ),
+                None => (next_version(None)?, None, None),
+            };
 
             // The `M3.17` append-only trigger's escape hatch (`ddl.rs`,
             // `append_only_triggers`): `SESSION_CONTEXT` is connection-scoped,
@@ -2079,12 +2000,13 @@ impl MsSqlStore {
             }
 
             let ts = utc_micros(std::time::SystemTime::now());
-            let pre = crate::chain::preimage(id, 0, &ts, "P", None, &audit.actor);
-            let (row_hash, row_sha3) = crate::chain::link(None, None, &pre);
+            let pre = crate::chain::preimage(id, tomb_version, &ts, "P", None, &audit.actor);
+            let (row_hash, row_sha3) =
+                crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);
             let row_mac = self
                 .keys
                 .signing()
-                .map(|k| crate::chain::mac(k, None, &pre));
+                .map(|k| crate::chain::mac(k, prev_hash.as_deref(), &pre));
 
             let cols = [
                 "[id]",
@@ -2096,7 +2018,9 @@ impl MsSqlStore {
                 "[client]",
                 "[request_id]",
                 "[reason]",
+                "[prev_hash]",
                 "[row_hash]",
+                "[prev_hash_sha3]",
                 "[row_hash_sha3]",
                 "[row_mac]",
             ]
@@ -2104,7 +2028,7 @@ impl MsSqlStore {
             .to_vec();
             let vals = vec![
                 Bound::Str(Some(id.to_string())),
-                Bound::I64(Some(0)),
+                Bound::I64(Some(tomb_version)),
                 Bound::Str(Some(ts)),
                 Bound::Str(Some("P".to_string())),
                 Bound::Str(Some(audit.actor.clone())),
@@ -2112,7 +2036,9 @@ impl MsSqlStore {
                 Bound::Str(audit.client.clone()),
                 Bound::Str(audit.request_id.clone()),
                 Bound::Str(audit.reason.clone()),
+                Bound::Bytes(prev_hash),
                 Bound::Bytes(Some(row_hash)),
+                Bound::Bytes(prev_sha3),
                 Bound::Bytes(Some(row_sha3)),
                 Bound::Str(row_mac),
             ];
@@ -2419,56 +2345,19 @@ impl MsSqlStore {
 /// `actor` column but never the `hmac-sha256` one, because nothing here ever
 /// read `[row_mac]` back — the column was written on every insert and never
 /// checked.
-#[allow(clippy::too_many_arguments)]
-fn check_mac(
-    keys: &crate::chain::KeyRing,
-    countersigns: &std::collections::HashMap<(String, String, i64), String>,
-    rtype: &str,
-    id: &str,
-    version_id: i64,
-    stored: Option<&str>,
-    prev_sha256: Option<&[u8]>,
-    pre: &[u8],
-    breaks: &mut Vec<crate::ChainBreak>,
-) {
-    use crate::chain::MacCheck;
-
-    let own = keys.check(stored, prev_sha256, pre);
-    let verdict = match (
-        &own,
-        countersigns.get(&(rtype.to_string(), id.to_string(), version_id)),
-    ) {
-        (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => match keys.signing() {
-            Some(k)
-                if crate::chain::digests_equal(
-                    crate::chain::mac(k, prev_sha256, pre).as_bytes(),
-                    have.as_bytes(),
-                ) =>
-            {
-                MacCheck::Ok
-            }
-            _ => own,
-        },
-        _ => own,
-    };
-
+fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
     match verdict {
-        MacCheck::Mismatch => breaks.push(crate::ChainBreak::new(
-            rtype,
-            id,
-            version_id,
-            "hmac-sha256",
-            "keyed tag does not match",
-        )),
-        MacCheck::Ok | MacCheck::Absent => {}
-        MacCheck::Unverifiable { key_id } => tracing::warn!(
+        crate::chain::MacCheck::Unverifiable { key_id } => tracing::warn!(
             %rtype, %id, version_id, %key_id,
             "row is signed with a key this process does not hold; not checked"
         ),
-        MacCheck::Malformed => tracing::warn!(
+        crate::chain::MacCheck::Malformed => tracing::warn!(
             %rtype, %id, version_id,
             "row_mac is not <key-id>:<hex>; not checked"
         ),
+        crate::chain::MacCheck::Ok
+        | crate::chain::MacCheck::Absent
+        | crate::chain::MacCheck::Mismatch => {}
     }
 }
 
@@ -2603,12 +2492,34 @@ async fn insert_row(
 /// `DATE`/`DATETIME2(6)` — binds as `NVARCHAR` text and relies on SQL
 /// Server's implicit conversion, which is unambiguous for the ISO-8601
 /// `T`-separated images `value.rs` produces.
+/// Width of `ColTy::TextIdx` (`NVARCHAR(450)`) in `fhir-mssql-map::ddl`.
+const NORM_BOUND_CHARS: usize = 450;
+
+fn sqlval_for_col(col: &str, v: &fhir_mssql_map::shred::SqlVal) -> Bound {
+    // `_norm` columns are `ColTy::TextIdx` (`NVARCHAR(450)`): bound folded text
+    // to `NORM_BOUND_CHARS` so >450-char strings do not fail with `Msg 2628`.
+    if col.ends_with("_norm")
+        && let fhir_mssql_map::shred::SqlVal::Text(s) = v
+        && s.chars().count() > NORM_BOUND_CHARS
+    {
+        let truncated: String = s.chars().take(NORM_BOUND_CHARS).collect();
+        return Bound::Str(Some(truncated));
+    }
+    sqlval(v)
+}
+
 fn sqlval(v: &fhir_mssql_map::shred::SqlVal) -> Bound {
     use fhir_mssql_map::shred::SqlVal;
     match v {
         SqlVal::Bool(b) => Bound::Bool(Some(*b)),
         SqlVal::Int(i) => Bound::I64(Some(*i)),
-        SqlVal::Num(s) | SqlVal::Text(s) | SqlVal::Ts(s) | SqlVal::Date(s) | SqlVal::Jsonb(s) => {
+        // `DATETIME2(6)` rejects trailing `Z` and `±HH:MM` timezone offsets
+        // (`Msg 241`); normalize to UTC `YYYY-MM-DDTHH:MM:SS.ffffff`.
+        SqlVal::Ts(s) => Bound::Str(Some(
+            fhir_store::search::normalize_fhir_ts(s, fhir_store::search::UtcFormat::IsoNoZ)
+                .unwrap_or_else(|| s.clone()),
+        )),
+        SqlVal::Num(s) | SqlVal::Text(s) | SqlVal::Date(s) | SqlVal::Jsonb(s) => {
             Bound::Str(Some(s.clone()))
         }
         SqlVal::Bytes(b) => Bound::Bytes(Some(b.clone())),
@@ -2823,7 +2734,7 @@ async fn write_shredded(
     for r in out.rows.iter().filter(|r| r.table == 0) {
         for (name, v) in &r.cols {
             cols.push(quote_ident(name));
-            vals.push(sqlval(v));
+            vals.push(sqlval_for_col(name, v));
         }
     }
     insert_row(conn, s, base, &cols, &vals).await?;
@@ -2870,7 +2781,7 @@ async fn write_shredded(
                     r.cols
                         .iter()
                         .find(|(c, _)| c == n)
-                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval(v)),
+                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval_for_col(n, v)),
                 );
             }
             insert_row(conn, s, &quote_ident(&t.name), &cols, &vals).await?;
@@ -2887,7 +2798,7 @@ async fn write_shredded(
             let ext_ord = e.ext_ord.to_string();
             let modifier = u8::from(e.modifier).to_string();
             let key = surrogate_key(&[id, &e.path, &ords, &modifier, &ext_ord, &e.leaf]);
-            let cols = [
+            let mut cols = [
                 "[key_hash]",
                 "[rid]",
                 "[path]",
@@ -2903,7 +2814,7 @@ async fn write_shredded(
             ]
             .map(String::from)
             .to_vec();
-            let vals = vec![
+            let mut vals = vec![
                 Bound::Bytes(Some(key.to_vec())),
                 Bound::Str(Some(id.to_string())),
                 Bound::Str(Some(e.path.clone())),
@@ -2917,6 +2828,26 @@ async fn write_shredded(
                 Bound::Str(num.map(str::to_string)),
                 Bound::Bool(b),
             ];
+            for a in &t.adjunct_cols {
+                let src = match a.source.as_str() {
+                    "url" => e.url.as_deref(),
+                    "v_text" => text,
+                    "leaf" => Some(e.leaf.as_str()),
+                    _ => None,
+                };
+                if let Some(idx) = &a.bounded {
+                    cols.push(quote_ident(idx));
+                    vals.push(Bound::Str(
+                        src.map(|v| fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS)),
+                    ));
+                }
+                if let Some(dig) = &a.digest {
+                    cols.push(quote_ident(dig));
+                    vals.push(Bound::Bytes(
+                        src.map(|v| fhir_mssql_map::fold::digest(v).to_vec()),
+                    ));
+                }
+            }
             insert_row(conn, s, &quote_ident(&t.name), &cols, &vals).await?;
         }
     }
@@ -2926,7 +2857,7 @@ async fn write_shredded(
             let (kind, text, num, b) = d.val.cols();
             let ords = fmt_ords(&d.ords);
             let key = surrogate_key(&[id, &d.path, &ords, &d.leaf]);
-            let cols = [
+            let mut cols = [
                 "[key_hash]",
                 "[rid]",
                 "[path]",
@@ -2939,7 +2870,7 @@ async fn write_shredded(
             ]
             .map(String::from)
             .to_vec();
-            let vals = vec![
+            let mut vals = vec![
                 Bound::Bytes(Some(key.to_vec())),
                 Bound::Str(Some(id.to_string())),
                 Bound::Str(Some(d.path.clone())),
@@ -2950,6 +2881,25 @@ async fn write_shredded(
                 Bound::Str(num.map(str::to_string)),
                 Bound::Bool(b),
             ];
+            for a in &t.adjunct_cols {
+                let src = match a.source.as_str() {
+                    "v_text" => text,
+                    "leaf" => Some(d.leaf.as_str()),
+                    _ => None,
+                };
+                if let Some(idx) = &a.bounded {
+                    cols.push(quote_ident(idx));
+                    vals.push(Bound::Str(
+                        src.map(|v| fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS)),
+                    ));
+                }
+                if let Some(dig) = &a.digest {
+                    cols.push(quote_ident(dig));
+                    vals.push(Bound::Bytes(
+                        src.map(|v| fhir_mssql_map::fold::digest(v).to_vec()),
+                    ));
+                }
+            }
             insert_row(conn, s, &quote_ident(&t.name), &cols, &vals).await?;
         }
     }

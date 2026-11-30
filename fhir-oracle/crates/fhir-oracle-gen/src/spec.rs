@@ -232,3 +232,43 @@ fn type_code(t: &Value) -> Option<String> {
     }
     Some(code.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn type_code_and_parse_def_handle_fhirpath_fallbacks_and_errors() {
+        for (sys, want) in [
+            ("String", "string"),
+            ("Boolean", "boolean"),
+            ("Integer", "integer"),
+            ("Decimal", "decimal"),
+            ("Date", "date"),
+            ("DateTime", "dateTime"),
+            ("Time", "time"),
+            ("Custom", "Custom"),
+        ] {
+            let v = json!({"code": format!("http://hl7.org/fhirpath/System.{sys}")});
+            assert_eq!(type_code(&v).as_deref(), Some(want));
+        }
+        let with_ext = json!({
+            "code": "http://hl7.org/fhirpath/System.String",
+            "extension": [{
+                "url": "http://hl7.org/fhir/StructureDefinition/structuredefinition-fhir-type",
+                "valueUri": "code"
+            }]
+        });
+        assert_eq!(type_code(&with_ext).as_deref(), Some("code"));
+
+        assert!(parse_def("Bad", &json!({})).is_err());
+        assert!(
+            parse_def(
+                "Bad",
+                &json!({"snapshot": {"element": [{"path": "Bad"}, {}]}})
+            )
+            .is_err()
+        );
+    }
+}

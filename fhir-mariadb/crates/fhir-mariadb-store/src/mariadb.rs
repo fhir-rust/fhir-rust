@@ -366,8 +366,11 @@ impl MariaDbStore {
                         .into(),
                 )
             })?;
-        let old_map = RelMap::from_gz_bytes(&hex_decode(&old_hex)?)
-            .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+        let old_map = RelMap::from_gz_bytes(
+            &crate::chain::hex_decode(&old_hex)
+                .map_err(|_| StoreError::Other("bad hex asset".into()))?,
+        )
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
         let (adds, destructive) = self.diff_maps(&old_map, raw, &esc)?;
         // O10.4b: a moved column is not a drop. A map change that relocates
@@ -377,7 +380,7 @@ impl MariaDbStore {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = moved_columns(&old_map, &self.map);
+        let moved = old_map.moved_columns(&self.map);
         if !moved.is_empty() && !opts.reshred_moved {
             let mut data_bearing: Vec<String> = Vec::new();
             for (t, col, nt) in &moved {
@@ -904,59 +907,6 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `O10.4b`: dropped columns — or columns of dropped tables — whose element
-/// path reappears in a *different* table of the new map. That is the shape a
-/// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
-/// and it must be told apart from a genuine removal before the destructive
-/// gate can be trusted. Returns `(old table, column, new table)`.
-fn moved_columns(old_map: &RelMap, new_map: &RelMap) -> Vec<(String, String, String)> {
-    use std::collections::{HashMap, HashSet};
-    let mut new_paths: HashMap<&str, &str> = HashMap::new();
-    let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for rm in new_map.resources.values() {
-        for t in &rm.tables {
-            let set = new_cols_by_table.entry(t.name.as_str()).or_default();
-            for c in &t.cols {
-                set.insert(c.name.as_str());
-                if !c.path.is_empty() {
-                    new_paths.insert(c.path.as_str(), t.name.as_str());
-                }
-            }
-        }
-    }
-    let mut moved = Vec::new();
-    for rm in old_map.resources.values() {
-        for t in &rm.tables {
-            let kept = new_cols_by_table.get(t.name.as_str());
-            for c in &t.cols {
-                let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
-                if !dropped || c.path.is_empty() {
-                    continue;
-                }
-                if let Some(&nt) = new_paths.get(c.path.as_str())
-                    && nt != t.name
-                {
-                    moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
-                }
-            }
-        }
-    }
-    moved
-}
-
-fn hex_decode(s: &str) -> Result<Vec<u8>, StoreError> {
-    if !s.len().is_multiple_of(2) {
-        return Err(StoreError::Other("bad hex asset".into()));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))
-        })
-        .collect()
-}
-
 /// The index name in a `CREATE INDEX \`name\` ON …` statement, so an upgrade can
 /// skip one that already exists (**F-28**).
 ///
@@ -1094,7 +1044,14 @@ fn sqlval(v: &fhir_mariadb_map::shred::SqlVal) -> mysql_async::Value {
         S::Int(i) => V::Int(*i),
         // Numeric, date, timestamp, and JSON all cross as text: the columns are
         // TEXT (M14.14) and the lexical form is what M3.6 requires to survive.
-        S::Num(s) | S::Text(s) | S::Ts(s) | S::Date(s) | S::Jsonb(s) => V::Bytes(s.clone().into()),
+        // MariaDB `DATETIME(6)` rejects trailing `Z` and `±HH:MM` offsets;
+        // normalize to UTC `YYYY-MM-DD HH:MM:SS.ffffff`.
+        S::Ts(s) => V::Bytes(
+            fhir_store::search::normalize_fhir_ts(s, fhir_store::search::UtcFormat::Space)
+                .unwrap_or_else(|| s.clone())
+                .into(),
+        ),
+        S::Num(s) | S::Text(s) | S::Date(s) | S::Jsonb(s) => V::Bytes(s.clone().into()),
         // U4a: the checksum adjunct is already bytes. It shares the driver's
         // Bytes representation with text above, but reaches a BINARY(32)
         // column rather than a TEXT one, so no charset conversion applies.
@@ -1518,7 +1475,10 @@ impl MariaDbStore {
             .map_err(db_err)?;
 
         let present: Option<i64> = tx
-            .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (id,))
+            .exec_first(
+                format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                (id,),
+            )
             .await
             .map_err(db_err)?;
         if present.is_none() {
@@ -1536,7 +1496,12 @@ impl MariaDbStore {
             .await
             .map_err(db_err)?;
         let (version_id, prev_256, prev_3) = match prev {
-            Some((v, a, b)) => (v + 1, a, b),
+            Some((v, a, b)) => (
+                v.checked_add(1)
+                    .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+                a,
+                b,
+            ),
             None => (1, None, None),
         };
 
@@ -1602,7 +1567,7 @@ impl MariaDbStore {
             std::collections::HashMap::new();
         let cs: Vec<mysql_async::Row> = conn
             .query(format!(
-                "SELECT `rtype`, `id`, `version_id`, `row_mac` FROM {s}.`fhir_mariadb_countersign`"
+                "SELECT `rtype`, `id`, `version_id`, `row_mac` FROM {s}.`fhir_mariadb_countersign` ORDER BY `seq` ASC"
             ))
             .await
             .map_err(db_err)?;
@@ -1631,12 +1596,7 @@ impl MariaDbStore {
                 .await
                 .map_err(db_err)?;
 
-            // Ordered by (id, version_id), so each chain is walked in order and
-            // the tip resets when the id changes.
-            let mut cur = String::new();
-            let mut prior_256: Option<Vec<u8>> = None;
-            let mut prior_3: Option<Vec<u8>> = None;
-
+            let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
             for r in rows {
                 let id: String = col(&r, 0, "id")?;
                 let version_id: i64 = col(&r, 1, "version_id")?;
@@ -1650,137 +1610,47 @@ impl MariaDbStore {
                 let row_3: Option<Vec<u8>> = col(&r, 9, "row_hash_sha3")?;
                 let row_mac: Option<String> = col(&r, 10, "row_mac")?;
 
-                if id != cur {
-                    cur.clone_from(&id);
-                    prior_256 = None;
-                    prior_3 = None;
-                }
-
-                let pre =
-                    crate::chain::preimage(&id, version_id, &ts, &op, resource.as_deref(), &actor);
-
-                // Verified against the row's *stored* `prev_hash`, not the tip
-                // the walk arrived with. They agree for an ordinary row, and
-                // where they do not the link check below is what says so.
-                // Separating them lets an erasure tombstone keep a meaningful
-                // tag: its predecessors were deleted on purpose.
-                check_mac(
-                    &self.keys,
-                    &countersigns,
-                    &rm.name,
-                    &id,
-                    version_id,
-                    row_mac.as_deref(),
-                    prev_256.as_deref(),
-                    &pre,
+                let countersign = countersigns
+                    .get(&(rm.name.clone(), id.clone(), version_id))
+                    .map(String::as_str);
+                let verdict = verifier.check_row(
+                    &crate::chain::AuditRow {
+                        rtype: &rm.name,
+                        id: &id,
+                        version_id,
+                        last_updated: &ts,
+                        op: &op,
+                        resource: resource.as_deref(),
+                        actor: &actor,
+                        prev_sha256: prev_256.as_deref(),
+                        row_sha256: row_256.as_deref(),
+                        prev_sha3: prev_3.as_deref(),
+                        row_sha3: row_3.as_deref(),
+                        row_mac: row_mac.as_deref(),
+                        countersign,
+                    },
                     &mut breaks,
                 );
-
-                // An erasure tombstone is a deliberate hole: its `prev_hash`
-                // points at rows removed on purpose, so checking its link would
-                // report every lawful erasure as tampering.
-                if op == "X" {
-                    prior_256 = row_256;
-                    prior_3 = row_3;
-                    continue;
-                }
-
-                let (Some(stored_256), Some(stored_3)) = (&row_256, &row_3) else {
-                    prior_256 = row_256;
-                    prior_3 = row_3;
-                    continue;
-                };
-
-                let (want_256, want_3) =
-                    crate::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
-                for (algorithm, stored, want, stored_link, prior) in [
-                    ("sha256", stored_256, &want_256, &prev_256, &prior_256),
-                    ("sha3-256", stored_3, &want_3, &prev_3, &prior_3),
-                ] {
-                    let bad = !crate::chain::digests_equal(stored, want);
-                    let unlinked = stored_link.as_deref() != prior.as_deref();
-                    if bad || unlinked {
-                        breaks.push(crate::ChainBreak::new(
-                            rm.name.clone(),
-                            id.clone(),
-                            version_id,
-                            algorithm,
-                            match (bad, unlinked) {
-                                (true, true) => "row hash and link both differ",
-                                (true, false) => "row contents differ from their hash",
-                                _ => "link to the previous version differs",
-                            },
-                        ));
-                    }
-                }
-
-                prior_256 = row_256;
-                prior_3 = row_3;
+                log_mac_warning(&rm.name, &id, version_id, verdict);
             }
         }
         Ok(breaks)
     }
 }
 
-/// Verify one row's keyed tag, recording a finding only when the tag is present
-/// and wrong.
-///
-/// - **Absent** — written unkeyed. Not a finding.
-/// - **Unverifiable** — signed under a key this process does not hold. A
-///   warning, never a break: "I cannot check this" and "this was altered" are
-///   different claims, and conflating them makes the report useless.
-/// - **Mismatch** — a finding, and it stays one even if a counter-signature
-///   vouches for the row, or re-signing would be a way to bless forged history.
-#[allow(clippy::too_many_arguments)]
-fn check_mac(
-    keys: &crate::chain::KeyRing,
-    countersigns: &std::collections::HashMap<(String, String, i64), String>,
-    rtype: &str,
-    id: &str,
-    version_id: i64,
-    stored: Option<&str>,
-    prev_sha256: Option<&[u8]>,
-    pre: &[u8],
-    breaks: &mut Vec<crate::ChainBreak>,
-) {
-    use crate::chain::{self, MacCheck};
-
-    let own = keys.check(stored, prev_sha256, pre);
-    let verdict = match (
-        &own,
-        countersigns.get(&(rtype.to_string(), id.to_string(), version_id)),
-    ) {
-        (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => match keys.signing() {
-            Some(k)
-                if chain::digests_equal(
-                    chain::mac(k, prev_sha256, pre).as_bytes(),
-                    have.as_bytes(),
-                ) =>
-            {
-                MacCheck::Ok
-            }
-            _ => own,
-        },
-        _ => own,
-    };
-
+fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
     match verdict {
-        MacCheck::Mismatch => breaks.push(crate::ChainBreak::new(
-            rtype,
-            id,
-            version_id,
-            "hmac-sha256",
-            "keyed tag does not match",
-        )),
-        MacCheck::Ok | MacCheck::Absent => {}
-        MacCheck::Unverifiable { key_id } => tracing::warn!(
+        crate::chain::MacCheck::Unverifiable { key_id } => tracing::warn!(
             %rtype, %id, version_id, %key_id,
             "row is signed with a key this process does not hold; not checked"
         ),
-        MacCheck::Malformed => tracing::warn!(
+        crate::chain::MacCheck::Malformed => tracing::warn!(
             %rtype, %id, version_id,
             "row_mac is not <key-id>:<hex>; not checked"
         ),
+        crate::chain::MacCheck::Ok
+        | crate::chain::MacCheck::Absent
+        | crate::chain::MacCheck::Mismatch => {}
     }
 }
 
@@ -1972,23 +1842,6 @@ impl MariaDbStore {
 
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
 
-        let tip: Option<ChainTip> = conn
-            .exec_first(
-                format!(
-                    "SELECT `version_id`, `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
-                     WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1"
-                ),
-                (id,),
-            )
-            .await
-            .map_err(db_err)?;
-        let Some((last_version, tip_256, tip_3)) = tip else {
-            return Ok(crate::PurgeReport {
-                versions_erased: 0,
-                existed: false,
-            });
-        };
-
         // Open the escape hatch on this connection, and close it before the
         // connection returns to the pool — a pooled connection carrying a live
         // erasure flag would let an unrelated later request delete history.
@@ -1998,15 +1851,48 @@ impl MariaDbStore {
             .map_err(db_err)?;
 
         let result = async {
-            conn.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+            let mut tx = conn
+                .start_transaction(mysql_async::TxOpts::default())
                 .await
                 .map_err(db_err)?;
-            conn.exec_drop(format!("DELETE FROM {s}.{hist} WHERE `id` = ?"), (id,))
-                .await
-                .map_err(db_err)?;
-            let erased = conn.affected_rows();
 
-            let tomb_version = last_version + 1;
+            let _: Option<i64> = tx
+                .exec_first(
+                    format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                    (id,),
+                )
+                .await
+                .map_err(db_err)?;
+
+            let tip: Option<ChainTip> = tx
+                .exec_first(
+                    format!(
+                        "SELECT `version_id`, `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
+                         WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1 FOR UPDATE"
+                    ),
+                    (id,),
+                )
+                .await
+                .map_err(db_err)?;
+            let Some((last_version, tip_256, tip_3)) = tip else {
+                tx.rollback().await.map_err(db_err)?;
+                return Ok::<crate::PurgeReport, StoreError>(crate::PurgeReport {
+                    versions_erased: 0,
+                    existed: false,
+                });
+            };
+
+            tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+                .await
+                .map_err(db_err)?;
+            tx.exec_drop(format!("DELETE FROM {s}.{hist} WHERE `id` = ?"), (id,))
+                .await
+                .map_err(db_err)?;
+            let erased = tx.affected_rows();
+
+            let tomb_version = last_version
+                .checked_add(1)
+                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
             let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
             let (row_hash, row_sha3) =
                 crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
@@ -2018,7 +1904,7 @@ impl MariaDbStore {
             // `prev_hash` records the tip of the chain that was erased. Those
             // rows are gone, so the link cannot be re-derived — that is the
             // point. It is evidence that something was there.
-            conn.exec_drop(
+            tx.exec_drop(
                 format!(
                     "INSERT INTO {s}.{hist} \
                        (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
@@ -2044,7 +1930,11 @@ impl MariaDbStore {
             )
             .await
             .map_err(db_err)?;
-            Ok::<u64, StoreError>(erased)
+            tx.commit().await.map_err(db_err)?;
+            Ok(crate::PurgeReport {
+                versions_erased: erased,
+                existed: true,
+            })
         }
         .await;
 
@@ -2054,10 +1944,7 @@ impl MariaDbStore {
             .await
             .map_err(db_err)?;
 
-        Ok(crate::PurgeReport {
-            versions_erased: result?,
-            existed: true,
-        })
+        result
     }
 }
 

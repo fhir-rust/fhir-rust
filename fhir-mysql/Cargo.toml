@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.3"
+version = "0.6.4"
 keywords = ["fhir", "healthcare", "mysql", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
@@ -19,13 +19,11 @@ repository = "https://github.com/fhir-rust/fhir-rust/"
 rust-version = "1.98"
 
 [workspace.dependencies]
-fhir-mysql-map = { path = "crates/fhir-mysql-map", version = "0.6.3" }
-fhir-mysql-gen = { path = "crates/fhir-mysql-gen", version = "0.6.3" }
-fhir-mysql-store = { path = "crates/fhir-mysql-store", version = "0.6.3" }
+fhir-mysql-map = { path = "crates/fhir-mysql-map", version = "0.6.4" }
+fhir-mysql-gen = { path = "crates/fhir-mysql-gen", version = "0.6.4" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"
-anyhow = "1"
 flate2 = "1"
 unicode-normalization = "0.1"
 # FNV-1a for truncated index names (RCA-EXC-3: hashes come from a vetted crate).
@@ -36,7 +34,6 @@ hmac = "0.13"
 subtle = "2"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 getrandom = "0.4"
-clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 # The MySQL driver: async and pure Rust, so it needs no client library on
 # the host and no spawn_blocking around every call. Decision D5's reason for

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.5 — 2026-11-30
+
+Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.
+
 ## 0.6.4 — 2026-11-27
 
 Version bump only, so the tree no longer claims the published 0.6.3 (`O10.11`).

@@ -14,6 +14,8 @@
 //! literal reading of `G2.1`'s "generated ... by the port's `gen` operation",
 //! and there is still no CLI crate in any port.
 
+#![forbid(unsafe_code)]
+
 use fhir_mysql_gen::assets;
 
 fn main() -> std::process::ExitCode {

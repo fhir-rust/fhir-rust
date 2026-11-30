@@ -618,5 +618,40 @@ mod index_name_tests {
             got,
             "observation_component_value_codeable_concept_c_df43b93e8b10b8b8"
         );
+
+        // Cover needs_adjunct, ColTy::TextIdx / Digest, and push_adjunct_cols.
+        for ty in [
+            crate::ColTy::Bool,
+            crate::ColTy::Int,
+            crate::ColTy::BigInt,
+            crate::ColTy::Numeric,
+            crate::ColTy::Text,
+            crate::ColTy::TextC,
+            crate::ColTy::TextIdx,
+            crate::ColTy::Digest,
+            crate::ColTy::Date,
+            crate::ColTy::Timestamptz,
+            crate::ColTy::Jsonb,
+        ] {
+            assert!(!super::needs_adjunct(ty));
+        }
+        assert_eq!(super::col_sql(crate::ColTy::TextIdx), "TEXT COLLATE BINARY");
+        assert_eq!(super::col_sql(crate::ColTy::Digest), "BLOB");
+        let t = crate::Table {
+            name: "t".into(),
+            kind: crate::TableKind::Base,
+            path: String::new(),
+            cols: vec![],
+            norm_cols: vec![],
+            adjunct_cols: vec![crate::model::Adjuncts {
+                source: "s".into(),
+                bounded: Some("s_idx".into()),
+                digest: Some("s_sha".into()),
+            }],
+        };
+        let mut sql = String::new();
+        super::push_adjunct_cols(&mut sql, &t);
+        assert!(sql.contains("\"s_idx\" TEXT COLLATE BINARY"));
+        assert!(sql.contains("\"s_sha\" BLOB"));
     }
 }

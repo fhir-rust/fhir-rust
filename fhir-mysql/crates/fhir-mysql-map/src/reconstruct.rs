@@ -230,7 +230,9 @@ impl<'a> Rc<'a> {
         let mut out = Map::new();
 
         // Element id / extensions attached to this object.
-        if let Some(a) = self.ext.remove(&(jpath.to_string(), ords.to_vec())) {
+        if !self.ext.is_empty()
+            && let Some(a) = self.ext.remove(&(jpath.to_string(), ords.to_vec()))
+        {
             if let Some(id) = &a.id {
                 out.insert("id".to_string(), Value::String(id.clone()));
             }
@@ -352,7 +354,12 @@ impl<'a> Rc<'a> {
                     let mut i: i16 = 1;
                     while let Some(leaves) = self.deep.remove(&(epath.clone(), plus(ords, i))) {
                         arr.push(unflatten(&leaves)?);
-                        i += 1;
+                        let Some(next) = i.checked_add(1) else {
+                            return Err(ShredError::integrity(format!(
+                                "spill ordinal overflow in {epath}"
+                            )));
+                        };
+                        i = next;
                     }
                     if !arr.is_empty() {
                         out.insert(elem.json.clone(), Value::Array(arr));
@@ -480,6 +487,9 @@ impl<'a> Rc<'a> {
     }
 
     fn build_prim_ext(&mut self, epath: &str, ords: &[i16]) -> Result<Option<Value>, ShredError> {
+        if self.ext.is_empty() {
+            return Ok(None);
+        }
         let Some(a) = self.ext.remove(&(epath.to_string(), ords.to_vec())) else {
             return Ok(None);
         };
@@ -502,7 +512,9 @@ impl<'a> Rc<'a> {
 fn build_ext_array(exts: &ExtGroup) -> Result<Value, ShredError> {
     let mut arr = Vec::with_capacity(exts.len());
     for (i, (ord, (url, leaves))) in exts.iter().enumerate() {
-        if usize::from(ord.unsigned_abs()) != i + 1 {
+        // Reject negative ordinals as well as gaps (`usize::try_from` fails on < 0,
+        // whereas `unsigned_abs()` would map `-1` to `1`).
+        if usize::try_from(*ord).ok() != Some(i + 1) {
             return Err(ShredError::integrity("extension ordinal gap"));
         }
         let inner = unflatten(leaves)?;
@@ -575,5 +587,390 @@ mod lane_tests {
                 .contains("ordinal out of range in Patient.name"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn reconstruct_covers_all_elem_kinds_and_integrity_errors() {
+        use crate::model::{Node, RefCols, Table, TableKind};
+        use crate::shred::{DeepRow, ExtRow, SqlVal, shred};
+        use serde_json::json;
+
+        let mk_table = |name: &str, kind: TableKind| Table {
+            name: name.into(),
+            kind,
+            path: String::new(),
+            cols: vec![],
+            norm_cols: vec![],
+            adjunct_cols: vec![],
+        };
+        let prim = |name: &str, col: &str, p: Prim| Elem {
+            json: name.into(),
+            path: String::new(),
+            repeats: false,
+            required: false,
+            table: None,
+            neg_lane: false,
+            kind: ElemKind::Prim(PrimCol {
+                col: col.into(),
+                prim: p,
+                sort: None,
+            }),
+        };
+        let rm = ResourceMap {
+            name: "Thing".into(),
+            root: 0,
+            tables: vec![
+                mk_table("thing", TableKind::Base),
+                mk_table("thing_val", TableKind::Elem),
+                mk_table("thing_tags", TableKind::Elem),
+                mk_table("thing_split", TableKind::Elem),
+                mk_table("thing_rep", TableKind::Elem),
+            ],
+            nodes: vec![
+                Node {
+                    elems: vec![
+                        prim("s", "s", Prim::Str),
+                        prim("b", "b", Prim::Bool),
+                        prim("i", "i", Prim::Int),
+                        prim("i64", "i64", Prim::Int64),
+                        prim("dec", "dec", Prim::Decimal),
+                        Elem {
+                            json: "ref".into(),
+                            path: String::new(),
+                            repeats: false,
+                            required: false,
+                            table: None,
+                            neg_lane: false,
+                            kind: ElemKind::RefStr(RefCols {
+                                c_type: "ref_type".into(),
+                                c_id: "ref_id".into(),
+                                c_url: "ref_url".into(),
+                            }),
+                        },
+                        Elem {
+                            json: "val".into(),
+                            path: String::new(),
+                            repeats: false,
+                            required: false,
+                            table: Some(1),
+                            neg_lane: false,
+                            kind: ElemKind::Choice(vec![prim("valString", "val_s", Prim::Str)]),
+                        },
+                        Elem {
+                            json: "tags".into(),
+                            path: String::new(),
+                            repeats: true,
+                            required: false,
+                            table: Some(2),
+                            neg_lane: false,
+                            kind: ElemKind::Prim(PrimCol {
+                                col: "v".into(),
+                                prim: Prim::Str,
+                                sort: None,
+                            }),
+                        },
+                        Elem {
+                            json: "splitGrp".into(),
+                            path: String::new(),
+                            repeats: false,
+                            required: false,
+                            table: Some(3),
+                            neg_lane: true,
+                            kind: ElemKind::Group(1),
+                        },
+                        Elem {
+                            json: "repGrp".into(),
+                            path: String::new(),
+                            repeats: true,
+                            required: false,
+                            table: Some(4),
+                            neg_lane: true,
+                            kind: ElemKind::Group(1),
+                        },
+                        Elem {
+                            json: "spillOne".into(),
+                            path: String::new(),
+                            repeats: false,
+                            required: false,
+                            table: None,
+                            neg_lane: false,
+                            kind: ElemKind::Spill,
+                        },
+                        Elem {
+                            json: "spillMany".into(),
+                            path: String::new(),
+                            repeats: true,
+                            required: false,
+                            table: None,
+                            neg_lane: false,
+                            kind: ElemKind::Spill,
+                        },
+                        Elem {
+                            json: "embedded".into(),
+                            path: String::new(),
+                            repeats: false,
+                            required: false,
+                            table: None,
+                            neg_lane: false,
+                            kind: ElemKind::ResourceValue("emb".into()),
+                        },
+                        Elem {
+                            json: "contained".into(),
+                            path: String::new(),
+                            repeats: true,
+                            required: false,
+                            table: None,
+                            neg_lane: false,
+                            kind: ElemKind::Contained,
+                        },
+                    ],
+                },
+                Node {
+                    elems: vec![prim("code", "code", Prim::Str)],
+                },
+            ],
+            search: Default::default(),
+            path_bound: 0,
+        };
+
+        let to_in = |out: &crate::shred::ShredOut| -> ReconIn {
+            let mut tables: Vec<Vec<InRow>> = vec![Vec::new(); rm.tables.len()];
+            for r in &out.rows {
+                let mut cols = HashMap::new();
+                for (k, v) in &r.cols {
+                    let s = match v {
+                        SqlVal::Bool(b) => b.to_string(),
+                        SqlVal::Int(n) => n.to_string(),
+                        SqlVal::Num(s)
+                        | SqlVal::Text(s)
+                        | SqlVal::Ts(s)
+                        | SqlVal::Date(s)
+                        | SqlVal::Jsonb(s) => s.clone(),
+                        SqlVal::Bytes(_) => continue,
+                    };
+                    cols.insert(k.clone(), s);
+                }
+                tables[r.table as usize].push(InRow {
+                    ords: r.ords.clone(),
+                    cols,
+                });
+            }
+            ReconIn {
+                tables,
+                ext: out.ext.clone(),
+                deep: out.deep.clone(),
+                contained: out.contained.clone(),
+            }
+        };
+
+        // Full roundtrip with all ElemKinds, extensions, modifierExtensions, contained, deep.
+        let doc = json!({
+            "resourceType": "Thing",
+            "id": "t1",
+            "extension": [{"url": "http://ex/1", "valueString": "v1"}],
+            "modifierExtension": [{"url": "http://ex/m", "valueBoolean": true}],
+            "s": "hi",
+            "_s": {"id": "sid", "extension": [{"url": "http://ex/p", "valueString": "pv"}]},
+            "b": false,
+            "i": 42,
+            "i64": "9000000000000",
+            "dec": 3.50,
+            "ref": "http://example.org/p",
+            "valString": "chosen",
+            "tags": ["a", null],
+            "_tags": [null, {"id": "t2"}],
+            "splitGrp": {"id": "sg", "code": "c1"},
+            "repGrp": [{"code": "c2"}, {"code": "c3"}],
+            "spillOne": {"k": "v"},
+            "spillMany": [{"a": 1}, {"a": 2}],
+            "embedded": {"resourceType": "Patient"},
+            "contained": [{"resourceType": "Patient", "id": "c1"}]
+        });
+        let sh = shred(&rm, &doc).expect("shred");
+        let mut rin = to_in(&sh);
+        // Reverse contained order to verify sorting.
+        rin.contained
+            .push((2, json!({"resourceType": "Patient", "id": "c2"})));
+        rin.contained.reverse();
+        let got = reconstruct(&rm, &rin, sh.id.as_deref()).expect("reconstruct");
+        assert_eq!(got["id"], "t1");
+        assert_eq!(got["i64"], "9000000000000");
+        assert_eq!(got["contained"][0]["id"], "c1");
+        assert_eq!(got["contained"][1]["id"], "c2");
+
+        // Absent choice/spill/contained + empty row in prim array + inline Choice & Group + relative RefStr.
+        let minimal = shred(&rm, &json!({"resourceType": "Thing"})).unwrap();
+        let mut min_in = to_in(&minimal);
+        min_in.tables[0][0]
+            .cols
+            .insert("ref_type".into(), "Patient".into());
+        min_in.tables[0][0].cols.insert("ref_id".into(), "9".into());
+        min_in.tables[2].push(InRow {
+            ords: vec![1],
+            cols: HashMap::new(),
+        });
+        let min_out = reconstruct(&rm, &min_in, None).expect("minimal");
+        assert_eq!(min_out["resourceType"], "Thing");
+        assert_eq!(min_out["ref"], "Patient/9");
+
+        // Inline Choice (table: None) and inline Group (table: None).
+        let mut rm_inline = rm.clone();
+        rm_inline.nodes[0].elems.push(Elem {
+            json: "inChoice".into(),
+            path: String::new(),
+            repeats: false,
+            required: false,
+            table: None,
+            neg_lane: false,
+            kind: ElemKind::Choice(vec![prim("inChoiceString", "in_cs", Prim::Str)]),
+        });
+        rm_inline.nodes[0].elems.push(Elem {
+            json: "inGrp".into(),
+            path: String::new(),
+            repeats: false,
+            required: false,
+            table: None,
+            neg_lane: false,
+            kind: ElemKind::Group(1),
+        });
+        let sh_in = shred(
+            &rm_inline,
+            &json!({"resourceType": "Thing", "inChoiceString": "ok", "inGrp": {"code": "g"}}),
+        )
+        .unwrap();
+        let got_in = reconstruct(&rm_inline, &to_in(&sh_in), None).unwrap();
+        assert_eq!(got_in["inChoiceString"], "ok");
+        assert_eq!(got_in["inGrp"]["code"], "g");
+
+        // Integrity errors:
+        // 1. Missing base row.
+        let empty = ReconIn {
+            tables: vec![Vec::new(); rm.tables.len()],
+            ..Default::default()
+        };
+        assert!(reconstruct(&rm, &empty, None).is_err());
+
+        // 2. Duplicate ords.
+        let mut dup = to_in(&minimal);
+        dup.tables[0].push(InRow {
+            ords: vec![],
+            cols: HashMap::new(),
+        });
+        assert!(reconstruct(&rm, &dup, None).is_err());
+
+        // 3. Malformed element-id ext row (ext_ord == 0, non-id).
+        let mut bad_eid = to_in(&minimal);
+        bad_eid.ext.push(ExtRow {
+            path: "s".into(),
+            ords: vec![],
+            modifier: false,
+            ext_ord: 0,
+            url: None,
+            leaf: "other".into(),
+            val: LeafVal::Null,
+        });
+        assert!(reconstruct(&rm, &bad_eid, None).is_err());
+
+        // 4. Unconsumed table row.
+        let mut uncons_row = to_in(&minimal);
+        uncons_row.tables[1].push(InRow {
+            ords: vec![99],
+            cols: HashMap::new(),
+        });
+        assert!(reconstruct(&rm, &uncons_row, None).is_err());
+
+        // 5. Unconsumed extension row.
+        let mut uncons_ext = to_in(&minimal);
+        uncons_ext.ext.push(ExtRow {
+            path: "ghost".into(),
+            ords: vec![],
+            modifier: false,
+            ext_ord: 1,
+            url: Some("http://ex".into()),
+            leaf: "valueString".into(),
+            val: LeafVal::Str("x".into()),
+        });
+        assert!(reconstruct(&rm, &uncons_ext, None).is_err());
+
+        // 6. Unconsumed deep row.
+        let mut uncons_deep = to_in(&minimal);
+        uncons_deep.deep.push(DeepRow {
+            path: "ghost".into(),
+            ords: vec![],
+            leaf: "k".into(),
+            val: LeafVal::Str("v".into()),
+        });
+        assert!(reconstruct(&rm, &uncons_deep, None).is_err());
+
+        // 7. Modifier extension attached to primitive.
+        let mut mod_prim = to_in(&minimal);
+        mod_prim.ext.push(ExtRow {
+            path: "s".into(),
+            ords: vec![],
+            modifier: true,
+            ext_ord: 1,
+            url: Some("http://ex".into()),
+            leaf: "valueString".into(),
+            val: LeafVal::Str("x".into()),
+        });
+        assert!(reconstruct(&rm, &mod_prim, None).is_err());
+
+        // 8. Extension ordinal gap & non-object extension content.
+        let mut ext_gap = to_in(&minimal);
+        ext_gap.ext.push(ExtRow {
+            path: "s".into(),
+            ords: vec![],
+            modifier: false,
+            ext_ord: 2,
+            url: Some("http://ex".into()),
+            leaf: "valueString".into(),
+            val: LeafVal::Str("x".into()),
+        });
+        assert!(reconstruct(&rm, &ext_gap, None).is_err());
+
+        let mut ext_scalar = to_in(&minimal);
+        ext_scalar.ext.push(ExtRow {
+            path: "s".into(),
+            ords: vec![],
+            modifier: false,
+            ext_ord: 1,
+            url: Some("http://ex".into()),
+            leaf: String::new(),
+            val: LeafVal::Str("not-obj".into()),
+        });
+        assert!(reconstruct(&rm, &ext_scalar, None).is_err());
+
+        // 9. Bad ResourceValue JSON, bad bool, bad int.
+        let mut bad_json = to_in(&minimal);
+        bad_json.tables[0][0]
+            .cols
+            .insert("emb".into(), "{not-json".into());
+        assert!(reconstruct(&rm, &bad_json, None).is_err());
+
+        assert!(prim_json(Prim::Bool, "maybe").is_err());
+        assert!(prim_json(Prim::Int, "nope").is_err());
+        assert_eq!(prim_json(Prim::Bool, "t").unwrap(), Value::Bool(true));
+        assert_eq!(prim_json(Prim::Bool, "f").unwrap(), Value::Bool(false));
+        assert_eq!(
+            prim_json(Prim::Int64, "9").unwrap(),
+            Value::String("9".into())
+        );
+
+        // Negative ordinal in repeating primitive array triggers integrity error.
+        let mut neg_prim = to_in(&minimal);
+        neg_prim.tables[2].push(InRow {
+            ords: vec![-1],
+            cols: HashMap::from([("v".into(), "x".into())]),
+        });
+        assert!(reconstruct(&rm, &neg_prim, None).is_err());
+
+        // Split Group row present with empty columns produces no empty object.
+        let mut empty_split = to_in(&minimal);
+        empty_split.tables[3].push(InRow {
+            ords: vec![-1],
+            cols: HashMap::new(),
+        });
+        let es_out = reconstruct(&rm, &empty_split, None).unwrap();
+        assert!(es_out.get("splitGrp").is_none());
     }
 }

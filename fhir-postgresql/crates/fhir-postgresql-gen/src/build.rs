@@ -1101,4 +1101,94 @@ mod charge_tests {
         assert_eq!(times(12, 4), 48);
         assert_eq!(times(usize::MAX, 2), usize::MAX);
     }
+
+    #[test]
+    fn row_budget_and_schema_error_guards_trigger_loudly() {
+        assert_eq!(row_charge(ColTy::TextIdx), 0);
+        assert_eq!(row_charge(ColTy::Digest), 0);
+
+        // Table exceeding ROW_CHARGE_BUDGET fails `assert_row_budget`.
+        let mut cols = Vec::new();
+        for i in 0..200 {
+            cols.push(Column {
+                name: format!("c{i}"),
+                ty: ColTy::Text,
+                path: format!("T.c{i}"),
+            });
+        }
+        let mut over = RelMap {
+            fhir_version: "r5".into(),
+            schema: "r5".into(),
+            resources: std::collections::BTreeMap::new(),
+        };
+        over.resources.insert(
+            "Over".into(),
+            ResourceMap {
+                name: "Over".into(),
+                root: 0,
+                tables: vec![Table {
+                    name: "over".into(),
+                    kind: TableKind::Base,
+                    path: String::new(),
+                    cols,
+                    norm_cols: vec![],
+                    adjunct_cols: vec![],
+                }],
+                nodes: vec![Node { elems: vec![] }],
+                search: vec![],
+                path_bound: 0,
+            },
+        );
+        assert!(assert_row_budget(&over).is_err());
+
+        // Synthetic Spec exercising repeating choice and empty choice types errors.
+        let mk_spec = |elems: Vec<crate::spec::SpecElem>| {
+            let mut children: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, e) in elems.iter().enumerate() {
+                if let Some(dot) = e.path.rfind('.') {
+                    children
+                        .entry(e.path[..dot].to_string())
+                        .or_default()
+                        .push(i);
+                }
+            }
+            let def = crate::spec::Def {
+                name: "Synth".into(),
+                elems,
+                children,
+            };
+            let mut resources = std::collections::BTreeMap::new();
+            resources.insert("Synth".into(), def);
+            crate::spec::Spec {
+                fhir_version: "5.0.0".into(),
+                primitives: Default::default(),
+                types: HashMap::new(),
+                resources,
+            }
+        };
+
+        let rep_choice = mk_spec(vec![crate::spec::SpecElem {
+            path: "Synth.val[x]".into(),
+            name: "val".into(),
+            choice: true,
+            repeats: true,
+            omitted: false,
+            required: false,
+            types: vec!["string".into()],
+            content_ref: None,
+        }]);
+        assert!(build_map(&rep_choice, "r5").is_err());
+
+        let empty_choice = mk_spec(vec![crate::spec::SpecElem {
+            path: "Synth.val[x]".into(),
+            name: "val".into(),
+            choice: true,
+            repeats: false,
+            omitted: false,
+            required: false,
+            types: vec![],
+            content_ref: None,
+        }]);
+        assert!(build_map(&empty_choice, "r5").is_err());
+    }
 }

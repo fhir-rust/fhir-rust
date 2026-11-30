@@ -29,6 +29,11 @@
 
 use fhir_mariadb_map::fold::{fold, prefix_upper};
 use fhir_mariadb_map::model::{RelMap, ResourceMap, SearchDef, TargetKind};
+use fhir_store::search::{
+    ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
+};
+
+pub use fhir_store::search::SortKey;
 
 use crate::StoreError;
 
@@ -40,13 +45,6 @@ pub struct CompiledQuery {
     /// belong only to the page query).
     pub count_binds: usize,
     pub binds: Vec<String>,
-}
-
-/// One _sort key: parameter code (or _id/_lastUpdated) and direction.
-#[derive(Debug, Clone)]
-pub struct SortKey {
-    pub code: String,
-    pub descending: bool,
 }
 
 /// Resolve a sort key to a base-table column. Sorting on child-table
@@ -103,7 +101,12 @@ pub fn build_search_sql(
 
     for (rawname, value) in params {
         let name = rawname.split([':', '.']).next().unwrap_or(rawname);
-        if name == "_id" && !rawname.contains('.') {
+        if (name == "_id" || name == "_lastUpdated") && rawname != name {
+            return Err(StoreError::Unsupported(format!(
+                "unsupported modifier or chain on {rawname:?}"
+            )));
+        }
+        if name == "_id" {
             let ors: Vec<String> = value
                 .split(',')
                 .map(|v| {
@@ -209,10 +212,21 @@ fn param_predicate(
         };
         let tbase = &target_rm.base_table().name;
         let mut ors = Vec::new();
+        let mut found_ref = false;
         for t in &def.targets {
-            let TargetKind::Reference { c_type, c_id, .. } = &t.kind else {
+            let TargetKind::Reference {
+                c_type,
+                c_id,
+                types,
+                ..
+            } = &t.kind
+            else {
                 continue;
             };
+            found_ref = true;
+            if !types.is_empty() && !types.iter().any(|allowed| allowed == target_type) {
+                continue;
+            }
             let d = depth;
             let (ref_alias, wrap) = if t.table == 0 {
                 (alias.to_string(), None)
@@ -236,10 +250,13 @@ fn param_predicate(
                 None => ors.push(core),
             }
         }
-        if ors.is_empty() {
+        if !found_ref {
             return Err(StoreError::Unsupported(format!(
                 "{refname:?} is not a reference parameter"
             )));
+        }
+        if ors.is_empty() {
+            return Ok("FALSE".to_string());
         }
         return Ok(format!("({})", ors.join(" OR ")));
     }
@@ -262,7 +279,7 @@ fn param_predicate(
     let mut ors: Vec<String> = Vec::new();
     for v in value.split(',') {
         for t in &def.targets {
-            let pred = target_pred(def, t, v, modifier, binds)?;
+            let pred = target_pred(rm, def, t, v, modifier, binds)?;
             let tname = &rm.tables[fhir_mariadb_map::model::index(t.table)].name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -278,9 +295,20 @@ fn param_predicate(
     Ok(format!("({})", ors.join(" OR ")))
 }
 
+fn col_is_bool(rm: &ResourceMap, table: u32, col: &str) -> bool {
+    rm.tables
+        .get(fhir_mariadb_map::model::index(table))
+        .is_some_and(|t| {
+            t.cols
+                .iter()
+                .any(|c| c.name == col && c.ty == fhir_mariadb_map::model::ColTy::Bool)
+        })
+}
+
 /// One predicate for one target and one value. Column references use the
 /// placeholder «c» for the table alias.
 fn target_pred(
+    rm: &ResourceMap,
     def: &SearchDef,
     t: &fhir_mariadb_map::model::SearchTarget,
     value: &str,
@@ -323,11 +351,11 @@ fn target_pred(
                 return match modifier {
                     Some("exact") => Ok(format!("{c} = {}", b(binds, value))),
                     Some("contains") => Ok(format!(
-                        "{c} LIKE {}",
+                        "{c} LIKE {} ESCAPE '\\\\'",
                         b(binds, &format!("%{}%", like_escape(value)))
                     )),
                     None | Some("text") => Ok(format!(
-                        "{c} LIKE {}",
+                        "{c} LIKE {} ESCAPE '\\\\'",
                         b(binds, &format!("{}%", like_escape(value)))
                     )),
                     Some(m) => Err(StoreError::Unsupported(format!(
@@ -340,7 +368,7 @@ fn target_pred(
             match modifier {
                 Some("exact") => Ok(format!("{c} = {}", b(binds, value))),
                 Some("contains") => Ok(format!(
-                    "{nc} LIKE {} ESCAPE '\\'",
+                    "{nc} LIKE {} ESCAPE '\\\\'",
                     b(binds, &format!("%{}%", like_escape(&folded)))
                 )),
                 None | Some("text") => {
@@ -364,29 +392,45 @@ fn target_pred(
         }
         TargetKind::Token { system, code } => {
             let code_c = format!("«c».`{code}`");
+            let is_bool = col_is_bool(rm, t.table, code);
+            let bind_code = |binds: &mut Vec<String>, cv: &str| -> Option<String> {
+                if is_bool {
+                    // `ColTy::Bool` is `TINYINT(1)`: MariaDB coerces `'true'` to
+                    // `0.0`, so binding the string `"true"` would match `active = 0`!
+                    match cv {
+                        "true" => Some(format!("{code_c} = {}", b(binds, "1"))),
+                        "false" => Some(format!("{code_c} = {}", b(binds, "0"))),
+                        _ => None,
+                    }
+                } else {
+                    Some(format!("{code_c} = {}", b(binds, cv)))
+                }
+            };
             match value.split_once('|') {
-                None => Ok(format!("{code_c} = {}", b(binds, value))),
+                None => Ok(bind_code(binds, value).unwrap_or_else(|| "FALSE".to_string())),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
                         // Bare-code element cannot match a system-qualified
                         // token unless the system part is empty.
                         return if sys.is_empty() {
-                            Ok(format!("{code_c} = {}", b(binds, cv)))
+                            Ok(bind_code(binds, cv).unwrap_or_else(|| "FALSE".to_string()))
                         } else {
                             Ok("FALSE".to_string())
                         };
                     };
                     let sys_c = format!("«c».`{sys_col}`");
                     if sys.is_empty() {
-                        Ok(format!("({sys_c} IS NULL AND {code_c} = {})", b(binds, cv)))
+                        Ok(match bind_code(binds, cv) {
+                            Some(cp) => format!("({sys_c} IS NULL AND {cp})"),
+                            None => "FALSE".to_string(),
+                        })
                     } else if cv.is_empty() {
                         Ok(format!("{sys_c} = {}", b(binds, sys)))
                     } else {
-                        Ok(format!(
-                            "({sys_c} = {} AND {code_c} = {})",
-                            b(binds, sys),
-                            b(binds, cv)
-                        ))
+                        Ok(match bind_code(binds, cv) {
+                            Some(cp) => format!("({sys_c} = {} AND {cp})", b(binds, sys)),
+                            None => "FALSE".to_string(),
+                        })
                     }
                 }
             }
@@ -397,12 +441,12 @@ fn target_pred(
             date_pred(&lo_c, hi_c.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
-            let (op, num) = num_prefix(value)?;
+            let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
             Ok(numeric_pred(
                 &format!("CAST(«c».`{col}` AS DECIMAL(65,30))"),
                 op,
                 num,
-                |v| format!("CAST({} AS DECIMAL(65,30))", b(binds, v)),
+                |v| cast_decimal_rhs(binds, v),
             ))
         }
         TargetKind::Quantity {
@@ -414,12 +458,12 @@ fn target_pred(
             let num = parts.next().unwrap_or("");
             let sys = parts.next();
             let unit = parts.next();
-            let (op, num) = num_prefix(num)?;
+            let (op, num) = num_prefix(num).map_err(|e| StoreError::Unsupported(e.into()))?;
             let mut pred = numeric_pred(
                 &format!("CAST(«c».`{vcol}` AS DECIMAL(65,30))"),
                 op,
                 num,
-                |v| format!("CAST({} AS DECIMAL(65,30))", b(binds, v)),
+                |v| cast_decimal_rhs(binds, v),
             );
             if let (Some(sys), Some(sc)) = (sys.filter(|s| !s.is_empty()), system) {
                 pred = format!("({pred} AND «c».`{sc}` = {})", b(binds, sys));
@@ -438,45 +482,23 @@ fn target_pred(
             let ty_c = format!("«c».`{c_type}`");
             let id_c = format!("«c».`{c_id}`");
             let url_c = format!("«c».`{c_url}`");
-            if value.contains("://") || value.starts_with("urn:") || value.starts_with('#') {
-                Ok(format!("{url_c} = {}", b(binds, value)))
-            } else if let Some((ty, id)) = value.split_once('/') {
-                // A parameter restricted to some target types (`patient` →
-                // Patient) cannot match a reference of another type.
-                if !types.is_empty() && !types.iter().any(|t| t == ty) {
-                    return Ok("1 = 0".to_string());
-                }
-                Ok(format!(
+            match classify_reference(modifier, value, types).map_err(StoreError::Unsupported)? {
+                ReferenceMatch::Never => Ok("1 = 0".to_string()),
+                ReferenceMatch::Url(url) => Ok(format!("{url_c} = {}", b(binds, url))),
+                ReferenceMatch::Typed { ty, id } => Ok(format!(
                     "({ty_c} = {} AND {id_c} = {})",
                     b(binds, ty),
                     b(binds, id)
-                ))
-            } else {
-                let tymod = modifier.filter(|m| m.chars().next().is_some_and(char::is_uppercase));
-                if let Some(ty) = tymod
-                    && !types.is_empty()
-                    && !types.iter().any(|t| t == ty)
-                {
-                    return Ok("1 = 0".to_string());
+                )),
+                ReferenceMatch::IdInTypes { id } => {
+                    let ins: Vec<String> = types.iter().map(|t| b(binds, t)).collect();
+                    Ok(format!(
+                        "({ty_c} IN ({}) AND {id_c} = {})",
+                        ins.join(", "),
+                        b(binds, id)
+                    ))
                 }
-                match tymod {
-                    Some(ty) => Ok(format!(
-                        "({ty_c} = {} AND {id_c} = {})",
-                        b(binds, ty),
-                        b(binds, value)
-                    )),
-                    // Bare id: keep the stored type restriction, or `patient=x`
-                    // would also match `Group/x` (clinical-safety audit).
-                    None if !types.is_empty() => {
-                        let ins: Vec<String> = types.iter().map(|t| b(binds, t)).collect();
-                        Ok(format!(
-                            "({ty_c} IN ({}) AND {id_c} = {})",
-                            ins.join(", "),
-                            b(binds, value)
-                        ))
-                    }
-                    None => Ok(format!("{id_c} = {}", b(binds, value))),
-                }
+                ReferenceMatch::BareId(id) => Ok(format!("{id_c} = {}", b(binds, id))),
             }
         }
         TargetKind::Uri { col } => {
@@ -495,25 +517,16 @@ fn date_pred(
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
     let (prefix, v) = date_prefix(value);
-    let Some((lo, hi)) = date_bounds(v) else {
-        return Err(StoreError::Unsupported(format!("invalid date value {v:?}")));
+    let Some((lo_val, hi_val)) =
+        fhir_store::search::date_bounds_utc(v, fhir_store::search::UtcFormat::Space)
+    else {
+        return Err(StoreError::Unsupported("invalid date value".into()));
     };
-    // Bind lazily: a parameter PostgreSQL never sees referenced is an error,
-    // so each comparison binds only the bound(s) it actually uses.
     let bind = |binds: &mut Vec<String>, v: &str| {
         binds.push(v.to_string());
         "?".to_string()
     };
-    let lo_val = lo;
-    let hi_of = |binds: &mut Vec<String>| match &hi {
-        // Full timestamps: exclusive upper bound one second later, computed
-        // in SQL to sidestep calendar arithmetic.
-        None => {
-            let lo_b = bind(binds, &lo_val);
-            format!("DATE_ADD({lo_b}, INTERVAL 1 SECOND)")
-        }
-        Some(h) => bind(binds, h),
-    };
+    let hi_of = |binds: &mut Vec<String>| bind(binds, &hi_val);
     let end = hi_col.map(|h| h.to_string());
     Ok(match prefix {
         "eq" | "ne" => {
@@ -539,16 +552,27 @@ fn date_pred(
                 format!("NOT {inner}")
             }
         }
-        "lt" | "eb" => {
+        "lt" => {
             let lo_b = bind(binds, &lo_val);
             format!("{lo_col} < {lo_b}")
         }
-        "gt" | "sa" => {
+        "eb" => {
+            let lo_b = bind(binds, &lo_val);
+            match &end {
+                Some(e) => format!("{e} < {lo_b}"),
+                None => format!("{lo_col} < {lo_b}"),
+            }
+        }
+        "gt" => {
             let hi_b = hi_of(binds);
             match &end {
                 Some(e) => format!("coalesce({e}, '9999-12-31 23:59:59.999999') >= {hi_b}"),
                 None => format!("{lo_col} >= {hi_b}"),
             }
+        }
+        "sa" => {
+            let hi_b = hi_of(binds);
+            format!("{lo_col} >= {hi_b}")
         }
         "ge" => {
             let lo_b = bind(binds, &lo_val);
@@ -569,150 +593,23 @@ fn date_pred(
     })
 }
 
-fn date_prefix(v: &str) -> (&str, &str) {
-    match v.get(..2) {
-        Some(p @ ("eq" | "ne" | "lt" | "gt" | "ge" | "le" | "sa" | "eb" | "ap")) => (p, &v[2..]),
-        _ => ("eq", v),
-    }
-}
-
-/// Split a number search value into its comparison operator and the number.
-///
-/// A number that is not a finite decimal is refused by name (RCA-IN-2): the
-/// database would otherwise cast it to 0 (or fail obscurely) and answer a
-/// different question than the one asked.
-fn num_prefix(v: &str) -> Result<(&'static str, &str), StoreError> {
-    let (op, num) = match v.get(..2) {
-        Some("eq") => ("=", &v[2..]),
-        Some("ne") => ("<>", &v[2..]),
-        Some("lt") => ("<", &v[2..]),
-        Some("gt") => (">", &v[2..]),
-        Some("ge") => (">=", &v[2..]),
-        Some("le") => ("<=", &v[2..]),
-        _ => ("=", v),
-    };
-    match num.parse::<f64>() {
-        Ok(n) if n.is_finite() => Ok((op, num)),
-        _ => Err(StoreError::Unsupported(format!(
-            "invalid number value {num:?}"
-        ))),
-    }
-}
-
-/// FHIR search precision: a number written `5.0` stands for the interval
-/// [4.95, 5.05), so an `eq` query matches 5.04 and an `ne` query excludes it
-/// (clinical-safety audit 2026-11-25). Returns the decimal bounds as strings,
-/// computed with integer arithmetic so no float rounding is involved; `None`
-/// for exponent notation or values too long to hold, which keep exact
-/// comparison.
-fn precision_bounds(num: &str) -> Option<(String, String)> {
-    let (neg, body) = match num.strip_prefix('-') {
-        Some(r) => (true, r),
-        None => (false, num.strip_prefix('+').unwrap_or(num)),
-    };
-    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
-    let digits_only = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
-    if (int.is_empty() && frac.is_empty()) || !digits_only(int) || !digits_only(frac) {
-        return None;
-    }
-    let digits = format!("{int}{frac}");
-    if digits.len() > 30 {
-        return None;
-    }
-    let n: i128 = digits.parse().ok()?;
-    let n = if neg { -n } else { n };
-    let scale = frac.len() + 1;
-    let fmt = |m: i128| {
-        let sign = if m < 0 { "-" } else { "" };
-        let abs = format!("{:0>w$}", m.unsigned_abs(), w = scale + 1);
-        let (i, f) = abs.split_at(abs.len() - scale);
-        format!("{sign}{i}.{f}")
-    };
-    Some((fmt((2 * n - 1) * 5), fmt((2 * n + 1) * 5)))
-}
-
-/// `lhs op num`, with `eq`/`ne` widened to the precision interval. `bind`
-/// pushes a value and returns its placeholder in the dialect's numeric cast.
-fn numeric_pred(lhs: &str, op: &str, num: &str, mut bind: impl FnMut(&str) -> String) -> String {
-    match (op, precision_bounds(num)) {
-        ("=", Some((lo, hi))) => {
-            let (l, h) = (bind(&lo), bind(&hi));
-            format!("({lhs} >= {l} AND {lhs} < {h})")
-        }
-        ("<>", Some((lo, hi))) => {
-            let (l, h) = (bind(&lo), bind(&hi));
-            format!("({lhs} < {l} OR {lhs} >= {h})")
-        }
-        _ => format!("{lhs} {op} {}", bind(num)),
-    }
-}
-
-/// [start, end) instants for a FHIR date/dateTime of any precision.
-/// A None end means "one second after start", computed in SQL.
-fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
-    fn leap(y: i64) -> bool {
-        (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
-    }
-    fn days_in(y: i64, m: i64) -> i64 {
-        match m {
-            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-            4 | 6 | 9 | 11 => 30,
-            2 => {
-                if leap(y) {
-                    29
-                } else {
-                    28
-                }
+/// Bind a numeric search value for MariaDB: expand scientific notation (e.g.
+/// `1e3` -> `1000`) before `CAST(? AS DECIMAL(65,30))` so MariaDB never
+/// truncates `'1e3'` to `1`, falling back to `CAST(? AS DOUBLE)` outside range.
+fn cast_decimal_rhs(binds: &mut Vec<String>, v: &str) -> String {
+    if v.contains(['e', 'E']) {
+        match fhir_store::search::expand_scientific(v) {
+            Some(expanded) => {
+                binds.push(expanded);
+                "CAST(? AS DECIMAL(65,30))".to_string()
             }
-            _ => 0,
-        }
-    }
-    let b = v.as_bytes();
-    let year: i64 = v.get(..4)?.parse().ok()?;
-    match b.len() {
-        4 => Some((
-            format!("{year:04}-01-01T00:00:00Z"),
-            Some(format!("{:04}-01-01T00:00:00Z", year + 1)),
-        )),
-        7 => {
-            let m: i64 = v.get(5..7)?.parse().ok()?;
-            let (ny, nm) = if m == 12 {
-                (year + 1, 1)
-            } else {
-                (year, m + 1)
-            };
-            Some((
-                format!("{year:04}-{m:02}-01T00:00:00Z"),
-                Some(format!("{ny:04}-{nm:02}-01T00:00:00Z")),
-            ))
-        }
-        10 => {
-            let m: i64 = v.get(5..7)?.parse().ok()?;
-            let d: i64 = v.get(8..10)?.parse().ok()?;
-            let (ny, nm, nd) = if d < days_in(year, m) {
-                (year, m, d + 1)
-            } else if m == 12 {
-                (year + 1, 1, 1)
-            } else {
-                (year, m + 1, 1)
-            };
-            Some((
-                format!("{year:04}-{m:02}-{d:02}T00:00:00Z"),
-                Some(format!("{ny:04}-{nm:02}-{nd:02}T00:00:00Z")),
-            ))
-        }
-        _ => {
-            // Full dateTime: [t, t + 1 second), upper bound left to SQL.
-            if !v.contains('T') {
-                return None;
+            None => {
+                binds.push(v.to_string());
+                "CAST(? AS DOUBLE)".to_string()
             }
-            Some((v.to_string(), None))
         }
+    } else {
+        binds.push(v.to_string());
+        "CAST(? AS DECIMAL(65,30))".to_string()
     }
-}
-
-fn like_escape(v: &str) -> String {
-    v.replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_")
 }

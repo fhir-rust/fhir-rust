@@ -134,9 +134,10 @@ pub fn ddl(map: &RelMap) -> Vec<String> {
 pub fn ddl_in(map: &RelMap, schema: &str) -> Vec<String> {
     let mut out = Vec::new();
     let s = schema;
-    out.push(format!(
-        "IF SCHEMA_ID('{s}') IS NULL EXEC('CREATE SCHEMA [{s}]')"
-    ));
+    let s_lit = s.replace('\'', "''");
+    let s_ident = s.replace(']', "]]");
+    let s_exec = format!("CREATE SCHEMA [{s_ident}]").replace('\'', "''");
+    out.push(format!("IF SCHEMA_ID('{s_lit}') IS NULL EXEC('{s_exec}')"));
     out.push(format!(
         "CREATE TABLE [{s}].[fhir_mssql_meta] ([key] NVARCHAR(450) NOT NULL PRIMARY KEY, [value] NVARCHAR(MAX) NOT NULL)"
     ));

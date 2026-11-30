@@ -329,9 +329,12 @@ impl<'a> Sh<'a> {
 
         // `rm` is a shared reference with the walker's lifetime, so holding
         // element borrows across &mut self calls is fine.
+        // Skip per-element `format!("_{}", ...)` allocations when this object
+        // carries no primitive-extension sibling keys at all (the common case).
+        let has_pext = obj.keys().any(|k| k.starts_with('_'));
         let rm = self.rm;
         for elem in &rm.node(node).elems {
-            self.handle_elem(elem, obj, table, ords, jpath, &mut consumed)?;
+            self.handle_elem(elem, obj, table, ords, jpath, has_pext, &mut consumed)?;
         }
 
         for key in obj.keys() {
@@ -345,6 +348,7 @@ impl<'a> Sh<'a> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_elem<'k>(
         &mut self,
         elem: &'k Elem,
@@ -352,13 +356,14 @@ impl<'a> Sh<'a> {
         table: u32,
         ords: &[i16],
         jpath: &str,
+        has_pext: bool,
         consumed: &mut HashSet<&'k str>,
     ) -> Result<(), ShredError> {
         if let ElemKind::Choice(variants) = &elem.kind {
             let mut found: Option<&Elem> = None;
             for var in variants {
-                let has =
-                    obj.contains_key(&var.json) || obj.contains_key(&format!("_{}", var.json));
+                let has = obj.contains_key(&var.json)
+                    || (has_pext && obj.contains_key(&format!("_{}", var.json)));
                 if has {
                     if let Some(prev) = found {
                         return Err(ShredError::at(
@@ -386,12 +391,18 @@ impl<'a> Sh<'a> {
                 }
                 None => (table, ords.to_vec()),
             };
-            return self.handle_elem(var, obj, t, &o, jpath, consumed);
+            return self.handle_elem(var, obj, t, &o, jpath, has_pext, consumed);
         }
 
         let v = obj.get(&elem.json);
-        let pext_key = format!("_{}", elem.json);
-        let pext = obj.get(pext_key.as_str());
+        let pext_key;
+        let pext = if has_pext {
+            pext_key = format!("_{}", elem.json);
+            obj.get(pext_key.as_str())
+        } else {
+            pext_key = String::new();
+            None
+        };
         if v.is_none() && pext.is_none() {
             return if elem.required {
                 Err(missing(jpath, &elem.json))
@@ -454,13 +465,14 @@ impl<'a> Sh<'a> {
                 }
             }
             ElemKind::Group(child) => {
-                let child = *child;
-                let Some(v) = v else {
+                if pext.is_some() {
                     return Err(ShredError::at(
                         &epath,
                         "primitive-extension form on a complex element",
                     ));
-                };
+                }
+                let child = *child;
+                let v = v.expect("checked present");
                 if elem.repeats {
                     let t = elem.table.expect("repeating group has a table");
                     let arr = v
@@ -474,12 +486,18 @@ impl<'a> Sh<'a> {
                         let m = item
                             .as_object()
                             .ok_or_else(|| ShredError::at(&epath, "expected objects"))?;
+                        if m.is_empty() {
+                            return Err(ShredError::at(&epath, "empty object"));
+                        }
                         self.walk_obj(child, m, t, &o, &epath, false)?;
                     }
                 } else {
                     let m = v
                         .as_object()
                         .ok_or_else(|| ShredError::at(&epath, "expected an object"))?;
+                    if m.is_empty() {
+                        return Err(ShredError::at(&epath, "empty object"));
+                    }
                     match elem.table {
                         Some(t) => {
                             let o = push_ord(ords, 1, elem.neg_lane, &epath)?;
@@ -490,16 +508,20 @@ impl<'a> Sh<'a> {
                 }
             }
             ElemKind::Spill => {
-                let Some(v) = v else {
+                if pext.is_some() {
                     return Err(ShredError::at(
                         &epath,
                         "primitive-extension form on a complex element",
                     ));
-                };
+                }
+                let v = v.expect("checked present");
                 if elem.repeats {
                     let arr = v
                         .as_array()
                         .ok_or_else(|| ShredError::at(&epath, "expected an array"))?;
+                    if arr.is_empty() {
+                        return Err(ShredError::at(&epath, "empty array"));
+                    }
                     for (i, item) in arr.iter().enumerate() {
                         let o = push_ord(ords, i + 1, false, &epath)?;
                         for (leaf, val) in flatten(item, &epath, None)? {
@@ -523,12 +545,13 @@ impl<'a> Sh<'a> {
                 }
             }
             ElemKind::ResourceValue(col) => {
-                let Some(v) = v else {
+                if pext.is_some() {
                     return Err(ShredError::at(
                         &epath,
                         "primitive-extension form on a resource element",
                     ));
-                };
+                }
+                let v = v.expect("checked present");
                 if !v.is_object() {
                     return Err(ShredError::at(&epath, "expected a resource object"));
                 }
@@ -537,15 +560,19 @@ impl<'a> Sh<'a> {
                 self.put(table, ords, col, SqlVal::Jsonb(s));
             }
             ElemKind::Contained => {
-                let Some(v) = v else {
+                if pext.is_some() {
                     return Err(ShredError::at(
                         &epath,
                         "primitive-extension form on contained",
                     ));
-                };
+                }
+                let v = v.expect("checked present");
                 let arr = v
                     .as_array()
                     .ok_or_else(|| ShredError::at(&epath, "expected an array"))?;
+                if arr.is_empty() {
+                    return Err(ShredError::at(&epath, "empty array"));
+                }
                 for (i, item) in arr.iter().enumerate() {
                     if !item.is_object() {
                         return Err(ShredError::at(&epath, "expected resource objects"));
@@ -616,6 +643,9 @@ impl<'a> Sh<'a> {
         let m = p
             .as_object()
             .ok_or_else(|| ShredError::at(path, "primitive extension must be an object"))?;
+        if m.is_empty() {
+            return Err(ShredError::at(path, "empty primitive extension object"));
+        }
         for key in m.keys() {
             if key != "id" && key != "extension" {
                 return Err(ShredError::at(
@@ -715,14 +745,14 @@ fn prim_val(prim: Prim, v: &Value, path: &str) -> Result<(SqlVal, Option<SqlVal>
         },
         Prim::Date => {
             let s = as_str(v, path)?;
-            let sort =
-                date_sort(s).ok_or_else(|| ShredError::at(path, format!("invalid date {s:?}")))?;
+            // Do not echo the submitted value in the error (`T11.7` / `A7.11`):
+            // malformed date fields may carry PHI.
+            let sort = date_sort(s).ok_or_else(|| ShredError::at(path, "invalid date"))?;
             Ok((SqlVal::Text(s.to_string()), Some(SqlVal::Date(sort))))
         }
         Prim::DateTime | Prim::Instant => {
             let s = as_str(v, path)?;
-            let sort = datetime_sort(s)
-                .ok_or_else(|| ShredError::at(path, format!("invalid dateTime {s:?}")))?;
+            let sort = datetime_sort(s).ok_or_else(|| ShredError::at(path, "invalid dateTime"))?;
             Ok((SqlVal::Text(s.to_string()), Some(SqlVal::Ts(sort))))
         }
         Prim::Time | Prim::Str => {
@@ -735,4 +765,325 @@ fn prim_val(prim: Prim, v: &Value, path: &str) -> Result<(SqlVal, Option<SqlVal>
 fn as_str<'v>(v: &'v Value, path: &str) -> Result<&'v str, ShredError> {
     v.as_str()
         .ok_or_else(|| ShredError::at(path, "expected a string"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Adjuncts, ColTy, Column, Node, PrimCol, RefCols, Table, TableKind};
+    use serde_json::json;
+
+    fn prim_elem(json: &str, col: &str, prim: Prim, sort: Option<&str>) -> Elem {
+        Elem {
+            json: json.into(),
+            path: String::new(),
+            repeats: false,
+            required: false,
+            table: None,
+            neg_lane: false,
+            kind: ElemKind::Prim(PrimCol {
+                col: col.into(),
+                prim,
+                sort: sort.map(str::to_string),
+            }),
+        }
+    }
+
+    fn synthetic_rm() -> ResourceMap {
+        let base_table = Table {
+            name: "thing".into(),
+            kind: TableKind::Base,
+            path: String::new(),
+            cols: vec![Column {
+                name: "s".into(),
+                ty: ColTy::Text,
+                path: "Thing.s".into(),
+            }],
+            norm_cols: vec![("s".into(), "s_norm".into())],
+            adjunct_cols: vec![
+                Adjuncts {
+                    source: "s".into(),
+                    bounded: Some("s_idx".into()),
+                    digest: Some("s_sha".into()),
+                },
+                Adjuncts {
+                    source: "absent_col".into(),
+                    bounded: Some("absent_idx".into()),
+                    digest: None,
+                },
+            ],
+        };
+        let child_table = |name: &str| Table {
+            name: name.into(),
+            kind: TableKind::Elem,
+            path: String::new(),
+            cols: vec![],
+            norm_cols: vec![],
+            adjunct_cols: vec![],
+        };
+        let mut req_choice = Elem {
+            json: "val".into(),
+            path: String::new(),
+            repeats: false,
+            required: true,
+            table: Some(1),
+            neg_lane: false,
+            kind: ElemKind::Choice(vec![
+                prim_elem("valString", "val_s", Prim::Str, None),
+                prim_elem("valBoolean", "val_b", Prim::Bool, None),
+            ]),
+        };
+        if let ElemKind::Choice(vs) = &mut req_choice.kind {
+            vs[0].required = false;
+        }
+        let rep_prim = Elem {
+            json: "tags".into(),
+            path: String::new(),
+            repeats: true,
+            required: false,
+            table: Some(2),
+            neg_lane: false,
+            kind: ElemKind::Prim(PrimCol {
+                col: "v".into(),
+                prim: Prim::Date,
+                sort: Some("v_sort".into()),
+            }),
+        };
+        let grp_child = Node {
+            elems: vec![prim_elem("code", "code", Prim::Str, None)],
+        };
+        let root = Node {
+            elems: vec![
+                prim_elem("s", "s", Prim::Str, None),
+                prim_elem("b", "b", Prim::Bool, None),
+                prim_elem("i", "i", Prim::Int, None),
+                prim_elem("i64", "i64", Prim::Int64, None),
+                prim_elem("dec", "dec", Prim::Decimal, None),
+                prim_elem("d", "d", Prim::Date, Some("d_sort")),
+                prim_elem("dt", "dt", Prim::DateTime, Some("dt_sort")),
+                prim_elem("tm", "tm", Prim::Time, None),
+                Elem {
+                    json: "ref".into(),
+                    path: String::new(),
+                    repeats: false,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::RefStr(RefCols {
+                        c_type: "ref_type".into(),
+                        c_id: "ref_id".into(),
+                        c_url: "ref_url".into(),
+                    }),
+                },
+                req_choice,
+                rep_prim,
+                Elem {
+                    json: "inlineGrp".into(),
+                    path: String::new(),
+                    repeats: false,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::Group(1),
+                },
+                Elem {
+                    json: "splitGrp".into(),
+                    path: String::new(),
+                    repeats: false,
+                    required: false,
+                    table: Some(3),
+                    neg_lane: true,
+                    kind: ElemKind::Group(1),
+                },
+                Elem {
+                    json: "repGrp".into(),
+                    path: String::new(),
+                    repeats: true,
+                    required: false,
+                    table: Some(4),
+                    neg_lane: false,
+                    kind: ElemKind::Group(1),
+                },
+                Elem {
+                    json: "spillOne".into(),
+                    path: String::new(),
+                    repeats: false,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::Spill,
+                },
+                Elem {
+                    json: "spillMany".into(),
+                    path: String::new(),
+                    repeats: true,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::Spill,
+                },
+                Elem {
+                    json: "embedded".into(),
+                    path: String::new(),
+                    repeats: false,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::ResourceValue("emb_json".into()),
+                },
+                Elem {
+                    json: "contained".into(),
+                    path: String::new(),
+                    repeats: true,
+                    required: false,
+                    table: None,
+                    neg_lane: false,
+                    kind: ElemKind::Contained,
+                },
+            ],
+        };
+        ResourceMap {
+            name: "Thing".into(),
+            root: 0,
+            tables: vec![
+                base_table,
+                child_table("thing_val"),
+                child_table("thing_tags"),
+                child_table("thing_split"),
+                child_table("thing_rep"),
+            ],
+            nodes: vec![root, grp_child],
+            search: Default::default(),
+            path_bound: 32,
+        }
+    }
+
+    #[test]
+    fn shred_happy_path_adjuncts_and_without_required() {
+        let rm = synthetic_rm();
+        let doc = json!({
+            "resourceType": "Thing",
+            "id": "t1",
+            "extension": [{"url": "http://ex/1", "valueString": "v1"}],
+            "modifierExtension": [{"url": "http://ex/m", "valueBoolean": true}],
+            "s": "Café",
+            "_s": {"id": "s-id", "extension": [{"url": "http://ex/p", "valueInteger": 2}]},
+            "b": true,
+            "i": 7,
+            "i64": "9000000000000",
+            "dec": 1.50,
+            "d": "2024-02-29",
+            "dt": "2024-02-29T10:00:00Z",
+            "tm": "10:00:00",
+            "ref": "http://example.org/Patient/1",
+            "_ref": {"id": "ref-id"},
+            "valString": "chosen",
+            "tags": ["2024-01-01", null],
+            "_tags": [null, {"id": "t2"}],
+            "inlineGrp": {"id": "ig", "code": "c1"},
+            "splitGrp": {"code": "c2"},
+            "repGrp": [{"code": "c3"}],
+            "spillOne": {"k": "v"},
+            "spillMany": [{"a": 1}, {"a": 2}],
+            "embedded": {"resourceType": "Patient", "id": "p1"},
+            "contained": [{"resourceType": "Patient", "id": "c1"}]
+        });
+        let out = shred(&rm, &doc).expect("shred ok");
+        assert_eq!(out.id.as_deref(), Some("t1"));
+        assert!(out.rows[0].cols.iter().any(|(c, _)| c == "s_norm"));
+        assert!(out.rows[0].cols.iter().any(|(c, _)| c == "s_idx"));
+        assert!(
+            out.rows[0]
+                .cols
+                .iter()
+                .any(|(c, v)| c == "s_sha" && matches!(v, SqlVal::Bytes(_)))
+        );
+        assert!(!out.ext.is_empty());
+        assert!(!out.deep.is_empty());
+        assert_eq!(out.contained.len(), 1);
+
+        // `without_required` clears required flags including choice.
+        let relaxed = without_required(&rm);
+        assert!(shred(&relaxed, &json!({"resourceType": "Thing"})).is_ok());
+
+        // Relative reference arm.
+        let rel = shred(
+            &relaxed,
+            &json!({"resourceType": "Thing", "ref": "Patient/9"}),
+        )
+        .expect("relative ref");
+        assert!(rel.rows[0].cols.iter().any(|(c, _)| c == "ref_type"));
+    }
+
+    #[test]
+    fn shred_rejects_malformed_inputs_and_path_bound_overflow() {
+        let rm = synthetic_rm();
+        let relaxed = without_required(&rm);
+
+        // Missing required choice fails on `rm`, and missing required scalar fails too.
+        assert!(shred(&rm, &json!({"resourceType": "Thing"})).is_err());
+        let mut req_scalar = relaxed.clone();
+        req_scalar.nodes[0].elems[0].required = true;
+        assert!(shred(&req_scalar, &json!({"resourceType": "Thing"})).is_err());
+
+        for bad in [
+            json!(42),
+            json!({}),
+            json!({"resourceType": "Patient"}),
+            json!({"resourceType": "Thing", "id": 123}),
+            json!({"resourceType": "Thing", "inlineGrp": {"id": 99}}),
+            json!({"resourceType": "Thing", "unknown": 1}),
+            json!({"resourceType": "Thing", "valString": "a", "valBoolean": true}),
+            json!({"resourceType": "Thing", "b": "nope"}),
+            json!({"resourceType": "Thing", "i": "nope"}),
+            json!({"resourceType": "Thing", "i": 5_000_000_000_i64}),
+            json!({"resourceType": "Thing", "i64": 123}),
+            json!({"resourceType": "Thing", "i64": "not-an-int"}),
+            json!({"resourceType": "Thing", "dec": "not-a-num"}),
+            json!({"resourceType": "Thing", "d": "bad-date"}),
+            json!({"resourceType": "Thing", "dt": "bad-dt"}),
+            json!({"resourceType": "Thing", "s": 123}),
+            json!({"resourceType": "Thing", "ref": 123}),
+            json!({"resourceType": "Thing", "_inlineGrp": {"id": "x"}}),
+            json!({"resourceType": "Thing", "inlineGrp": "not-obj"}),
+            json!({"resourceType": "Thing", "inlineGrp": {}}),
+            json!({"resourceType": "Thing", "repGrp": "not-arr"}),
+            json!({"resourceType": "Thing", "repGrp": []}),
+            json!({"resourceType": "Thing", "repGrp": [1]}),
+            json!({"resourceType": "Thing", "repGrp": [{}]}),
+            json!({"resourceType": "Thing", "_spillOne": {"id": "x"}}),
+            json!({"resourceType": "Thing", "spillMany": "not-arr"}),
+            json!({"resourceType": "Thing", "spillMany": []}),
+            json!({"resourceType": "Thing", "_embedded": {"id": "x"}}),
+            json!({"resourceType": "Thing", "embedded": "not-obj"}),
+            json!({"resourceType": "Thing", "_contained": {"id": "x"}}),
+            json!({"resourceType": "Thing", "contained": "not-arr"}),
+            json!({"resourceType": "Thing", "contained": []}),
+            json!({"resourceType": "Thing", "contained": [1]}),
+            json!({"resourceType": "Thing", "tags": "not-arr"}),
+            json!({"resourceType": "Thing", "_tags": "not-arr"}),
+            json!({"resourceType": "Thing", "tags": []}),
+            json!({"resourceType": "Thing", "tags": [null]}),
+            json!({"resourceType": "Thing", "_s": "not-obj"}),
+            json!({"resourceType": "Thing", "_s": {}}),
+            json!({"resourceType": "Thing", "_s": {"bogus": 1}}),
+            json!({"resourceType": "Thing", "_s": {"id": 1}}),
+            json!({"resourceType": "Thing", "extension": "not-arr"}),
+            json!({"resourceType": "Thing", "extension": []}),
+            json!({"resourceType": "Thing", "extension": [1]}),
+            json!({"resourceType": "Thing", "extension": [{"valueString": "no-url"}]}),
+        ] {
+            assert!(shred(&relaxed, &bad).is_err(), "expected error for {bad}");
+        }
+
+        // U12a path_bound refusal.
+        let mut tight = relaxed.clone();
+        tight.path_bound = 3;
+        let err = shred(
+            &tight,
+            &json!({"resourceType": "Thing", "spillOne": {"k": "v"}}),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("U12a"), "{err}");
+    }
 }

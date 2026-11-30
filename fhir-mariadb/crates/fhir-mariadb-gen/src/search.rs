@@ -23,8 +23,9 @@ pub fn compile_search(map: &mut RelMap, definitions_dir: &Path) -> Result<(), Ge
     let bundle: Value = serde_json::from_slice(&bytes)
         .map_err(|e| GenError::Spec(format!("{}: {e}", path.display())))?;
 
-    // resource type → [(code, ty, expression)]
-    let mut by_base: HashMap<String, Vec<(String, SearchTy, Option<String>)>> = HashMap::new();
+    // resource type → [(code, ty, expression, target_types)]
+    type RawParam = (String, SearchTy, Option<String>, Vec<String>);
+    let mut by_base: HashMap<String, Vec<RawParam>> = HashMap::new();
     for entry in bundle
         .get("entry")
         .and_then(Value::as_array)
@@ -47,6 +48,14 @@ pub fn compile_search(map: &mut RelMap, definitions_dir: &Path) -> Result<(), Ge
             .get("expression")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let sp_targets: Vec<String> = res
+            .get("target")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
         for base in res
             .get("base")
             .and_then(Value::as_array)
@@ -54,10 +63,12 @@ pub fn compile_search(map: &mut RelMap, definitions_dir: &Path) -> Result<(), Ge
             .flatten()
             .filter_map(Value::as_str)
         {
-            by_base
-                .entry(base.to_string())
-                .or_default()
-                .push((code.to_string(), ty, expr.clone()));
+            by_base.entry(base.to_string()).or_default().push((
+                code.to_string(),
+                ty,
+                expr.clone(),
+                sp_targets.clone(),
+            ));
         }
     }
 
@@ -66,8 +77,15 @@ pub fn compile_search(map: &mut RelMap, definitions_dir: &Path) -> Result<(), Ge
             continue;
         };
         let mut defs = Vec::new();
-        for (code, ty, expr) in params {
-            defs.push(compile_param(rm, rname, code, *ty, expr.as_deref()));
+        for (code, ty, expr, sp_targets) in params {
+            defs.push(compile_param(
+                rm,
+                rname,
+                code,
+                *ty,
+                expr.as_deref(),
+                sp_targets,
+            ));
         }
         defs.sort_by(|a, b| a.code.cmp(&b.code));
         rm.search = defs;
@@ -104,6 +122,7 @@ fn compile_param(
     code: &str,
     ty: SearchTy,
     expr: Option<&str>,
+    sp_targets: &[String],
 ) -> SearchDef {
     if matches!(ty, SearchTy::Composite | SearchTy::Special) {
         return unsupported(code, ty, "composite/special parameters are not compiled");
@@ -117,6 +136,19 @@ fn compile_param(
         match compile_alt(rm, rname, alt.trim(), ty) {
             Ok(mut t) => targets.append(&mut t),
             Err(n) => notes.push(n),
+        }
+    }
+    // Fall back to `SearchParameter.target` when the FHIRPath expression had
+    // no narrower `.where(resolve() is X)` restriction (e.g. R4
+    // `DeviceUseStatement.patient`, R5 `patient` params, and R3 reference
+    // params) so typed-reference filtering is never silently lost.
+    if !sp_targets.is_empty() {
+        for t in &mut targets {
+            if let TargetKind::Reference { types, .. } = &mut t.kind
+                && types.is_empty()
+            {
+                *types = sp_targets.to_vec();
+            }
         }
     }
     // Deduplicate identical targets from union branches.
@@ -152,7 +184,7 @@ fn split_top(s: &str, sep: char) -> Vec<&str> {
             }
             c if c == sep && depth == 0 => {
                 out.push(&s[start..i]);
-                start = i + 1;
+                start = i + c.len_utf8();
             }
             _ => {}
         }
@@ -221,13 +253,7 @@ fn compile_alt(
             // A search that answers a question it was not asked is worse than
             // one that says it cannot (C0.11, T11.12), so this refuses.
             let a = arg.trim();
-            let is_value_restriction = a.split_once('=').is_some_and(|(lhs, rhs)| {
-                !lhs.contains('(')
-                    && !lhs.trim().is_empty()
-                    && lhs.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
-                    && rhs.trim().starts_with('\'')
-            });
-            if is_value_restriction {
+            if is_value_restriction(a) {
                 return Err(format!(
                     "where() value restriction cannot be dropped: {seg:?}"
                 ));
@@ -807,24 +833,29 @@ pub fn add_adjunct_columns(map: &mut RelMap) {
     }
 }
 
+/// True when a `where(...)` argument restricts by a literal value (e.g.
+/// `type='derived-from'`) rather than a reference target type (`resolve() is Patient`).
+/// Used by `compile_alt` and tested directly (`T11.10`).
+fn is_value_restriction(arg: &str) -> bool {
+    let a = arg.trim();
+    a.split_once('=').is_some_and(|(lhs, rhs)| {
+        !lhs.contains('(')
+            && !lhs.trim().is_empty()
+            && lhs.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
+            && rhs.trim().starts_with('\'')
+    })
+}
+
 #[cfg(test)]
 mod where_restriction_tests {
+    use super::{compile_alt, is_value_restriction};
+    use fhir_mariadb_map::model::{Node, ResourceMap, SearchTy};
+
     // F-38: `where()` is not one thing. A type restriction on a reference may
     // be dropped, because the reference column keeps the target type; a value
     // restriction may not, because nothing downstream re-applies it.
     //
-    // Mutation-verified (T11.10): reverting `compile_alt` to the old
-    // unconditional `continue` makes `value_restriction_is_refused` fail.
-
-    fn is_value_restriction(arg: &str) -> bool {
-        let a = arg.trim();
-        a.split_once('=').is_some_and(|(lhs, rhs)| {
-            !lhs.contains('(')
-                && !lhs.trim().is_empty()
-                && lhs.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
-                && rhs.trim().starts_with('\'')
-        })
-    }
+    // Calls the production helper and `compile_alt` directly (T11.10).
 
     #[test]
     fn value_restriction_is_refused() {
@@ -839,6 +870,24 @@ mod where_restriction_tests {
         ] {
             assert!(is_value_restriction(a), "must refuse: {a:?}");
         }
+
+        // Exercise `compile_alt` directly so reverting its check fails this test.
+        let rm = ResourceMap {
+            name: "ActivityDefinition".into(),
+            root: 0,
+            nodes: vec![Node { elems: Vec::new() }],
+            tables: Vec::new(),
+            search: Vec::new(),
+            path_bound: 0,
+        };
+        let err = compile_alt(
+            &rm,
+            "ActivityDefinition",
+            "ActivityDefinition.where(type='derived-from')",
+            SearchTy::Reference,
+        )
+        .expect_err("compile_alt must refuse value-restricted where()");
+        assert!(err.contains("where() value restriction"), "{err}");
     }
 
     #[test]
@@ -914,5 +963,39 @@ mod split_top_tests {
         // Fallback: 0. The stray ')' leaves depth at 0, so the '|' after it
         // still splits; a wrapped or saturated-high depth would swallow it.
         assert_eq!(split_top("a)|b", '|'), vec!["a)", "b"]);
+    }
+
+    #[test]
+    fn compile_search_skips_incomplete_entries_and_rejects_bad_json() {
+        let dir =
+            std::env::temp_dir().join(format!("fhir-mariadb-search-unit-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut map = RelMap {
+            fhir_version: "r5".into(),
+            schema: "r5".into(),
+            resources: std::collections::BTreeMap::new(),
+        };
+
+        // Invalid JSON fails loudly.
+        std::fs::write(dir.join("search-parameters.json"), "{bad").unwrap();
+        assert!(compile_search(&mut map, &dir).is_err());
+
+        // Malformed / non-SearchParameter entries are skipped cleanly.
+        let bundle = serde_json::json!({
+            "resourceType": "Bundle",
+            "entry": [
+                {},
+                {"resource": {"resourceType": "Patient"}},
+                {"resource": {"resourceType": "SearchParameter"}},
+                {"resource": {"resourceType": "SearchParameter", "code": "x"}}
+            ]
+        });
+        std::fs::write(
+            dir.join("search-parameters.json"),
+            serde_json::to_vec(&bundle).unwrap(),
+        )
+        .unwrap();
+        compile_search(&mut map, &dir).expect("valid bundle skips incomplete entries");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

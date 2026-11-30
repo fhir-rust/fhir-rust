@@ -210,21 +210,21 @@ fn insert_at(root: &mut Value, path: &str, val: Value) -> Result<(), ShredError>
 
 /// Derived sort value for a FHIR date: the first day of the stated period.
 /// Returns None (and the caller stores no sort value) if the lexical form is
-/// not a valid FHIR date.
+/// not a valid FHIR calendar date.
 pub fn date_sort(s: &str) -> Option<String> {
     let b = s.as_bytes();
+    let y = parse_u32(b, 0, 4)?;
     match b.len() {
-        4 if all_digits(&b[0..4]) => Some(format!("{s}-01-01")),
-        7 if all_digits(&b[0..4]) && b[4] == b'-' && all_digits(&b[5..7]) => {
-            Some(format!("{s}-01"))
+        4 => Some(format!("{s}-01-01")),
+        7 if b[4] == b'-' => {
+            let m = parse_u32(b, 5, 2)?;
+            (1..=12).contains(&m).then(|| format!("{s}-01"))
         }
-        10 if all_digits(&b[0..4])
-            && b[4] == b'-'
-            && all_digits(&b[5..7])
-            && b[7] == b'-'
-            && all_digits(&b[8..10]) =>
-        {
-            Some(s.to_string())
+        10 if b[4] == b'-' && b[7] == b'-' => {
+            let m = parse_u32(b, 5, 2)?;
+            let d = parse_u32(b, 8, 2)?;
+            let last = days_in_month(y, m);
+            (last != 0 && (1..=last).contains(&d)).then(|| s.to_string())
         }
         _ => None,
     }
@@ -236,10 +236,13 @@ pub fn datetime_sort(s: &str) -> Option<String> {
     if s.len() <= 10 {
         return date_sort(s).map(|d| format!("{d}T00:00:00Z"));
     }
-    // Full dateTime: YYYY-MM-DDThh:mm:ss(.sss)?(Z|±hh:mm)?
+    // Full dateTime: YYYY-MM-DDThh:mm:ss(.digits)?(Z|±hh:mm)?
     let (date, time) = s.split_once('T')?;
+    if date.len() != 10 {
+        return None;
+    }
     date_sort(date)?;
-    let has_offset = time.ends_with('Z') || time.rfind(['+', '-']).is_some_and(|i| i >= 5);
+    let has_offset = valid_time_tail(time)?;
     if has_offset {
         Some(s.to_string())
     } else {
@@ -247,8 +250,64 @@ pub fn datetime_sort(s: &str) -> Option<String> {
     }
 }
 
-fn all_digits(b: &[u8]) -> bool {
-    b.iter().all(|c| c.is_ascii_digit())
+fn parse_u32(b: &[u8], start: usize, len: usize) -> Option<u32> {
+    let slice = b.get(start..start + len)?;
+    if !slice.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(slice).ok()?.parse().ok()
+}
+
+fn is_leap_year(y: u32) -> bool {
+    (y.is_multiple_of(4) && !y.is_multiple_of(100)) || y.is_multiple_of(400)
+}
+
+fn days_in_month(y: u32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(y) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Validate `HH:MM:SS(.digits)?(Z|[+-]HH:MM)?`, returning `Some(has_offset)`.
+fn valid_time_tail(time: &str) -> Option<bool> {
+    let b = time.as_bytes();
+    let hh = parse_u32(b, 0, 2)?;
+    if hh > 23 || b.get(2) != Some(&b':') {
+        return None;
+    }
+    let mm = parse_u32(b, 3, 2)?;
+    if mm > 59 || b.get(5) != Some(&b':') {
+        return None;
+    }
+    let ss = parse_u32(b, 6, 2)?;
+    if ss > 60 {
+        return None;
+    }
+    let mut pos = 8;
+    if b.get(pos) == Some(&b'.') {
+        pos += 1;
+        let frac_start = pos;
+        while b.get(pos).is_some_and(u8::is_ascii_digit) {
+            pos += 1;
+        }
+        if pos == frac_start {
+            return None;
+        }
+    }
+    match b.get(pos) {
+        None => Some(false),
+        Some(b'Z') if pos + 1 == b.len() => Some(true),
+        Some(b'+' | b'-') if pos + 6 == b.len() && b.get(pos + 3) == Some(&b':') => {
+            let oh = parse_u32(b, pos + 1, 2)?;
+            let om = parse_u32(b, pos + 4, 2)?;
+            (oh <= 23 && om <= 59).then_some(true)
+        }
+        _ => None,
+    }
 }
 
 /// A parsed FHIR reference string.
@@ -345,5 +404,91 @@ mod tests {
             parse_reference("Patient/123/_history/2"),
             ParsedRef::Other(_)
         ));
+    }
+
+    #[test]
+    fn leaf_cols_flatten_unflatten_and_date_error_paths() {
+        assert_eq!(LeafVal::Null.cols(), ('z', None, None, None));
+        assert_eq!(LeafVal::Bool(true).cols(), ('b', None, None, Some(true)));
+        assert_eq!(
+            LeafVal::Num("1.5".into()).cols(),
+            ('n', Some("1.5"), Some("1.5"), None)
+        );
+        assert_eq!(
+            LeafVal::Str("hi".into()).cols(),
+            ('s', Some("hi"), None, None)
+        );
+
+        assert_eq!(LeafVal::from_cols("z", None).unwrap(), LeafVal::Null);
+        assert_eq!(
+            LeafVal::from_cols("b", Some("true")).unwrap(),
+            LeafVal::Bool(true)
+        );
+        assert_eq!(
+            LeafVal::from_cols("b", Some("false")).unwrap(),
+            LeafVal::Bool(false)
+        );
+        assert!(LeafVal::from_cols("b", Some("nope")).is_err());
+        assert_eq!(
+            LeafVal::from_cols("n", Some("42")).unwrap(),
+            LeafVal::Num("42".into())
+        );
+        assert!(LeafVal::from_cols("n", None).is_err());
+        assert_eq!(
+            LeafVal::from_cols("s", Some("x")).unwrap(),
+            LeafVal::Str("x".into())
+        );
+        assert!(LeafVal::from_cols("s", None).is_err());
+        assert!(LeafVal::from_cols("?", None).is_err());
+
+        assert!(LeafVal::from_json(&serde_json::json!({})).is_none());
+
+        assert!(flatten(&serde_json::json!({}), "a", None).is_err());
+        assert!(flatten(&serde_json::json!({"url": "u"}), "a", Some("url")).is_err());
+        assert!(flatten(&serde_json::json!({"123": "x"}), "a", None).is_err());
+        assert!(flatten(&serde_json::json!({"a.b": "x"}), "a", None).is_err());
+        assert!(flatten(&serde_json::json!([]), "a", None).is_err());
+
+        assert!(unflatten(&[]).is_err());
+        assert_eq!(
+            unflatten(&[(String::new(), LeafVal::Str("scalar".into()))]).unwrap(),
+            Value::String("scalar".into())
+        );
+        assert!(
+            unflatten(&[
+                ("a".into(), LeafVal::Str("1".into())),
+                (String::new(), LeafVal::Str("2".into())),
+            ])
+            .is_err()
+        );
+        assert!(unflatten(&[("999999999999999999999999".into(), LeafVal::Null)]).is_err());
+        assert!(
+            unflatten(&[
+                ("x".into(), LeafVal::Str("1".into())),
+                ("0".into(), LeafVal::Str("2".into())),
+            ])
+            .is_err()
+        );
+        assert!(
+            unflatten(&[
+                ("0".into(), LeafVal::Str("1".into())),
+                ("x".into(), LeafVal::Str("2".into())),
+            ])
+            .is_err()
+        );
+
+        assert!(date_sort("2024-02-29").is_some());
+        assert!(date_sort("2023-02-29").is_none());
+        assert!(date_sort("2024-04-30").is_some());
+        assert!(date_sort("2024-13-01").is_none());
+        assert!(date_sort("2024-1").is_none());
+        assert!(datetime_sort("2024-1T10:00:00Z").is_none());
+        assert!(datetime_sort("2024-01-01T25:00:00Z").is_none());
+        assert!(datetime_sort("2024-01-01T10:60:00Z").is_none());
+        assert!(datetime_sort("2024-01-01T10:00:61Z").is_none());
+        assert!(datetime_sort("2024-01-01T10:00:00.123Z").is_some());
+        assert!(datetime_sort("2024-01-01T10:00:00.Z").is_none());
+        assert!(datetime_sort("2024-01-01T10:00:00+99:00").is_none());
+        assert!(datetime_sort("2024-01-01T10:00:00X").is_none());
     }
 }

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fhir_sqlite_map::model::{ColTy, RelMap, TableKind};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension as _};
 
 use crate::{StoreError, UpgradeReport};
 
@@ -447,8 +447,11 @@ impl SqliteStore {
             .await
             .map_err(join_err)??
         };
-        let old_map = RelMap::from_gz_bytes(&hex_decode(&old_hex)?)
-            .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+        let old_map = RelMap::from_gz_bytes(
+            &crate::chain::hex_decode(&old_hex)
+                .map_err(|_| StoreError::Other("bad hex asset".into()))?,
+        )
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
         let (adds, destructive) = self.diff_maps(&old_map, &esc)?;
         // O10.4b: a moved column is not a drop. A map change that relocates
@@ -458,7 +461,7 @@ impl SqliteStore {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = moved_columns(&old_map, &self.map);
+        let moved = old_map.moved_columns(&self.map);
         if !moved.is_empty() && !opts.reshred_moved {
             let (conn, esc2, moved2) = (self.conn.clone(), esc.clone(), moved.clone());
             let data_bearing =
@@ -1019,9 +1022,9 @@ mod tests {
         let bytes = [0, 1, 15, 16, 254, 255];
         let encoded = hex_encode(&bytes);
         assert_eq!(encoded, "00010f10feff");
-        assert_eq!(hex_decode(&encoded).unwrap(), bytes);
-        assert!(hex_decode("abc").is_err());
-        assert!(hex_decode("zz").is_err());
+        assert_eq!(crate::chain::hex_decode(&encoded).unwrap(), bytes);
+        assert!(crate::chain::hex_decode("abc").is_err());
+        assert!(crate::chain::hex_decode("zz").is_err());
         assert_eq!(map_asset_hex_with(|| Ok(vec![0, 255])).unwrap(), "00ff");
         let json_error = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
         assert!(map_asset_hex_with(|| Err(json_error)).is_err());
@@ -1138,17 +1141,18 @@ mod tests {
         let old = map_with_column("patient", "family", "Patient.name.family");
         let moved = map_with_column("patient_name", "family", "Patient.name.family");
         assert_eq!(
-            moved_columns(&old, &moved),
+            old.moved_columns(&moved),
             [("patient".into(), "family".into(), "patient_name".into())]
         );
-        assert!(moved_columns(&old, &old).is_empty());
-        assert!(moved_columns(&old, &map_with_column("other", "x", "Patient.x")).is_empty());
+        assert!(old.moved_columns(&old).is_empty());
         assert!(
-            moved_columns(
-                &map_with_column("patient", "family", ""),
-                &map_with_column("patient_name", "family", "")
-            )
-            .is_empty()
+            old.moved_columns(&map_with_column("other", "x", "Patient.x"))
+                .is_empty()
+        );
+        assert!(
+            map_with_column("patient", "family", "")
+                .moved_columns(&map_with_column("patient_name", "family", ""))
+                .is_empty()
         );
 
         let before = serde_json::json!({"resourceType": "Patient", "id": "p1", "active": true});
@@ -2454,59 +2458,6 @@ fn query_contained_rows(
     Ok(values)
 }
 
-/// `O10.4b`: dropped columns — or columns of dropped tables — whose element
-/// path reappears in a *different* table of the new map. That is the shape a
-/// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
-/// and it must be told apart from a genuine removal before the destructive
-/// gate can be trusted. Returns `(old table, column, new table)`.
-fn moved_columns(old_map: &RelMap, new_map: &RelMap) -> Vec<(String, String, String)> {
-    use std::collections::{HashMap, HashSet};
-    let mut new_paths: HashMap<&str, &str> = HashMap::new();
-    let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for rm in new_map.resources.values() {
-        for t in &rm.tables {
-            let set = new_cols_by_table.entry(t.name.as_str()).or_default();
-            for c in &t.cols {
-                set.insert(c.name.as_str());
-                if !c.path.is_empty() {
-                    new_paths.insert(c.path.as_str(), t.name.as_str());
-                }
-            }
-        }
-    }
-    let mut moved = Vec::new();
-    for rm in old_map.resources.values() {
-        for t in &rm.tables {
-            let kept = new_cols_by_table.get(t.name.as_str());
-            for c in &t.cols {
-                let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
-                if !dropped || c.path.is_empty() {
-                    continue;
-                }
-                if let Some(&nt) = new_paths.get(c.path.as_str())
-                    && nt != t.name
-                {
-                    moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
-                }
-            }
-        }
-    }
-    moved
-}
-
-fn hex_decode(s: &str) -> Result<Vec<u8>, StoreError> {
-    if !s.len().is_multiple_of(2) {
-        return Err(StoreError::Other("bad hex asset".into()));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------- write & read
 
 /// What a `put` did.
@@ -2609,9 +2560,15 @@ impl SqliteStore {
                     [&id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
-                .ok();
+                .optional()
+                .store()?;
             let (version_id, prev_sha256, prev_sha3) = match prev {
-                Some((v, a, b)) => (v + 1, a, b),
+                Some((v, a, b)) => (
+                    v.checked_add(1)
+                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+                    a,
+                    b,
+                ),
                 None => (1, None, None),
             };
 
@@ -3277,10 +3234,15 @@ fn sqlval(v: &fhir_sqlite_map::shred::SqlVal) -> rusqlite::types::Value {
     match v {
         S::Bool(b) => V::Integer(i64::from(*b)),
         S::Int(i) => V::Integer(*i),
-        // Numeric, timestamp, date, and JSON all cross as text: the column
-        // affinities are TEXT (M14.10) and the lexical form is what M3.6
-        // requires to survive round-trip.
-        S::Num(s) | S::Text(s) | S::Ts(s) | S::Date(s) | S::Jsonb(s) => V::Text(s.clone()),
+        // Numeric, date, and JSON all cross as text: the column affinities are
+        // TEXT (M14.10) and the lexical form is what M3.6 requires to survive
+        // round-trip. Timestamptz sort columns normalize offsets to canonical
+        // UTC ISO-8601 so SQLite lexical order equals chronological order (M14.12).
+        S::Ts(s) => V::Text(
+            fhir_store::search::normalize_fhir_ts(s, fhir_store::search::UtcFormat::IsoZ)
+                .unwrap_or_else(|| s.clone()),
+        ),
+        S::Num(s) | S::Text(s) | S::Date(s) | S::Jsonb(s) => V::Text(s.clone()),
         // U4a: the checksum adjunct crosses as a BLOB, not as text. SQLite
         // compares BLOBs bytewise, which is what an equality probe needs.
         S::Bytes(b) => V::Blob(b.clone()),
@@ -3537,9 +3499,15 @@ impl SqliteStore {
                     [&id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
-                .ok();
+                .optional()
+                .store()?;
             let (version_id, prev_256, prev_3) = match prev {
-                Some((v, a, b)) => (v + 1, a, b),
+                Some((v, a, b)) => (
+                    v.checked_add(1)
+                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+                    a,
+                    b,
+                ),
                 None => (1, None, None),
             };
 
@@ -3628,7 +3596,7 @@ impl SqliteStore {
             let mut st = c
                 .prepare(&format!(
                     "SELECT \"rtype\", \"id\", \"version_id\", \"row_mac\" \
-                     FROM \"{s}\".\"fhir_sqlite_countersign\""
+                     FROM \"{s}\".\"fhir_sqlite_countersign\" ORDER BY \"seq\" ASC"
                 ))
                 .store()?;
             let countersigns = query_countersigns(&mut st)?;
@@ -3647,114 +3615,45 @@ impl SqliteStore {
                     ))
                     .store()?;
 
-                // Ordered by (id, version_id), so each resource's chain is walked
-                // in order and the tip resets when the id changes.
-                let mut cur = String::new();
-                let mut prior_256: Option<Vec<u8>> = None;
-                let mut prior_3: Option<Vec<u8>> = None;
-
                 let rows = query_audit_rows(&mut st)?;
+                let mut verifier = crate::chain::ChainVerifier::new(&keys);
 
-                for row in rows {
-                    let (
-                        id,
-                        version_id,
-                        ts,
-                        op,
-                        resource,
-                        actor,
-                        prev_256,
-                        row_256,
-                        prev_3,
-                        row_3,
-                        row_mac,
-                    ) = row;
-                    if id != cur {
-                        cur = id.clone();
-                        prior_256 = None;
-                        prior_3 = None;
-                    }
-
-                    let pre = crate::chain::preimage(
-                        &id,
-                        version_id,
-                        &ts,
-                        &op,
-                        resource.as_deref(),
-                        &actor,
-                    );
-
-                    // The keyed tag is checked even for rows that predate the
-                    // hash columns: those two gaps are independent, and skipping
-                    // the tag because the hashes are absent would silently narrow
-                    // what a keyed deployment actually verifies.
-                    // Verified against the row's *stored* `prev_hash`, not the
-                    // tip the walk arrived with. Those agree for an ordinary
-                    // row — and where they do not, the link check below is what
-                    // says so. Separating them is what lets an erasure tombstone
-                    // keep a meaningful tag: its predecessors were deleted on
-                    // purpose, so the walk reaches it with no prior, but the
-                    // hash it was signed over is still recorded on the row.
-                    // (The PostgreSQL original skips tombstones entirely here
-                    // and so cannot verify them at all; the ports are free to
-                    // differ, and this is strictly more checking.)
-                    check_mac(
-                        &keys,
-                        &countersigns,
-                        &rm.name,
-                        &id,
-                        version_id,
-                        row_mac.as_deref(),
-                        prev_256.as_deref(),
-                        &pre,
+                for (
+                    id,
+                    version_id,
+                    ts,
+                    op,
+                    resource,
+                    actor,
+                    prev_256,
+                    row_256,
+                    prev_3,
+                    row_3,
+                    row_mac,
+                ) in rows
+                {
+                    let countersign = countersigns
+                        .get(&(rm.name.clone(), id.clone(), version_id))
+                        .map(String::as_str);
+                    let verdict = verifier.check_row(
+                        &crate::chain::AuditRow {
+                            rtype: &rm.name,
+                            id: &id,
+                            version_id,
+                            last_updated: &ts,
+                            op: &op,
+                            resource: resource.as_deref(),
+                            actor: &actor,
+                            prev_sha256: prev_256.as_deref(),
+                            row_sha256: row_256.as_deref(),
+                            prev_sha3: prev_3.as_deref(),
+                            row_sha3: row_3.as_deref(),
+                            row_mac: row_mac.as_deref(),
+                            countersign,
+                        },
                         &mut breaks,
                     );
-
-                    // An erasure tombstone (M3.18) is a deliberate hole: the
-                    // versions it replaced were removed on purpose, so its
-                    // `prev_hash` points at a chain tip that no longer exists.
-                    // Checking its link would report every lawful erasure as
-                    // tampering — the loudest possible false positive, on the
-                    // one operation an operator most needs to trust. Its own
-                    // hash still becomes the tip for anything written after.
-                    if op == "X" {
-                        prior_256 = row_256;
-                        prior_3 = row_3;
-                        continue;
-                    }
-
-                    let (Some(stored_256), Some(stored_3)) = (&row_256, &row_3) else {
-                        prior_256 = row_256;
-                        prior_3 = row_3;
-                        continue;
-                    };
-
-                    let (want_256, want_3) =
-                        crate::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
-
-                    for (algorithm, stored, want, stored_link, prior) in [
-                        ("sha256", stored_256, &want_256, &prev_256, &prior_256),
-                        ("sha3-256", stored_3, &want_3, &prev_3, &prior_3),
-                    ] {
-                        let bad = !crate::chain::digests_equal(stored, want);
-                        let unlinked = stored_link.as_deref() != prior.as_deref();
-                        if bad || unlinked {
-                            breaks.push(crate::ChainBreak::new(
-                                rm.name.clone(),
-                                id.clone(),
-                                version_id,
-                                algorithm,
-                                match (bad, unlinked) {
-                                    (true, true) => "row hash and link both differ",
-                                    (true, false) => "row contents differ from their hash",
-                                    _ => "link to the previous version differs",
-                                },
-                            ));
-                        }
-                    }
-
-                    prior_256 = row_256;
-                    prior_3 = row_3;
+                    log_mac_warning(&rm.name, &id, version_id, verdict);
                 }
             }
             Ok(breaks)
@@ -3778,17 +3677,23 @@ impl SqliteStore {
     }
 }
 
-/// Verify one row's keyed tag, recording a finding only when the tag is present
-/// and wrong.
-///
-/// The distinctions matter more than the code length suggests:
-/// - **Absent** — written unkeyed. Not a finding.
-/// - **Unverifiable** — signed under a key this process does not hold. A warning,
-///   never a break: reporting it as tampering would train an operator to ignore
-///   the report, and the row may be perfectly sound.
-/// - **Mismatch** — a finding, and it stays one even if a counter-signature
-///   vouches for the row. Otherwise re-signing would be a way to bless forged
-///   history (M3.16d).
+fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
+    match verdict {
+        crate::chain::MacCheck::Unverifiable { key_id } => tracing::warn!(
+            %rtype, %id, version_id, %key_id,
+            "row is signed with a key this process does not hold; not checked"
+        ),
+        crate::chain::MacCheck::Malformed => tracing::warn!(
+            %rtype, %id, version_id,
+            "row_mac is not <key-id>:<hex>; not checked"
+        ),
+        crate::chain::MacCheck::Ok
+        | crate::chain::MacCheck::Absent
+        | crate::chain::MacCheck::Mismatch => {}
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn check_mac(
     keys: &crate::chain::KeyRing,
@@ -3801,47 +3706,20 @@ fn check_mac(
     pre: &[u8],
     breaks: &mut Vec<crate::ChainBreak>,
 ) {
-    use crate::chain::{self, MacCheck};
-
-    let own = keys.check(stored, prev_sha256, pre);
-    // A counter-signature stands in only where the original tag cannot be
-    // checked — never where it actively disagrees.
-    let verdict = match (
-        &own,
-        countersigns.get(&(rtype.to_string(), id.to_string(), version_id)),
-    ) {
-        (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => match keys.signing() {
-            Some(k)
-                if chain::digests_equal(
-                    chain::mac(k, prev_sha256, pre).as_bytes(),
-                    have.as_bytes(),
-                ) =>
-            {
-                MacCheck::Ok
-            }
-            _ => own,
-        },
-        _ => own,
-    };
-
-    match verdict {
-        MacCheck::Mismatch => breaks.push(crate::ChainBreak::new(
+    let cs = countersigns
+        .get(&(rtype.to_string(), id.to_string(), version_id))
+        .map(String::as_str);
+    let verdict = keys.check_with_countersign(stored, cs, prev_sha256, pre);
+    if verdict == crate::chain::MacCheck::Mismatch {
+        breaks.push(crate::ChainBreak::new(
             rtype,
             id,
             version_id,
             "hmac-sha256",
             "keyed tag does not match",
-        )),
-        MacCheck::Ok | MacCheck::Absent => {}
-        MacCheck::Unverifiable { key_id } => tracing::warn!(
-            %rtype, %id, version_id, %key_id,
-            "row is signed with a key this process does not hold; not checked"
-        ),
-        MacCheck::Malformed => tracing::warn!(
-            %rtype, %id, version_id,
-            "row_mac is not <key-id>:<hex>; not checked"
-        ),
+        ));
     }
+    log_mac_warning(rtype, id, version_id, verdict);
 }
 
 // --------------------------------------------------------------------- search
@@ -4066,7 +3944,8 @@ impl SqliteStore {
                     [&id],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
-                .ok();
+                .optional()
+                .store()?;
             let Some((last_version, tip_256, tip_3)) = tip else {
                 return Ok(crate::PurgeReport {
                     versions_erased: 0,
@@ -4298,12 +4177,9 @@ impl SqliteStore {
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
-        // Unguarded writes have nothing to race: `put` is one `BEGIN IMMEDIATE`
-        // and assigns its own version. Taking the gate for them would serialise
-        // every write in the process for no benefit.
-        if expected_version.is_none() {
-            return self.put_audited_locked(resource, None, audit).await;
-        }
+        // Hold `write_gate` for BOTH guarded and unguarded writes so an
+        // unguarded `put_audited` cannot commit between a concurrent guarded
+        // writer's `status` check and its `put` (lost update).
         self.attach().await?;
         let _lock = self.write_gate.lock().await;
         self.put_audited_locked(resource, expected_version, audit)
@@ -4338,9 +4214,9 @@ impl SqliteStore {
                 crate::ResourceStatus::Deleted(v) => {
                     return Err(StoreError::Conflict { expected, found: v });
                 }
-                // No version to disagree with. `found: 0` is the same shape the
-                // PostgreSQL store uses for "not there", and 0 is not a version
-                // any resource can have, since numbering starts at 1.
+                // `expected == 0` means "must not exist yet", matching
+                // PostgreSQL; any other expected version conflicts against `0`.
+                crate::ResourceStatus::Unknown if expected == 0 => {}
                 crate::ResourceStatus::Unknown => {
                     return Err(StoreError::Conflict { expected, found: 0 });
                 }
@@ -4420,7 +4296,13 @@ impl SqliteStore {
             let s = escape_ident(&schema);
             let mut out = Vec::new();
             for t in &def.targets {
-                let TargetKind::Reference { c_type, c_id, .. } = &t.kind else {
+                let TargetKind::Reference {
+                    c_type,
+                    c_id,
+                    types,
+                    ..
+                } = &t.kind
+                else {
                     continue;
                 };
                 let table = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
@@ -4436,7 +4318,11 @@ impl SqliteStore {
                            AND \"{c_type}\" IS NOT NULL AND \"{c_id}\" IS NOT NULL"
                     );
                     let mut st = c.prepare(&sql).store()?;
-                    out.extend(query_reference_rows(&mut st, chunk)?);
+                    for (rt, rid) in query_reference_rows(&mut st, chunk)? {
+                        if types.is_empty() || types.iter().any(|allowed| allowed == &rt) {
+                            out.push((rt, rid));
+                        }
+                    }
                 }
             }
             Ok(out)

@@ -197,3 +197,49 @@ pub fn regenerate(
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asset_error_display_and_missing_definitions_fail() {
+        let d = AssetError::Definitions(PathBuf::from("/no/such/defs"));
+        assert!(d.to_string().contains("/no/such/defs"));
+        let g = AssetError::Generate("bad".into());
+        assert!(g.to_string().contains("bad"));
+        let io = AssetError::from(std::io::Error::other("disk"));
+        assert!(io.to_string().contains("disk"));
+        assert!(assets_root().ends_with("assets"));
+
+        let missing = std::env::temp_dir().join("fhir-oracle-no-such-defs-dir");
+        assert!(matches!(
+            regenerate(&missing, &missing, false),
+            Err(AssetError::Definitions(_))
+        ));
+
+        // Existing empty dir misses `r3/fhir-definitions-json`.
+        let empty =
+            std::env::temp_dir().join(format!("fhir-oracle-empty-defs-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&empty);
+        assert!(matches!(
+            regenerate(&empty, &empty, false),
+            Err(AssetError::Definitions(_))
+        ));
+        let _ = std::fs::remove_dir_all(&empty);
+
+        // `write = true` into an isolated temp assets directory exercises file writing & CHECKSUMS.txt.
+        if let Some(defs) = definitions_root() {
+            let out_dir = std::env::temp_dir()
+                .join(format!("fhir-oracle-assets-write-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&out_dir);
+            let arts = regenerate(&defs, &out_dir, true).expect("write assets");
+            assert_eq!(arts.len(), VERSIONS.len());
+            assert!(arts.iter().all(|a| a.rewritten && !a.is_current()));
+            assert!(out_dir.join("CHECKSUMS.txt").exists());
+            let second = regenerate(&defs, &out_dir, true).expect("second write");
+            assert!(second.iter().all(|a| !a.rewritten && a.is_current()));
+            let _ = std::fs::remove_dir_all(&out_dir);
+        }
+    }
+}

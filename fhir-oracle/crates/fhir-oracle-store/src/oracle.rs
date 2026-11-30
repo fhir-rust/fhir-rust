@@ -207,59 +207,6 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `O10.4b`: dropped columns — or columns of dropped tables — whose element
-/// path reappears in a *different* table of the new map. That is the shape a
-/// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
-/// and it must be told apart from a genuine removal before the destructive
-/// gate can be trusted. Returns `(old table, column, new table)`.
-fn moved_columns(old_map: &RelMap, new_map: &RelMap) -> Vec<(String, String, String)> {
-    use std::collections::{HashMap, HashSet};
-    let mut new_paths: HashMap<&str, &str> = HashMap::new();
-    let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for rm in new_map.resources.values() {
-        for t in &rm.tables {
-            let set = new_cols_by_table.entry(t.name.as_str()).or_default();
-            for c in &t.cols {
-                set.insert(c.name.as_str());
-                if !c.path.is_empty() {
-                    new_paths.insert(c.path.as_str(), t.name.as_str());
-                }
-            }
-        }
-    }
-    let mut moved = Vec::new();
-    for rm in old_map.resources.values() {
-        for t in &rm.tables {
-            let kept = new_cols_by_table.get(t.name.as_str());
-            for c in &t.cols {
-                let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
-                if !dropped || c.path.is_empty() {
-                    continue;
-                }
-                if let Some(&nt) = new_paths.get(c.path.as_str())
-                    && nt != t.name
-                {
-                    moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
-                }
-            }
-        }
-    }
-    moved
-}
-
-fn hex_decode(s: &str) -> Result<Vec<u8>, StoreError> {
-    if !s.len().is_multiple_of(2) {
-        return Err(StoreError::Other("bad hex asset".into()));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))
-        })
-        .collect()
-}
-
 /// Write one meta value in chunks small enough to bind as `VARCHAR2` in SQL
 /// context (< 4000 bytes; `ORA-01461` otherwise — the map asset is around a
 /// megabyte of hex, far past any string-bind limit, and chunked rows sidestep
@@ -589,8 +536,11 @@ impl OracleStore {
                             .into(),
                     )
                 })?;
-                let old_map = RelMap::from_gz_bytes(&hex_decode(&old_hex)?)
-                    .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+                let old_map = RelMap::from_gz_bytes(
+                    &crate::chain::hex_decode(&old_hex)
+                        .map_err(|_| StoreError::Other("bad hex asset".into()))?,
+                )
+                .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
                 let (adds, drops) = diff_maps(&map, &old_map)?;
                 // O10.4b: a moved column is not a drop. A map change that
@@ -601,7 +551,7 @@ impl OracleStore {
                 // independent of the flag; an empty source proceeds. Checked
                 // before the destructive gate: "rerun with allow_destructive"
                 // is the wrong advice for a relocation.
-                let moved = moved_columns(&old_map, &map);
+                let moved = old_map.moved_columns(&map);
                 let mut data_bearing: Vec<String> = Vec::new();
                 for (t, col, nt) in &moved {
                     let has: i64 = conn
@@ -874,7 +824,8 @@ impl OracleStore {
                                 }
                                 .map_err(db_err)?;
                                 let mut out = Vec::new();
-                                for row in result.flatten() {
+                                for row in result {
+                                    let row = row.map_err(db_err)?;
                                     let rid: String = row.get(0).map_err(db_err)?;
                                     let v: String = row.get(1).map_err(db_err)?;
                                     out.push((rid, v));
@@ -886,7 +837,10 @@ impl OracleStore {
                             }
                             let n = rows.len();
                             for (rid, v) in &rows {
-                                let folded = fhir_oracle_map::fold::fold(v);
+                                // `ColTy::TextIdx` on Oracle is `VARCHAR2(450 CHAR)`:
+                                // bound the folded key so >450-char strings do not
+                                // fail with `ORA-12899`.
+                                let folded = fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS);
                                 // An empty fold stays NULL, exactly as the
                                 // write path leaves it.
                                 if !folded.is_empty() {
@@ -1175,15 +1129,24 @@ impl OracleStore {
             let s = quote_ident(&map.schema);
 
             // M14.19: READ ONLY can return ORA-01466 immediately after
-            // schema DDL. A serializable transaction supplies the snapshot.
-            conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
-                .map_err(db_err)?;
-            let result = recon_with_map(&conn, &s, rm, &id);
-            if let Err(err) = conn.rollback() {
-                let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
-                return Err(db_err(err));
+            // schema DDL. A serializable transaction supplies the snapshot;
+            // retry transiently on ORA-08177 serialization conflicts.
+            for attempt in 0..4u8 {
+                conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
+                    .map_err(db_err)?;
+                let result = recon_with_map(&conn, &s, rm, &id);
+                if let Err(err) = conn.rollback() {
+                    let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
+                    return Err(db_err(err));
+                }
+                match result {
+                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
+                        continue;
+                    }
+                    other => return other,
+                }
             }
-            result
+            unreachable!("loop always returns on attempt == 3")
         })
         .await
         .map_err(join_err)?
@@ -1265,7 +1228,8 @@ impl OracleStore {
             );
             match row {
                 Ok(r) => Ok(Some(hist_entry(&r)?)),
-                Err(_) => Ok(None),
+                Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => Ok(None),
+                Err(e) => Err(db_err(e)),
             }
         })
         .await
@@ -1416,15 +1380,24 @@ impl OracleStore {
             let cs_table = qualified(&map.schema, "fhir_oracle_countersign");
             let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
                 std::collections::HashMap::new();
-            if let Ok(rows) = conn.query(&format!("SELECT \"rtype\",\"id\",\"version_id\",\"row_mac\" FROM {cs_table}"), &[]) {
-                for row in rows {
-                    let row = row.map_err(db_err)?;
-                    let rtype: String = col(&row, 0, "rtype")?;
-                    let id: String = col(&row, 1, "id")?;
-                    let version_id: i64 = col(&row, 2, "version_id")?;
-                    let row_mac: String = col(&row, 3, "row_mac")?;
-                    countersigns.insert((rtype, id, version_id), row_mac);
+            match conn.query(
+                &format!("SELECT \"rtype\",\"id\",\"version_id\",\"row_mac\" FROM {cs_table} ORDER BY \"seq\" ASC"),
+                &[],
+            ) {
+                Ok(rows) => {
+                    for row in rows {
+                        let row = row.map_err(db_err)?;
+                        let rtype: String = col(&row, 0, "rtype")?;
+                        let id: String = col(&row, 1, "id")?;
+                        let version_id: i64 = col(&row, 2, "version_id")?;
+                        let row_mac: String = col(&row, 3, "row_mac")?;
+                        countersigns.insert((rtype, id, version_id), row_mac);
+                    }
                 }
+                // A schema predating the countersign table raises ORA-00942;
+                // every other error must propagate rather than hiding tampering.
+                Err(e) if e.db_error().is_some_and(|d| d.code() == 942) => {}
+                Err(e) => return Err(db_err(e)),
             }
 
             for rm in map.resources.values() {
@@ -1443,9 +1416,7 @@ impl OracleStore {
                     )
                     .map_err(db_err)?;
 
-                let mut cur = String::new();
-                let mut prior_256: Option<Vec<u8>> = None;
-                let mut prior_3: Option<Vec<u8>> = None;
+                let mut verifier = crate::chain::ChainVerifier::new(&keys);
 
                 for row in rows {
                     let row = row.map_err(db_err)?;
@@ -1454,7 +1425,7 @@ impl OracleStore {
                     // TIMESTAMP(6) formatted to match `utc_micros`'s own
                     // output exactly, or every row fails to verify against
                     // itself — see `fhir-mssql`'s analogous comment on
-                    // `hist_entry`, which this port could not confirm live.
+                    // `hist_entry`.
                     let last_updated = fmt_ora_micros(&col::<oracle::sql_type::Timestamp>(
                         &row,
                         2,
@@ -1469,52 +1440,28 @@ impl OracleStore {
                     let row_3: Option<Vec<u8>> = col_opt(&row, 9, "row_hash_sha3")?;
                     let row_mac: Option<String> = col_opt(&row, 10, "row_mac")?;
 
-                    if id != cur {
-                        cur.clone_from(&id);
-                        prior_256 = None;
-                        prior_3 = None;
-                    }
-
-                    let pre = crate::chain::preimage(&id, version_id, &last_updated, &op, resource.as_deref(), &actor);
-
-                    check_mac(&keys, &countersigns, &rm.name, &id, version_id, row_mac.as_deref(), prev_256.as_deref(), &pre, &mut breaks);
-
-                    if op == "P" {
-                        prior_256 = row_256;
-                        prior_3 = row_3;
-                        continue;
-                    }
-
-                    let (Some(stored_256), Some(stored_3)) = (&row_256, &row_3) else {
-                        prior_256 = row_256;
-                        prior_3 = row_3;
-                        continue;
-                    };
-
-                    let (want_256, want_3) = crate::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
-                    for (algorithm, stored, want, stored_link, prior) in [
-                        ("sha256", stored_256, &want_256, &prev_256, &prior_256),
-                        ("sha3-256", stored_3, &want_3, &prev_3, &prior_3),
-                    ] {
-                        let bad = !crate::chain::digests_equal(stored, want);
-                        let unlinked = stored_link.as_deref() != prior.as_deref();
-                        if bad || unlinked {
-                            breaks.push(crate::ChainBreak::new(
-                                rm.name.clone(),
-                                id.clone(),
-                                version_id,
-                                algorithm,
-                                match (bad, unlinked) {
-                                    (true, true) => "row hash and link both differ",
-                                    (true, false) => "row contents differ from their hash",
-                                    _ => "link to the previous version differs",
-                                },
-                            ));
-                        }
-                    }
-
-                    prior_256 = row_256;
-                    prior_3 = row_3;
+                    let countersign = countersigns
+                        .get(&(rm.name.clone(), id.clone(), version_id))
+                        .map(String::as_str);
+                    let verdict = verifier.check_row(
+                        &crate::chain::AuditRow {
+                            rtype: &rm.name,
+                            id: &id,
+                            version_id,
+                            last_updated: &last_updated,
+                            op: &op,
+                            resource: resource.as_deref(),
+                            actor: &actor,
+                            prev_sha256: prev_256.as_deref(),
+                            row_sha256: row_256.as_deref(),
+                            prev_sha3: prev_3.as_deref(),
+                            row_sha3: row_3.as_deref(),
+                            row_mac: row_mac.as_deref(),
+                            countersign,
+                        },
+                        &mut breaks,
+                    );
+                    log_mac_warning(&rm.name, &id, version_id, verdict);
                 }
             }
             Ok(breaks)
@@ -1524,59 +1471,19 @@ impl OracleStore {
     }
 }
 
-/// Verify one row's keyed tag — ported from `fhir-mssql-store`'s
-/// `check_mac`, which is itself ported from `fhir-mysql-store`'s. Records a
-/// finding only when the tag is present and wrong.
-#[allow(clippy::too_many_arguments)]
-fn check_mac(
-    keys: &crate::chain::KeyRing,
-    countersigns: &std::collections::HashMap<(String, String, i64), String>,
-    rtype: &str,
-    id: &str,
-    version_id: i64,
-    stored: Option<&str>,
-    prev_sha256: Option<&[u8]>,
-    pre: &[u8],
-    breaks: &mut Vec<crate::ChainBreak>,
-) {
-    use crate::chain::MacCheck;
-
-    let own = keys.check(stored, prev_sha256, pre);
-    let verdict = match (
-        &own,
-        countersigns.get(&(rtype.to_string(), id.to_string(), version_id)),
-    ) {
-        (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => match keys.signing() {
-            Some(k)
-                if crate::chain::digests_equal(
-                    crate::chain::mac(k, prev_sha256, pre).as_bytes(),
-                    have.as_bytes(),
-                ) =>
-            {
-                MacCheck::Ok
-            }
-            _ => own,
-        },
-        _ => own,
-    };
-
+fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
     match verdict {
-        MacCheck::Mismatch => breaks.push(crate::ChainBreak::new(
-            rtype,
-            id,
-            version_id,
-            "hmac-sha256",
-            "keyed tag does not match",
-        )),
-        MacCheck::Ok | MacCheck::Absent => {}
-        MacCheck::Unverifiable { key_id } => tracing::warn!(
+        crate::chain::MacCheck::Unverifiable { key_id } => tracing::warn!(
             %rtype, %id, version_id, %key_id,
             "row is signed with a key this process does not hold; not checked"
         ),
-        MacCheck::Malformed => tracing::warn!(
+        crate::chain::MacCheck::Malformed => tracing::warn!(
             %rtype, %id, version_id,
             "row_mac is not <key-id>:<hex>; not checked"
         ),
+        crate::chain::MacCheck::Ok
+        | crate::chain::MacCheck::Absent
+        | crate::chain::MacCheck::Mismatch => {}
     }
 }
 
@@ -1615,12 +1522,14 @@ impl OracleStore {
             );
 
             let result = (|| -> Result<crate::PurgeReport, StoreError> {
-                let existed = conn
-                    .query_row(
-                        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-                        &[&id],
-                    )
-                    .is_ok();
+                let existed = match conn.query_row(
+                    &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
+                    &[&id],
+                ) {
+                    Ok(_) => true,
+                    Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => false,
+                    Err(e) => return Err(db_err(e)),
+                };
 
                 // Counted before the delete, the same fix `fhir-mssql` needed
                 // live (its `ExecuteResult::total()` double-counted a nested
@@ -1636,6 +1545,35 @@ impl OracleStore {
                         .map_err(db_err)?,
                     "erased version count",
                 )?;
+                if !existed && versions_erased == 0 {
+                    return Ok(crate::PurgeReport {
+                        versions_erased: 0,
+                        existed: false,
+                    });
+                }
+
+                // Capture the chain tip before erasing so the tombstone links to
+                // the terminated chain and advances `version_id` monotonically.
+                let (tomb_version, prev_hash, prev_sha3) = match conn.query_row(
+                    &format!(
+                        "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" \
+                         FROM {hist} WHERE \"id\" = :1 ORDER BY \"version_id\" DESC \
+                         FETCH FIRST 1 ROWS ONLY"
+                    ),
+                    &[&id],
+                ) {
+                    Ok(row) => {
+                        let last_v: i64 = col(&row, 0, "version_id")?;
+                        let next_v = last_v.checked_add(1).ok_or_else(|| {
+                            StoreError::Unsupported("version_id overflow".to_string())
+                        })?;
+                        let h256: Option<Vec<u8>> = col_opt(&row, 1, "row_hash")?;
+                        let h3: Option<Vec<u8>> = col_opt(&row, 2, "row_hash_sha3")?;
+                        (next_v, h256, h3)
+                    }
+                    Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => (1, None, None),
+                    Err(e) => return Err(db_err(e)),
+                };
 
                 // The `M3.17` append-only trigger's escape hatch (`M14.29`):
                 // `CLIENT_INFO` is connection-scoped, not transaction-scoped,
@@ -1665,9 +1603,12 @@ impl OracleStore {
                 }
 
                 let ts = utc_micros(std::time::SystemTime::now());
-                let pre = crate::chain::preimage(&id, 0, &ts, "P", None, &audit.actor);
-                let (row_hash, row_sha3) = crate::chain::link(None, None, &pre);
-                let row_mac = keys.signing().map(|k| crate::chain::mac(k, None, &pre));
+                let pre = crate::chain::preimage(&id, tomb_version, &ts, "P", None, &audit.actor);
+                let (row_hash, row_sha3) =
+                    crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);
+                let row_mac = keys
+                    .signing()
+                    .map(|k| crate::chain::mac(k, prev_hash.as_deref(), &pre));
 
                 let cols = [
                     "\"id\"",
@@ -1679,7 +1620,9 @@ impl OracleStore {
                     "\"client\"",
                     "\"request_id\"",
                     "\"reason\"",
+                    "\"prev_hash\"",
                     "\"row_hash\"",
+                    "\"prev_hash_sha3\"",
                     "\"row_hash_sha3\"",
                     "\"row_mac\"",
                 ]
@@ -1687,7 +1630,7 @@ impl OracleStore {
                 .to_vec();
                 let vals = vec![
                     Bound::Str(Some(id.clone())),
-                    Bound::I64(Some(0)),
+                    Bound::I64(Some(tomb_version)),
                     Bound::Timestamp(parse_ts(&ts)),
                     Bound::Str(Some("P".to_string())),
                     Bound::Str(Some(audit.actor.clone())),
@@ -1695,7 +1638,9 @@ impl OracleStore {
                     Bound::Str(audit.client.clone()),
                     Bound::Str(audit.request_id.clone()),
                     Bound::Str(audit.reason.clone()),
+                    Bound::Bytes(prev_hash),
                     Bound::Bytes(Some(row_hash)),
+                    Bound::Bytes(prev_sha3),
                     Bound::Bytes(Some(row_sha3)),
                     Bound::Str(row_mac),
                 ];
@@ -1989,13 +1934,12 @@ impl ToSql for Bound {
 /// in a trailing `Z` and whether a fractional second is present. Both are
 /// handled by stripping `Z` and parsing with an optional-fraction format.
 ///
-/// Returns `None` (not a `Result`) on anything unparseable, which callers
-/// turn into a null bind rather than a hard failure — an offset-bearing
-/// instant (`+02:00`) is a shape this has not been run against and this
-/// store would rather store nothing than store the wrong instant.
+/// Parse an ISO-8601 dateTime (including `Z` or `±HH:MM` offsets) into an
+/// Oracle `TIMESTAMP` in UTC, so offset-bearing instants are searchable
+/// instead of silently binding as `NULL`.
 fn parse_ts(s: &str) -> Option<oracle::sql_type::Timestamp> {
-    let s = s.strip_suffix('Z').unwrap_or(s);
-    let d: jiff::civil::DateTime = s.parse().ok()?;
+    let utc = fhir_store::search::normalize_fhir_ts(s, fhir_store::search::UtcFormat::IsoNoZ)?;
+    let d: jiff::civil::DateTime = utc.parse().ok()?;
     to_ora_ts(d)
 }
 
@@ -2079,6 +2023,22 @@ fn insert_row(
     conn.execute(&sql, &refs)
         .map_err(|e| StoreError::Other(format!("insert: {e}\n{sql}")))?;
     Ok(())
+}
+
+/// Width of `ColTy::TextIdx` (`VARCHAR2(450 CHAR)`) in `fhir-oracle-map::ddl`.
+const NORM_BOUND_CHARS: usize = 450;
+
+fn sqlval_for_col(col: &str, v: &fhir_oracle_map::shred::SqlVal) -> Bound {
+    // `_norm` columns are `ColTy::TextIdx` (`VARCHAR2(450 CHAR)`): bound folded
+    // text to `NORM_BOUND_CHARS` so >450-char strings do not fail with `ORA-12899`.
+    if col.ends_with("_norm")
+        && let fhir_oracle_map::shred::SqlVal::Text(s) = v
+        && s.chars().count() > NORM_BOUND_CHARS
+    {
+        let truncated: String = s.chars().take(NORM_BOUND_CHARS).collect();
+        return Bound::Str(Some(truncated));
+    }
+    sqlval(v)
 }
 
 fn sqlval(v: &fhir_oracle_map::shred::SqlVal) -> Bound {
@@ -2698,7 +2658,7 @@ fn write_shredded(
     for r in out.rows.iter().filter(|r| r.table == 0) {
         for (name, v) in &r.cols {
             cols.push(quote_ident(name));
-            vals.push(sqlval(v));
+            vals.push(sqlval_for_col(name, v));
         }
     }
     insert_row(conn, &format!("{s}.{base}"), &cols, &vals)?;
@@ -2740,7 +2700,7 @@ fn write_shredded(
                     r.cols
                         .iter()
                         .find(|(c, _)| c == n)
-                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval(v)),
+                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval_for_col(n, v)),
                 );
             }
             insert_row(conn, &format!("{s}.{}", quote_ident(&t.name)), &cols, &vals)?;
@@ -2757,7 +2717,7 @@ fn write_shredded(
             let ext_ord = e.ext_ord.to_string();
             let modifier = u8::from(e.modifier).to_string();
             let key = surrogate_key(&[id, &e.path, &ords, &modifier, &ext_ord, &e.leaf]);
-            let cols = [
+            let mut cols = [
                 "\"key_hash\"",
                 "\"rid\"",
                 "\"path\"",
@@ -2773,7 +2733,7 @@ fn write_shredded(
             ]
             .map(String::from)
             .to_vec();
-            let vals = vec![
+            let mut vals = vec![
                 Bound::Bytes(Some(key.to_vec())),
                 Bound::Str(Some(id.to_string())),
                 Bound::Str(Some(e.path.clone())),
@@ -2787,6 +2747,26 @@ fn write_shredded(
                 Bound::Str(num.map(str::to_string)),
                 Bound::I64(b.map(i64::from)),
             ];
+            for a in &t.adjunct_cols {
+                let src = match a.source.as_str() {
+                    "url" => e.url.as_deref(),
+                    "v_text" => text,
+                    "leaf" => Some(e.leaf.as_str()),
+                    _ => None,
+                };
+                if let Some(idx) = &a.bounded {
+                    cols.push(quote_ident(idx));
+                    vals.push(Bound::Str(
+                        src.map(|v| fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS)),
+                    ));
+                }
+                if let Some(dig) = &a.digest {
+                    cols.push(quote_ident(dig));
+                    vals.push(Bound::Bytes(
+                        src.map(|v| fhir_oracle_map::fold::digest(v).to_vec()),
+                    ));
+                }
+            }
             insert_row(conn, &format!("{s}.{}", quote_ident(&t.name)), &cols, &vals)?;
         }
     }
@@ -2796,7 +2776,7 @@ fn write_shredded(
             let (kind, text, num, b) = d.val.cols();
             let ords = fmt_ords(&d.ords);
             let key = surrogate_key(&[id, &d.path, &ords, &d.leaf]);
-            let cols = [
+            let mut cols = [
                 "\"key_hash\"",
                 "\"rid\"",
                 "\"path\"",
@@ -2809,7 +2789,7 @@ fn write_shredded(
             ]
             .map(String::from)
             .to_vec();
-            let vals = vec![
+            let mut vals = vec![
                 Bound::Bytes(Some(key.to_vec())),
                 Bound::Str(Some(id.to_string())),
                 Bound::Str(Some(d.path.clone())),
@@ -2820,6 +2800,25 @@ fn write_shredded(
                 Bound::Str(num.map(str::to_string)),
                 Bound::I64(b.map(i64::from)),
             ];
+            for a in &t.adjunct_cols {
+                let src = match a.source.as_str() {
+                    "v_text" => text,
+                    "leaf" => Some(d.leaf.as_str()),
+                    _ => None,
+                };
+                if let Some(idx) = &a.bounded {
+                    cols.push(quote_ident(idx));
+                    vals.push(Bound::Str(
+                        src.map(|v| fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS)),
+                    ));
+                }
+                if let Some(dig) = &a.digest {
+                    cols.push(quote_ident(dig));
+                    vals.push(Bound::Bytes(
+                        src.map(|v| fhir_oracle_map::fold::digest(v).to_vec()),
+                    ));
+                }
+            }
             insert_row(conn, &format!("{s}.{}", quote_ident(&t.name)), &cols, &vals)?;
         }
     }

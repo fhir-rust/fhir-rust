@@ -264,5 +264,10 @@ mod tests {
         );
         // The precision of 9.60 is what a lab reported; it must survive.
         assert!(got.contains("9.60"));
+        // Cover \r, \b, \f control-character escapes in write_string.
+        assert_eq!(
+            canonicalize(&Value::String("a\rb\u{08}c\u{0c}d".into())),
+            r#""a\rb\bc\fd""#
+        );
     }
 }

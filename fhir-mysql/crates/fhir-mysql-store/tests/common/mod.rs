@@ -25,8 +25,6 @@
 //!    failure, because a run that was promised a database and reached none
 //!    must be red.
 
-#![allow(dead_code)]
-
 use std::sync::OnceLock;
 
 /// Where `scripts/db.sh up` publishes this engine. Kept in step with that

@@ -256,61 +256,8 @@ fn canon_of(stored: &str) -> String {
     }
 }
 
-/// `O10.4b`: dropped columns — or columns of dropped tables — whose element
-/// path reappears in a *different* table of the new map. That is the shape a
-/// relocation (`G2.6a`'s force-split, **F-90**) takes in the generic diff,
-/// and it must be told apart from a genuine removal before the destructive
-/// gate can be trusted. Returns `(old table, column, new table)`.
-fn moved_columns(old_map: &RelMap, new_map: &RelMap) -> Vec<(String, String, String)> {
-    use std::collections::{HashMap, HashSet};
-    let mut new_paths: HashMap<&str, &str> = HashMap::new();
-    let mut new_cols_by_table: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for rm in new_map.resources.values() {
-        for t in &rm.tables {
-            let set = new_cols_by_table.entry(t.name.as_str()).or_default();
-            for c in &t.cols {
-                set.insert(c.name.as_str());
-                if !c.path.is_empty() {
-                    new_paths.insert(c.path.as_str(), t.name.as_str());
-                }
-            }
-        }
-    }
-    let mut moved = Vec::new();
-    for rm in old_map.resources.values() {
-        for t in &rm.tables {
-            let kept = new_cols_by_table.get(t.name.as_str());
-            for c in &t.cols {
-                let dropped = kept.is_none_or(|set| !set.contains(c.name.as_str()));
-                if !dropped || c.path.is_empty() {
-                    continue;
-                }
-                if let Some(&nt) = new_paths.get(c.path.as_str())
-                    && nt != t.name
-                {
-                    moved.push((t.name.clone(), c.name.clone(), nt.to_string()));
-                }
-            }
-        }
-    }
-    moved
-}
-
 fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn hex_decode(s: &str) -> Result<Vec<u8>, StoreError> {
-    if !s.len().is_multiple_of(2) {
-        return Err(StoreError::Other("bad hex asset".into()));
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))
-        })
-        .collect()
+    crate::chain::hex_encode(bytes)
 }
 
 /// The advisory-lock key for one set of conditional criteria.
@@ -739,7 +686,8 @@ impl Store {
                 )
             })?
             .get(0);
-        let old_bytes = hex_decode(&old_hex)?;
+        let old_bytes = crate::chain::hex_decode(&old_hex)
+            .map_err(|_| StoreError::Other("bad hex asset".into()))?;
         let old_map = RelMap::from_gz_bytes(&old_bytes)
             .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
@@ -819,7 +767,7 @@ impl Store {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = moved_columns(&old_map, &self.map);
+        let moved = old_map.moved_columns(&self.map);
         if !moved.is_empty() && !opts.reshred_moved {
             let mut data_bearing: Vec<String> = Vec::new();
             for (t, c, nt) in &moved {
@@ -1266,7 +1214,11 @@ impl Store {
             )
             .await?
             .get(0);
-        let version = old.unwrap_or(0).max(last_any.unwrap_or(0)) + 1;
+        let version = old
+            .unwrap_or(0)
+            .max(last_any.unwrap_or(0))
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
         insert_shredded(tx, &self.map, rm, &id, version, &out, None).await?;
         let op = if old.is_some() { "U" } else { "C" };
         append_history(
@@ -1823,7 +1775,9 @@ impl Store {
             &[&id],
         )
         .await?;
-        let version = old + 1;
+        let version = old
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
         append_history(tx, s, &hist, id, version, "D", None, audit, &self.keys).await?;
         Ok(true)
     }
@@ -2025,12 +1979,20 @@ impl Store {
         tx.batch_execute("SET LOCAL fhir_postgresql.erasure = 'on'")
             .await?;
 
+        // Lock the base row (if present) and history tip so a concurrent `put`
+        // cannot race between reading the chain tip and erasing the rows.
+        tx.query_opt(
+            &format!("SELECT 1 FROM \"{s}\".\"{base}\" WHERE \"id\" = $1 FOR UPDATE"),
+            &[&id],
+        )
+        .await?;
+
         let last = tx
             .query_opt(
                 &format!(
                     "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" \
                      FROM \"{s}\".\"{hist}\" \
-                     WHERE \"id\" = $1 ORDER BY \"version_id\" DESC LIMIT 1"
+                     WHERE \"id\" = $1 ORDER BY \"version_id\" DESC LIMIT 1 FOR UPDATE"
                 ),
                 &[&id],
             )
@@ -2070,7 +2032,9 @@ impl Store {
             )
             .await?
             .get(0);
-        let tomb_version = last_version + 1;
+        let tomb_version = last_version
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
         let pre = crate::chain::preimage(id, tomb_version, &ts_utc, "X", None, &audit.actor);
         let (tomb_256, tomb_3) =
             crate::chain::link(terminated_hash.as_deref(), terminated_sha3.as_deref(), &pre);
@@ -2266,14 +2230,12 @@ impl Store {
                 let resource: Option<String> = row.get(4);
                 let actor: String = row.get(5);
                 let prev: Option<Vec<u8>> = row.get(6);
-                let pre = crate::chain::preimage(
-                    &id,
-                    version_id,
-                    &ts_utc,
-                    &op,
-                    resource.as_deref(),
-                    &actor,
-                );
+                // Canonicalized in Rust, exactly as `append_history` and
+                // `verify_audit` do (`M14.12`, F-07); PostgreSQL's `jsonb::text`
+                // reorders keys and adds whitespace.
+                let canon = resource.as_deref().map(canon_of);
+                let pre =
+                    crate::chain::preimage(&id, version_id, &ts_utc, &op, canon.as_deref(), &actor);
                 let tag = crate::chain::mac(key, prev.as_deref(), &pre);
                 tx.execute(
                     &format!(
@@ -2335,7 +2297,7 @@ impl Store {
     }
 
     pub async fn verify_audit(&self) -> Result<Vec<ChainBreak>, StoreError> {
-        use crate::chain::{self, MacCheck};
+        use crate::chain::MacCheck;
         let s = &self.map.schema;
         let client = self.pool.get().await?;
         let mut breaks = Vec::new();
@@ -2362,22 +2324,29 @@ impl Store {
                     &[],
                 )
                 .await?;
-            let countersigns: std::collections::HashMap<(String, i64), String> = client
+            let countersigns: std::collections::HashMap<(String, i64), String> = match client
                 .query(
                     &format!(
                         "SELECT \"id\", \"version_id\", \"row_mac\" \
-                         FROM \"{s}\".\"fhir_postgresql_countersign\" WHERE \"rtype\" = $1"
+                         FROM \"{s}\".\"fhir_postgresql_countersign\" \
+                         WHERE \"rtype\" = $1 ORDER BY \"seq\" ASC"
                     ),
                     &[&rm.name],
                 )
                 .await
-                // A schema predating the table verifies exactly as before.
-                .unwrap_or_default()
-                .into_iter()
-                .map(|r| ((r.get(0), r.get(1)), r.get(2)))
-                .collect();
-            let mut prev_id = String::new();
-            let (mut prior_256, mut prior_3): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+            {
+                Ok(rows) => rows
+                    .into_iter()
+                    .map(|r| ((r.get(0), r.get(1)), r.get(2)))
+                    .collect(),
+                // A schema predating the countersign table verifies as before;
+                // real DB/permission failures must propagate rather than hiding tampering.
+                Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_TABLE) => {
+                    std::collections::HashMap::new()
+                }
+                Err(e) => return Err(e.into()),
+            };
+            let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
             for row in rows {
                 let id: String = row.get(0);
                 let version_id: i64 = row.get(1);
@@ -2391,91 +2360,30 @@ impl Store {
                 let row_sha3: Option<Vec<u8>> = row.get(9);
                 let row_mac: Option<String> = row.get(10);
 
-                if id != prev_id {
-                    prev_id.clone_from(&id);
-                    prior_256 = None;
-                    prior_3 = None;
-                }
-                // A tombstone terminates a chain rather than continuing it
-                // (M3.18); it is not a break.
-                if op == "X" {
-                    prior_256 = row_hash;
-                    prior_3 = row_sha3;
-                    continue;
-                }
-                // Rows written before the audit columns existed carry no
-                // digest. That is where the chain begins, not tampering —
-                // claiming a break where there is only history would train an
-                // operator to ignore the report.
-                let (Some(stored_256), Some(stored_3)) = (&row_hash, &row_sha3) else {
-                    prior_256 = row_hash;
-                    prior_3 = row_sha3;
-                    continue;
-                };
-
                 // Canonicalized in Rust, exactly as the writer did (`M14.12`).
                 let canon = resource.as_deref().map(canon_of);
-                let pre = chain::preimage(&id, version_id, &ts_utc, &op, canon.as_deref(), &actor);
-                let (want_256, want_3) =
-                    chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
-
-                for (algorithm, stored, want, stored_link, prior) in [
-                    ("sha256", stored_256, &want_256, &prev_hash, &prior_256),
-                    ("sha3-256", stored_3, &want_3, &prev_sha3, &prior_3),
-                ] {
-                    let bad = !chain::digests_equal(stored, want);
-                    let unlinked = stored_link.as_deref() != prior.as_deref();
-                    if bad || unlinked {
-                        breaks.push(ChainBreak::new(
-                            rm.name.clone(),
-                            id.clone(),
-                            version_id,
-                            algorithm,
-                            match (bad, unlinked) {
-                                (true, true) => "row hash and link both differ",
-                                (true, false) => "row contents differ from their hash",
-                                _ => "link to the previous version differs",
-                            },
-                        ));
-                    }
-                }
-
-                // Only a mismatch is a finding. The other outcomes say the
-                // row could not be checked, which is a different claim and
-                // must not be reported as tampering.
-                let own = self
-                    .keys
-                    .check(row_mac.as_deref(), prior_256.as_deref(), &pre);
-                // A counter-signature stands in once a key has been retired
-                // (M3.16d), but only where the original tag cannot be
-                // checked. A row whose own tag *mismatches* stays a finding
-                // regardless of what later vouched for it — otherwise
-                // re-signing would be a way to bless forged history.
-                let verdict = match (&own, countersigns.get(&(id.clone(), version_id))) {
-                    (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => {
-                        match self.keys.signing() {
-                            Some(k)
-                                if chain::digests_equal(
-                                    chain::mac(k, prior_256.as_deref(), &pre).as_bytes(),
-                                    have.as_bytes(),
-                                ) =>
-                            {
-                                MacCheck::Ok
-                            }
-                            _ => own,
-                        }
-                    }
-                    _ => own,
-                };
-                match verdict {
-                    MacCheck::Mismatch => breaks.push(ChainBreak::new(
-                        rm.name.clone(),
-                        id.clone(),
+                let countersign = countersigns
+                    .get(&(id.clone(), version_id))
+                    .map(String::as_str);
+                let verdict = verifier.check_row(
+                    &crate::chain::AuditRow {
+                        rtype: &rm.name,
+                        id: &id,
                         version_id,
-                        "hmac-sha256",
-                        "keyed tag does not match",
-                    )),
-                    MacCheck::Ok | MacCheck::Absent => {}
+                        last_updated: &ts_utc,
+                        op: &op,
+                        resource: canon.as_deref(),
+                        actor: &actor,
+                        prev_sha256: prev_hash.as_deref(),
+                        row_sha256: row_hash.as_deref(),
+                        prev_sha3: prev_sha3.as_deref(),
+                        row_sha3: row_sha3.as_deref(),
+                        row_mac: row_mac.as_deref(),
+                        countersign,
+                    },
+                    &mut breaks,
+                );
+                match verdict {
                     MacCheck::Unverifiable { key_id } => {
                         tracing::warn!(
                             rtype = %rm.name, %id, version_id, %key_id,
@@ -2486,10 +2394,8 @@ impl Store {
                         rtype = %rm.name, %id, version_id,
                         "row_mac is not <key-id>:<hex>; not checked"
                     ),
+                    MacCheck::Ok | MacCheck::Absent | MacCheck::Mismatch => {}
                 }
-
-                prior_256 = row_hash;
-                prior_3 = row_sha3;
             }
         }
         Ok(breaks)
@@ -2655,7 +2561,13 @@ impl Store {
         let client = self.pool.get().await?;
         let mut out = Vec::new();
         for t in &def.targets {
-            let TargetKind::Reference { c_type, c_id, .. } = &t.kind else {
+            let TargetKind::Reference {
+                c_type,
+                c_id,
+                types,
+                ..
+            } = &t.kind
+            else {
                 continue;
             };
             let table = &rm.tables[fhir_postgresql_map::model::index(t.table)].name;
@@ -2670,7 +2582,11 @@ impl Store {
             );
             let rows = client.query(&sql, &[&ids]).await?;
             for r in rows {
-                out.push((r.get(0), r.get(1)));
+                let rt: String = r.get(0);
+                let rid: String = r.get(1);
+                if types.is_empty() || types.iter().any(|allowed| allowed == &rt) {
+                    out.push((rt, rid));
+                }
             }
         }
         if def.targets.is_empty() {
