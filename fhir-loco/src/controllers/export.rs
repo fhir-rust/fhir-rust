@@ -75,22 +75,40 @@ fn ttl() -> Result<std::time::Duration, String> {
     crate::config::export_ttl_secs().map(std::time::Duration::from_secs)
 }
 
+fn lock_jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
+    jobs()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Remove jobs past their TTL, and their files. Exported PHI is a disclosure
 /// with a lifetime; nothing here may outlive it silently.
-fn sweep_expired() -> Result<(), String> {
+async fn sweep_expired() -> Result<(), String> {
     let ttl = ttl()?;
-    let mut jobs = jobs().lock().expect("registry");
-    let expired: Vec<String> = jobs
-        .iter()
-        .filter(|(_, j)| j.created.elapsed() > ttl)
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in expired {
-        if let Some(job) = jobs.remove(&id) {
-            job.cancelled.store(true, Ordering::Relaxed);
-            let _ = std::fs::remove_dir_all(&job.dir);
-            tracing::info!(job = %id, "export job expired and was removed");
+    let dirs_to_remove: Vec<(String, PathBuf)> = {
+        let mut jobs = lock_jobs();
+        let expired: Vec<String> = jobs
+            .iter()
+            .filter(|(_, j)| j.created.elapsed() > ttl)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut dirs = Vec::with_capacity(expired.len());
+        for id in expired {
+            if let Some(job) = jobs.remove(&id) {
+                job.cancelled.store(true, Ordering::Relaxed);
+                dirs.push((id, job.dir));
+            }
         }
+        dirs
+    };
+    if !dirs_to_remove.is_empty() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for (id, dir) in dirs_to_remove {
+                let _ = std::fs::remove_dir_all(&dir);
+                tracing::info!(job = %id, "export job expired and was removed");
+            }
+        })
+        .await;
     }
     Ok(())
 }
@@ -140,19 +158,23 @@ fn remove_orphans(
 pub fn start_retention() -> Result<(), String> {
     let ttl = ttl()?;
     let root = export_root();
-    let live: std::collections::HashSet<String> =
-        jobs().lock().expect("registry").keys().cloned().collect();
+    let live: std::collections::HashSet<String> = lock_jobs().keys().cloned().collect();
     let removed = remove_orphans(&root, &live)
         .map_err(|e| format!("export directory {}: {e}", root.display()))?;
     if removed > 0 {
         tracing::warn!(removed, "removed export files orphaned by a restart");
     }
-    let every = ttl.min(std::time::Duration::from_secs(60));
+    // Clamp to >= 1 s: `FHIR_LOCO_EXPORT_TTL_SECS=0` is valid (`config.rs`),
+    // and `tokio::time::interval(Duration::ZERO)` panics.
+    let every = ttl.clamp(
+        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(60),
+    );
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(every);
         loop {
             tick.tick().await;
-            if let Err(message) = sweep_expired() {
+            if let Err(message) = sweep_expired().await {
                 tracing::error!(error = %message, "export sweep failed");
             }
         }
@@ -172,11 +194,7 @@ async fn kickoff(
         Ok(s) => s,
         Err(r) => return r,
     };
-    // An export is the largest read this server can perform; it is
-    // authenticated like every write, before anything else happens.
-    if let Err(r) = crate::auth::audit_from(&headers) {
-        return r;
-    }
+    // Authentication already succeeded in `require_credential` on `routes()`.
     // The Bulk Data kick-off SHALL carry `Prefer: respond-async`. A missing
     // preference is refused rather than defaulted: a client that did not ask
     // for the async contract would misread the 202.
@@ -239,7 +257,7 @@ async fn kickoff(
     types.sort();
     types.dedup();
 
-    if let Err(message) = sweep_expired() {
+    if let Err(message) = sweep_expired().await {
         tracing::error!(error = %message, "export configuration is invalid");
         return outcome(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -251,7 +269,7 @@ async fn kickoff(
 
     let id = uuid::Uuid::new_v4().to_string();
     let dir = export_root().join(&id);
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    if let Err(e) = create_private_dir(&dir) {
         tracing::error!(error = %e, "export directory could not be created");
         return outcome(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -278,7 +296,7 @@ async fn kickoff(
         created: Instant::now(),
         cancelled: Arc::clone(&cancelled),
     };
-    jobs().lock().expect("registry").insert(id.clone(), job);
+    lock_jobs().insert(id.clone(), job);
 
     let store = store.clone();
     let worker_id = id.clone();
@@ -311,7 +329,7 @@ async fn run_export(
             return; // DELETE already cleaned up the registry entry.
         }
         let mut count: u64 = 0;
-        let mut file: Option<std::fs::File> = None;
+        let mut file: Option<std::io::BufWriter<std::fs::File>> = None;
         let mut after: Option<String> = None;
         loop {
             let page = match store
@@ -332,17 +350,18 @@ async fn run_export(
                     Ok(Some(resource)) => {
                         let f = match &mut file {
                             Some(f) => f,
-                            None => {
-                                match std::fs::File::create(dir.join(format!("{rtype}.ndjson"))) {
-                                    Ok(f) => file.insert(f),
-                                    Err(e) => {
-                                        return fail(id, &format!("creating {rtype} file: {e}"))
-                                    }
+                            None => match create_private_file(&dir.join(format!("{rtype}.ndjson")))
+                            {
+                                Ok(f) => file.insert(std::io::BufWriter::new(f)),
+                                Err(e) => {
+                                    return fail(id, &format!("creating {rtype} file: {e}"));
                                 }
-                            }
+                            },
                         };
-                        let line = serde_json::to_string(&resource).unwrap_or_default();
-                        if let Err(e) = writeln!(f, "{line}") {
+                        if let Err(e) = serde_json::to_writer(&mut *f, &resource)
+                            .map_err(std::io::Error::other)
+                            .and_then(|()| f.write_all(b"\n"))
+                        {
                             return fail(id, &format!("writing {rtype} file: {e}"));
                         }
                         count += 1;
@@ -357,41 +376,85 @@ async fn run_export(
                 break;
             }
         }
+        if let Some(mut f) = file {
+            if let Err(e) = f.flush() {
+                return fail(id, &format!("flushing {rtype} file: {e}"));
+            }
+        }
         if count > 0 {
             outputs.push(Output {
                 rtype: rtype.clone(),
                 count,
             });
         }
-        if let Some(job) = jobs().lock().expect("registry").get_mut(id) {
+        if let Some(job) = lock_jobs().get_mut(id) {
             job.status = JobStatus::Running {
                 done: i + 1,
                 total: types.len(),
             };
         }
     }
-    if let Some(job) = jobs().lock().expect("registry").get_mut(id) {
+    if let Some(job) = lock_jobs().get_mut(id) {
         job.outputs = outputs;
         job.status = JobStatus::Complete;
     }
 }
 
-fn fail(id: &str, message: &str) {
-    // The message describes the operation, never resource content (O10.2).
-    tracing::error!(job = %id, %message, "export failed");
-    if let Some(job) = jobs().lock().expect("registry").get_mut(id) {
-        job.status = JobStatus::Failed(message.to_string());
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        // Export files hold PHI: restrict the job directory to owner only.
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // Export NDJSON files hold PHI: owner read/write only (`0o600`).
+        opts.mode(0o600);
+    }
+    opts.open(path)
+}
+
+fn fail(id: &str, internal_message: &str) {
+    // Log the detailed cause internally, never returning raw store/IO errors
+    // in the HTTP OperationOutcome (`SV2.7`), and remove any partial PHI files.
+    tracing::error!(job = %id, error = %internal_message, "export failed");
+    let dir = {
+        let mut jobs = lock_jobs();
+        if let Some(job) = jobs.get_mut(id) {
+            job.status = JobStatus::Failed("export failed".to_string());
+            Some(job.dir.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(dir) = dir {
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
 /// `GET /{version}/$export-status/{job}` — poll, per the Bulk Data contract.
 #[debug_handler]
-async fn status(Path((version, id)): Path<(String, String)>, headers: HeaderMap) -> AxumResponse {
-    if let Err(r) = crate::auth::audit_from(&headers) {
-        return r;
-    }
-    let jobs = jobs().lock().expect("registry");
-    let Some(job) = jobs.get(&id).filter(|j| j.version == version) else {
+async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
+    // A bad `FHIR_LOCO_EXPORT_TTL_SECS` is a server fault, reported as one, not
+    // disguised as "no such job".
+    let max_age = match ttl() {
+        Ok(t) => t,
+        Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "error", "exception", &e),
+    };
+    let jobs = lock_jobs();
+    let Some(job) = jobs
+        .get(&id)
+        .filter(|j| j.version == version && j.created.elapsed() <= max_age)
+    else {
         return outcome(
             StatusCode::NOT_FOUND,
             "error",
@@ -426,35 +489,46 @@ async fn status(Path((version, id)): Path<(String, String)>, headers: HeaderMap)
                 })).collect::<Vec<_>>(),
                 "error": [],
             });
-            (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                serde_json::to_string(&body).unwrap_or_default(),
-            )
-                .into_response()
+            match serde_json::to_string(&body) {
+                Ok(json) => (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    json,
+                )
+                    .into_response(),
+                Err(e) => {
+                    tracing::error!(error = %e, "failed to serialize export manifest");
+                    outcome(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "fatal",
+                        "exception",
+                        "internal serialization error",
+                    )
+                }
+            }
         }
     }
 }
 
 /// `DELETE /{version}/$export-status/{job}` — cancel or clean up.
 #[debug_handler]
-async fn cancel(Path((version, id)): Path<(String, String)>, headers: HeaderMap) -> AxumResponse {
-    if let Err(r) = crate::auth::audit_from(&headers) {
-        return r;
-    }
-    let mut jobs = jobs().lock().expect("registry");
-    let Some(job) = jobs.get(&id).filter(|j| j.version == version) else {
-        return outcome(
-            StatusCode::NOT_FOUND,
-            "error",
-            "not-found",
-            "no such export job",
-        );
+async fn cancel(Path((version, id)): Path<(String, String)>) -> AxumResponse {
+    let dir = {
+        let mut jobs = lock_jobs();
+        let Some(job) = jobs.get(&id).filter(|j| j.version == version) else {
+            return outcome(
+                StatusCode::NOT_FOUND,
+                "error",
+                "not-found",
+                "no such export job",
+            );
+        };
+        job.cancelled.store(true, Ordering::Relaxed);
+        let dir = job.dir.clone();
+        jobs.remove(&id);
+        dir
     };
-    job.cancelled.store(true, Ordering::Relaxed);
-    let dir = job.dir.clone();
-    jobs.remove(&id);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await;
     StatusCode::ACCEPTED.into_response()
 }
 
@@ -462,21 +536,23 @@ async fn cancel(Path((version, id)): Path<(String, String)>, headers: HeaderMap)
 #[debug_handler]
 async fn file(
     Path((version, id, rtype)): Path<(String, String, String)>,
-    headers: HeaderMap,
+    axum::Extension(audit): axum::Extension<fhir_sqlite_store::Audit>,
 ) -> AxumResponse {
-    if let Err(r) = crate::auth::audit_from(&headers) {
-        return r;
-    }
     let store = match version_of(&version) {
         Ok(s) => s,
         Err(r) => return r,
     };
+    let max_age = match ttl() {
+        Ok(t) => t,
+        Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "error", "exception", &e),
+    };
     let (path, count) = {
-        let jobs = jobs().lock().expect("registry");
-        let Some(job) = jobs
-            .get(&id)
-            .filter(|j| j.version == version && matches!(j.status, JobStatus::Complete))
-        else {
+        let jobs = lock_jobs();
+        let Some(job) = jobs.get(&id).filter(|j| {
+            j.version == version
+                && matches!(j.status, JobStatus::Complete)
+                && j.created.elapsed() <= max_age
+        }) else {
             return outcome(
                 StatusCode::NOT_FOUND,
                 "error",
@@ -494,13 +570,13 @@ async fn file(
         };
         (job.dir.join(format!("{rtype}.ndjson")), output.count)
     };
-    match std::fs::read(&path) {
-        Ok(bytes) => {
+    match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
+        Ok(Ok(bytes)) => {
             // The whole file is a disclosure — count says how large a one.
             // `None` (unknown) when the count has no `i64`, never a wrong number.
             if let Err(r) = disclose(
                 store,
-                &headers,
+                &audit,
                 "export",
                 Some(&rtype),
                 None,
@@ -514,7 +590,7 @@ async fn file(
             }
             (StatusCode::OK, [(header::CONTENT_TYPE, NDJSON)], bytes).into_response()
         }
-        Err(_) => outcome(
+        Ok(Err(_)) | Err(_) => outcome(
             StatusCode::NOT_FOUND,
             "error",
             "not-found",
@@ -569,6 +645,94 @@ mod tests {
             remove_orphans(&missing, &live_set).expect("missing root"),
             0
         );
+        // `remove_orphans` on a plain file surfaces ENOTDIR error.
+        let not_a_dir = root.join("plain-file");
+        std::fs::write(&not_a_dir, "x").expect("write");
+        assert!(remove_orphans(&not_a_dir, &live_set).is_err());
         std::fs::remove_dir_all(&root).ok();
+
+        // Cover `export_root` fallback when FHIR_LOCO_EXPORT_DIR is unset.
+        std::env::remove_var("FHIR_LOCO_EXPORT_DIR");
+        let fallback = super::export_root();
+        assert!(fallback.to_string_lossy().ends_with(".exports"));
+    }
+
+    #[tokio::test]
+    async fn sweep_expired_fail_and_running_status_paths_work() {
+        use super::*;
+
+        let dir = std::env::temp_dir().join(format!("fhir-loco-exp-unit-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let expired_id = uuid::Uuid::new_v4().to_string();
+        let failed_id = uuid::Uuid::new_v4().to_string();
+        let running_id = uuid::Uuid::new_v4().to_string();
+
+        let mk = |status: JobStatus, dir: PathBuf, created: Instant| Job {
+            version: "r5".into(),
+            request_url: "/r5/$export".into(),
+            transaction_time: "2024-01-01T00:00:00Z".into(),
+            status,
+            outputs: vec![],
+            dir,
+            created,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        };
+
+        // Insert a running job & failed job and inspect `status` responses.
+        {
+            let mut map = lock_jobs();
+            map.insert(
+                running_id.clone(),
+                mk(
+                    JobStatus::Running { done: 1, total: 3 },
+                    dir.join("run"),
+                    Instant::now(),
+                ),
+            );
+            map.insert(
+                failed_id.clone(),
+                mk(
+                    JobStatus::Running { done: 0, total: 1 },
+                    dir.join("fail"),
+                    Instant::now(),
+                ),
+            );
+        }
+        std::fs::create_dir_all(dir.join("fail")).unwrap();
+        fail(&failed_id, "simulated io error");
+        fail("nonexistent-job-id", "ignored");
+        assert!(!dir.join("fail").exists());
+
+        std::env::set_var("FHIR_LOCO_EXPORT_TTL_SECS", "3600");
+        let run_resp = status(Path(("r5".into(), running_id.clone()))).await;
+        assert_eq!(run_resp.status(), StatusCode::ACCEPTED);
+        assert!(run_resp.headers().get("x-progress").is_some());
+
+        let fail_resp = status(Path(("r5".into(), failed_id.clone()))).await;
+        assert_eq!(fail_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        // Insert an expired job with TTL = 0 and run `sweep_expired`.
+        std::fs::create_dir_all(dir.join("exp")).unwrap();
+        lock_jobs().insert(
+            expired_id.clone(),
+            mk(
+                JobStatus::Complete,
+                dir.join("exp"),
+                Instant::now() - std::time::Duration::from_secs(5),
+            ),
+        );
+        std::env::set_var("FHIR_LOCO_EXPORT_TTL_SECS", "0");
+        sweep_expired().await.expect("sweep");
+        assert!(!lock_jobs().contains_key(&expired_id));
+        assert!(!dir.join("exp").exists());
+
+        // Cleanup remaining entries & restore env.
+        {
+            let mut map = lock_jobs();
+            map.remove(&running_id);
+            map.remove(&failed_id);
+        }
+        std::env::remove_var("FHIR_LOCO_EXPORT_TTL_SECS");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

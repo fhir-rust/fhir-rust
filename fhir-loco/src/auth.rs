@@ -65,38 +65,117 @@ use pasetors::{public, Public};
 
 /// The environment variable holding the hex-encoded Ed25519 public key.
 pub const ENV_PUBLIC_KEY: &str = "FHIR_LOCO_PASETO_PUBLIC_KEY";
+/// Optional comma-separated hex-encoded retired Ed25519 public keys accepted
+/// alongside [`ENV_PUBLIC_KEY`] during zero-downtime key rotation.
+pub const ENV_RETIRED_PUBLIC_KEYS: &str = "FHIR_LOCO_PASETO_PUBLIC_KEYS_RETIRED";
+/// Optional expected `iss` claim; when set, tokens must carry a matching issuer.
+pub const ENV_ISSUER: &str = "FHIR_LOCO_PASETO_ISSUER";
+/// Optional expected `aud` claim; when set, tokens must carry a matching audience.
+pub const ENV_AUDIENCE: &str = "FHIR_LOCO_PASETO_AUDIENCE";
 
 static VERIFIER: OnceLock<Verifier> = OnceLock::new();
 
 /// How this process establishes a principal: by verifying a PASETO
 /// `v4.public` token, and in no other way.
-pub struct Verifier(Box<AsymmetricPublicKey<V4>>);
+pub struct Verifier {
+    keys: Vec<AsymmetricPublicKey<V4>>,
+    issuer: Option<String>,
+    audience: Option<String>,
+}
+
+fn parse_ed25519_public_key(var_name: &str, raw: &str) -> Result<AsymmetricPublicKey<V4>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(format!("{var_name} contains an empty key entry"));
+    }
+    let bytes = hex::decode(raw).map_err(|e| format!("{var_name} is not valid hex: {e}"))?;
+    AsymmetricPublicKey::<V4>::from(&bytes)
+        .map_err(|e| format!("{var_name} is not an Ed25519 public key: {e}"))
+}
 
 impl Verifier {
     /// Read the configuration once, at boot.
     ///
     /// # Errors
-    /// If the key is absent, empty, not hex, or not 32 bytes. All four stop the
-    /// process. There is no configuration under which this service starts
-    /// without a way to verify who is calling it — an unusable key must not
-    /// degrade into trusting the caller.
+    /// If the key is absent, empty, not hex, or not 32 bytes — or if any
+    /// optional rotation/claim variable is set but empty/malformed. All stop
+    /// the process rather than silently degrading verification (`RCA-IN-4`).
     pub fn from_env() -> Result<Self, String> {
-        let raw = std::env::var(ENV_PUBLIC_KEY).map_err(|_| {
+        let raw = crate::config::env_opt(ENV_PUBLIC_KEY)?.ok_or_else(|| {
             format!(
                 "{ENV_PUBLIC_KEY} is not set. This service authenticates every request \
                  with a PASETO v4.public token and has no unauthenticated mode; set it \
                  to the issuer's 32-byte Ed25519 public key, hex-encoded."
             )
         })?;
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return Err(format!("{ENV_PUBLIC_KEY} is set but empty"));
+        let mut keys = vec![parse_ed25519_public_key(ENV_PUBLIC_KEY, &raw)?];
+        if let Some(retired) = crate::config::env_opt(ENV_RETIRED_PUBLIC_KEYS)? {
+            let trimmed = retired.trim();
+            if trimmed.is_empty() {
+                return Err(format!("{ENV_RETIRED_PUBLIC_KEYS} is set but empty"));
+            }
+            for entry in trimmed.split(',') {
+                keys.push(parse_ed25519_public_key(ENV_RETIRED_PUBLIC_KEYS, entry)?);
+            }
         }
-        let bytes =
-            hex::decode(raw).map_err(|e| format!("{ENV_PUBLIC_KEY} is not valid hex: {e}"))?;
-        let key = AsymmetricPublicKey::<V4>::from(&bytes)
-            .map_err(|e| format!("{ENV_PUBLIC_KEY} is not an Ed25519 public key: {e}"))?;
-        Ok(Self(Box::new(key)))
+        let non_empty_opt = |name: &str| -> Result<Option<String>, String> {
+            match crate::config::env_opt(name)? {
+                None => Ok(None),
+                Some(v) if v.trim().is_empty() => Err(format!("{name} is set but empty")),
+                Some(v) => Ok(Some(v.trim().to_string())),
+            }
+        };
+        let issuer = non_empty_opt(ENV_ISSUER)?;
+        let audience = non_empty_opt(ENV_AUDIENCE)?;
+        Ok(Self {
+            keys,
+            issuer,
+            audience,
+        })
+    }
+
+    /// Verify `token` against any configured key (primary first, then retired)
+    /// and enforce configured `iss`/`aud` rules.
+    fn verify(&self, token: &str) -> Result<String, String> {
+        let untrusted =
+            UntrustedToken::<Public, V4>::try_from(token).map_err(|e| format!("malformed: {e}"))?;
+        let mut rules = ClaimsValidationRules::new();
+        if let Some(iss) = &self.issuer {
+            rules.validate_issuer_with(iss);
+        }
+        if let Some(aud) = &self.audience {
+            rules.validate_audience_with(aud);
+        }
+        let mut last_err = String::from("no verification key configured");
+        // A claims failure means a key's signature verified, so it names the
+        // real problem (expired, wrong `aud`/`iss`) and outranks the signature
+        // failures other keys report during rotation.
+        let mut claims_err: Option<String> = None;
+        for key in &self.keys {
+            match public::verify(key, &untrusted, &rules, None, None) {
+                Ok(trusted) => {
+                    let claims = trusted
+                        .payload_claims()
+                        .ok_or_else(|| "no claims".to_string())?;
+                    let sub = claims
+                        .get_claim("sub")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| "no `sub` claim to attribute the change to".to_string())?;
+                    if sub.trim().is_empty() {
+                        return Err("`sub` claim is empty".to_string());
+                    }
+                    return Ok(sub.to_string());
+                }
+                Err(e) => {
+                    let msg = format!("signature or claims invalid: {e}");
+                    if matches!(e, pasetors::errors::Error::ClaimValidation(_)) {
+                        claims_err.get_or_insert(msg.clone());
+                    }
+                    last_err = msg;
+                }
+            }
+        }
+        Err(claims_err.unwrap_or(last_err))
     }
 }
 
@@ -148,6 +227,18 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
 }
 
+/// Attribution record for a rejected authentication attempt (`PR12.5`).
+#[must_use]
+pub(crate) fn rejected_audit() -> Audit {
+    Audit {
+        actor: "unauthenticated".to_string(),
+        actor_source: Some("rejected-token".to_string()),
+        client: None,
+        request_id: None,
+        reason: None,
+    }
+}
+
 /// Who is responsible for this request.
 ///
 /// # Errors
@@ -166,7 +257,8 @@ pub fn audit_from(headers: &HeaderMap) -> Result<Audit, AxumResponse> {
     let Some(token) = bearer(headers) else {
         return Err(unauthorized("a bearer token is required"));
     };
-    let actor = verify_v4_public(&v.0, token)
+    let actor = v
+        .verify(token)
         .map_err(|why| unauthorized(&format!("token rejected: {why}")))?;
 
     Ok(Audit {
@@ -187,29 +279,14 @@ pub fn audit_from(headers: &HeaderMap) -> Result<Audit, AxumResponse> {
     })
 }
 
-/// Verify a `v4.public` token and return its `sub` claim.
-///
-/// The default [`ClaimsValidationRules`] enforce `exp` and `nbf` when present.
-/// The rejection reason is returned for the log and for the response body: it
-/// describes the *token the caller sent*, so it discloses nothing about stored
-/// data.
+#[cfg(test)]
 fn verify_v4_public(key: &AsymmetricPublicKey<V4>, token: &str) -> Result<String, String> {
-    let untrusted =
-        UntrustedToken::<Public, V4>::try_from(token).map_err(|e| format!("malformed: {e}"))?;
-    let rules = ClaimsValidationRules::new();
-    let trusted = public::verify(key, &untrusted, &rules, None, None)
-        .map_err(|e| format!("signature or claims invalid: {e}"))?;
-    let claims = trusted
-        .payload_claims()
-        .ok_or_else(|| "no claims".to_string())?;
-    let sub = claims
-        .get_claim("sub")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "no `sub` claim to attribute the change to".to_string())?;
-    if sub.trim().is_empty() {
-        return Err("`sub` claim is empty".to_string());
+    Verifier {
+        keys: vec![key.clone()],
+        issuer: None,
+        audience: None,
     }
-    Ok(sub.to_string())
+    .verify(token)
 }
 
 /// The listener's transport posture (`SV3.11`).
@@ -371,5 +448,89 @@ mod tests {
         assert!(listener_posture("0.0.0.0", true).is_ok());
         // A hostname is not provably loopback; it needs the acknowledgement too.
         assert!(listener_posture("fhir.internal", false).is_err());
+    }
+
+    #[test]
+    fn retired_public_keys_verify_during_rotation() {
+        let (old_kp, old_token) = signed("practitioner/old");
+        let (new_kp, new_token) = signed("practitioner/new");
+        let verifier = Verifier {
+            keys: vec![new_kp.public, old_kp.public],
+            issuer: None,
+            audience: None,
+        };
+        assert_eq!(verifier.verify(&new_token).unwrap(), "practitioner/new");
+        assert_eq!(verifier.verify(&old_token).unwrap(), "practitioner/old");
+    }
+
+    #[test]
+    fn issuer_and_audience_rules_reject_mismatched_tokens() {
+        let kp = AsymmetricKeyPair::<V4>::generate().expect("keypair");
+        let mut good_claims = Claims::new().expect("claims");
+        good_claims.subject("practitioner/1").expect("sub");
+        good_claims
+            .issuer("https://idp.clinic.example")
+            .expect("iss");
+        good_claims.audience("fhir-loco").expect("aud");
+        let good_token = public::sign(&kp.secret, &good_claims, None, None).expect("sign");
+
+        let mut wrong_aud = Claims::new().expect("claims");
+        wrong_aud.subject("practitioner/1").expect("sub");
+        wrong_aud.issuer("https://idp.clinic.example").expect("iss");
+        wrong_aud.audience("other-service").expect("aud");
+        let bad_token = public::sign(&kp.secret, &wrong_aud, None, None).expect("sign");
+
+        let verifier = Verifier {
+            keys: vec![kp.public.clone()],
+            issuer: Some("https://idp.clinic.example".to_string()),
+            audience: Some("fhir-loco".to_string()),
+        };
+        assert_eq!(verifier.verify(&good_token).unwrap(), "practitioner/1");
+        assert!(verifier.verify(&bad_token).is_err());
+
+        // Whitespace-only `sub` claim is rejected.
+        let mut blank_sub = Claims::new().expect("claims");
+        blank_sub.subject("   ").expect("sub");
+        let blank_token = public::sign(&kp.secret, &blank_sub, None, None).expect("sign");
+        let simple = Verifier {
+            keys: vec![kp.public],
+            issuer: None,
+            audience: None,
+        };
+        assert!(simple.verify(&blank_token).is_err());
+
+        // `parse_ed25519_public_key` empty entry and wrong-length hex.
+        assert!(parse_ed25519_public_key("K", "  ").is_err());
+        assert!(parse_ed25519_public_key("K", "deadbeef").is_err());
+
+        // Non-UTF-8 Authorization header returns None from `bearer`.
+        let mut bad_hdrs = HeaderMap::new();
+        bad_hdrs.insert(
+            axum::http::header::AUTHORIZATION,
+            axum::http::HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
+        );
+        assert!(bearer(&bad_hdrs).is_none());
+
+        // `Verifier::from_env` with retired keys, issuer, audience (valid & empty errors).
+        let kp1 = AsymmetricKeyPair::<V4>::generate().expect("kp1");
+        let kp2 = AsymmetricKeyPair::<V4>::generate().expect("kp2");
+        let h1 = hex::encode(kp1.public.as_bytes());
+        let h2 = hex::encode(kp2.public.as_bytes());
+        std::env::set_var(ENV_PUBLIC_KEY, &h1);
+        std::env::set_var(ENV_RETIRED_PUBLIC_KEYS, "   ");
+        assert!(Verifier::from_env().is_err());
+        std::env::set_var(ENV_RETIRED_PUBLIC_KEYS, &h2);
+        std::env::set_var(ENV_ISSUER, "  ");
+        assert!(Verifier::from_env().is_err());
+        std::env::set_var(ENV_ISSUER, "https://idp.example");
+        std::env::set_var(ENV_AUDIENCE, "fhir-loco");
+        let v = Verifier::from_env().expect("from_env");
+        assert_eq!(v.keys.len(), 2);
+        assert_eq!(v.issuer.as_deref(), Some("https://idp.example"));
+        assert_eq!(v.audience.as_deref(), Some("fhir-loco"));
+        std::env::remove_var(ENV_PUBLIC_KEY);
+        std::env::remove_var(ENV_RETIRED_PUBLIC_KEYS);
+        std::env::remove_var(ENV_ISSUER);
+        std::env::remove_var(ENV_AUDIENCE);
     }
 }

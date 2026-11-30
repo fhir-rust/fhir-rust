@@ -211,10 +211,29 @@ mod tests {
     fn an_empty_directory_is_refused_not_served() {
         let dir = std::env::temp_dir().join(format!("fhir-loco-empty-rf2-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("scratch");
+        // Include an unrelated file so the skipped-file debug log loop executes.
+        std::fs::write(dir.join("README.txt"), "not rf2").expect("write");
         let err = load(&dir, None, None)
             .err()
             .expect("no concepts is an error");
         assert!(err.contains("loaded no concepts"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+
+        // Nonexistent path returns load error.
+        let missing =
+            std::env::temp_dir().join(format!("fhir-loco-missing-rf2-{}", std::process::id()));
+        assert!(load(&missing, None, None).is_err());
+
+        // Unconfigured env returns Ok(None); malformed version/refset env fails loudly.
+        std::env::remove_var(ENV_RF2);
+        std::env::remove_var(ENV_VERSION);
+        std::env::remove_var(ENV_LANGUAGE_REFSET);
+        assert_eq!(init_from_env(), Ok(None));
+        std::env::set_var(ENV_VERSION, "not-a-version");
+        assert!(init_from_env().is_err());
+        std::env::remove_var(ENV_VERSION);
+        std::env::set_var(ENV_LANGUAGE_REFSET, "not-an-sctid");
+        assert!(init_from_env().is_err());
+        std::env::remove_var(ENV_LANGUAGE_REFSET);
     }
 }

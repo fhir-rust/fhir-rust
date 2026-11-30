@@ -63,7 +63,6 @@ async-trait = { version = "0.1" }
 axum = { version = "0.8" }
 tracing = { version = "0.1" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-regex = { version = "1.13" }
 # Server-assigned resource ids on POST.
 uuid = { version = "1", features = ["v4"] }
 # PASETO v4.public token verification. `pasetors` rather than a JWT library:

@@ -53,8 +53,19 @@ server:
     catch_panic:
       enable: true
 
+    # Disabled deliberately: Loco's built-in HTTP logger records `request.uri()`
+    # verbatim including query strings, which carry PHI in FHIR search requests
+    # (family, birthdate, identifier). Audit and disclosure logging live in the
+    # database access log (`PR12.5`), not HTTP request logs.
     logger:
-      enable: true
+      enable: false
+
+    # Disabled deliberately: Loco's default `EtagLayer` runs on all HTTP
+    # methods and replaces `200`/`201` on `PUT`/`POST` carrying `If-None-Match`
+    # with `304 Not Modified` *after* committing the write. FHIR conditional
+    # semantics are handled explicitly in the controllers.
+    etag:
+      enable: false
 
     # Not enabled, deliberately:
     #

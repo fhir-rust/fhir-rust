@@ -111,10 +111,10 @@ impl Hooks for App {
         };
         match crate::store::init(cfg).await {
             Ok(v) if v.mounted().is_empty() => tracing::warn!(
-                db = %db, assets = %assets,
+                %backend, assets = %assets,
                 "no installed FHIR schemas found; serving metadata only"
             ),
-            Ok(v) => tracing::info!(db = %db, versions = ?v.mounted(), "FHIR stores mounted"),
+            Ok(v) => tracing::info!(%backend, versions = ?v.mounted(), "FHIR stores mounted"),
             Err(e) => return Err(loco_rs::Error::Message(format!("opening FHIR store: {e}"))),
         }
 
@@ -142,7 +142,9 @@ impl Hooks for App {
         // Exported PHI has a lifetime across restarts too: remove what a
         // previous process orphaned, then expire on a timer.
         crate::controllers::export::start_retention().map_err(loco_rs::Error::Message)?;
-        crate::admin::spawn_if_configured().map_err(loco_rs::Error::Message)?;
+        crate::admin::spawn_if_configured()
+            .await
+            .map_err(loco_rs::Error::Message)?;
         Ok(())
     }
 
@@ -151,7 +153,10 @@ impl Hooks for App {
     }
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
-        AppRoutes::with_default_routes() // controller routes below
+        // Do not call `AppRoutes::with_default_routes()`: Loco's built-in
+        // `/_ping`, `/_health`, and `/_readiness` bypass `require_credential`
+        // (SV3.1) and belong on the separate admin listener (SV4.3).
+        AppRoutes::empty()
             .add_route(controllers::home::routes())
             .add_route(controllers::fhir::routes())
             .add_route(controllers::export::routes())

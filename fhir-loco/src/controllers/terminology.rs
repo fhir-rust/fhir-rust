@@ -71,11 +71,10 @@ impl Params {
         Ok(self)
     }
 
-    fn all<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> + 'a {
-        let name = name.to_owned();
+    fn all<'a, 'b>(&'a self, name: &'b str) -> impl Iterator<Item = &'a str> + use<'a, 'b> {
         self.0
             .iter()
-            .filter(move |(n, _)| *n == name)
+            .filter(move |(n, _)| n == name)
             .map(|(_, v)| v.as_str())
     }
 
@@ -417,16 +416,41 @@ fn expand_response(version: &str, params: Params) -> Result<AxumResponse, Refusa
     )?;
     let url = params.required("url")?;
     let canonical = canonical_url(release, url)?;
+    const MAX_EXPAND_COUNT: usize = 1000;
+    let count_given = params.whole("count")?.is_some();
+    let count = match params.whole("count")? {
+        Some(n) if n > MAX_EXPAND_COUNT => {
+            return Err(outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "too-costly",
+                "count exceeds the maximum expansion page size (1000)",
+            ));
+        }
+        Some(n) => Some(n),
+        None => Some(MAX_EXPAND_COUNT),
+    };
     let options = ExpandOptions {
         active_only: params.flag("activeOnly")?,
         include_designations: params.flag("includeDesignations")?,
         language_refset: release.language_refset,
         filter: params.single("filter")?,
-        count: params.whole("count")?,
+        count,
         offset: params.whole("offset")?.unwrap_or(0), // RCA-IN-3: absent only
     };
     let expansion =
         snomed::fhir::expand(&release.store, &canonical, &options).map_err(|e| fhir_error(&e))?;
+    // No `count` and more concepts than one page holds: refuse rather than
+    // return the first page as if it were the whole expansion. The caller
+    // pages explicitly with `count` and `offset`.
+    if !count_given && expansion.total > MAX_EXPAND_COUNT {
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "too-costly",
+            "the expansion exceeds 1000 concepts; page it with `count` and `offset`",
+        ));
+    }
     // An offset past the end is refused, never clamped to an empty page that
     // looks like the end of a shorter expansion (RCA-IN-1).
     if options.offset > expansion.total {
@@ -578,6 +602,10 @@ mod tests {
         assert!(p(&[("code", "12345")]).code("code").is_err());
         assert!(p(&[("activeOnly", "yes")]).flag("activeOnly").is_err());
         assert_eq!(p(&[]).flag("activeOnly").ok(), Some(false));
+        assert_eq!(
+            p(&[("activeOnly", "false")]).flag("activeOnly").ok(),
+            Some(false)
+        );
         assert!(p(&[("count", "-1")]).whole("count").is_err());
         assert_eq!(p(&[("count", "3")]).whole("count").ok(), Some(Some(3)));
         let refused = p(&[("displayLanguage", "en")])
@@ -585,5 +613,76 @@ mod tests {
             .err()
             .expect("refused");
         assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+
+        // Cover `check_version` when release has no version, `designation_use`, `property_value`,
+        // `lookup_parameters` (with definition), and `concrete` invalid-number fallback.
+        let bare = Terminology {
+            store: snomed::store::SnapshotStoreBuilder::new().build(),
+            version: None,
+            language_refset: None,
+        };
+        assert_eq!(
+            check_version(&bare, Some("http://snomed.info/sct/1/version/20240101"))
+                .unwrap_err()
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(designation_use(DesignationUse::Acceptable).is_some());
+        assert!(designation_use(DesignationUse::Unspecified).is_none());
+
+        let sct = SctId::parse("138875005").unwrap();
+        assert_eq!(
+            property_value(&LookupProperty::ConceptModelAttribute {
+                type_id: sct,
+                value: sct,
+            })
+            .unwrap()
+            .0,
+            "valueCode"
+        );
+        assert_eq!(
+            property_value(&LookupProperty::ConceptModelConcreteValue {
+                type_id: sct,
+                value: ConcreteValue::Number("not-a-number".into()),
+            })
+            .unwrap()
+            .0,
+            "valueString"
+        );
+        assert_eq!(
+            property_value(&LookupProperty::NormalForm("138875005".into()))
+                .unwrap()
+                .0,
+            "valueString"
+        );
+
+        let lr = LookupResult {
+            name: "SNOMED CT",
+            version: Some("v1".into()),
+            display: Some("Root".into()),
+            definition: Some("A root concept".into()),
+            designation: vec![snomed::fhir::Designation {
+                language_code: "en".into(),
+                use_: DesignationUse::Acceptable,
+                value: "Root".into(),
+            }],
+            property: vec![LookupProperty::Inactive(false)],
+        };
+        let params = lookup_parameters(&lr, true).expect("lookup_parameters");
+        assert!(params["parameter"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "definition"));
+        let lr_minimal = LookupResult {
+            name: "SNOMED CT",
+            version: None,
+            display: None,
+            definition: None,
+            designation: vec![],
+            property: vec![],
+        };
+        let min_params = lookup_parameters(&lr_minimal, false).expect("minimal lookup_parameters");
+        assert_eq!(min_params["parameter"].as_array().unwrap().len(), 1);
     }
 }

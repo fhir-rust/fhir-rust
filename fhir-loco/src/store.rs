@@ -61,6 +61,8 @@ pub enum StoreFailure {
         path: String,
         msg: String,
     },
+    /// The backing store is temporarily unreachable (`SV2.4` -> 503, retryable).
+    Unavailable(String),
     Other(String),
 }
 
@@ -72,6 +74,7 @@ impl std::fmt::Display for StoreFailure {
                 write!(f, "version conflict: expected {expected}, found {found}")
             }
             Self::Invalid { path, msg } => write!(f, "{path}: {msg}"),
+            Self::Unavailable(m) => write!(f, "store unavailable: {m}"),
             Self::Other(m) => write!(f, "{m}"),
         }
     }
@@ -98,6 +101,7 @@ impl From<fhir_postgresql_store::StoreError> for StoreFailure {
             E::Shred(fhir_postgresql_map::ShredError::At { path, msg }) => {
                 Self::Invalid { path, msg }
             }
+            E::Pool(p) => Self::Unavailable(p.to_string()),
             other => Self::Other(other.to_string()),
         }
     }
@@ -205,8 +209,8 @@ impl AnyStore {
         forward!(self, search(rtype, params, count, offset))
     }
 
-    /// `search_full` without a sort argument: this layer never sorts, and the
-    /// two ports' `SortKey` types are distinct, so the empty slice lives here.
+    /// `search_full` without a sort argument: this layer never sorts, so the
+    /// empty slice lives here.
     pub async fn search_full(
         &self,
         rtype: &str,
@@ -215,16 +219,10 @@ impl AnyStore {
         offset: i64,
         want_total: bool,
     ) -> Result<SearchOutcome, StoreFailure> {
-        match self {
-            Self::Sqlite(s) => s
-                .search_full(rtype, params, count, offset, &[], want_total)
-                .await
-                .map_err(StoreFailure::from),
-            Self::Postgres(s, _) => s
-                .search_full(rtype, params, count, offset, &[], want_total)
-                .await
-                .map_err(StoreFailure::from),
-        }
+        forward!(
+            self,
+            search_full(rtype, params, count, offset, &[], want_total)
+        )
     }
 
     pub async fn search_page(
@@ -236,16 +234,10 @@ impl AnyStore {
         want_total: bool,
         after_id: Option<&str>,
     ) -> Result<SearchOutcome, StoreFailure> {
-        match self {
-            Self::Sqlite(s) => s
-                .search_page(rtype, params, count, offset, &[], want_total, after_id)
-                .await
-                .map_err(StoreFailure::from),
-            Self::Postgres(s, _) => s
-                .search_page(rtype, params, count, offset, &[], want_total, after_id)
-                .await
-                .map_err(StoreFailure::from),
-        }
+        forward!(
+            self,
+            search_page(rtype, params, count, offset, &[], want_total, after_id)
+        )
     }
 
     pub async fn refs_of(
@@ -305,6 +297,11 @@ impl AnyStore {
         forward!(self, installed_checksum())
     }
 
+    /// Lightweight database reachability probe for `/ready`.
+    pub async fn ping(&self) -> Result<(), StoreFailure> {
+        forward!(self, ping())
+    }
+
     /// Disclosure-log length — test observability, both backends.
     pub async fn access_log_len(&self) -> Result<i64, StoreFailure> {
         forward!(self, access_log_len())
@@ -326,6 +323,11 @@ impl Versions {
     #[must_use]
     pub fn mounted(&self) -> Vec<&str> {
         self.inner.keys().map(String::as_str).collect()
+    }
+
+    /// Iterate over every mounted `(version, store)` pair.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &AnyStore)> {
+        self.inner.iter().map(|(k, v)| (k.as_str(), v))
     }
 }
 
@@ -352,6 +354,23 @@ pub enum BackendConfig<'a> {
 /// server lying about what it can do is worse than one that admits it serves
 /// nothing.
 pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
+    if let Some(v) = STORES.get() {
+        return Ok(v);
+    }
+    let pg_cfg = match &cfg {
+        BackendConfig::Postgres { dsn, .. } => Some(
+            dsn.parse::<tokio_postgres::Config>()
+                .map_err(|e| format!("FHIR_LOCO_PG_DSN: {e}"))?,
+        ),
+        BackendConfig::Sqlite { .. } => None,
+    };
+    let read_asset = |path: &std::path::Path| -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("reading {}: {e}", path.display())),
+        }
+    };
     let mut inner = std::collections::BTreeMap::new();
     for version in ["r3", "r4", "r5"] {
         let store = match &cfg {
@@ -361,7 +380,7 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
             } => {
                 let asset = std::path::Path::new(assets_dir)
                     .join(format!("fhir-sqlite-relmap-{version}.json.gz"));
-                let Ok(bytes) = std::fs::read(&asset) else {
+                let Some(bytes) = read_asset(&asset)? else {
                     continue;
                 };
                 let map = RelMap::from_gz_bytes(&bytes)
@@ -371,10 +390,10 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                     .map_err(|e| format!("opening {db_path}: {e}"))?;
                 AnyStore::Sqlite(Arc::new(store))
             }
-            BackendConfig::Postgres { dsn, assets_dir } => {
+            BackendConfig::Postgres { assets_dir, .. } => {
                 let asset = std::path::Path::new(assets_dir)
                     .join(format!("fhir-postgresql-relmap-{version}.json.gz"));
-                let Ok(bytes) = std::fs::read(&asset) else {
+                let Some(bytes) = read_asset(&asset)? else {
                     continue;
                 };
                 let pg_map = fhir_postgresql_map::model::RelMap::from_gz_bytes(&bytes)
@@ -383,9 +402,10 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                 // parse is the copy `AnyStore::map` serves.
                 let map = RelMap::from_gz_bytes(&bytes)
                     .map_err(|e| format!("{}: {e}", asset.display()))?;
-                let pg_cfg: tokio_postgres::Config =
-                    dsn.parse().map_err(|e| format!("FHIR_LOCO_PG_DSN: {e}"))?;
-                let store = fhir_postgresql_store::Store::connect(pg_cfg, Arc::new(pg_map))
+                let Some(cfg_clone) = pg_cfg.clone() else {
+                    continue;
+                };
+                let store = fhir_postgresql_store::Store::connect(cfg_clone, Arc::new(pg_map))
                     .await
                     .map_err(|e| format!("connecting postgres: {e}"))?;
                 AnyStore::Postgres(Arc::new(store), Arc::new(map))
@@ -406,4 +426,134 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
 #[must_use]
 pub fn versions() -> Option<&'static Versions> {
     STORES.get()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_failure_display_and_conversions_cover_all_variants() {
+        assert!(StoreFailure::Unsupported("x".into())
+            .to_string()
+            .contains("unsupported"));
+        assert!(StoreFailure::Conflict {
+            expected: 1,
+            found: 2
+        }
+        .to_string()
+        .contains("version conflict"));
+        assert!(StoreFailure::Invalid {
+            path: "a".into(),
+            msg: "b".into()
+        }
+        .to_string()
+        .contains("a: b"));
+        assert!(StoreFailure::Unavailable("down".into())
+            .to_string()
+            .contains("store unavailable"));
+        assert_eq!(StoreFailure::Other("oops".into()).to_string(), "oops");
+
+        // SQLite StoreError -> StoreFailure
+        assert!(matches!(
+            StoreFailure::from(fhir_sqlite_store::StoreError::Unsupported("u".into())),
+            StoreFailure::Unsupported(_)
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_sqlite_store::StoreError::Conflict {
+                expected: 1,
+                found: 2
+            }),
+            StoreFailure::Conflict { .. }
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_sqlite_store::StoreError::Shred(
+                fhir_sqlite_map::ShredError::at("p", "m")
+            )),
+            StoreFailure::Invalid { .. }
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_sqlite_store::StoreError::Shred(
+                fhir_sqlite_map::ShredError::integrity("bad")
+            )),
+            StoreFailure::Other(_)
+        ));
+
+        // PostgreSQL StoreError -> StoreFailure
+        assert!(matches!(
+            StoreFailure::from(fhir_postgresql_store::StoreError::Unsupported("u".into())),
+            StoreFailure::Unsupported(_)
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_postgresql_store::StoreError::Conflict {
+                expected: 1,
+                found: 2
+            }),
+            StoreFailure::Conflict { .. }
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_postgresql_store::StoreError::Shred(
+                fhir_postgresql_map::ShredError::at("p", "m")
+            )),
+            StoreFailure::Invalid { .. }
+        ));
+        assert!(matches!(
+            StoreFailure::from(fhir_postgresql_store::StoreError::Shred(
+                fhir_postgresql_map::ShredError::integrity("bad")
+            )),
+            StoreFailure::Other(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn init_surfaces_corrupt_asset_and_unreadable_asset_errors() {
+        let dir = std::env::temp_dir().join(format!("fhir-loco-store-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite");
+
+        // Corrupt gzip file -> decode error (does not populate STORES).
+        let bad_gz = dir.join("fhir-sqlite-relmap-r5.json.gz");
+        std::fs::write(&bad_gz, b"not-gzip-bytes").unwrap();
+        let err = init(BackendConfig::Sqlite {
+            db_path: db.to_str().unwrap(),
+            assets_dir: dir.to_str().unwrap(),
+        })
+        .await
+        .err()
+        .expect("corrupt gz should fail");
+        assert!(err.contains("fhir-sqlite-relmap-r5.json.gz"), "{err}");
+
+        // Asset path is a directory -> read error (not NotFound).
+        let _ = std::fs::remove_file(&bad_gz);
+        std::fs::create_dir_all(&bad_gz).unwrap();
+        let err = init(BackendConfig::Sqlite {
+            db_path: db.to_str().unwrap(),
+            assets_dir: dir.to_str().unwrap(),
+        })
+        .await
+        .err()
+        .expect("dir asset should fail");
+        assert!(err.contains("reading "), "{err}");
+
+        // Valid asset but unopenable db path (directory) -> opening error.
+        let _ = std::fs::remove_dir_all(&bad_gz);
+        let r5_gz = fhir_sqlite_map::model::RelMap::bundled("r5")
+            .unwrap()
+            .to_gz_bytes()
+            .unwrap();
+        std::fs::write(&bad_gz, r5_gz).unwrap();
+        let db_dir = dir.join("is-a-dir");
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let err = init(BackendConfig::Sqlite {
+            db_path: db_dir.to_str().unwrap(),
+            assets_dir: dir.to_str().unwrap(),
+        })
+        .await
+        .err()
+        .expect("db dir should fail");
+        assert!(err.contains("opening "), "{err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

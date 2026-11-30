@@ -48,30 +48,11 @@ pub struct Metrics {
 }
 
 static METRICS: Metrics = Metrics {
-    buckets: [
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-    ],
+    buckets: [const { AtomicU64::new(0) }; 12],
     overflow: AtomicU64::new(0),
     count: AtomicU64::new(0),
     sum_micros: AtomicU64::new(0),
-    by_class: [
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-        AtomicU64::new(0),
-    ],
+    by_class: [const { AtomicU64::new(0) }; 5],
 };
 
 /// Whole microseconds in `seconds`, or `None` when they are not a `u64`.
@@ -131,37 +112,43 @@ impl Metrics {
 
     /// Prometheus text exposition. Bucket counts become cumulative here.
     fn render(&self) -> String {
+        use std::fmt::Write as _;
         let mut out = String::with_capacity(1024);
         out.push_str("# TYPE fhir_loco_http_requests_total counter\n");
         for (i, c) in self.by_class.iter().enumerate() {
             let v = c.load(Ordering::Relaxed);
-            out.push_str(&format!(
-                "fhir_loco_http_requests_total{{class=\"{}xx\"}} {v}\n",
+            let _ = writeln!(
+                out,
+                "fhir_loco_http_requests_total{{class=\"{}xx\"}} {v}",
                 i + 1
-            ));
+            );
         }
         out.push_str("# TYPE fhir_loco_http_request_duration_seconds histogram\n");
         let mut cumulative = 0u64;
         for (i, bound) in BUCKETS.iter().enumerate() {
             cumulative += self.buckets[i].load(Ordering::Relaxed);
-            out.push_str(&format!(
-                "fhir_loco_http_request_duration_seconds_bucket{{le=\"{bound}\"}} {cumulative}\n"
-            ));
+            let _ = writeln!(
+                out,
+                "fhir_loco_http_request_duration_seconds_bucket{{le=\"{bound}\"}} {cumulative}"
+            );
         }
         cumulative += self.overflow.load(Ordering::Relaxed);
-        out.push_str(&format!(
-            "fhir_loco_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}\n"
-        ));
+        let _ = writeln!(
+            out,
+            "fhir_loco_http_request_duration_seconds_bucket{{le=\"+Inf\"}} {cumulative}"
+        );
         // Unknown looks different from zero (RCA-NONE-5): `NaN`, not `0`.
-        let sum = micros_to_seconds(self.sum_micros.load(Ordering::Relaxed))
-            .map_or_else(|| "NaN".to_string(), |s| s.to_string());
-        out.push_str(&format!(
-            "fhir_loco_http_request_duration_seconds_sum {sum}\n"
-        ));
-        out.push_str(&format!(
-            "fhir_loco_http_request_duration_seconds_count {}\n",
+        match micros_to_seconds(self.sum_micros.load(Ordering::Relaxed)) {
+            Some(s) => {
+                let _ = writeln!(out, "fhir_loco_http_request_duration_seconds_sum {s}");
+            }
+            None => out.push_str("fhir_loco_http_request_duration_seconds_sum NaN\n"),
+        }
+        let _ = writeln!(
+            out,
+            "fhir_loco_http_request_duration_seconds_count {}",
             self.count.load(Ordering::Relaxed)
-        ));
+        );
         out
     }
 }
@@ -188,14 +175,23 @@ async fn health() -> Response {
     (StatusCode::OK, "ok\n").into_response()
 }
 
-/// Readiness: the FHIR stores are mounted. A load balancer routes on this;
-/// liveness staying green while every request 503s was this crate's original
-/// boot bug, which is why the two are separate endpoints.
+/// Readiness: the FHIR stores are mounted and reachable. A load balancer routes
+/// on this; liveness staying green while every request 503s was this crate's
+/// original boot bug, which is why the two are separate endpoints.
 async fn ready() -> Response {
-    match crate::store::versions() {
-        Some(v) if !v.mounted().is_empty() => (StatusCode::OK, "ready\n").into_response(),
-        _ => (StatusCode::SERVICE_UNAVAILABLE, "no FHIR store mounted\n").into_response(),
+    let Some(v) = crate::store::versions() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "no FHIR store mounted\n").into_response();
+    };
+    if v.mounted().is_empty() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "no FHIR store mounted\n").into_response();
     }
+    for (version, store) in v.iter() {
+        if let Err(e) = store.ping().await {
+            tracing::warn!(version, error = %e, "readiness probe failed");
+            return (StatusCode::SERVICE_UNAVAILABLE, "FHIR store unreachable\n").into_response();
+        }
+    }
+    (StatusCode::OK, "ready\n").into_response()
 }
 
 async fn metrics() -> Response {
@@ -214,22 +210,21 @@ async fn metrics() -> Response {
 /// deliberately chooses otherwise, the same posture as `SV4.4`.
 ///
 /// # Errors
-/// When `FHIR_LOCO_ADMIN_BIND` is set but is not a socket address: startup
-/// stops rather than running without the admin plane (RCA-IN-4).
-pub fn spawn_if_configured() -> Result<(), String> {
+/// When `FHIR_LOCO_ADMIN_BIND` is set but is not a valid socket address or
+/// cannot be bound: startup stops rather than running without the admin plane
+/// (RCA-IN-4, SV4.3).
+pub async fn spawn_if_configured() -> Result<(), String> {
     let Some(bind) = crate::config::env_opt("FHIR_LOCO_ADMIN_BIND")? else {
         return Ok(()); // RCA-IN-3: absent only (the admin plane is off unless set)
     };
     let addr = parse_bind(&bind)?;
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .map_err(|e| format!("admin listener could not bind {addr}: {e}"))?;
+    tracing::info!(%addr, "admin listener up: /health /ready /metrics (SV4.3)");
     tokio::spawn(async move {
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => {
-                tracing::info!(%addr, "admin listener up: /health /ready /metrics (SV4.3)");
-                if let Err(e) = axum::serve(listener, router()).await {
-                    tracing::error!(error = %e, "admin listener failed");
-                }
-            }
-            Err(e) => tracing::error!(%addr, error = %e, "admin listener could not bind"),
+        if let Err(e) = axum::serve(listener, router()).await {
+            tracing::error!(error = %e, "admin listener failed");
         }
     });
     Ok(())
@@ -342,5 +337,14 @@ mod tests {
         assert!(text.contains("_count 4\n"), "{text}");
         assert!(text.contains("requests_total{class=\"2xx\"} 3\n"), "{text}");
         assert!(text.contains("requests_total{class=\"5xx\"} 1\n"), "{text}");
+
+        // Exercise NaN duration skip + sum_micros overflow -> `NaN` exposition.
+        m.observe(f64::NAN, StatusCode::OK);
+        m.sum_micros.store(MAX_EXACT_MICROS + 1, Ordering::Relaxed);
+        let overflow_text = m.render();
+        assert!(
+            overflow_text.contains("fhir_loco_http_request_duration_seconds_sum NaN\n"),
+            "{overflow_text}"
+        );
     }
 }

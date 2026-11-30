@@ -31,7 +31,8 @@ pub fn disclosure_fail_open() -> Result<bool, String> {
     env_flag("FHIR_LOCO_DISCLOSURE_FAIL_OPEN")
 }
 
-/// `FHIR_LOCO_EXPORT_TTL_SECS`: whole seconds, default 3600 when unset.
+/// `FHIR_LOCO_EXPORT_TTL_SECS`: whole seconds, default 3600 when unset. `0` is
+/// valid and means exports expire at once: a job is created but never readable.
 pub fn export_ttl_secs() -> Result<u64, String> {
     ttl_secs(env_opt("FHIR_LOCO_EXPORT_TTL_SECS")?.as_deref())
 }
