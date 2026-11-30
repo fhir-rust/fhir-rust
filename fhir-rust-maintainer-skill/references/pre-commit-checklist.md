@@ -13,6 +13,21 @@ scripts/db.sh test            # the real gate: snapshot isolation, row locks,
                                # without a live server
 ```
 
+Integration tests are **folded**: one `tests/main.rs` per crate, with modules
+at `tests/main/<stem>.rs` wired in by `#[path = "main/<stem>.rs"] mod <stem>;`.
+Run one module with `cargo test --test main -- <module>::`; there is no
+`--test <stem>` target any more (`fhir-loco` is the exception and keeps
+`--test pg_backend`). A new test file means a new `mod` line in that crate's
+`main.rs`, and in the gen crate a new entry in `GEN_TESTS` in
+`scripts/check-shared-core.sh`.
+
+Before a release, check the toolchain floor from the repo root. It runs check
+and test on the MSRV and the next release up, in all nine workspaces:
+
+```sh
+make ci-minimum-supported-rust-version
+```
+
 If the change touched any shared-core file (see
 [`shared-core-checklist.md`](shared-core-checklist.md)), also run, from the
 repo root:
@@ -26,7 +41,11 @@ Other root-level gates, run as relevant to the change:
 ```sh
 ./scripts/check-doc-examples.sh      # doc code samples still compile/match
 ./scripts/check-forbid-unsafe.sh     # no unsafe crept in
-./scripts/check-published-match.sh   # published version matches source
+./scripts/check-published-match.sh   # published version matches source (O10.11);
+                                      # slow, needs CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow.
+                                      # Moving or adding a tests/ file changes the packaged
+                                      # crate, so it counts: bump the version, don't edit
+                                      # toward the published copy.
 ./scripts/check-tags.sh              # tag naming (TG1.x)
 ./scripts/check-trademarks.sh        # HL7®/FHIR® usage
 ```

@@ -74,8 +74,10 @@ stated rather than implied.
 - **R13.9a** Paging MUST NOT carry credentials off the base URL's origin. A
   `next` link is resolved against the base URL and refused unless its scheme,
   host and port match it; the refusal names only the origin, never the link's
-  query (R13.10). `max_pages` bounds the number of requests, not the number
-  kept. *Added 2026-11-26 to match `fhir-core`'s `same_origin` and
+  query (R13.10). Path-relative links resolve beneath the service base
+  directory, including when its configured URL omits the trailing slash.
+  `max_pages` bounds the number of requests. A zero limit returns an empty
+  list without sending the initial search. *Added 2026-11-26 to match `fhir-core`'s `same_origin` and
   `search_all` after an external audit found both gaps; tests in
   `tests/client_r5.rs`.*
 - **R13.10** The client MUST NOT log or `Debug`-print resource content or

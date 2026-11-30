@@ -159,6 +159,11 @@
   scan may or may not appear; file URLs are host-relative, resolved against
   whatever the fronting proxy serves.
 
+  Omitting `_type` selects all served resource types. When supplied, each
+  comma-separated entry must name a served type. An empty entry returns
+  `400` before a job starts. The manifest's `request` preserves the kick-off
+  path and query string, including the supplied filters.
+
   *Served since 2026-08-09; until then this requirement recorded the gap —
   the last of **F-58**'s feature gaps.*
 
@@ -328,7 +333,10 @@
     `FHIR_LOCO_SNOMED_VERSION` (a version URI,
     `http://snomed.info/sct/[edition]/version/[YYYYMMDD]`) and
     `FHIR_LOCO_SNOMED_LANGUAGE_REFSET` (the language refset SCTID used for
-    `display` and designation `use`) are optional.
+    `display` and designation `use`) are optional. The edition and language
+    refset identifiers must be concept SCTIDs. The version date must be a
+    calendar date written as eight digits. An invalid setting stops startup
+    and the error names the setting.
   - **Version.** A `version` parameter, or a version-prefixed `$expand`
     `url`, MUST equal the configured version, or be refused with `404`
     `not-found`: answering from a different release without saying so is
