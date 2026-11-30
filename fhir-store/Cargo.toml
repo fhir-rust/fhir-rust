@@ -1,6 +1,6 @@
 [package]
 name = "fhir-store"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 description = "The engine-agnostic half of FHIR® persistence: tamper-evident audit chain, attribution records, and the value types every SQL port returns. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -17,7 +17,6 @@ categories = ["database", "science", "data-structures"]
 rust-version = "1.98"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
 # `arbitrary_precision` is not a preference: FHIR `decimal` must keep the
 # precision it was written with (M3.6), and without it serde_json turns 9.60
 # into 9.6. `float_roundtrip` covers the other direction — an `f64` that does

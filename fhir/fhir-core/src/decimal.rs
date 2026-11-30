@@ -152,7 +152,12 @@ impl std::str::FromStr for Decimal {
     type Err = DecimalError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Decimal::new(s)
+        if !is_fhir_decimal(s) {
+            return Err(DecimalError(s.to_owned()));
+        }
+        ::serde_json::from_str::<::serde_json::Number>(s)
+            .map(Decimal)
+            .map_err(|_| DecimalError(s.to_owned()))
     }
 }
 
@@ -178,10 +183,40 @@ impl PartialOrd for Decimal {
     }
 }
 
+/// Power of ten of the first nonzero digit, kept inline as `i128` for all
+/// ordinary exponents and falling back to `BigInt` only for huge exponents.
+#[derive(Eq)]
+enum Order {
+    Small(i128),
+    Big(BigInt),
+}
+
+impl PartialEq for Order {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl PartialOrd for Order {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Order {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Small(a), Self::Small(b)) => a.cmp(b),
+            (Self::Big(a), Self::Big(b)) => a.cmp(b),
+            (Self::Small(a), Self::Big(b)) => BigInt::from(*a).cmp(b),
+            (Self::Big(a), Self::Small(b)) => a.cmp(&BigInt::from(*b)),
+        }
+    }
+}
+
 struct NumericParts<'a> {
     sign: Sign,
-    // Power of ten of the first nonzero digit.
-    order: BigInt,
+    order: Order,
     significand: &'a str,
 }
 
@@ -194,24 +229,34 @@ impl<'a> NumericParts<'a> {
             Some(rest) => (Sign::Minus, rest),
             None => (Sign::Plus, lexeme),
         };
-        let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
-            Some((mantissa, exponent)) => (mantissa, exponent.parse::<BigInt>().ok()?),
-            None => (unsigned, BigInt::default()),
+        let (mantissa, exp_str) = match unsigned.split_once(['e', 'E']) {
+            Some((m, e)) => (m, Some(e)),
+            None => (unsigned, None),
         };
         let significand = mantissa.trim_matches(['0', '.']);
+        if significand.is_empty() {
+            return Some(Self {
+                sign: Sign::NoSign,
+                order: Order::Small(0),
+                significand,
+            });
+        }
         let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        let order = if integer == "0" {
+        let shift: i128 = if integer == "0" {
             let leading_zeros = fraction.len() - fraction.trim_start_matches('0').len();
-            exponent - leading_zeros - 1
+            -i128::try_from(leading_zeros).ok()? - 1
         } else {
-            exponent + (integer.len() - 1)
+            i128::try_from(integer.len() - 1).ok()?
+        };
+        let order = match exp_str {
+            None => Order::Small(shift),
+            Some(e) => match e.parse::<i64>() {
+                Ok(small_exp) => Order::Small(i128::from(small_exp) + shift),
+                Err(_) => Order::Big(e.parse::<BigInt>().ok()? + shift),
+            },
         };
         Some(Self {
-            sign: if significand.is_empty() {
-                Sign::NoSign
-            } else {
-                sign
-            },
+            sign,
             order,
             significand,
         })
@@ -443,6 +488,30 @@ mod validate_tests {
         assert!(
             issues.is_empty() || issues[0].message.contains("FHIR decimal production"),
             "unexpected issue: {issues:?}"
+        );
+
+        // Cover Display, FromStr, as_f64, from_json_number, as_number, DecimalError::Display,
+        // and Order Small<->Big / PartialEq / PartialOrd comparisons.
+        let d: Decimal = "1.50".parse().expect("from_str");
+        assert_eq!(d.to_string(), "1.50");
+        assert!((d.as_f64() - 1.5).abs() < f64::EPSILON);
+        let round = Decimal::from_json_number(d.as_number());
+        assert_eq!(round, d);
+        let err = "bad".parse::<Decimal>().unwrap_err();
+        assert!(err.to_string().contains("not a FHIR decimal"));
+        assert!(NumericParts::parse("bad").is_none());
+
+        let small = Decimal::new("1e2").unwrap();
+        let big = Decimal::new("1e100000000000000000000").unwrap();
+        assert!(small < big);
+        assert!(big > small);
+        assert!(
+            Order::Small(5) == Order::Small(5),
+            "Order PartialEq should compare equal"
+        );
+        assert_eq!(
+            Order::Small(5).partial_cmp(&Order::Big(BigInt::from(5))),
+            Some(Ordering::Equal)
         );
     }
 }

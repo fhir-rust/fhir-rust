@@ -11,6 +11,10 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.3.6 — 2026-11-30
+
+The single copy of engine-agnostic search helpers (`search`: date bounds, number precision, LIKE escaping) now lives here instead of six drifting copies, and `chain` gains hex helpers, `zeroize` for key material and a stricter key-id check. 0.3.5 (bumped without an entry) carried the test-folding repackaging.
+
 ## 0.3.4 — 2026-11-27
 
 `ChainKey::from_env` treats a key or key-id variable that is set but not valid Unicode as an error, never as absent (RCA-IN-4): previously an unusable key silently weakened the chain to unkeyed. Licence expression gains `OGL-UK-3.0` and `CC-BY-SA-4.0`; MSRV 1.98; `thiserror` dropped; release builds keep overflow checks. Version bump to clear O10.11: the tree had diverged from published 0.3.3.

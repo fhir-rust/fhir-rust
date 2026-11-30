@@ -11,16 +11,18 @@
 //! table as an argument. Use [`r4::xml`](crate::r4::xml) or
 //! [`r5::xml`](crate::r5::xml) rather than calling this directly.
 //!
-//! Scope: this handles primitives, complex elements, arrays, element `id` and
-//! extension `url` attributes, and `value[x]` choices. Not yet handled (round-
-//! trips through JSON but not to canonical FHIR XML): primitive extensions
-//! (`_field`), embedded XHTML `Narrative.div`, and contained resources.
+//! Scope: this handles primitives, primitive extensions (`_field`) and `id`
+//! attributes, complex elements, arrays, element `id` and extension `url`
+//! attributes, `value[x]` choices, and embedded/contained resources
+//! (`Bundle.entry.resource`, `Parameters.parameter.resource`, `contained`).
+//! Not yet handled: embedded XHTML `Narrative.div`.
 
 use ::serde::Serialize;
 use ::serde::de::DeserializeOwned;
 use ::serde_json::{Map, Value};
 use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
+use std::collections::HashMap;
 
 use crate::meta::{ElementMeta, is_datatype, resolve as element_meta, resolve_content_reference};
 
@@ -29,6 +31,13 @@ const FHIR_NS: &str = "http://hl7.org/fhir";
 /// FHIR primitive type codes whose JSON form is a number.
 fn is_number_type(code: &str) -> bool {
     crate::meta::json_kind(code) == crate::meta::JsonKind::Number
+}
+
+/// Whether a FHIR type code names a primitive datatype (all FHIR primitive
+/// codes start with a lowercase letter; complex datatypes, `Element`,
+/// `BackboneElement`, and `Resource` start with an uppercase letter).
+fn is_primitive_type(code: &str) -> bool {
+    !code.is_empty() && code.chars().next().is_some_and(char::is_lowercase)
 }
 
 // ---- Writing -----------------------------------------------------------------
@@ -40,7 +49,7 @@ pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
     let empty = Map::new();
     let obj = value.as_object().unwrap_or(&empty);
     let mut out = String::new();
-    write_complex(&mut out, resource_type, obj, true);
+    write_complex(&mut out, resource_type, obj, true, true);
     out
 }
 
@@ -53,50 +62,146 @@ fn write_attribute(out: &mut String, name: &str, value: &str) {
     out.push('"');
 }
 
-fn scalar_str(v: &Value) -> Option<String> {
+fn scalar_str(v: &Value) -> Option<&str> {
     match v {
-        Value::String(s) => Some(s.clone()),
-        Value::Bool(b) => Some(b.to_string()),
-        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s.as_str()),
+        Value::Bool(true) => Some("true"),
+        Value::Bool(false) => Some("false"),
+        Value::Number(n) => Some(n.as_str()),
         _ => None,
     }
 }
 
-fn write_complex(out: &mut String, name: &str, obj: &Map<String, Value>, is_resource_root: bool) {
-    // Attributes: element id (except at the resource root, where id is a child),
+fn write_complex(
+    out: &mut String,
+    name: &str,
+    obj: &Map<String, Value>,
+    write_xmlns: bool,
+    is_resource: bool,
+) {
+    // Attributes: element id (except on a Resource, where id is a child),
     // and an extension's url.
-    let mut consumed: Vec<&str> = Vec::new();
+    let mut consumed_url = false;
+    let mut consumed_id = false;
     out.push('<');
     out.push_str(name);
-    if is_resource_root {
+    if write_xmlns {
         write_attribute(out, "xmlns", FHIR_NS);
     }
     if (name == "extension" || name == "modifierExtension")
         && let Some(Value::String(url)) = obj.get("url")
     {
         write_attribute(out, "url", url);
-        consumed.push("url");
+        consumed_url = true;
     }
-    if !is_resource_root && let Some(Value::String(id)) = obj.get("id") {
+    if !is_resource && let Some(Value::String(id)) = obj.get("id") {
         write_attribute(out, "id", id);
-        consumed.push("id");
+        consumed_id = true;
     }
 
-    let children: Vec<(&String, &Value)> = obj
-        .iter()
-        .filter(|(k, _)| k.as_str() != "resourceType" && !consumed.contains(&k.as_str()))
-        .collect();
-    if children.is_empty() {
+    let mut opened = false;
+    let mut open = |out: &mut String| {
+        if !opened {
+            out.push('>');
+            opened = true;
+        }
+    };
+    for (key, value) in obj {
+        let k = key.as_str();
+        if k == "resourceType" || (consumed_url && k == "url") || (consumed_id && k == "id") {
+            continue;
+        }
+        if let Some(base) = k.strip_prefix('_') {
+            // Merged when the base primitive key is visited.
+            if obj.contains_key(base) {
+                continue;
+            }
+            open(out);
+            write_primitive_pair(out, base, None, Some(value));
+            continue;
+        }
+        open(out);
+        let ext_key = format!("_{k}");
+        if let Some(ext) = obj.get(&ext_key) {
+            write_primitive_pair(out, k, Some(value), Some(ext));
+        } else {
+            write_child(out, k, value);
+        }
+    }
+    if !opened {
         out.push_str("/>");
         return;
-    }
-    out.push('>');
-    for (key, value) in children {
-        write_child(out, key, value);
     }
     out.push_str("</");
     out.push_str(name);
     out.push('>');
+}
+
+fn write_primitive_pair(out: &mut String, key: &str, val: Option<&Value>, ext: Option<&Value>) {
+    match (val, ext) {
+        (Some(Value::Array(vals)), Some(Value::Array(exts))) => {
+            for i in 0..vals.len().max(exts.len()) {
+                let v = vals.get(i).filter(|v| !v.is_null());
+                let e = exts.get(i).and_then(Value::as_object);
+                write_one_primitive(out, key, v, e);
+            }
+        }
+        (Some(Value::Array(vals)), None) => {
+            for v in vals {
+                write_one_primitive(out, key, (!v.is_null()).then_some(v), None);
+            }
+        }
+        (None, Some(Value::Array(exts))) => {
+            for e in exts {
+                write_one_primitive(out, key, None, e.as_object());
+            }
+        }
+        _ => {
+            let v = val.filter(|v| !v.is_null());
+            let e = ext.and_then(Value::as_object);
+            write_one_primitive(out, key, v, e);
+        }
+    }
+}
+
+fn write_one_primitive(
+    out: &mut String,
+    key: &str,
+    val: Option<&Value>,
+    ext: Option<&Map<String, Value>>,
+) {
+    let val_str = val.and_then(scalar_str);
+    if val_str.is_none() && ext.is_none() {
+        return;
+    }
+    out.push('<');
+    out.push_str(key);
+    if let Some(Value::String(id)) = ext.and_then(|e| e.get("id")) {
+        write_attribute(out, "id", id);
+    }
+    if let Some(s) = val_str {
+        write_attribute(out, "value", s);
+    }
+    let mut opened = false;
+    if let Some(e) = ext {
+        for (ck, cv) in e {
+            if ck == "id" {
+                continue;
+            }
+            if !opened {
+                out.push('>');
+                opened = true;
+            }
+            write_child(out, ck, cv);
+        }
+    }
+    if opened {
+        out.push_str("</");
+        out.push_str(key);
+        out.push('>');
+    } else {
+        out.push_str("/>");
+    }
 }
 
 fn write_child(out: &mut String, key: &str, value: &Value) {
@@ -107,12 +212,27 @@ fn write_child(out: &mut String, key: &str, value: &Value) {
                 write_child(out, key, item);
             }
         }
-        Value::Object(o) => write_complex(out, key, o, false),
+        Value::Object(o) => {
+            if let Some(Value::String(rt)) = o.get("resourceType") {
+                // Embedded FHIR resource (`Bundle.entry.resource`,
+                // `Parameters.parameter.resource`, `contained`): FHIR XML wraps
+                // the typed resource element inside `<key><ResourceType>...</ResourceType></key>`.
+                out.push('<');
+                out.push_str(key);
+                out.push('>');
+                write_complex(out, rt, o, false, true);
+                out.push_str("</");
+                out.push_str(key);
+                out.push('>');
+            } else {
+                write_complex(out, key, o, false, false);
+            }
+        }
         scalar => {
             if let Some(s) = scalar_str(scalar) {
                 out.push('<');
                 out.push_str(key);
-                write_attribute(out, "value", &s);
+                write_attribute(out, "value", s);
                 out.push_str("/>");
             }
         }
@@ -204,21 +324,61 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
     let (root, is_empty) = loop {
         match reader.read_event()? {
             Event::Decl(decl) => version = decl.xml_version()?,
+            Event::DocType(_) => {
+                return Err(XmlError::Custom(
+                    "DOCTYPE declarations are forbidden in FHIR XML".into(),
+                ));
+            }
             Event::Start(e) => break (e, false),
             Event::Empty(e) => break (e, true),
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Text(_) | Event::CData(_) => {
+                return Err(XmlError::Custom(
+                    "unexpected text before root element".into(),
+                ));
+            }
             Event::Eof => return Err(XmlError::Custom("no root element".into())),
-            _ => {}
+            Event::End(_) | Event::GeneralRef(_) => {
+                return Err(XmlError::Custom(
+                    "unexpected markup before root element".into(),
+                ));
+            }
         }
     };
     let name = root.name();
     let name = name.as_ref();
+    // Validate root attributes (malformed XML attributes must return XmlError::Xml).
+    // FHIR® XML carries `id` as a child element, never as a root attribute, so
+    // an attribute other than a namespace declaration is refused rather than
+    // dropped: silently discarding a client's `id` is worse than rejecting it.
+    for attr in root.attributes() {
+        let attr = attr?;
+        attr.normalized_value(version)?;
+        let key = attr.key.as_ref();
+        if key != "xmlns" && !key.starts_with("xmlns:") && !key.starts_with("xsi:") {
+            return Err(XmlError::Custom(format!(
+                "unexpected attribute `{key}` on the root element"
+            )));
+        }
+    }
     let mut obj = Map::new();
     obj.insert("resourceType".to_string(), Value::String(name.to_owned()));
-    if let Some(id) = read_attrs(&root, version)?.id {
-        obj.insert("id".to_string(), Value::String(id));
-    }
     if !is_empty {
         read_children(table, &mut reader, name, name, &mut obj, 0, version)?;
+    }
+    // Reject trailing roots or non-whitespace content after the root closes.
+    loop {
+        match reader.read_event()? {
+            Event::Eof => break,
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            _ => {
+                return Err(XmlError::Custom(
+                    "unexpected trailing content after root element".into(),
+                ));
+            }
+        }
     }
     Ok(Value::Object(obj))
 }
@@ -248,6 +408,16 @@ fn read_attrs(
     Ok(attrs)
 }
 
+struct PrimItem {
+    value: Option<Value>,
+    ext: Option<Value>,
+}
+
+enum ReadChild {
+    Complex(Value),
+    Primitive(PrimItem),
+}
+
 /// Read child elements of a complex element into `obj`, until the matching end
 /// tag. Returns whether any child elements were present.
 fn read_children(
@@ -265,11 +435,13 @@ fn read_children(
     }
     let context = resolve_content_reference(table, context);
     let mut has_children = false;
+    let mut repeating_prims: HashMap<String, Vec<PrimItem>> = HashMap::new();
+    let mut repeating_order: Vec<String> = Vec::new();
     loop {
         let (start, is_empty) = match reader.read_event()? {
             Event::Start(e) => (e, false),
             Event::Empty(e) => (e, true),
-            Event::End(e) if e.name().as_ref() == elem_name => return Ok(has_children),
+            Event::End(e) if e.name().as_ref() == elem_name => break,
             Event::Eof => {
                 return Err(XmlError::Custom(
                     "unexpected end of XML inside element".into(),
@@ -277,13 +449,121 @@ fn read_children(
             }
             _ => continue,
         };
-        let child = read_element(table, reader, context, &start, is_empty, depth + 1, version)?;
-        insert_child(table, obj, start.name().as_ref(), context, child);
+        let (child, multiple) =
+            read_element(table, reader, context, &start, is_empty, depth + 1, version)?;
+        let child_name = start.name().into_inner();
+        match child {
+            ReadChild::Complex(val) => insert_child(obj, child_name, val, multiple),
+            ReadChild::Primitive(item) => {
+                if multiple {
+                    if !repeating_prims.contains_key(child_name) {
+                        repeating_order.push(child_name.to_owned());
+                    }
+                    repeating_prims
+                        .entry(child_name.to_owned())
+                        .or_default()
+                        .push(item);
+                } else {
+                    if let Some(v) = item.value {
+                        insert_child(obj, child_name, v, false);
+                    }
+                    if let Some(e) = item.ext {
+                        let ext_key = format!("_{child_name}");
+                        insert_child(obj, &ext_key, e, false);
+                    }
+                }
+            }
+        }
         has_children = true;
     }
+    for name in repeating_order {
+        if let Some(items) = repeating_prims.remove(&name) {
+            if items.iter().any(|it| it.value.is_some()) {
+                let vals = items
+                    .iter()
+                    .map(|it| it.value.clone().unwrap_or(Value::Null))
+                    .collect();
+                obj.insert(name.clone(), Value::Array(vals));
+            }
+            if items.iter().any(|it| it.ext.is_some()) {
+                let exts = items
+                    .into_iter()
+                    .map(|it| it.ext.unwrap_or(Value::Null))
+                    .collect();
+                obj.insert(format!("_{name}"), Value::Array(exts));
+            }
+        }
+    }
+    Ok(has_children)
 }
 
-/// Read a single child element into a `Value`.
+/// Read an embedded FHIR resource container (`<resource><Patient>...</Patient></resource>`
+/// or `<contained><Patient>...</Patient></contained>`), returning the unwrapped
+/// resource object with its `resourceType`.
+fn read_embedded_resource(
+    table: &'static [ElementMeta],
+    reader: &mut quick_xml::Reader<&[u8]>,
+    container_name: &str,
+    depth: usize,
+    version: XmlVersion,
+) -> Result<Value, XmlError> {
+    use quick_xml::events::Event;
+    if depth > MAX_DEPTH {
+        return Err(XmlError::TooDeep { limit: MAX_DEPTH });
+    }
+    let (inner, inner_empty) = loop {
+        match reader.read_event()? {
+            Event::Start(e) => break (e, false),
+            Event::Empty(e) => break (e, true),
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::End(e) if e.name().as_ref() == container_name => {
+                return Err(XmlError::Custom(format!(
+                    "empty embedded resource container <{container_name}>"
+                )));
+            }
+            Event::Eof => {
+                return Err(XmlError::Custom(
+                    "unexpected end of XML inside embedded resource".into(),
+                ));
+            }
+            _ => {
+                return Err(XmlError::Custom(
+                    "unexpected markup inside embedded resource container".into(),
+                ));
+            }
+        }
+    };
+    let rt = inner.name().into_inner();
+    let _ = read_attrs(&inner, version)?;
+    let mut res_obj = Map::new();
+    res_obj.insert("resourceType".to_string(), Value::String(rt.to_owned()));
+    if !inner_empty {
+        read_children(table, reader, rt, rt, &mut res_obj, depth + 1, version)?;
+    }
+    // Consume the closing container tag (`</resource>` or `</contained>`).
+    loop {
+        match reader.read_event()? {
+            Event::End(e) if e.name().as_ref() == container_name => break,
+            Event::Comment(_) | Event::PI(_) => {}
+            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Eof => {
+                return Err(XmlError::Custom(
+                    "unexpected end of XML waiting for closing resource container".into(),
+                ));
+            }
+            _ => {
+                return Err(XmlError::Custom(format!(
+                    "unexpected extra content inside <{container_name}>"
+                )));
+            }
+        }
+    }
+    Ok(Value::Object(res_obj))
+}
+
+/// Read a single child element into a `(ReadChild, is_multiple)` pair so the caller
+/// does not repeat the metadata lookup when inserting into the parent object.
 fn read_element(
     table: &'static [ElementMeta],
     reader: &mut quick_xml::Reader<&[u8]>,
@@ -292,16 +572,28 @@ fn read_element(
     is_empty: bool,
     depth: usize,
     version: XmlVersion,
-) -> Result<Value, XmlError> {
+) -> Result<(ReadChild, bool), XmlError> {
     if depth > MAX_DEPTH {
         return Err(XmlError::TooDeep { limit: MAX_DEPTH });
     }
     let name = start.name().into_inner();
     let attrs = read_attrs(start, version)?;
     let path = format!("{parent_context}.{name}");
-    let type_code = element_meta(table, &path, parent_context, name)
-        .and_then(|el| el.chosen_type(name))
-        .unwrap_or("");
+    let meta = element_meta(table, &path, parent_context, name);
+    let multiple = meta.is_some_and(ElementMeta::is_multiple);
+    let type_code = meta.and_then(|el| el.chosen_type(name)).unwrap_or("");
+
+    if type_code == "Resource" {
+        if is_empty {
+            return Err(XmlError::Custom(format!(
+                "empty embedded resource container <{name}/>"
+            )));
+        }
+        let res = read_embedded_resource(table, reader, name, depth + 1, version)?;
+        return Ok((ReadChild::Complex(res), multiple));
+    }
+
+    let primitive = is_primitive_type(type_code) || attrs.value.is_some();
 
     let mut obj = Map::new();
     if let Some(id) = attrs.id {
@@ -310,14 +602,17 @@ fn read_element(
     if let Some(url) = attrs.url {
         obj.insert("url".to_string(), Value::String(url));
     }
-    // The child context: a named datatype switches context to that type; a
-    // backbone (or unknown) keeps the path.
-    let child_context = if is_datatype(type_code) {
+    // The child context: primitive children (extensions) live under `Element`;
+    // a named datatype switches context to that type; a backbone (or unknown)
+    // keeps the path.
+    let child_context = if primitive {
+        "Element"
+    } else if is_datatype(type_code) {
         type_code
     } else {
         &path
     };
-    let has_children = !is_empty
+    let _has_children = !is_empty
         && read_children(
             table,
             reader,
@@ -327,23 +622,17 @@ fn read_element(
             depth + 1,
             version,
         )?;
-    if !has_children && let Some(v) = attrs.value {
-        return Ok(coerce(&v, type_code));
+    if primitive {
+        let value = attrs.value.map(|v| coerce(&v, type_code));
+        let ext = (!obj.is_empty()).then_some(Value::Object(obj));
+        return Ok((ReadChild::Primitive(PrimItem { value, ext }), multiple));
     }
-    Ok(Value::Object(obj))
+    Ok((ReadChild::Complex(Value::Object(obj)), multiple))
 }
 
 /// Insert a child value into `obj`, wrapping in an array when the element is a
 /// repeating (`is_multiple`) element or already present.
-fn insert_child(
-    table: &'static [ElementMeta],
-    obj: &mut Map<String, Value>,
-    name: &str,
-    context: &str,
-    child: Value,
-) {
-    let multiple = element_meta(table, &format!("{context}.{name}"), context, name)
-        .is_some_and(ElementMeta::is_multiple);
+fn insert_child(obj: &mut Map<String, Value>, name: &str, child: Value, multiple: bool) {
     match obj.get_mut(name) {
         Some(Value::Array(arr)) => arr.push(child),
         Some(existing) => {
@@ -374,4 +663,233 @@ fn coerce(value: &str, type_code: &str) -> Value {
         return Value::Number(n);
     }
     Value::String(value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meta::TypeRef;
+
+    const EMPTY: &[&str] = &[];
+
+    macro_rules! el {
+        ($path:expr, $max:expr, $ty:expr) => {
+            ElementMeta {
+                path: $path,
+                min: 0,
+                max: $max,
+                is_summary: false,
+                binding: None,
+                types: &[TypeRef {
+                    code: $ty,
+                    target_profiles: EMPTY,
+                }],
+                content_reference: None,
+            }
+        };
+    }
+
+    // Sorted by path for binary search.
+    static TABLE: &[ElementMeta] = &[
+        el!("Bundle.entry", "*", "BackboneElement"),
+        el!("Bundle.entry.resource", "1", "Resource"),
+        el!("Element.extension", "*", "Extension"),
+        el!("Extension.url", "1", "uri"),
+        el!("Extension.valueString", "1", "string"),
+        el!("HumanName.given", "*", "string"),
+        el!("Patient.active", "1", "boolean"),
+        el!("Patient.birthDate", "1", "date"),
+        el!("Patient.contained", "*", "Resource"),
+        el!("Patient.count", "1", "integer"),
+        el!("Patient.id", "1", "id"),
+        el!("Patient.name", "*", "HumanName"),
+    ];
+
+    #[test]
+    fn xml_round_trips_primitives_extensions_arrays_and_embedded_resources() {
+        let doc = ::serde_json::json!({
+            "resourceType": "Bundle",
+            "entry": [{
+                "resource": {
+                    "resourceType": "Patient",
+                    "id": "p1",
+                    "active": true,
+                    "count": 3,
+                    "birthDate": "1980-01-01",
+                    "_birthDate": {
+                        "id": "bd1",
+                        "extension": [{"url": "https://example.org/e", "valueString": "approx"}]
+                    },
+                    "_active": {"id": "a1"},
+                    "name": [{
+                        "id": "n1",
+                        "given": ["Alice", null, "Carol"],
+                        "_given": [
+                            null,
+                            {"extension": [{"url": "https://example.org/m", "valueString": "masked"}]},
+                            {"id": "g3"}
+                        ]
+                    }],
+                    "contained": [{
+                        "resourceType": "Patient",
+                        "id": "c1",
+                        "active": false
+                    }]
+                }
+            }]
+        });
+        let xml = to_xml(&doc, "Bundle");
+        assert!(xml.contains("xmlns=\"http://hl7.org/fhir\""));
+        assert!(xml.contains("<resource><Patient>"));
+        assert!(xml.contains("<contained><Patient>"));
+        assert!(xml.contains("<birthDate id=\"bd1\" value=\"1980-01-01\">"));
+
+        let parsed = xml_to_value(TABLE, &xml).expect("parse xml");
+        assert_eq!(parsed, doc);
+
+        // Also exercise extension-only singular & repeating `_field` without base key,
+        // `from_xml`, empty complex elements, null entries, comments/PIs, and non-empty / empty self-closing roots.
+        let ext_only = ::serde_json::json!({
+            "resourceType": "Patient",
+            "_birthDate": {"id": "only-id"},
+            "name": [{"_given": [{"id": "g-only"}]}]
+        });
+        let ext_xml = to_xml(&ext_only, "Patient");
+        let ext_back: Value = from_xml(TABLE, &ext_xml).expect("from_xml");
+        assert_eq!(ext_back, ext_only);
+
+        let empty_and_nulls = ::serde_json::json!({
+            "resourceType": "Patient",
+            "id": null,
+            "name": [{
+                "given": [null, "Ada"],
+                "_given": [null, {"extension": [{"url": "http://ex", "valueString": "ok"}]}]
+            }],
+            "emptyComplex": {}
+        });
+        let en_xml = to_xml(&empty_and_nulls, "Patient");
+        assert!(en_xml.contains("<emptyComplex/>"));
+        assert!(scalar_str(&Value::Null).is_none());
+
+        let empty_root = xml_to_value(
+            TABLE,
+            "<?xml version='1.0'?><!-- c --><Patient/>  <!-- tail --><?pi ok?>  ",
+        )
+        .unwrap();
+        assert_eq!(empty_root, ::serde_json::json!({"resourceType": "Patient"}));
+
+        let with_comments = xml_to_value(
+            TABLE,
+            "<Bundle><entry><!-- inner --><resource>  <!-- before --><Patient/>  <!-- after --></resource></entry></Bundle>",
+        )
+        .expect("comments inside complex and embedded resource");
+        assert_eq!(
+            with_comments["entry"][0]["resource"]["resourceType"],
+            "Patient"
+        );
+
+        // Exercise write_primitive_pair with `(Some(Array), None)` directly, plus multi-child ext.
+        let mut buf = String::new();
+        write_primitive_pair(
+            &mut buf,
+            "given",
+            Some(&::serde_json::json!(["A", null, "B"])),
+            None,
+        );
+        assert!(buf.contains("<given value=\"A\"/>"));
+        let multi_ext = ::serde_json::json!({
+            "resourceType": "Patient",
+            "birthDate": "1980-01-01",
+            "_birthDate": {
+                "extension": [{"url": "http://ex/1", "valueString": "a"}],
+                "extra": "b"
+            }
+        });
+        assert!(to_xml(&multi_ext, "Patient").contains("<extra value=\"b\"/>"));
+
+        // Repeating unknown elements merge into an array via `insert_child` (including 3rd push).
+        let unknown_rep =
+            xml_to_value(TABLE, "<Patient><x/><x/><x/></Patient>").expect("unknown repeat");
+        assert_eq!(unknown_rep["x"].as_array().unwrap().len(), 3);
+
+        // Repeating primitive with extensions exercises `_name` array emission.
+        let rep_prim_ext = xml_to_value(
+            TABLE,
+            "<Patient><name><given value='A'><extension url='http://ex'><valueString value='1'/></extension></given><given value='B'/></name></Patient>",
+        )
+        .expect("repeating prim ext");
+        assert_eq!(
+            rep_prim_ext["name"][0]["_given"].as_array().unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn xml_rejects_malformed_doctype_trailing_empty_resource_and_deep_nesting() {
+        for bad in [
+            "<!DOCTYPE foo><Patient/>",
+            "text<Patient/>",
+            "&amp;<Patient/>",
+            "",
+            "</Patient>",
+            "<Patient/><extra/>",
+            "<Patient><active value='true'>",
+            "<Bundle><entry><resource/></entry></Bundle>",
+            "<Bundle><entry><resource></resource></entry></Bundle>",
+            "<Bundle><entry><resource>text</resource></entry></Bundle>",
+            "<Bundle><entry><resource>",
+            "<Bundle><entry><resource><Patient/>",
+            "<Bundle><entry><resource><Patient/></resource>",
+            "<Bundle><entry><resource><Patient/><Patient/></resource></entry></Bundle>",
+            "<Bundle><entry><resource><Patient>",
+        ] {
+            let err = xml_to_value(TABLE, bad).expect_err(bad);
+            assert!(!err.to_string().is_empty(), "{bad}");
+        }
+
+        // Depth limit exceeded in both read_children and read_embedded_resource.
+        let mut deep = String::from("<Patient>");
+        for _ in 0..=MAX_DEPTH + 2 {
+            deep.push_str("<name>");
+        }
+        for _ in 0..=MAX_DEPTH + 2 {
+            deep.push_str("</name>");
+        }
+        deep.push_str("</Patient>");
+        let err = xml_to_value(TABLE, &deep).unwrap_err();
+        assert!(matches!(err, XmlError::TooDeep { limit: MAX_DEPTH }));
+        assert!(err.to_string().contains("128"));
+
+        let mut deep_emb = String::from("<Bundle>");
+        for _ in 0..=MAX_DEPTH {
+            deep_emb.push_str("<entry><resource><Bundle>");
+        }
+        let err_emb = xml_to_value(TABLE, &deep_emb).unwrap_err();
+        assert!(matches!(err_emb, XmlError::TooDeep { limit: MAX_DEPTH }));
+
+        // Direct `read_children` depth-limit check.
+        let mut r = quick_xml::Reader::from_str("</Patient>");
+        let mut m = Map::new();
+        assert!(matches!(
+            read_children(
+                TABLE,
+                &mut r,
+                "Patient",
+                "Patient",
+                &mut m,
+                MAX_DEPTH + 1,
+                quick_xml::XmlVersion::Implicit1_0,
+            ),
+            Err(XmlError::TooDeep { limit: MAX_DEPTH })
+        ));
+
+        // Deserialize error & XmlError::Xml display.
+        let bad_deser: Result<u32, _> = from_xml(TABLE, "<Patient/>");
+        assert!(matches!(bad_deser, Err(XmlError::Deserialize(_))));
+        assert!(!bad_deser.unwrap_err().to_string().is_empty());
+
+        let bad_attr = xml_to_value(TABLE, "<Patient id='1' id='2'/>").unwrap_err();
+        assert!(matches!(bad_attr, XmlError::Xml(_)));
+        assert!(bad_attr.to_string().contains("XML error"));
+    }
 }

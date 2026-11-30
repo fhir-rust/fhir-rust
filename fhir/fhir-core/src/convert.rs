@@ -385,17 +385,19 @@ impl Ctx<'_> {
             }
 
             // A primitive that became a number, or a complex type that replaced
-            // a primitive: the value cannot cross as it stands. `_field`
-            // siblings are always `Element`s, so this does not apply to them.
-            if !sibling
-                && let (Some(s), Some(t)) = (src_type, tgt_type)
+            // a primitive: the value cannot cross as it stands. If the target
+            // is no longer a primitive, drop any `_field` sibling too so an
+            // orphaned primitive extension is not emitted on a complex element.
+            if let (Some(s), Some(t)) = (src_type, tgt_type)
                 && meta::json_kind(s) != meta::json_kind(t)
             {
-                self.losses.push(Loss {
-                    path: here,
-                    kind: LossKind::TypeChanged,
-                    detail: format!("{s} in the source, {t} in the target"),
-                });
+                if !sibling || !obj.contains_key(base) {
+                    self.losses.push(Loss {
+                        path: here,
+                        kind: LossKind::TypeChanged,
+                        detail: format!("{s} in the source, {t} in the target"),
+                    });
+                }
                 continue;
             }
 
@@ -403,7 +405,6 @@ impl Ctx<'_> {
                 self.check_binding(src_meta, tgt_meta, &here);
             }
 
-            let value = self.fit_cardinality(value, tgt_meta, &here);
             // A `_field` sibling holds an `Element` (id and extensions),
             // whatever the element it annotates is typed as.
             let (child_src, child_tgt) = if sibling {
@@ -414,7 +415,16 @@ impl Ctx<'_> {
                     child_context(tgt_meta, tgt_type),
                 )
             };
-            if let Some(converted) = self.value(&value, child_src, child_tgt, tgt_type, &here) {
+            let converted = match self.fit_cardinality(value, tgt_meta, &here) {
+                Fitted::AsIs(v) => self.value(v, child_src, child_tgt, tgt_type, &here),
+                Fitted::Wrapped(v) => {
+                    let at = format!("{here}[0]");
+                    self.value(v, child_src, child_tgt, tgt_type, &at)
+                        .map(|c| Value::Array(vec![c]))
+                }
+                Fitted::Drop => None,
+            };
+            if let Some(converted) = converted {
                 out.insert(key.clone(), converted);
             }
         }
@@ -462,47 +472,60 @@ impl Ctx<'_> {
         }
     }
 
-    /// Match the value's JSON shape to the target's cardinality.
+    /// Match the value's JSON shape to the target's cardinality without
+    /// cloning intermediate subtrees.
     ///
     /// FHIR JSON writes a repeating element as an array and a singular one as a
     /// bare value, so an element that repeats in only one of the two releases
     /// has to be wrapped or unwrapped. Wrapping loses nothing and is silent;
     /// unwrapping past the first entry does, and is reported.
-    fn fit_cardinality(
+    fn fit_cardinality<'v>(
         &mut self,
-        value: &Value,
+        value: &'v Value,
         tgt_meta: &'static ElementMeta,
         path: &str,
-    ) -> Value {
+    ) -> Fitted<'v> {
         let Some(items) = value.as_array() else {
             // Singular in the source, repeating in the target: wrap it. `null`
             // is left alone — it is a placeholder in a `_field` array, not a
             // value to promote.
             if tgt_meta.is_multiple() && !value.is_null() {
-                return Value::Array(vec![value.clone()]);
+                return Fitted::Wrapped(value);
             }
-            return value.clone();
+            return Fitted::AsIs(value);
         };
-        if tgt_meta.is_multiple() || items.len() <= 1 {
+        if tgt_meta.is_multiple() {
+            return Fitted::AsIs(value);
+        }
+        match items.len() {
+            0 => {
+                // An empty array cannot be unwrapped into a singular element;
+                // drop it rather than emitting invalid `"field": []` JSON.
+                self.losses.push(Loss {
+                    path: path.to_string(),
+                    kind: LossKind::CardinalityNarrowed,
+                    detail: format!(
+                        "0 entries, but {} is {}..{}",
+                        tgt_meta.path, tgt_meta.min, tgt_meta.max
+                    ),
+                });
+                Fitted::Drop
+            }
             // A one-entry array for a singular target still has to be unwrapped,
             // but nothing is lost by doing it.
-            if !tgt_meta.is_multiple() && items.len() == 1 {
-                return items[0].clone();
+            1 => Fitted::AsIs(&items[0]),
+            n => {
+                self.losses.push(Loss {
+                    path: path.to_string(),
+                    kind: LossKind::CardinalityNarrowed,
+                    detail: format!(
+                        "{n} entries, but {} is {}..{}",
+                        tgt_meta.path, tgt_meta.min, tgt_meta.max
+                    ),
+                });
+                Fitted::AsIs(&items[0])
             }
-            return value.clone();
         }
-        self.losses.push(Loss {
-            path: path.to_string(),
-            kind: LossKind::CardinalityNarrowed,
-            detail: format!(
-                "{} entries, but {} is {}..{}",
-                items.len(),
-                tgt_meta.path,
-                tgt_meta.min,
-                tgt_meta.max
-            ),
-        });
-        items[0].clone()
     }
 
     /// Warn when the target binds the element to a different value set with
@@ -542,7 +565,7 @@ impl Ctx<'_> {
     /// will fail validation and one you know will.
     fn check_required(&mut self, out: &Map<String, Value>, tgt_context: &str, path: &str) {
         let prefix = format!("{tgt_context}.");
-        for el in self.target.iter().filter(|e| e.path.starts_with(&prefix)) {
+        for el in meta::elements_with_prefix(self.target, &prefix) {
             let Some(name) = el.path.strip_prefix(&prefix) else {
                 continue;
             };
@@ -566,6 +589,13 @@ impl Ctx<'_> {
             }
         }
     }
+}
+
+/// Borrowed result of cardinality adaptation, avoiding intermediate subtree clones.
+enum Fitted<'a> {
+    AsIs(&'a Value),
+    Wrapped(&'a Value),
+    Drop,
 }
 
 /// The context a child of this element sits in: a named datatype switches to
@@ -751,5 +781,241 @@ mod tests {
         let out = convert(r#"{"resourceType":"Thing","gone":"x","_gone":{"id":"a"}}"#);
         assert!(out.value.get("_gone").is_none());
         assert_eq!(out.report.of_kind(LossKind::ElementRemoved).count(), 1);
+    }
+
+    #[test]
+    fn type_change_drops_primitive_extension_sibling() {
+        let out = convert(r#"{"resourceType":"Thing","num":"12","_num":{"id":"a"}}"#);
+        assert!(out.value.get("num").is_none());
+        assert!(out.value.get("_num").is_none());
+        assert_eq!(out.report.of_kind(LossKind::TypeChanged).count(), 1);
+    }
+
+    #[test]
+    fn empty_array_on_singular_target_is_dropped() {
+        let out = convert(r#"{"resourceType":"Thing","many":[],"needed":"z"}"#);
+        assert!(out.value.get("many").is_none());
+        assert_eq!(out.report.of_kind(LossKind::CardinalityNarrowed).count(), 1);
+    }
+
+    #[test]
+    fn full_convert_branches_choices_bindings_nesting_and_display() {
+        use crate::meta::{BindingMeta, BindingStrength};
+
+        static RICH_SRC: &[ElementMeta] = &[
+            ElementMeta {
+                path: "Box.code",
+                min: 0,
+                max: "1",
+                is_summary: false,
+                binding: Some(BindingMeta {
+                    strength: BindingStrength::Required,
+                    value_set: Some("http://hl7.org/fhir/vs/old|4.0.1"),
+                }),
+                types: &[TypeRef {
+                    code: "code",
+                    target_profiles: EMPTY,
+                }],
+                content_reference: None,
+            },
+            el!("Box.contained", 0, "*", "Resource"),
+            el!("Box.detail", 0, "1", "HumanName"),
+            el!("Box.one", 0, "1", "string"),
+            el!("Box.single", 0, "*", "string"),
+            ElementMeta {
+                path: "Box.val[x]",
+                min: 0,
+                max: "1",
+                is_summary: false,
+                binding: None,
+                types: &[
+                    TypeRef {
+                        code: "string",
+                        target_profiles: EMPTY,
+                    },
+                    TypeRef {
+                        code: "integer",
+                        target_profiles: EMPTY,
+                    },
+                ],
+                content_reference: None,
+            },
+            el!("HumanName.family", 0, "1", "string"),
+            el!("Sub.x", 0, "1", "string"),
+        ];
+
+        static RICH_TGT: &[ElementMeta] = &[
+            ElementMeta {
+                path: "Box.code",
+                min: 0,
+                max: "1",
+                is_summary: false,
+                binding: Some(BindingMeta {
+                    strength: BindingStrength::Required,
+                    value_set: Some("http://hl7.org/fhir/vs/new|5.0.0"),
+                }),
+                types: &[TypeRef {
+                    code: "code",
+                    target_profiles: EMPTY,
+                }],
+                content_reference: None,
+            },
+            el!("Box.contained", 0, "*", "Resource"),
+            el!("Box.detail", 0, "1", "HumanName"),
+            el!("Box.one", 0, "*", "string"),
+            el!("Box.single", 0, "1", "string"),
+            ElementMeta {
+                path: "Box.val[x]",
+                min: 1,
+                max: "1",
+                is_summary: false,
+                binding: None,
+                types: &[TypeRef {
+                    code: "string",
+                    target_profiles: EMPTY,
+                }],
+                content_reference: None,
+            },
+            el!("HumanName.family", 0, "1", "string"),
+        ];
+
+        let doc = ::serde_json::json!({
+            "resourceType": "Box",
+            "code": "a",
+            "one": "wrap-me",
+            "single": ["unwrap-me"],
+            "detail": {"family": "Ada"},
+            "valInteger": 5,
+            "_valInteger": {"id": "vi"},
+            "contained": [
+                {"resourceType": "Sub", "x": "gone"},
+                {"missingType": true}
+            ]
+        });
+        let out = resource(RICH_SRC, RICH_TGT, &doc);
+        assert_eq!(out.value["one"], ::serde_json::json!(["wrap-me"]));
+        assert_eq!(out.value["single"], "unwrap-me");
+        assert_eq!(out.value["detail"]["family"], "Ada");
+        assert!(out.value.get("valInteger").is_none());
+        assert!(out.value.get("contained").is_none());
+        assert_eq!(out.report.of_kind(LossKind::BindingChanged).count(), 1);
+        assert_eq!(
+            out.report
+                .of_kind(LossKind::ChoiceVariantUnsupported)
+                .count(),
+            1
+        );
+        assert_eq!(out.report.of_kind(LossKind::ResourceRemoved).count(), 1);
+        assert_eq!(out.report.of_kind(LossKind::NotAResource).count(), 1);
+        assert_eq!(out.report.of_kind(LossKind::RequiredMissing).count(), 1);
+        assert!(out.report.len() >= 5);
+        assert!(!out.report.is_empty());
+        assert_eq!(out.report.iter().count(), out.report.len());
+        assert_eq!((&out.report).into_iter().count(), out.report.len());
+        assert!(out.report.discarded_data());
+        let rendered = out.report.to_string();
+        assert!(rendered.contains("different required binding in target"));
+        assert!(rendered.contains("choice variant not in target"));
+        assert!(rendered.contains("resource type not in target"));
+        assert!(rendered.contains("not a resource"));
+        assert!(rendered.contains("required by target but absent"));
+
+        // Same required binding across releases is silent; example binding is silent;
+        // newly required is reported. (Tables must be sorted by path for binary search!)
+        let binding_added = resource(
+            &[
+                el!("B.c", 0, "1", "code"),
+                el!("B.ex", 0, "1", "code"),
+                ElementMeta {
+                    path: "B.same",
+                    min: 0,
+                    max: "1",
+                    is_summary: false,
+                    binding: Some(BindingMeta {
+                        strength: BindingStrength::Required,
+                        value_set: Some("http://hl7.org/fhir/vs/same|4.0.1"),
+                    }),
+                    types: &[TypeRef {
+                        code: "code",
+                        target_profiles: EMPTY,
+                    }],
+                    content_reference: None,
+                },
+            ],
+            &[
+                ElementMeta {
+                    path: "B.c",
+                    min: 0,
+                    max: "1",
+                    is_summary: false,
+                    binding: Some(BindingMeta {
+                        strength: BindingStrength::Required,
+                        value_set: Some("http://hl7.org/fhir/vs/x"),
+                    }),
+                    types: &[TypeRef {
+                        code: "code",
+                        target_profiles: EMPTY,
+                    }],
+                    content_reference: None,
+                },
+                ElementMeta {
+                    path: "B.ex",
+                    min: 0,
+                    max: "1",
+                    is_summary: false,
+                    binding: Some(BindingMeta {
+                        strength: BindingStrength::Example,
+                        value_set: Some("http://hl7.org/fhir/vs/ex"),
+                    }),
+                    types: &[TypeRef {
+                        code: "code",
+                        target_profiles: EMPTY,
+                    }],
+                    content_reference: None,
+                },
+                ElementMeta {
+                    path: "B.same",
+                    min: 0,
+                    max: "1",
+                    is_summary: false,
+                    binding: Some(BindingMeta {
+                        strength: BindingStrength::Required,
+                        value_set: Some("http://hl7.org/fhir/vs/same|5.0.0"),
+                    }),
+                    types: &[TypeRef {
+                        code: "code",
+                        target_profiles: EMPTY,
+                    }],
+                    content_reference: None,
+                },
+            ],
+            &::serde_json::json!({"resourceType": "B", "c": "x", "same": "ok", "_same": {"id": "s1"}, "ex": "ok"}),
+        );
+        assert_eq!(
+            binding_added
+                .report
+                .of_kind(LossKind::BindingChanged)
+                .count(),
+            1
+        );
+        assert!(binding_added.report.to_string().contains("now required"));
+
+        // Display for empty LossReport and remaining LossKind labels.
+        let clean = convert(r#"{"resourceType":"Thing","kept":"y","needed":"z"}"#);
+        assert_eq!(clean.report.to_string(), "lossless");
+        assert_eq!(
+            LossKind::ElementRemoved.to_string(),
+            "element not in target"
+        );
+        assert_eq!(
+            LossKind::CardinalityNarrowed.to_string(),
+            "does not repeat in target"
+        );
+        assert_eq!(
+            LossKind::TypeChanged.to_string(),
+            "incompatible type in target"
+        );
+        assert!(LossKind::TypeChanged.discards_data());
+        assert!(!LossKind::BindingChanged.discards_data());
     }
 }

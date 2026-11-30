@@ -20,7 +20,7 @@
 //!
 //! The wire protocol is the same for every FHIR release; only the resource
 //! types differ. [`ReleaseClient<R>`] is therefore generic over a
-//! [`Release`](crate::release::Release). The `fhir` facade exposes
+//! [`Release`]. The `fhir` facade exposes
 //! `fhir::client::Client` for R5 and `fhir::r4::client::Client` for R4
 //! when its `client` feature and the corresponding release are enabled.
 //!
@@ -88,21 +88,39 @@ pub enum ReleaseClientError<R: Release> {
     },
 }
 
+/// Render a `reqwest::Error` with any query string or fragment stripped from
+/// its URL so FHIR search parameters (PHI) never reach logs or panics (spec R13.10).
+fn sanitized_http_error(e: &reqwest::Error) -> String {
+    let raw = e.to_string();
+    match e.url() {
+        Some(url) if url.query().is_some() || url.fragment().is_some() => {
+            let mut clean = url.clone();
+            clean.set_query(None);
+            clean.set_fragment(None);
+            raw.replace(url.as_str(), clean.as_str())
+        }
+        _ => raw,
+    }
+}
+
 // Written by hand rather than derived: `#[derive(Debug)]` would demand
 // `R: Debug` of the release marker, which says nothing about whether the error
 // can be printed.
-// `body` is omitted from `Debug` deliberately: it can hold a resource, and
-// `Debug` output reaches logs and panic messages (spec R13.10).
+// `body`, `outcome`, and HTTP query strings are redacted from `Debug`
+// deliberately: they can hold PHI, and `Debug` output reaches logs and panic
+// messages (spec R13.10).
 #[allow(clippy::missing_fields_in_debug)]
 impl<R: Release> std::fmt::Debug for ReleaseClientError<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReleaseClientError::Http(e) => f.debug_tuple("Http").field(e).finish(),
-            ReleaseClientError::Outcome { status, outcome } => f
+            ReleaseClientError::Http(e) => f
+                .debug_tuple("Http")
+                .field(&sanitized_http_error(e))
+                .finish(),
+            ReleaseClientError::Outcome { status, .. } => f
                 .debug_struct("Outcome")
                 .field("status", status)
-                .field("outcome", outcome)
-                .finish(),
+                .finish_non_exhaustive(),
             // The body is deliberately not printed: `Debug` output ends up in
             // logs and panic messages, and this field may hold a resource
             // (spec R13.10).
@@ -123,7 +141,7 @@ impl<R: Release> std::fmt::Debug for ReleaseClientError<R> {
 impl<R: Release> std::fmt::Display for ReleaseClientError<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReleaseClientError::Http(e) => write!(f, "HTTP error: {e}"),
+            ReleaseClientError::Http(e) => write!(f, "HTTP error: {}", sanitized_http_error(e)),
             ReleaseClientError::Outcome { status, .. } => {
                 write!(f, "FHIR error status {status} (OperationOutcome)")
             }
@@ -152,6 +170,8 @@ impl<R: Release> From<reqwest::Error> for ReleaseClientError<R> {
 /// to point at a network you do not control (spec R13.5).
 const DEFAULT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// Upper bound on exponential retry backoff (spec R13.8).
+const MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
 /// 64 MiB: larger than any single resource has business being, smaller than
 /// an amount of memory a hostile or broken peer should be able to make us
 /// allocate.
@@ -210,7 +230,6 @@ impl<R: Release> std::fmt::Debug for ReleaseClient<R> {
 }
 
 impl<R: Release> ReleaseClient<R> {
-    /// A client for the given service base URL (e.g. `https://.../baseR5`).
     /// A client for the given service base URL (e.g. `https://.../baseR5`),
     /// with request and connect timeouts already set.
     ///
@@ -227,6 +246,12 @@ impl<R: Release> ReleaseClient<R> {
         let http = reqwest::Client::builder()
             .timeout(DEFAULT_TIMEOUT)
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            // Never follow HTTP redirects automatically or emit Referer headers:
+            // cross-origin redirects bypass `same_origin` (R13.9a), 307/308 would
+            // replay PHI request bodies to a foreign origin, and Referer leaks
+            // search query parameters containing PHI (R13.10).
+            .redirect(reqwest::redirect::Policy::none())
+            .referer(false)
             .build()
             .unwrap_or_default();
         Self::with_http(base_url, http)
@@ -284,11 +309,21 @@ impl<R: Release> ReleaseClient<R> {
     fn url(&self, segments: &[&str]) -> Result<reqwest::Url, ReleaseClientError<R>> {
         let mut url = reqwest::Url::parse(&self.base_url)
             .map_err(|e| ReleaseClientError::Url(format!("{}: {e}", self.base_url)))?;
+        url.set_query(None);
+        url.set_fragment(None);
         {
             let mut path = url.path_segments_mut().map_err(|()| {
                 ReleaseClientError::Url("base URL cannot have path segments".into())
             })?;
             for s in segments {
+                // `url::PathSegmentsMut::push` silently drops `"."` and `".."`,
+                // which would turn e.g. `delete("Patient", "..")` into a
+                // type-level `DELETE [base]/Patient` (spec R13.6).
+                if s.is_empty() || *s == "." || *s == ".." {
+                    return Err(ReleaseClientError::Url(
+                        "path segment must not be empty, '.', or '..'".into(),
+                    ));
+                }
                 path.push(s);
             }
         }
@@ -302,6 +337,9 @@ impl<R: Release> ReleaseClient<R> {
         &self,
         req: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, ReleaseClientError<R>> {
+        if self.retry.attempts == 0 {
+            return self.send_once(req).await;
+        }
         let idempotent = req
             .try_clone()
             .and_then(|r| r.build().ok())
@@ -311,23 +349,32 @@ impl<R: Release> ReleaseClient<R> {
                     reqwest::Method::GET | reqwest::Method::PUT | reqwest::Method::DELETE
                 )
             });
-        let mut delay = self.retry.backoff;
-        let tries = if idempotent { self.retry.attempts } else { 0 };
-        for attempt in 0..=tries {
-            let Some(this) = req.try_clone() else {
-                // A streaming body cannot be replayed; send once.
+        if !idempotent {
+            return self.send_once(req).await;
+        }
+        let mut delay = self.retry.backoff.min(MAX_BACKOFF);
+        let tries = self.retry.attempts;
+        let mut attempt = 0;
+        loop {
+            let this = if attempt < tries {
+                match req.try_clone() {
+                    Some(cloned) => cloned,
+                    // A streaming body cannot be replayed; send once.
+                    None => return self.send_once(req).await,
+                }
+            } else {
                 return self.send_once(req).await;
             };
             match self.send_once(this).await {
                 Ok(resp) => return Ok(resp),
-                Err(e) if attempt < tries && is_retryable(&e) => {
+                Err(e) if is_retryable(&e) => {
                     tokio::time::sleep(delay).await;
-                    delay *= 2;
+                    delay = delay.saturating_mul(2).min(MAX_BACKOFF);
+                    attempt += 1;
                 }
                 Err(e) => return Err(e),
             }
         }
-        self.send_once(req).await
     }
 
     async fn send_once(
@@ -345,28 +392,31 @@ impl<R: Release> ReleaseClient<R> {
             return Ok(resp);
         }
         let status = resp.status().as_u16();
-        let body = self.body_capped(resp).await?;
-        match ::serde_json::from_str::<R::OperationOutcome>(&body) {
+        let bytes = self.body_capped_bytes(resp).await?;
+        match ::serde_json::from_slice::<R::OperationOutcome>(&bytes) {
             Ok(outcome) => Err(ReleaseClientError::Outcome {
                 status,
                 outcome: Box::new(outcome),
             }),
-            Err(_) => Err(ReleaseClientError::Status {
-                status,
-                // Truncated: an error body from a non-conformant server may
-                // be the resource itself (spec R13.10).
-                body: body.chars().take(2048).collect(),
-            }),
+            Err(_) => {
+                let text = String::from_utf8_lossy(&bytes);
+                Err(ReleaseClientError::Status {
+                    status,
+                    // Truncated: an error body from a non-conformant server may
+                    // be the resource itself (spec R13.10).
+                    body: text.chars().take(2048).collect(),
+                })
+            }
         }
     }
 
-    /// Buffer a response body, refusing to grow past the configured cap.
+    /// Buffer a response body as raw bytes, refusing to grow past the configured cap.
     ///
     /// `resp.text()` would happily allocate whatever a peer sends.
-    async fn body_capped(
+    async fn body_capped_bytes(
         &self,
         mut resp: reqwest::Response,
-    ) -> Result<String, ReleaseClientError<R>> {
+    ) -> Result<Vec<u8>, ReleaseClientError<R>> {
         if resp
             .content_length()
             // A cap with no `u64` (never on a supported target) is exceeded by nothing.
@@ -390,7 +440,7 @@ impl<R: Release> ReleaseClient<R> {
             }
             buf.extend_from_slice(&chunk);
         }
-        String::from_utf8(buf).map_err(|e| ReleaseClientError::Url(e.to_string()))
+        Ok(buf)
     }
 
     /// Deserialize a success response, honoring the body cap.
@@ -398,9 +448,10 @@ impl<R: Release> ReleaseClient<R> {
         &self,
         resp: reqwest::Response,
     ) -> Result<T, ReleaseClientError<R>> {
-        let body = self.body_capped(resp).await?;
-        ::serde_json::from_str(&body).map_err(|e| ReleaseClientError::Status {
-            status: 200,
+        let status = resp.status().as_u16();
+        let bytes = self.body_capped_bytes(resp).await?;
+        ::serde_json::from_slice(&bytes).map_err(|e| ReleaseClientError::Status {
+            status,
             body: format!("malformed FHIR JSON: {e}"),
         })
     }
@@ -641,5 +692,157 @@ impl<R: Release> ReleaseClient<R> {
         let url = self.url(&["metadata"])?;
         let resp = self.send(self.http.get(url)).await?;
         self.json(resp).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DummyRelease;
+    impl Release for DummyRelease {
+        const LABEL: &'static str = "R5";
+        const VERSION: &'static str = "5.0.0";
+        type Resource = serde_json::Value;
+        type Bundle = serde_json::Value;
+        type OperationOutcome = serde_json::Value;
+        type CapabilityStatement = serde_json::Value;
+
+        fn elements() -> &'static [crate::meta::ElementMeta] {
+            &[]
+        }
+
+        fn next_link(_bundle: &Self::Bundle) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn url_rejects_empty_and_dot_segments() {
+        let client = ReleaseClient::<DummyRelease>::new("https://fhir.example/base?ignored=1#frag");
+        for bad in ["", ".", ".."] {
+            assert!(
+                matches!(
+                    client.url(&["Patient", bad]),
+                    Err(ReleaseClientError::Url(_))
+                ),
+                "segment {bad:?} must be rejected"
+            );
+            assert!(
+                matches!(client.url(&[bad, "123"]), Err(ReleaseClientError::Url(_))),
+                "resource_type {bad:?} must be rejected"
+            );
+        }
+        let ok = client.url(&["Patient", "123"]).expect("valid segments");
+        assert_eq!(ok.as_str(), "https://fhir.example/base/Patient/123");
+        assert!(DummyRelease::elements().is_empty());
+        assert!(DummyRelease::next_link(&serde_json::json!({})).is_none());
+
+        // Base without trailing slash joins path-relative link cleanly; bad base URL errors.
+        let no_slash = ReleaseClient::<DummyRelease>::new("https://fhir.example/base");
+        let joined = no_slash
+            .same_origin("Patient?_page=2")
+            .expect("same origin");
+        assert_eq!(joined.as_str(), "https://fhir.example/base/Patient?_page=2");
+        let bad_base = ReleaseClient::<DummyRelease>::new(":::not-a-url");
+        assert!(matches!(
+            bad_base.same_origin("Patient"),
+            Err(ReleaseClientError::Url(_))
+        ));
+
+        // Cover `ReleaseClientError::Http` (`From`, `Debug`, `Display`, `is_retryable`,
+        // and `sanitized_http_error` both with and without query/fragment) without any socket.
+        let req_err_q = reqwest::Client::new()
+            .get("https://fhir.example/Patient?name=SecretPHI#frag")
+            .header("x-bad", "\n")
+            .build()
+            .unwrap_err();
+        let http_err: ReleaseClientError<DummyRelease> = req_err_q.into();
+        let dbg_http = format!("{http_err:?}");
+        let disp_http = format!("{http_err}");
+        assert!(!dbg_http.contains("SecretPHI"), "{dbg_http}");
+        assert!(!disp_http.contains("SecretPHI"), "{disp_http}");
+        let _ = is_retryable(&http_err);
+
+        let req_err_plain = reqwest::Client::new()
+            .get("https://fhir.example/Patient")
+            .header("x-bad", "\n")
+            .build()
+            .unwrap_err();
+        assert!(!sanitized_http_error(&req_err_plain).is_empty());
+
+        // `search_all` with `max_pages == 0` returns empty without any network call.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("rt");
+        let empty = rt
+            .block_on(client.search_all("Patient", &[], 0))
+            .expect("zero pages");
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn outcome_debug_redacts_diagnostics() {
+        let err: ReleaseClientError<DummyRelease> = ReleaseClientError::Outcome {
+            status: 422,
+            outcome: Box::new(serde_json::json!({
+                "resourceType": "OperationOutcome",
+                "issue": [{"diagnostics": "Patient/SensitiveName failed"}]
+            })),
+        };
+        let rendered = format!("{err:?}");
+        assert!(!rendered.contains("SensitiveName"), "leaked: {rendered}");
+        assert!(rendered.contains("422"), "{rendered}");
+        assert!(err.to_string().contains("422"));
+
+        // Cover non-network builders, Debug, Display, is_retryable, and same_origin.
+        let client = ReleaseClient::<DummyRelease>::new("https://fhir.example/r5/")
+            .with_bearer_token(|| Some("secret-tok".to_string()))
+            .with_retry(RetryPolicy {
+                attempts: 2,
+                backoff: std::time::Duration::from_millis(10),
+            })
+            .with_max_body(1024);
+        let dbg = format!("{client:?}");
+        assert!(dbg.contains("<token supplier>"));
+        assert!(!dbg.contains("secret-tok"));
+        assert_eq!(RetryPolicy::default().attempts, 0);
+
+        let status_503: ReleaseClientError<DummyRelease> = ReleaseClientError::Status {
+            status: 503,
+            body: "SecretPHI".into(),
+        };
+        assert!(is_retryable(&status_503));
+        assert!(!format!("{status_503:?}").contains("SecretPHI"));
+        assert!(status_503.to_string().contains("503"));
+
+        let outcome_502: ReleaseClientError<DummyRelease> = ReleaseClientError::Outcome {
+            status: 502,
+            outcome: Box::new(serde_json::json!({})),
+        };
+        assert!(is_retryable(&outcome_502));
+        let url_err: ReleaseClientError<DummyRelease> = ReleaseClientError::Url("bad".into());
+        assert!(!is_retryable(&url_err));
+        assert!(format!("{url_err:?}").contains("bad"));
+        assert!(url_err.to_string().contains("bad"));
+        let too_big: ReleaseClientError<DummyRelease> =
+            ReleaseClientError::BodyTooLarge { limit: 64 };
+        assert!(format!("{too_big:?}").contains("64"));
+        assert!(too_big.to_string().contains("64"));
+
+        // same_origin: relative & same-origin accepted, cross-origin rejected without echoing query.
+        assert_eq!(
+            client.same_origin("/r5/Patient?page=2").unwrap().as_str(),
+            "https://fhir.example/r5/Patient?page=2"
+        );
+        let cross = client
+            .same_origin("https://evil.example/r5/Patient?family=Secret")
+            .unwrap_err();
+        assert!(!cross.to_string().contains("Secret"));
+        assert!(client.same_origin("http://[::1").is_err());
+
+        // Base URL that cannot have path segments.
+        let mail = ReleaseClient::<DummyRelease>::new("mailto:test@example.org");
+        assert!(mail.url(&["Patient"]).is_err());
     }
 }

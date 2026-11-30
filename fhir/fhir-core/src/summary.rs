@@ -40,39 +40,37 @@ pub fn prune_to_summary(table: &'static [ElementMeta], value: &mut Value, resour
     map.retain(|key, _| keep_in_summary(key, &bases));
 }
 
-/// A direct child element: (camelCase base name, is-summary-or-mandatory, is-choice).
-fn summary_bases(table: &'static [ElementMeta], resource_type: &str) -> Vec<(String, bool, bool)> {
+/// Direct child elements that belong in `_summary=true`: (camelCase base name, is-choice).
+fn summary_bases(table: &'static [ElementMeta], resource_type: &str) -> Vec<(&'static str, bool)> {
     let prefix = format!("{resource_type}.");
     let prefix_len = prefix.len();
-    table
+    crate::meta::elements_with_prefix(table, &prefix)
         .iter()
-        .filter(|e| e.path.starts_with(&prefix))
-        .filter(|e| !e.path[prefix_len..].contains('.')) // direct children only
+        .filter(|e| (e.is_summary || e.min >= 1) && !e.path[prefix_len..].contains('.'))
         .map(|e| {
             let leaf = &e.path[prefix_len..];
             let is_choice = leaf.ends_with("[x]");
-            let base = leaf.trim_end_matches("[x]").to_string();
-            (base, e.is_summary || e.min >= 1, is_choice)
+            let base = leaf.strip_suffix("[x]").unwrap_or(leaf);
+            (base, is_choice)
         })
         .collect()
 }
 
 /// Whether a serialized JSON key survives pruning.
-fn keep_in_summary(key: &str, bases: &[(String, bool, bool)]) -> bool {
+fn keep_in_summary(key: &str, bases: &[(&str, bool)]) -> bool {
     if key == "resourceType" {
         return true;
     }
     // A `_field` sibling follows its base element.
     let bare = key.strip_prefix('_').unwrap_or(key);
-    bases.iter().any(|(base, is_summary, is_choice)| {
-        *is_summary
-            && (bare == base
-                || (*is_choice
-                    && bare.starts_with(base.as_str())
-                    && bare[base.len()..]
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_uppercase)))
+    bases.iter().any(|&(base, is_choice)| {
+        bare == base
+            || (is_choice
+                && bare.starts_with(base)
+                && bare[base.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_uppercase))
     })
 }
 
@@ -187,5 +185,20 @@ mod tests {
         }
         let value = to_summary_value(TABLE, &Bare { gender: "male" }, "Patient");
         assert_eq!(value.get("resourceType").unwrap(), "Patient");
+
+        let mut tagged = ::serde_json::json!({
+            "resourceType": "Patient",
+            "gender": "male",
+            "photo": []
+        });
+        prune_to_summary(TABLE, &mut tagged, "Patient");
+        assert_eq!(tagged["resourceType"], "Patient");
+        assert!(tagged.get("photo").is_none());
+
+        // Non-object JSON passes through untouched.
+        let mut scalar = ::serde_json::json!(42);
+        prune_to_summary(TABLE, &mut scalar, "Patient");
+        assert_eq!(scalar, 42);
+        assert_eq!(to_summary_value(TABLE, &42, "Patient"), 42);
     }
 }

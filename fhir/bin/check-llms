@@ -17,7 +17,7 @@ cd "$ROOT"
 
 mods="$( { grep -hoE '^[[:space:]]*pub mod [a-z_0-9]+' src/lib.rs fhir-r5/src/lib.rs \
              | sed -E 's/.*pub mod //'; \
-           grep -hoE '^pub use ::fhir_r[0-9]+ as r[0-9b]+' src/lib.rs \
+           grep -hoE '^pub use ::fhir_r[0-9b]+ as r[0-9b]+' src/lib.rs \
              | sed -E 's/.* as //'; } | sort -u)"
 
 # The check must not pass vacuously (R13.20): the split surface is ~20 modules.

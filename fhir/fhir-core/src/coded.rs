@@ -106,3 +106,33 @@ impl<E> Validate for Coded<E> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    enum Status {
+        #[default]
+        #[serde(rename = "active")]
+        Active,
+    }
+
+    #[test]
+    fn known_unknown_default_code_and_validate() {
+        let def: Coded<Status> = Coded::default();
+        assert_eq!(def.known(), Some(&Status::Active));
+        assert!(!def.is_unknown());
+        assert_eq!(def.code(), "active");
+        assert!(def.is_valid());
+
+        let unk: Coded<Status> = ::serde_json::from_value(::serde_json::json!("custom")).unwrap();
+        assert_eq!(unk.known(), None);
+        assert!(unk.is_unknown());
+        assert_eq!(unk.code(), "custom");
+        let issues = unk.validate();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].path, "code");
+        assert!(issues[0].message.contains("custom"));
+    }
+}

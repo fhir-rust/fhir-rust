@@ -43,3 +43,16 @@ impl fmt::Display for BuilderError {
 }
 
 impl std::error::Error for BuilderError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_field_and_display() {
+        let err = BuilderError::missing("status");
+        assert_eq!(err.missing_field, "status");
+        assert_eq!(err.to_string(), "required field `status` was not set");
+        assert_eq!(err.clone(), err);
+    }
+}

@@ -159,13 +159,22 @@ pub fn find(table: &'static [ElementMeta], path: &str) -> Option<&'static Elemen
         .map(|i| &table[i])
 }
 
+/// All elements in the sorted `table` whose path starts with `prefix`.
+///
+/// Uses binary search (`partition_point`) over the sorted metadata table
+/// instead of scanning every element linearly.
+#[must_use]
+pub fn elements_with_prefix<'a>(table: &'a [ElementMeta], prefix: &str) -> &'a [ElementMeta] {
+    let start = table.partition_point(|e| e.path < prefix);
+    let rest = &table[start..];
+    let len = rest.partition_point(|e| e.path.starts_with(prefix));
+    &rest[..len]
+}
+
 /// Whether the sorted table contains any elements below this path.
 pub(crate) fn has_children(table: &[ElementMeta], path: &str) -> bool {
     let prefix = format!("{path}.");
-    let first = table.partition_point(|element| element.path < prefix.as_str());
-    table
-        .get(first)
-        .is_some_and(|element| element.path.starts_with(&prefix))
+    !elements_with_prefix(table, &prefix).is_empty()
 }
 
 /// Find the definition to use when reading the children of a backbone.
@@ -214,20 +223,17 @@ pub fn resolve(
         return Some(e);
     }
     let prefix = format!("{context}.");
-    table
-        .iter()
-        .filter(|e| e.path.starts_with(&prefix))
-        .find(|e| {
-            e.path.ends_with("[x]") && {
-                let base = &e.path[context.len() + 1..e.path.len() - 3];
-                name.len() > base.len()
-                    && name.starts_with(base)
-                    && name[base.len()..]
-                        .chars()
-                        .next()
-                        .is_some_and(char::is_uppercase)
-            }
-        })
+    elements_with_prefix(table, &prefix).iter().find(|e| {
+        e.path.ends_with("[x]") && {
+            let base = &e.path[context.len() + 1..e.path.len() - 3];
+            name.len() > base.len()
+                && name.starts_with(base)
+                && name[base.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_uppercase)
+        }
+    })
 }
 
 /// The type-name suffix of a choice key, e.g. `"Quantity"` for `valueQuantity`
@@ -420,8 +426,109 @@ mod tests {
             BindingStrength::Required
         );
         assert_eq!(
+            BindingStrength::from_token("extensible"),
+            BindingStrength::Extensible
+        );
+        assert_eq!(
+            BindingStrength::from_token("preferred"),
+            BindingStrength::Preferred
+        );
+        assert_eq!(
             BindingStrength::from_token("nonsense"),
             BindingStrength::Example
         );
+    }
+
+    #[test]
+    fn choice_content_reference_and_json_kind_helpers() {
+        static EXTRA: &[ElementMeta] = &[
+            ElementMeta {
+                path: "Observation.value[x]",
+                min: 0,
+                max: "1",
+                is_summary: false,
+                binding: None,
+                types: &[
+                    TypeRef {
+                        code: "boolean",
+                        target_profiles: &[],
+                    },
+                    TypeRef {
+                        code: "Quantity",
+                        target_profiles: &[],
+                    },
+                ],
+                content_reference: None,
+            },
+            ElementMeta {
+                path: "Questionnaire.item.item",
+                min: 0,
+                max: "*",
+                is_summary: false,
+                binding: None,
+                types: &[],
+                content_reference: Some("Questionnaire.item"),
+            },
+            ElementMeta {
+                path: "Questionnaire.item.linkId",
+                min: 1,
+                max: "1",
+                is_summary: false,
+                binding: None,
+                types: &[TypeRef {
+                    code: "string",
+                    target_profiles: &[],
+                }],
+                content_reference: None,
+            },
+        ];
+
+        let el = resolve(
+            EXTRA,
+            "Observation.valueBoolean",
+            "Observation",
+            "valueBoolean",
+        )
+        .unwrap();
+        assert_eq!(el.path, "Observation.value[x]");
+        assert_eq!(el.chosen_type("valueBoolean"), Some("boolean"));
+        assert_eq!(el.chosen_type("valueQuantity"), Some("Quantity"));
+        assert_eq!(el.chosen_type("valueString"), None);
+        assert_eq!(choice_suffix(el, "valueBoolean"), Some("Boolean"));
+        assert_eq!(choice_suffix(el, "value"), None);
+        assert_eq!(
+            resolve_content_reference(EXTRA, "Questionnaire.item.item"),
+            "Questionnaire.item"
+        );
+        // When an element both carries a content_reference AND has children, stop early.
+        static SELF_CHILDREN: &[ElementMeta] = &[
+            ElementMeta {
+                path: "Q.item",
+                min: 0,
+                max: "*",
+                is_summary: false,
+                binding: None,
+                types: &[],
+                content_reference: Some("Q.other"),
+            },
+            ElementMeta {
+                path: "Q.item.code",
+                min: 0,
+                max: "1",
+                is_summary: false,
+                binding: None,
+                types: &[],
+                content_reference: None,
+            },
+        ];
+        assert_eq!(resolve_content_reference(SELF_CHILDREN, "Q.item"), "Q.item");
+        assert_eq!(json_kind("boolean"), JsonKind::Boolean);
+        assert_eq!(json_kind("decimal"), JsonKind::Number);
+        assert_eq!(json_kind("Quantity"), JsonKind::Complex);
+        assert_eq!(json_kind("string"), JsonKind::String);
+        assert!(is_datatype("Quantity"));
+        assert!(!is_datatype("BackboneElement"));
+        assert!(!is_datatype("Element"));
+        assert!(!is_datatype("string"));
     }
 }

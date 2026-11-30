@@ -1,6 +1,6 @@
 //! Utility code for this crate.
 
-/// Given a a string, return its first word.
+/// Given a string, return its first word.
 ///
 /// This implementation does a split on non-alphanumeric characters.
 ///
@@ -12,13 +12,9 @@
 /// assert_eq!(first_word("alfa bravo"), "alfa");
 /// assert_eq!(first_word("alfa bravo charlie"), "alfa");
 /// ```
-///
-#[allow(dead_code)]
+#[must_use]
 pub fn first_word(s: &str) -> &str {
-    s.split(|c: char| !(c.is_alphanumeric()))
-        .collect::<Vec<&str>>()
-        .first()
-        .unwrap()
+    s.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("")
 }
 
 #[cfg(test)]
@@ -29,10 +25,11 @@ mod test_first_word {
         assert_eq!(first_word("alfa"), "alfa");
         assert_eq!(first_word("alfa bravo"), "alfa");
         assert_eq!(first_word("alfa bravo charlie"), "alfa");
+        assert_eq!(first_word(""), "");
     }
 }
 
-/// Given a a string, return its last word.
+/// Given a string, return its last word.
 ///
 /// This implementation does a split on non-alphanumeric characters.
 ///
@@ -44,13 +41,11 @@ mod test_first_word {
 /// assert_eq!(last_word("alfa bravo"), "bravo");
 /// assert_eq!(last_word("alfa bravo charlie"), "charlie");
 /// ```
-///
-#[allow(dead_code)]
+#[must_use]
 pub fn last_word(s: &str) -> &str {
-    s.rsplit(|c: char| !(c.is_alphanumeric()))
-        .collect::<Vec<&str>>()
-        .first()
-        .unwrap()
+    s.rsplit(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or("")
 }
 
 #[cfg(test)]
@@ -61,5 +56,6 @@ mod test_last_word {
         assert_eq!(last_word("alfa"), "alfa");
         assert_eq!(last_word("alfa bravo"), "bravo");
         assert_eq!(last_word("alfa bravo charlie"), "charlie");
+        assert_eq!(last_word(""), "");
     }
 }

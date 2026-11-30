@@ -121,3 +121,64 @@ fn test_script_operations_use_the_definition_from_setup() {
     let parsed: TestScript = from_xml(meta::elements(), &xml).unwrap();
     assert_eq!(parsed, script);
 }
+
+#[test]
+fn embedded_resources_in_bundle_and_contained_round_trip() {
+    use fhir::r5::resources::Bundle;
+
+    let bundle: Bundle = serde_json::from_value(json!({
+        "type": "collection",
+        "entry": [{
+            "resource": {
+                "resourceType": "Patient",
+                "id": "p1",
+                "active": true,
+                "contained": [{
+                    "resourceType": "Organization",
+                    "id": "org1",
+                    "name": "Clinic"
+                }]
+            }
+        }]
+    }))
+    .unwrap();
+    let xml = to_xml(&bundle, "Bundle");
+    assert!(xml.contains("<resource><Patient>"), "{xml}");
+    assert!(xml.contains("<id value=\"p1\"/>"), "{xml}");
+    assert!(
+        xml.contains("<contained><Organization><id value=\"org1\"/>"),
+        "{xml}"
+    );
+    let parsed: Bundle = from_xml(meta::elements(), &xml).unwrap();
+    assert_eq!(parsed, bundle);
+}
+
+#[test]
+fn primitive_id_and_extensions_round_trip_singular_and_repeating() {
+    let patient: Patient = serde_json::from_value(json!({
+        "birthDate": "1980-01-01",
+        "_birthDate": {
+            "id": "bd1",
+            "extension": [{
+                "url": "https://example.org/ext",
+                "valueString": "approx"
+            }]
+        },
+        "name": [{
+            "given": ["Alice", null, "Carol"],
+            "_given": [
+                null,
+                {"extension": [{"url": "https://example.org/data-absent", "valueCode": "masked"}]},
+                {"id": "g3"}
+            ]
+        }]
+    }))
+    .unwrap();
+    let xml = to_xml(&patient, "Patient");
+    assert!(
+        xml.contains("<birthDate id=\"bd1\" value=\"1980-01-01\">"),
+        "{xml}"
+    );
+    let parsed: Patient = from_xml(meta::elements(), &xml).unwrap();
+    assert_eq!(parsed, patient);
+}

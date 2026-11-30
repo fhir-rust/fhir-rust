@@ -1,0 +1,973 @@
+//! Engine-agnostic FHIR® search value parsing and predicate helpers.
+//!
+//! Six database ports (`fhir-postgresql`, `fhir-sqlite`, `fhir-mysql`,
+//! `fhir-mariadb`, `fhir-mssql`, `fhir-oracle`) used to carry six copies of
+//! these functions outside `scripts/check-shared-core.sh`, which let calendar
+//! validation and error-formatting fixes drift between ports. Everything here
+//! is pure Rust with no SQL dialect assumptions; each port wraps the results in
+//! its own placeholder syntax and `StoreError`.
+
+/// One `_sort` key: parameter code (or `_id`/`_lastUpdated`) and direction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SortKey {
+    pub code: String,
+    pub descending: bool,
+}
+
+/// Split a date/dateTime search value into its FHIR comparison prefix and body.
+#[must_use]
+pub fn date_prefix(v: &str) -> (&str, &str) {
+    match v.get(..2) {
+        Some(p @ ("eq" | "ne" | "lt" | "gt" | "ge" | "le" | "sa" | "eb" | "ap")) => (p, &v[2..]),
+        _ => ("eq", v),
+    }
+}
+
+/// Split a number search value into its SQL comparison operator and numeric text.
+///
+/// A number that is not a finite decimal is refused without echoing the
+/// submitted text (`RCA-IN-2`, `T11.7`): the database would otherwise cast it
+/// to 0 (or fail obscurely) and answer a different question than the one asked.
+///
+/// # Errors
+/// Returns a static diagnostic message if the numeric portion is not a finite
+/// decimal number.
+pub fn num_prefix(v: &str) -> Result<(&'static str, &str), &'static str> {
+    let (op, num) = match v.get(..2) {
+        Some("eq") => ("=", &v[2..]),
+        Some("ne") => ("<>", &v[2..]),
+        Some("lt") => ("<", &v[2..]),
+        Some("gt") => (">", &v[2..]),
+        Some("ge") => (">=", &v[2..]),
+        Some("le") => ("<=", &v[2..]),
+        _ => ("=", v),
+    };
+    match num.parse::<f64>() {
+        Ok(n) if n.is_finite() => Ok((op, num)),
+        _ => Err("invalid number value"),
+    }
+}
+
+/// FHIR search precision: a number written `5.0` stands for the interval
+/// `[4.95, 5.05)`, so an `eq` query matches `5.04` and an `ne` query excludes
+/// it. Returns the decimal bounds as strings, computed with integer arithmetic
+/// so no float rounding is involved; `None` for exponent notation or values too
+/// long to hold, which keep exact comparison.
+#[must_use]
+pub fn precision_bounds(num: &str) -> Option<(String, String)> {
+    let (neg, body) = match num.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, num.strip_prefix('+').unwrap_or(num)),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    let digits_only = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if (int.is_empty() && frac.is_empty()) || !digits_only(int) || !digits_only(frac) {
+        return None;
+    }
+    let digits = format!("{int}{frac}");
+    if digits.len() > 30 {
+        return None;
+    }
+    let n: i128 = digits.parse().ok()?;
+    let n = if neg { -n } else { n };
+    let scale = frac.len() + 1;
+    let fmt = |m: i128| {
+        let sign = if m < 0 { "-" } else { "" };
+        let abs = format!("{:0>w$}", m.unsigned_abs(), w = scale + 1);
+        let (i, f) = abs.split_at(abs.len() - scale);
+        format!("{sign}{i}.{f}")
+    };
+    Some((fmt((2 * n - 1) * 5), fmt((2 * n + 1) * 5)))
+}
+
+/// Expand a finite decimal in scientific notation (e.g. `1e3` → `1000`,
+/// `1.5e-2` → `0.015`) into plain fixed-point decimal form when it fits within
+/// `DECIMAL(65, 30)` (at most 35 integer digits and 30 fractional digits).
+///
+/// MySQL and MariaDB truncate `CAST('1e3' AS DECIMAL(65,30))` to `1`; calling
+/// this before binding avoids silent truncation while keeping exact decimal
+/// arithmetic. Returns `None` if `num` has no exponent or exceeds the bounds.
+#[must_use]
+pub fn expand_scientific(num: &str) -> Option<String> {
+    let (mantissa, exp_str) = num.split_once(['e', 'E'])?;
+    let exp: i32 = exp_str.parse().ok()?;
+    let (neg, body) = match mantissa.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, mantissa.strip_prefix('+').unwrap_or(mantissa)),
+    };
+    let (int, frac) = body.split_once('.').unwrap_or((body, ""));
+    let digits_only = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if (int.is_empty() && frac.is_empty()) || !digits_only(int) || !digits_only(frac) {
+        return None;
+    }
+    let combined = format!("{int}{frac}");
+    let trimmed = combined.trim_start_matches('0');
+    if trimmed.is_empty() {
+        return Some("0".to_string());
+    }
+    let frac_len = i32::try_from(frac.len()).ok()?;
+    let total_len = i32::try_from(trimmed.len()).ok()?;
+    // Decimal point position relative to the start of `trimmed`:
+    // `trimmed` represents `trimmed * 10^(exp - frac_len)`, so the decimal point
+    // sits at `dot = total_len + exp - frac_len` digits from the left.
+    let shift = exp.checked_sub(frac_len)?;
+    let dot = total_len.checked_add(shift)?;
+    if dot > 35 {
+        return None;
+    }
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if dot >= total_len {
+        let zeros = usize::try_from(dot.checked_sub(total_len)?).ok()?;
+        out.push_str(trimmed);
+        for _ in 0..zeros {
+            out.push('0');
+        }
+    } else if dot > 0 {
+        let split = usize::try_from(dot).ok()?;
+        let frac_part = trimmed[split..].trim_end_matches('0');
+        if frac_part.len() > 30 {
+            return None;
+        }
+        out.push_str(&trimmed[..split]);
+        if !frac_part.is_empty() {
+            out.push('.');
+            out.push_str(frac_part);
+        }
+    } else {
+        let lead_zeros = usize::try_from(dot.checked_neg()?).ok()?;
+        let frac_digits = trimmed.trim_end_matches('0');
+        if lead_zeros.checked_add(frac_digits.len())? > 30 {
+            return None;
+        }
+        out.push_str("0.");
+        for _ in 0..lead_zeros {
+            out.push('0');
+        }
+        out.push_str(frac_digits);
+    }
+    Some(out)
+}
+
+/// Build `lhs op num`, widening `eq`/`ne` to the FHIR precision interval.
+/// `bind_rhs` pushes a numeric bound value and renders its SQL expression in
+/// the caller's dialect.
+pub fn numeric_pred(
+    lhs: &str,
+    op: &str,
+    num: &str,
+    mut bind_rhs: impl FnMut(&str) -> String,
+) -> String {
+    match (op, precision_bounds(num)) {
+        ("=", Some((lo, hi))) => {
+            let l = bind_rhs(&lo);
+            let h = bind_rhs(&hi);
+            format!("({lhs} >= {l} AND {lhs} < {h})")
+        }
+        ("<>", Some((lo, hi))) => {
+            let l = bind_rhs(&lo);
+            let h = bind_rhs(&hi);
+            format!("({lhs} < {l} OR {lhs} >= {h})")
+        }
+        _ => format!("{lhs} {op} {}", bind_rhs(num)),
+    }
+}
+
+/// Parse `n` ASCII digits starting at `start` in `b`.
+fn parse_digits(b: &[u8], start: usize, len: usize) -> Option<i64> {
+    let slice = b.get(start..start + len)?;
+    if !slice.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(slice).ok()?.parse().ok()
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Validate the time-and-offset tail after `YYYY-MM-DDT`:
+/// `HH:MM(:SS(.digits)?)?(Z|[+-]HH:MM)?`.
+fn valid_time_tail(t: &str) -> bool {
+    let b = t.as_bytes();
+    let Some(hh) = parse_digits(b, 0, 2) else {
+        return false;
+    };
+    if !(0..=23).contains(&hh) || b.get(2) != Some(&b':') {
+        return false;
+    }
+    let Some(mm) = parse_digits(b, 3, 2) else {
+        return false;
+    };
+    if !(0..=59).contains(&mm) {
+        return false;
+    }
+    let mut pos = 5;
+    if b.get(pos) == Some(&b':') {
+        pos += 1;
+        let Some(ss) = parse_digits(b, pos, 2) else {
+            return false;
+        };
+        if !(0..=60).contains(&ss) {
+            return false;
+        }
+        pos += 2;
+        if b.get(pos) == Some(&b'.') {
+            pos += 1;
+            let frac_start = pos;
+            while b.get(pos).is_some_and(u8::is_ascii_digit) {
+                pos += 1;
+            }
+            if pos == frac_start {
+                return false;
+            }
+        }
+    }
+    match b.get(pos) {
+        None => true,
+        Some(b'Z') => pos + 1 == b.len(),
+        Some(b'+' | b'-') => {
+            if pos + 6 != b.len() || b.get(pos + 3) != Some(&b':') {
+                return false;
+            }
+            let Some(oh) = parse_digits(b, pos + 1, 2) else {
+                return false;
+            };
+            let Some(om) = parse_digits(b, pos + 4, 2) else {
+                return false;
+            };
+            (0..=23).contains(&oh) && (0..=59).contains(&om)
+        }
+        Some(_) => false,
+    }
+}
+
+/// `[start, end)` instants for a FHIR `date`/`dateTime` of any precision.
+/// A `None` end means "one second after start", computed in SQL.
+#[must_use]
+pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
+    // Year 9999 has no next year to bound it. Clamp the exclusive end to the
+    // last representable second so `date=9999` is searchable instead of refused;
+    // the one second 9999-12-31T23:59:59 itself falls outside that bound.
+    const MAX_END: &str = "9999-12-31T23:59:59Z";
+    let b = v.as_bytes();
+    let year = parse_digits(b, 0, 4)?;
+    match b.len() {
+        4 => Some((
+            format!("{year:04}-01-01T00:00:00Z"),
+            Some(if year >= 9999 {
+                MAX_END.to_string()
+            } else {
+                format!("{:04}-01-01T00:00:00Z", year + 1)
+            }),
+        )),
+        7 => {
+            if b.get(4) != Some(&b'-') {
+                return None;
+            }
+            let m = parse_digits(b, 5, 2)?;
+            if !(1..=12).contains(&m) {
+                return None;
+            }
+            let (ny, nm) = if m == 12 {
+                (year + 1, 1)
+            } else {
+                (year, m + 1)
+            };
+            let end = if ny > 9999 {
+                MAX_END.to_string()
+            } else {
+                format!("{ny:04}-{nm:02}-01T00:00:00Z")
+            };
+            Some((format!("{year:04}-{m:02}-01T00:00:00Z"), Some(end)))
+        }
+        10 => {
+            if b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
+                return None;
+            }
+            let m = parse_digits(b, 5, 2)?;
+            let d = parse_digits(b, 8, 2)?;
+            let last = days_in(year, m);
+            if last == 0 || !(1..=last).contains(&d) {
+                return None;
+            }
+            let (ny, nm, nd) = if d < last {
+                (year, m, d + 1)
+            } else if m == 12 {
+                (year + 1, 1, 1)
+            } else {
+                (year, m + 1, 1)
+            };
+            let end = if ny > 9999 {
+                MAX_END.to_string()
+            } else {
+                format!("{ny:04}-{nm:02}-{nd:02}T00:00:00Z")
+            };
+            Some((format!("{year:04}-{m:02}-{d:02}T00:00:00Z"), Some(end)))
+        }
+        _ => {
+            // Full dateTime: validate YYYY-MM-DDT<time> before passing to SQL
+            // for [t, t + 1 second).
+            if b.len() < 16
+                || b.get(4) != Some(&b'-')
+                || b.get(7) != Some(&b'-')
+                || b.get(10) != Some(&b'T')
+            {
+                return None;
+            }
+            let m = parse_digits(b, 5, 2)?;
+            let d = parse_digits(b, 8, 2)?;
+            let last = days_in(year, m);
+            if last == 0 || !(1..=last).contains(&d) {
+                return None;
+            }
+            if !valid_time_tail(&v[11..]) {
+                return None;
+            }
+            Some((v.to_string(), None))
+        }
+    }
+}
+
+/// Output rendering format for UTC timestamps used by different SQL dialects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UtcFormat {
+    /// `YYYY-MM-DDTHH:MM:SS.ffffffZ` (ISO-8601 UTC with `T` and `Z`).
+    IsoZ,
+    /// `YYYY-MM-DDTHH:MM:SS.ffffff` (ISO-8601 UTC without `Z`, for MSSQL `DATETIME2(6)` / Oracle `TO_TIMESTAMP`).
+    IsoNoZ,
+    /// `YYYY-MM-DD HH:MM:SS.ffffff` (space-separated UTC, for SQLite `last_updated` / MySQL & MariaDB `DATETIME(6)`).
+    Space,
+}
+
+/// Days since 1970-01-01 from a proleptic Gregorian `(y, m, d)`.
+fn days_from_civil(y: i64, m: i64, d: i64) -> Option<i64> {
+    let y = y.checked_sub(i64::from(m <= 2))?;
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era.checked_mul(146_097)?
+        .checked_add(doe)?
+        .checked_sub(719_468)
+}
+
+/// Inverse of [`days_from_civil`]: proleptic Gregorian `(y, m, d)` from days since 1970-01-01.
+fn civil_from_days(days: i64) -> Option<(i64, i64, i64)> {
+    let z = days.checked_add(719_468)?;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe.checked_add(era.checked_mul(400)?)?;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y.checked_add(i64::from(m <= 2))?;
+    Some((y, m, d))
+}
+
+/// Parse a FHIR `dateTime` (`YYYY-MM-DDTHH:MM(:SS(.digits)?)?(Z|[+-]HH:MM)?`)
+/// into UTC `(epoch_secs, micros, has_seconds)`.
+fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, bool)> {
+    let b = v.as_bytes();
+    if b.len() < 16
+        || b.get(4) != Some(&b'-')
+        || b.get(7) != Some(&b'-')
+        || b.get(10) != Some(&b'T')
+    {
+        return None;
+    }
+    let y = parse_digits(b, 0, 4)?;
+    let mo = parse_digits(b, 5, 2)?;
+    let d = parse_digits(b, 8, 2)?;
+    let last = days_in(y, mo);
+    if last == 0 || !(1..=last).contains(&d) {
+        return None;
+    }
+    let hh = parse_digits(b, 11, 2)?;
+    if !(0..=23).contains(&hh) || b.get(13) != Some(&b':') {
+        return None;
+    }
+    let mi = parse_digits(b, 14, 2)?;
+    if !(0..=59).contains(&mi) {
+        return None;
+    }
+    let mut pos = 16;
+    let mut ss = 0_i64;
+    let mut has_seconds = false;
+    let mut micros = 0_u32;
+    if b.get(pos) == Some(&b':') {
+        has_seconds = true;
+        pos += 1;
+        ss = parse_digits(b, pos, 2)?;
+        if !(0..=60).contains(&ss) {
+            return None;
+        }
+        pos += 2;
+        if b.get(pos) == Some(&b'.') {
+            pos += 1;
+            let frac_start = pos;
+            while b.get(pos).is_some_and(u8::is_ascii_digit) {
+                pos += 1;
+            }
+            if pos == frac_start {
+                return None;
+            }
+            let frac = &v[frac_start..pos];
+            let mut acc = 0_u32;
+            for i in 0..6 {
+                let digit = frac.as_bytes().get(i).copied().unwrap_or(b'0') - b'0';
+                acc = acc * 10 + u32::from(digit);
+            }
+            micros = acc;
+        }
+    }
+    let offset_secs: i64 = match b.get(pos) {
+        None => 0,
+        Some(b'Z') if pos + 1 == b.len() => 0,
+        Some(sign_b @ (b'+' | b'-')) => {
+            if pos + 6 != b.len() || b.get(pos + 3) != Some(&b':') {
+                return None;
+            }
+            let oh = parse_digits(b, pos + 1, 2)?;
+            let om = parse_digits(b, pos + 4, 2)?;
+            if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+                return None;
+            }
+            let mag = oh * 3600 + om * 60;
+            if *sign_b == b'+' { mag } else { -mag }
+        }
+        _ => return None,
+    };
+    let days = days_from_civil(y, mo, d)?;
+    let local_secs = days
+        .checked_mul(86_400)?
+        .checked_add(hh * 3600 + mi * 60 + ss)?;
+    let utc_secs = local_secs.checked_sub(offset_secs)?;
+    Some((utc_secs, micros, has_seconds))
+}
+
+fn format_utc_secs(secs: i64, micros: u32, fmt: UtcFormat) -> Option<String> {
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (y, mo, d) = civil_from_days(days)?;
+    if !(0..=9999).contains(&y) {
+        return None;
+    }
+    let hh = sod / 3600;
+    let mi = (sod % 3600) / 60;
+    let ss = sod % 60;
+    Some(match fmt {
+        UtcFormat::IsoZ => format!("{y:04}-{mo:02}-{d:02}T{hh:02}:{mi:02}:{ss:02}.{micros:06}Z"),
+        UtcFormat::IsoNoZ => format!("{y:04}-{mo:02}-{d:02}T{hh:02}:{mi:02}:{ss:02}.{micros:06}"),
+        UtcFormat::Space => format!("{y:04}-{mo:02}-{d:02} {hh:02}:{mi:02}:{ss:02}.{micros:06}"),
+    })
+}
+
+/// Normalize a FHIR `dateTime` (with optional `Z` or `±HH:MM` offset) to a
+/// fixed-width UTC string in `fmt`, preserving chronological sort order.
+#[must_use]
+pub fn normalize_fhir_ts(v: &str, fmt: UtcFormat) -> Option<String> {
+    let (secs, micros, _) = parse_fhir_datetime_utc(v)?;
+    format_utc_secs(secs, micros, fmt)
+}
+
+/// Compute exact `[lo, hi)` UTC strings for any FHIR `date`/`dateTime` search
+/// value, computing the exclusive upper bound in pure Rust so engines do not
+/// disagree on `datetime()` / `DATEADD` / `TO_TIMESTAMP` formatting.
+#[must_use]
+pub fn date_bounds_utc(v: &str, fmt: UtcFormat) -> Option<(String, String)> {
+    let (lo, hi) = date_bounds(v)?;
+    if let Some(h) = hi {
+        let lo_s = normalize_fhir_ts(&lo, fmt)?;
+        let hi_s = normalize_fhir_ts(&h, fmt)?;
+        return Some((lo_s, hi_s));
+    }
+    let (secs, micros, has_seconds) = parse_fhir_datetime_utc(&lo)?;
+    let step = if has_seconds { 1 } else { 60 };
+    let lo_s = format_utc_secs(secs, micros, fmt)?;
+    let hi_s = format_utc_secs(secs.checked_add(step)?, micros, fmt)?;
+    Some((lo_s, hi_s))
+}
+
+/// Compute exact `[lo, hi)` 10-character `YYYY-MM-DD` date strings for searching
+/// a `ColTy::Date` column stored as `YYYY-MM-DD` text.
+#[must_use]
+pub fn date_bounds_ymd(v: &str) -> Option<(String, String)> {
+    let (lo, hi) = date_bounds(v)?;
+    if let Some(h) = hi {
+        return Some((lo.get(..10)?.to_string(), h.get(..10)?.to_string()));
+    }
+    let (secs, _, _) = parse_fhir_datetime_utc(&lo)?;
+    let day = secs.div_euclid(86_400);
+    let (y0, m0, d0) = civil_from_days(day)?;
+    let (y1, m1, d1) = civil_from_days(day.checked_add(1)?)?;
+    Some((
+        format!("{y0:04}-{m0:02}-{d0:02}"),
+        format!("{y1:04}-{m1:02}-{d1:02}"),
+    ))
+}
+
+/// Escape `%`, `_`, and `\` for a SQL `LIKE ... ESCAPE '\'` pattern.
+#[must_use]
+pub fn like_escape(v: &str) -> String {
+    v.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// How a FHIR `reference` search parameter should be matched in SQL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReferenceMatch<'a> {
+    /// No row can match (e.g., type restriction or type modifier conflicts
+    /// with the reference value's type). Emit `1 = 0`.
+    Never,
+    /// Match the stored external URL or fragment (`url_col = url`).
+    Url(&'a str),
+    /// Match both target type and logical id (`type_col = ty AND id_col = id`).
+    Typed { ty: &'a str, id: &'a str },
+    /// Bare id with parameter-level target type restrictions (`type_col IN (...) AND id_col = id`).
+    IdInTypes { id: &'a str },
+    /// Bare id with no type restriction (`id_col = id`).
+    BareId(&'a str),
+}
+
+/// Validate a reference search modifier and classify how `value` should be
+/// matched against `allowed_types`.
+///
+/// Only FHIR resource-type modifiers (starting with an ASCII uppercase letter,
+/// e.g. `:Patient`) are supported on reference targets. Any other modifier
+/// (`:not`, `:missing`, `:identifier`, `:above`, `:below`, …) is explicitly
+/// refused rather than silently ignored — ignoring `:not` would return the
+/// exact opposite clinical set.
+///
+/// # Errors
+/// Returns an error message when an unsupported modifier is supplied or when a
+/// type modifier is combined with a URL/fragment reference.
+pub fn classify_reference<'a>(
+    modifier: Option<&'a str>,
+    value: &'a str,
+    allowed_types: &[String],
+) -> Result<ReferenceMatch<'a>, String> {
+    let tymod = match modifier {
+        None => None,
+        Some(m)
+            if m.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                && m.bytes().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            Some(m)
+        }
+        Some(m) => {
+            return Err(format!("unsupported search modifier :{m}"));
+        }
+    };
+
+    if value.contains("://") || value.starts_with("urn:") || value.starts_with('#') {
+        if let Some(tm) = tymod {
+            return Err(format!(
+                "type modifier :{tm} cannot be combined with a URL or fragment reference"
+            ));
+        }
+        return Ok(ReferenceMatch::Url(value));
+    }
+
+    if let Some((ty, id)) = value.split_once('/') {
+        if let Some(tm) = tymod
+            && tm != ty
+        {
+            return Ok(ReferenceMatch::Never);
+        }
+        if !allowed_types.is_empty() && !allowed_types.iter().any(|t| t == ty) {
+            return Ok(ReferenceMatch::Never);
+        }
+        return Ok(ReferenceMatch::Typed { ty, id });
+    }
+
+    match tymod {
+        Some(ty) => {
+            if !allowed_types.is_empty() && !allowed_types.iter().any(|t| t == ty) {
+                return Ok(ReferenceMatch::Never);
+            }
+            Ok(ReferenceMatch::Typed { ty, id: value })
+        }
+        // Bare id: keep the parameter's target type restriction, or
+        // `patient=x` would also match `Group/x`.
+        None if !allowed_types.is_empty() => Ok(ReferenceMatch::IdInTypes { id: value }),
+        None => Ok(ReferenceMatch::BareId(value)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn year_9999_is_searchable_not_refused() {
+        let end = Some("9999-12-31T23:59:59Z".to_string());
+        assert_eq!(date_bounds("9999").map(|b| b.1), Some(end.clone()));
+        assert_eq!(date_bounds("9999-12").map(|b| b.1), Some(end.clone()));
+        assert_eq!(date_bounds("9999-12-31").map(|b| b.1), Some(end));
+        assert!(date_bounds_utc("9999", UtcFormat::IsoZ).is_some());
+    }
+
+    #[test]
+    fn date_bounds_validates_calendar_and_rejects_malformed() {
+        assert_eq!(
+            date_bounds("2024"),
+            Some((
+                "2024-01-01T00:00:00Z".into(),
+                Some("2025-01-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2024-12"),
+            Some((
+                "2024-12-01T00:00:00Z".into(),
+                Some("2025-01-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2024-02-28"),
+            Some((
+                "2024-02-28T00:00:00Z".into(),
+                Some("2024-02-29T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2023-02-28"),
+            Some((
+                "2023-02-28T00:00:00Z".into(),
+                Some("2023-03-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2024-01-02T03:04:05Z"),
+            Some(("2024-01-02T03:04:05Z".into(), None))
+        );
+        assert_eq!(
+            date_bounds("2024-01-02T03:04:05.123+02:00"),
+            Some(("2024-01-02T03:04:05.123+02:00".into(), None))
+        );
+
+        // Malformed inputs must be rejected before reaching SQL.
+        for bad in [
+            "bad",
+            "-001",
+            "+123",
+            "2026X99",
+            "2024/04",
+            "2024-13",
+            "2024/04/30",
+            "2024-13-01",
+            "2024-02-30",
+            "2023-02-29",
+            "2024-01-02 03:04:05Z",
+            "2026Tgarbage",
+            "2024-01-02T25:00:00Z",
+            "2024-01-02T03:60:00Z",
+            "2024-01-02T03:04:05.",
+            "2024-01-02T03:04:05+99:00",
+        ] {
+            assert_eq!(date_bounds(bad), None, "must reject {bad:?}");
+        }
+    }
+
+    #[test]
+    fn num_prefix_rejects_non_finite_without_echoing_input() {
+        assert_eq!(num_prefix("gt5.0"), Ok((">", "5.0")));
+        assert_eq!(num_prefix("42"), Ok(("=", "42")));
+        let err = num_prefix("not-a-number-phi").unwrap_err();
+        assert_eq!(err, "invalid number value");
+        assert!(!err.contains("phi"));
+        assert!(num_prefix("NaN").is_err());
+        assert!(num_prefix("inf").is_err());
+    }
+
+    #[test]
+    fn classify_reference_refuses_unsupported_modifiers_and_checks_type_conflicts() {
+        let patient_only = vec!["Patient".to_string()];
+        let any: Vec<String> = Vec::new();
+
+        // Lowercase modifiers like :not / :missing / :identifier must be refused, never ignored.
+        for m in ["not", "missing", "identifier", "above", "below", ""] {
+            assert!(
+                classify_reference(Some(m), "Patient/123", &any).is_err(),
+                ":{m} must be refused on Type/id"
+            );
+            assert!(
+                classify_reference(Some(m), "123", &any).is_err(),
+                ":{m} must be refused on bare id"
+            );
+            assert!(
+                classify_reference(Some(m), "https://example.org/Patient/123", &any).is_err(),
+                ":{m} must be refused on URL"
+            );
+        }
+
+        // Conflicting type modifier on Type/id cannot match anything.
+        assert_eq!(
+            classify_reference(Some("Patient"), "Observation/123", &any),
+            Ok(ReferenceMatch::Never)
+        );
+        assert_eq!(
+            classify_reference(Some("Patient"), "Patient/123", &any),
+            Ok(ReferenceMatch::Typed {
+                ty: "Patient",
+                id: "123"
+            })
+        );
+        // Type modifier on URL is refused rather than silently ignored.
+        assert!(
+            classify_reference(Some("Patient"), "https://example.org/Patient/123", &any).is_err()
+        );
+        // Type restriction on bare id is preserved.
+        assert_eq!(
+            classify_reference(None, "123", &patient_only),
+            Ok(ReferenceMatch::IdInTypes { id: "123" })
+        );
+        assert_eq!(
+            classify_reference(Some("Group"), "123", &patient_only),
+            Ok(ReferenceMatch::Never)
+        );
+    }
+
+    #[test]
+    fn precision_and_like_escape_work() {
+        assert_eq!(
+            precision_bounds("5.0"),
+            Some(("4.95".into(), "5.05".into()))
+        );
+        assert_eq!(like_escape(r"a%b_c\d"), r"a\%b\_c\\d");
+        assert_eq!(expand_scientific("1e3").as_deref(), Some("1000"));
+        assert_eq!(expand_scientific("1.5e-2").as_deref(), Some("0.015"));
+        assert_eq!(expand_scientific("-2.5E+4").as_deref(), Some("-25000"));
+        assert_eq!(expand_scientific("1.234e2").as_deref(), Some("123.4"));
+        assert_eq!(expand_scientific("0e50").as_deref(), Some("0"));
+        assert_eq!(expand_scientific("1e40"), None);
+        assert_eq!(expand_scientific("5.0"), None);
+    }
+
+    #[test]
+    fn utc_normalization_and_bounds_handle_offsets_and_rollovers() {
+        assert_eq!(
+            normalize_fhir_ts("2024-06-15T01:00:00+02:00", UtcFormat::IsoZ).as_deref(),
+            Some("2024-06-14T23:00:00.000000Z")
+        );
+        assert_eq!(
+            normalize_fhir_ts("2024-06-15T23:30:00.5-02:00", UtcFormat::IsoNoZ).as_deref(),
+            Some("2024-06-16T01:30:00.500000")
+        );
+        assert_eq!(
+            normalize_fhir_ts("2024-06-15T10:30:00Z", UtcFormat::Space).as_deref(),
+            Some("2024-06-15 10:30:00.000000")
+        );
+        // Full timestamp rolls over year boundary cleanly on +1 second.
+        assert_eq!(
+            date_bounds_utc("2024-12-31T23:59:59Z", UtcFormat::IsoNoZ),
+            Some((
+                "2024-12-31T23:59:59.000000".into(),
+                "2025-01-01T00:00:00.000000".into(),
+            ))
+        );
+        // ColTy::Date YMD bounds.
+        assert_eq!(
+            date_bounds_ymd("2024-06-15"),
+            Some(("2024-06-15".into(), "2024-06-16".into()))
+        );
+        assert_eq!(
+            date_bounds_ymd("2024"),
+            Some(("2024-01-01".into(), "2025-01-01".into()))
+        );
+        assert_eq!(date_bounds_ymd("2024-02-30"), None);
+    }
+
+    #[test]
+    fn exhaustive_prefix_numeric_date_and_reference_branches() {
+        // Every date_prefix branch including default "eq".
+        for (raw, want_p, want_b) in [
+            ("eq2024", "eq", "2024"),
+            ("ne2024", "ne", "2024"),
+            ("lt2024", "lt", "2024"),
+            ("gt2024", "gt", "2024"),
+            ("ge2024", "ge", "2024"),
+            ("le2024", "le", "2024"),
+            ("sa2024", "sa", "2024"),
+            ("eb2024", "eb", "2024"),
+            ("ap2024", "ap", "2024"),
+            ("2024", "eq", "2024"),
+        ] {
+            assert_eq!(date_prefix(raw), (want_p, want_b));
+        }
+
+        // Every num_prefix operator branch.
+        for (raw, op, num) in [
+            ("eq1", "=", "1"),
+            ("ne2", "<>", "2"),
+            ("lt3", "<", "3"),
+            ("gt4", ">", "4"),
+            ("ge5", ">=", "5"),
+            ("le6", "<=", "6"),
+            ("7", "=", "7"),
+        ] {
+            assert_eq!(num_prefix(raw), Ok((op, num)));
+        }
+
+        // precision_bounds edges: negative, malformed, >30 digits.
+        assert_eq!(
+            precision_bounds("-5.0"),
+            Some(("-5.05".into(), "-4.95".into()))
+        );
+        assert_eq!(precision_bounds("."), None);
+        assert_eq!(precision_bounds("12a"), None);
+        assert_eq!(precision_bounds(&"1".repeat(31)), None);
+
+        // expand_scientific edges: bad mantissa, >30 frac digits, dot > 0 with >30 frac digits.
+        assert_eq!(expand_scientific("1.2.3e2"), None);
+        assert_eq!(expand_scientific(".e2"), None);
+        assert_eq!(expand_scientific("1.2e-30"), None);
+        assert_eq!(expand_scientific(&format!("1.{}e1", "2".repeat(32))), None);
+        assert_eq!(expand_scientific("12.0e-1").as_deref(), Some("1.2"));
+        assert_eq!(expand_scientific("12.0e0").as_deref(), Some("12"));
+
+        // numeric_pred: "=", "<>", "<", and "=" without precision_bounds ("1e3").
+        let mut binds = Vec::new();
+        let mut push = |v: &str| {
+            binds.push(v.to_string());
+            format!("?{}", binds.len())
+        };
+        assert_eq!(
+            numeric_pred("x", "=", "5.0", &mut push),
+            "(x >= ?1 AND x < ?2)"
+        );
+        assert_eq!(
+            numeric_pred("x", "<>", "5.0", &mut push),
+            "(x < ?3 OR x >= ?4)"
+        );
+        assert_eq!(numeric_pred("x", "<", "5.0", &mut push), "x < ?5");
+        assert_eq!(numeric_pred("x", "=", "1e3", &mut push), "x = ?6");
+
+        // date_bounds & valid_time_tail edges.
+        assert_eq!(
+            date_bounds("2024-06"),
+            Some((
+                "2024-06-01T00:00:00Z".into(),
+                Some("2024-07-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2024-04-30"),
+            Some((
+                "2024-04-30T00:00:00Z".into(),
+                Some("2024-05-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(
+            date_bounds("2024-06-15T10:30"),
+            Some(("2024-06-15T10:30".into(), None))
+        );
+        assert_eq!(
+            date_bounds("2024-06-15T10:30:05.123+05:30"),
+            Some(("2024-06-15T10:30:05.123+05:30".into(), None))
+        );
+        for bad in [
+            "2024-06-15Txx:00Z",
+            "2024-06-15T25:00Z",
+            "2024-06-15T10:xxZ",
+            "2024-06-15T10:60Z",
+            "2024-06-15T10:30:xxZ",
+            "2024-06-15T10:30:61Z",
+            "2024-06-15T10:30:00.Z",
+            "2024-06-15T10:30:00+0200",
+            "2024-06-15T10:30:00+xx:00",
+            "2024-06-15T10:30:00+02:xx",
+            "2024-06-15T10:30:00+25:00",
+            "2024-06-15T10:30:00X",
+        ] {
+            assert_eq!(date_bounds(bad), None, "expected None for {bad}");
+            assert_eq!(normalize_fhir_ts(bad, UtcFormat::IsoZ), None, "ts {bad}");
+        }
+        assert_eq!(
+            normalize_fhir_ts("2024-02-30T00:00:00Z", UtcFormat::IsoZ),
+            None
+        );
+        assert_eq!(
+            normalize_fhir_ts("2024-06-15T10:30", UtcFormat::IsoZ).as_deref(),
+            Some("2024-06-15T10:30:00.000000Z")
+        );
+        assert_eq!(
+            normalize_fhir_ts("9999-12-31T23:00:00-02:00", UtcFormat::IsoZ),
+            None
+        );
+
+        // date_bounds_utc with date-only (Some(hi)) and minute-precision (+60s).
+        assert_eq!(
+            date_bounds_utc("2024-06-15", UtcFormat::Space),
+            Some((
+                "2024-06-15 00:00:00.000000".into(),
+                "2024-06-16 00:00:00.000000".into()
+            ))
+        );
+        assert_eq!(
+            date_bounds_utc("2024-06-15T10:30Z", UtcFormat::IsoZ),
+            Some((
+                "2024-06-15T10:30:00.000000Z".into(),
+                "2024-06-15T10:31:00.000000Z".into()
+            ))
+        );
+        // date_bounds_ymd with a full timestamp + year-rollover + invalid full dateTime + short UTC parse.
+        assert_eq!(
+            date_bounds_ymd("2024-06-15T23:00:00-02:00"),
+            Some(("2024-06-16".into(), "2024-06-17".into()))
+        );
+        assert_eq!(
+            date_bounds("2024-12-31"),
+            Some((
+                "2024-12-31T00:00:00Z".into(),
+                Some("2025-01-01T00:00:00Z".into())
+            ))
+        );
+        assert_eq!(date_bounds("2024-02-30T10:00:00Z"), None);
+        assert_eq!(parse_fhir_datetime_utc("short"), None);
+
+        // classify_reference remaining branches.
+        let patient_only = vec!["Patient".to_string()];
+        assert_eq!(
+            classify_reference(None, "https://example.org/Patient/1", &patient_only),
+            Ok(ReferenceMatch::Url("https://example.org/Patient/1"))
+        );
+        assert_eq!(
+            classify_reference(None, "Group/1", &patient_only),
+            Ok(ReferenceMatch::Never)
+        );
+        assert_eq!(
+            classify_reference(Some("Patient"), "123", &patient_only),
+            Ok(ReferenceMatch::Typed {
+                ty: "Patient",
+                id: "123"
+            })
+        );
+        assert_eq!(
+            classify_reference(None, "123", &[]),
+            Ok(ReferenceMatch::BareId("123"))
+        );
+    }
+}

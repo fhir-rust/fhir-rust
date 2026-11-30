@@ -40,6 +40,7 @@
 #![forbid(unsafe_code)]
 
 pub mod chain;
+pub mod search;
 
 use serde_json::Value;
 

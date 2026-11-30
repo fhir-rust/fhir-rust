@@ -294,5 +294,21 @@ mod tests {
         let leap_second = TimeParts::parse("23:59:60.00010").unwrap();
         assert_eq!(leap_second.second, 60);
         assert_eq!(leap_second.fraction.as_deref(), Some("00010"));
+        assert_eq!(TimeParts::parse("12:00:00."), None);
+        assert_eq!(TimeParts::parse("12:00:00.abc"), None);
+
+        // Cover remaining DateParts precision, ordering, and parse edges.
+        let y = DateParts::parse("2024").unwrap();
+        assert_eq!(y.precision(), DatePrecision::Year);
+        assert_eq!(y.partial_cmp(&y), Some(Ordering::Equal));
+        let ym = DateParts::parse("2024-03").unwrap();
+        let ymd = DateParts::parse("2024-03-15").unwrap();
+        let ymd2 = DateParts::parse("2024-03-16").unwrap();
+        assert_eq!(ym.partial_cmp(&ym), Some(Ordering::Equal));
+        assert_eq!(ym.partial_cmp(&ymd), None);
+        assert_eq!(ymd.partial_cmp(&ym), None);
+        assert_eq!(ymd.partial_cmp(&ymd2), Some(Ordering::Less));
+        assert_eq!(DateParts::parse("0000"), None);
+        assert_eq!(DateParts::parse("2024-03-15-99"), None);
     }
 }

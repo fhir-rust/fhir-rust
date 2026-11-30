@@ -59,6 +59,48 @@
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest as _, Sha256};
 use sha3::Sha3_256;
+use zeroize::Zeroizing;
+
+/// Encode bytes as lowercase hex.
+#[must_use]
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Decode a hex string into bytes without slicing `&str` on byte indices.
+///
+/// Slicing `&s[i..i + 2]` panics on even-byte-length non-ASCII input if a
+/// multi-byte UTF-8 character straddles `i`; decoding raw ASCII bytes avoids
+/// that panic entirely.
+///
+/// # Errors
+/// Returns an error if the length is odd or any byte is not an ASCII hex digit.
+pub fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
+    fn nibble(b: u8) -> Result<u8, String> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            b'A'..=b'F' => Ok(b - b'A' + 10),
+            _ => Err("invalid hex".into()),
+        }
+    }
+    let bytes = s.as_bytes();
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err("odd-length hex".into());
+    }
+    let mut out = Vec::with_capacity(pairs.len());
+    for &[hi, lo] in pairs {
+        out.push((nibble(hi)? << 4) | nibble(lo)?);
+    }
+    Ok(out)
+}
 
 /// The signing key for keyed mode, and the id recorded alongside each row.
 ///
@@ -89,30 +131,37 @@ impl ChainKey {
     /// Build from hex, rejecting keys too short to be worth having.
     ///
     /// # Errors
-    /// If the hex is malformed or shorter than 32 bytes.
+    /// If the hex is malformed, shorter than 32 bytes, or the key id is empty
+    /// or contains `:` (the separator in `<key-id>:<hex>` tags).
     pub fn from_hex(id: &str, hex: &str) -> Result<Self, String> {
+        Self::validate_id(id)?;
         let hex = hex.trim();
         if !hex.len().is_multiple_of(2) {
             return Err("chain key must be hex (even number of digits)".into());
         }
-        let secret: Result<Vec<u8>, _> = (0..hex.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-            .collect();
-        let secret = secret.map_err(|_| "chain key is not valid hex".to_string())?;
+        let secret = hex_decode(hex).map_err(|_| "chain key is not valid hex".to_string())?;
         if secret.len() < 32 {
             return Err(format!(
                 "chain key is {} bytes; at least 32 are required",
                 secret.len()
             ));
         }
-        if id.is_empty() {
-            return Err("chain key id must not be empty".into());
-        }
         Ok(Self {
             id: id.to_string(),
             secret,
         })
+    }
+
+    fn validate_id(id: &str) -> Result<(), String> {
+        if id.is_empty() {
+            return Err("chain key id must not be empty".into());
+        }
+        // `mac()` writes `<key-id>:<hex>` and `KeyRing::check` splits on the
+        // first `:`; allowing `:` in an id would sign rows that can never verify.
+        if id.contains(':') {
+            return Err("chain key id must not contain ':'".into());
+        }
+        Ok(())
     }
 
     /// Read a key from a file, rejecting one any other account can read.
@@ -128,10 +177,16 @@ impl ChainKey {
     /// # Errors
     /// If the file is missing, group- or world-readable, or not a valid key.
     pub fn from_file(id: &str, path: &std::path::Path) -> Result<Self, String> {
+        use std::io::Read as _;
+        let mut file =
+            std::fs::File::open(path).map_err(|e| format!("chain key {}: {e}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let meta = std::fs::metadata(path)
+            // Check permissions on the already-open file descriptor rather than
+            // re-statting the path (avoids a metadata -> read TOCTOU window).
+            let meta = file
+                .metadata()
                 .map_err(|e| format!("chain key {}: {e}", path.display()))?;
             let mode = meta.permissions().mode() & 0o077;
             if mode != 0 {
@@ -143,7 +198,8 @@ impl ChainKey {
                 ));
             }
         }
-        let hex = std::fs::read_to_string(path)
+        let mut hex = Zeroizing::new(String::new());
+        file.read_to_string(&mut hex)
             .map_err(|e| format!("chain key {}: {e}", path.display()))?;
         Self::from_hex(id, &hex)
     }
@@ -161,12 +217,15 @@ impl ChainKey {
     /// every row it had signed.
     ///
     /// # Errors
-    /// If the file exists, or cannot be created.
+    /// If `id` is invalid, the file exists, or it cannot be created.
     pub fn generate_to_file(id: &str, path: &std::path::Path) -> Result<Self, String> {
         use std::io::Write as _;
-        let mut secret = [0u8; 32];
-        getrandom::fill(&mut secret).map_err(|e| format!("no entropy available: {e}"))?;
-        let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        // Validate `id` before creating the file so a bad id never leaves an
+        // orphan key file behind on disk.
+        Self::validate_id(id)?;
+        let mut secret = Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *secret).map_err(|e| format!("no entropy available: {e}"))?;
+        let hex = Zeroizing::new(hex_encode(&*secret));
 
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
@@ -178,8 +237,11 @@ impl ChainKey {
         let mut f = opts
             .open(path)
             .map_err(|e| format!("chain key {}: {e}", path.display()))?;
-        writeln!(f, "{hex}").map_err(|e| format!("chain key {}: {e}", path.display()))?;
-        Self::from_hex(id, &hex)
+        writeln!(f, "{}", *hex).map_err(|e| format!("chain key {}: {e}", path.display()))?;
+        Ok(Self {
+            id: id.to_string(),
+            secret: secret.to_vec(),
+        })
     }
 
     /// Read from `<prefix>_CHAIN_KEY` (hex) and `<prefix>_CHAIN_KEY_ID`.
@@ -220,9 +282,10 @@ impl ChainKey {
         let Some(hex) = key else {
             return Ok(None);
         };
-        let hex = hex
-            .into_string()
-            .map_err(|_| format!("{key_name} is set but is not valid Unicode"))?;
+        let hex = Zeroizing::new(
+            hex.into_string()
+                .map_err(|_| format!("{key_name} is set but is not valid Unicode"))?,
+        );
         let id = match id {
             // RCA-IN-3: absent only (the default key id "k1", documented above)
             None => "k1".to_string(),
@@ -309,7 +372,7 @@ pub fn mac(key: &ChainKey, prev_sha256: Option<&[u8]>, preimage: &[u8]) -> Strin
     m.update(prev_sha256.unwrap_or(&GENESIS));
     m.update(preimage);
     let tag = m.finalize().into_bytes();
-    let hex: String = tag.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = hex_encode(&tag);
     format!("{}:{hex}", key.id)
 }
 
@@ -385,8 +448,14 @@ impl KeyRing {
         if let Some(k) = ChainKey::from_env(prefix)? {
             keys.push(k);
         }
-        let retired = std::env::var(format!("{prefix}_CHAIN_KEYS_RETIRED")).ok();
-        Self::push_retired(keys, retired.as_deref())
+        let retired_name = format!("{prefix}_CHAIN_KEYS_RETIRED");
+        let retired = match std::env::var_os(&retired_name) {
+            None => None,
+            Some(v) => Some(Zeroizing::new(v.into_string().map_err(|_| {
+                format!("{retired_name} is set but is not valid Unicode")
+            })?)),
+        };
+        Self::push_retired(keys, retired.as_deref().map(String::as_str))
     }
 
     /// The retired-key half of [`Self::from_env`]: `id=hex` pairs,
@@ -400,9 +469,11 @@ impl KeyRing {
             .map(str::trim)
             .filter(|e| !e.is_empty())
         {
+            // Never echo `entry` in the error: an operator who omitted `id=`
+            // passed a raw hex signing secret, which must not reach a log.
             let (id, hex) = entry
                 .split_once('=')
-                .ok_or_else(|| format!("retired key {entry:?} is not id=hex"))?;
+                .ok_or_else(|| "retired key entry is not id=hex".to_string())?;
             keys.push(ChainKey::from_hex(id, hex)?);
         }
         Ok(Self { keys })
@@ -439,6 +510,228 @@ impl KeyRing {
         } else {
             MacCheck::Mismatch
         }
+    }
+
+    /// Check a stored tag, falling back to a counter-signature (`M3.16d`) only
+    /// when the original tag is absent or signed under an unknown key.
+    ///
+    /// A mismatch on the original tag stays a mismatch regardless of any
+    /// counter-signature — otherwise re-signing would bless forged history.
+    /// Checking the counter-signature through [`Self::check`] both supports
+    /// counter-signatures made under retired keys in this ring and surfaces a
+    /// tampered counter-signature as [`MacCheck::Mismatch`] instead of
+    /// silently falling back to `Absent`/`Unverifiable`.
+    #[must_use]
+    pub fn check_with_countersign(
+        &self,
+        stored: Option<&str>,
+        countersign: Option<&str>,
+        prev_sha256: Option<&[u8]>,
+        pre: &[u8],
+    ) -> MacCheck {
+        let own = self.check(stored, prev_sha256, pre);
+        match (&own, countersign) {
+            (MacCheck::Absent | MacCheck::Unverifiable { .. }, Some(have)) => {
+                match self.check(Some(have), prev_sha256, pre) {
+                    MacCheck::Ok => MacCheck::Ok,
+                    MacCheck::Mismatch => MacCheck::Mismatch,
+                    MacCheck::Malformed => MacCheck::Malformed,
+                    MacCheck::Absent | MacCheck::Unverifiable { .. } => own,
+                }
+            }
+            _ => own,
+        }
+    }
+}
+
+/// One history row fed to [`ChainVerifier`] in `(rtype, id, version_id)` order.
+#[derive(Debug, Clone, Copy)]
+pub struct AuditRow<'a> {
+    pub rtype: &'a str,
+    pub id: &'a str,
+    pub version_id: i64,
+    pub last_updated: &'a str,
+    pub op: &'a str,
+    pub resource: Option<&'a str>,
+    pub actor: &'a str,
+    pub prev_sha256: Option<&'a [u8]>,
+    pub row_sha256: Option<&'a [u8]>,
+    pub prev_sha3: Option<&'a [u8]>,
+    pub row_sha3: Option<&'a [u8]>,
+    pub row_mac: Option<&'a str>,
+    pub countersign: Option<&'a str>,
+}
+
+/// Engine-agnostic hash-chain and MAC verifier (`M3.16`, `M3.16a`, `M3.16b`,
+/// `M3.16d`, `M3.18`).
+///
+/// Feed rows for each resource in `(id, version_id)` order; the verifier
+/// resets its running tip whenever `(rtype, id)` changes and appends any
+/// [`crate::ChainBreak`] findings into the caller's vector.
+pub struct ChainVerifier<'a> {
+    keys: &'a KeyRing,
+    cur_rtype: String,
+    cur_id: String,
+    prior_256: Option<Vec<u8>>,
+    prior_3: Option<Vec<u8>>,
+}
+
+impl<'a> ChainVerifier<'a> {
+    #[must_use]
+    pub fn new(keys: &'a KeyRing) -> Self {
+        Self {
+            keys,
+            cur_rtype: String::new(),
+            cur_id: String::new(),
+            prior_256: None,
+            prior_3: None,
+        }
+    }
+
+    /// Verify one row and return its [`MacCheck`] verdict so callers can log
+    /// non-finding warnings (`Unverifiable`, `Malformed`) with their own logger.
+    pub fn check_row(
+        &mut self,
+        row: &AuditRow<'_>,
+        breaks: &mut Vec<crate::ChainBreak>,
+    ) -> MacCheck {
+        if row.rtype != self.cur_rtype || row.id != self.cur_id {
+            self.cur_rtype.clear();
+            self.cur_rtype.push_str(row.rtype);
+            self.cur_id.clear();
+            self.cur_id.push_str(row.id);
+            self.prior_256 = None;
+            self.prior_3 = None;
+        }
+
+        let pre = preimage(
+            row.id,
+            row.version_id,
+            row.last_updated,
+            row.op,
+            row.resource,
+            row.actor,
+        );
+
+        // Check the keyed tag even for tombstones and pre-hash rows, against
+        // the row's stored `prev_sha256` (link mismatches are reported
+        // independently below; tombstones have no surviving predecessor row
+        // in the walk, so their stored `prev_sha256` is the only link they
+        // were signed over).
+        let verdict =
+            self.keys
+                .check_with_countersign(row.row_mac, row.countersign, row.prev_sha256, &pre);
+        if verdict == MacCheck::Mismatch {
+            breaks.push(crate::ChainBreak::new(
+                row.rtype,
+                row.id,
+                row.version_id,
+                "hmac-sha256",
+                "keyed tag does not match",
+            ));
+        }
+
+        // An erasure tombstone (`M3.18` — `"X"` on PG/SQLite/MySQL/MariaDB,
+        // `"P"` on MSSQL/Oracle) is a deliberate hole: its predecessors were
+        // removed on purpose, so checking its `prev_*` link against the walk
+        // tip would falsely flag every lawful erasure. Its own digests over
+        // `(row.prev_*, pre)` MUST still be present and valid — otherwise
+        // tampering with a tombstone or rewriting any row's `op` to `'X'`/`'P'`
+        // would silently bypass hash verification.
+        if matches!(row.op, "X" | "P") {
+            let (want_256, want_3) = link(row.prev_sha256, row.prev_sha3, &pre);
+            for (algorithm, stored, want) in [
+                ("sha256", row.row_sha256, &want_256),
+                ("sha3-256", row.row_sha3, &want_3),
+            ] {
+                match stored {
+                    None => breaks.push(crate::ChainBreak::new(
+                        row.rtype,
+                        row.id,
+                        row.version_id,
+                        algorithm,
+                        "erasure tombstone hash is missing",
+                    )),
+                    Some(stored) => {
+                        if !digests_equal(stored, want) {
+                            breaks.push(crate::ChainBreak::new(
+                                row.rtype,
+                                row.id,
+                                row.version_id,
+                                algorithm,
+                                "erasure tombstone hash does not match",
+                            ));
+                        }
+                    }
+                }
+            }
+            self.prior_256 = row.row_sha256.map(<[u8]>::to_vec);
+            self.prior_3 = row.row_sha3.map(<[u8]>::to_vec);
+            return verdict;
+        }
+
+        // Rows predating the audit columns carry no digest at the start of a
+        // chain. Once a chain has begun (`prior_*` is `Some`), or if only one
+        // of the two algorithms is NULL, a missing digest IS a break —
+        // otherwise an attacker could NULL out one or both hash columns to
+        // bypass verification.
+        if row.row_sha256.is_none()
+            && row.row_sha3.is_none()
+            && self.prior_256.is_none()
+            && self.prior_3.is_none()
+        {
+            return verdict;
+        }
+
+        let (want_256, want_3) = link(self.prior_256.as_deref(), self.prior_3.as_deref(), &pre);
+
+        for (algorithm, stored, want, stored_link, prior) in [
+            (
+                "sha256",
+                row.row_sha256,
+                &want_256,
+                row.prev_sha256,
+                &self.prior_256,
+            ),
+            (
+                "sha3-256",
+                row.row_sha3,
+                &want_3,
+                row.prev_sha3,
+                &self.prior_3,
+            ),
+        ] {
+            match stored {
+                None => breaks.push(crate::ChainBreak::new(
+                    row.rtype,
+                    row.id,
+                    row.version_id,
+                    algorithm,
+                    "row hash is missing",
+                )),
+                Some(stored) => {
+                    let bad = !digests_equal(stored, want);
+                    let unlinked = stored_link != prior.as_deref();
+                    if bad || unlinked {
+                        breaks.push(crate::ChainBreak::new(
+                            row.rtype,
+                            row.id,
+                            row.version_id,
+                            algorithm,
+                            match (bad, unlinked) {
+                                (true, true) => "row hash and link both differ",
+                                (true, false) => "row contents differ from their hash",
+                                _ => "link to the previous version differs",
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+
+        self.prior_256 = row.row_sha256.map(<[u8]>::to_vec);
+        self.prior_3 = row.row_sha3.map(<[u8]>::to_vec);
+        verdict
     }
 }
 
@@ -705,7 +998,147 @@ mod tests {
 
         let err = KeyRing::push_retired(Vec::new(), Some(&a)).expect_err("no id=");
         assert!(err.contains("not id=hex"), "{err}");
+        assert!(
+            !err.contains(&a),
+            "malformed retired key error must never echo raw key material: {err}"
+        );
         assert!(KeyRing::push_retired(Vec::new(), Some("r1=zz")).is_err());
+    }
+
+    #[test]
+    fn hex_decode_is_panic_free_on_non_ascii_and_rejects_colon_in_key_id() {
+        assert_eq!(hex_decode("0a1Bff").unwrap(), vec![0x0a, 0x1b, 0xff]);
+        assert!(hex_decode("abc").is_err());
+        assert!(hex_decode("zz").is_err());
+        // Even byte length (4 bytes) with a multi-byte UTF-8 char straddling index 2:
+        // previously panicked with byte-index char-boundary error.
+        assert!(hex_decode("aéa").is_err());
+        assert!(ChainKey::from_hex("k1", &"aé".repeat(22)).is_err());
+        assert!(
+            ChainKey::from_hex("k:1", &"ab".repeat(32)).is_err(),
+            "colon in key id would make tags unverifiable"
+        );
+    }
+
+    #[test]
+    fn generate_to_file_validates_id_before_creating_file() {
+        let path = std::env::temp_dir().join(format!(
+            "fhir-store-orphan-check-{}.key",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert!(ChainKey::generate_to_file("bad:id", &path).is_err());
+        assert!(
+            !path.exists(),
+            "invalid key id must not leave an orphan key file on disk"
+        );
+    }
+
+    #[test]
+    fn check_with_countersign_verifies_retired_keys_and_catches_tampering() {
+        let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).unwrap();
+        let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).unwrap();
+        let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).unwrap();
+        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let cs_k2 = mac(&k2, None, &pre);
+
+        // Ring rotated twice (k1 -> k2 -> k3): k3 signs, k2 is retired, k1 is gone.
+        let ring = KeyRing::new(vec![k3, k2]);
+        let old_k1_tag = mac(&k1, None, &pre);
+
+        // Counter-signature under retired k2 must verify even though k3 is signing().
+        assert_eq!(
+            ring.check_with_countersign(Some(&old_k1_tag), Some(&cs_k2), None, &pre),
+            MacCheck::Ok
+        );
+        // A tampered counter-signature under a key we hold must report Mismatch, not fall back.
+        assert_eq!(
+            ring.check_with_countersign(None, Some("k2:0000"), None, &pre),
+            MacCheck::Mismatch
+        );
+        assert_eq!(
+            ring.check_with_countersign(Some(&old_k1_tag), Some("k2:0000"), None, &pre),
+            MacCheck::Mismatch
+        );
+        // A mismatch on the row's own tag is NEVER masked by a valid counter-signature.
+        assert_eq!(
+            ring.check_with_countersign(Some("k2:0000"), Some(&cs_k2), None, &pre),
+            MacCheck::Mismatch
+        );
+    }
+
+    #[test]
+    fn chain_verifier_catches_partial_and_mid_chain_null_hashes() {
+        let ring = KeyRing::new(vec![key()]);
+        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), "who");
+        let (h1_256, h1_3) = link(None, None, &pre1);
+        let mac1 = mac(&key(), None, &pre1);
+
+        // Partial NULL (only sha3 NULLed out) must be flagged as a break.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "who",
+                prev_sha256: None,
+                row_sha256: Some(&h1_256),
+                prev_sha3: None,
+                row_sha3: None,
+                row_mac: Some(&mac1),
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 1);
+        assert_eq!(breaks[0].algorithm, "sha3-256");
+
+        // Mid-chain NULL (both hashes NULLed after a hashed row) must report both breaks.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "who",
+                prev_sha256: None,
+                row_sha256: Some(&h1_256),
+                prev_sha3: None,
+                row_sha3: Some(&h1_3),
+                row_mac: Some(&mac1),
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert!(breaks.is_empty());
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 2,
+                last_updated: "t2",
+                op: "U",
+                resource: Some("{}"),
+                actor: "who",
+                prev_sha256: None,
+                row_sha256: None,
+                prev_sha3: None,
+                row_sha3: None,
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2);
     }
 
     /// A retired key that cannot be read is an error, not a silent omission.
@@ -738,6 +1171,261 @@ mod tests {
         assert_eq!(
             preimage("p1", 1, "t", "D", None, "who"),
             b"p1|1|t|D||who".to_vec()
+        );
+    }
+
+    #[test]
+    fn erasure_tombstones_still_verify_their_own_digests() {
+        let ring = KeyRing::new(vec![]);
+        let prev256 = [0xaa_u8; 32];
+        let prev3 = [0xbb_u8; 32];
+        let pre = preimage("p1", 5, "t5", "X", None, "dpo");
+        let (h256, h3) = link(Some(&prev256), Some(&prev3), &pre);
+
+        // Lawful erasure tombstone: its `prev_*` points to an erased row not
+        // in the walk, so link continuity is skipped, while its own digests pass.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 5,
+                last_updated: "t5",
+                op: "X",
+                resource: None,
+                actor: "dpo",
+                prev_sha256: Some(&prev256),
+                row_sha256: Some(&h256),
+                prev_sha3: Some(&prev3),
+                row_sha3: Some(&h3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert!(breaks.is_empty(), "valid tombstone must pass: {breaks:?}");
+
+        // Tampering with the tombstone's actor must break BOTH sha256 and sha3-256.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 5,
+                last_updated: "t5",
+                op: "X",
+                resource: None,
+                actor: "attacker",
+                prev_sha256: Some(&prev256),
+                row_sha256: Some(&h256),
+                prev_sha3: Some(&prev3),
+                row_sha3: Some(&h3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2, "tampered tombstone must break both hashes");
+
+        // NULLing a tombstone's row digests must also be flagged.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 0,
+                last_updated: "t5",
+                op: "P",
+                resource: None,
+                actor: "dpo",
+                prev_sha256: None,
+                row_sha256: None,
+                prev_sha3: None,
+                row_sha3: None,
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2, "NULL tombstone digests must be flagged");
+    }
+
+    #[test]
+    fn chain_verifier_reports_mac_mismatch_legacy_rows_and_link_or_content_breaks() {
+        let key = ChainKey::from_hex("k1", &"11".repeat(32)).unwrap();
+        let ring = KeyRing::new(vec![key.clone()]);
+
+        // 1. Pre-hash legacy row at chain start passes cleanly; MAC mismatch is flagged.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        let v = verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "legacy",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "a",
+                prev_sha256: None,
+                row_sha256: None,
+                prev_sha3: None,
+                row_sha3: None,
+                row_mac: Some("k1:00"),
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(v, MacCheck::Mismatch);
+        assert_eq!(breaks.len(), 1);
+        assert_eq!(breaks[0].algorithm, "hmac-sha256");
+
+        // 2. Normal row: content-only mismatch, link-only mismatch, and both.
+        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), "a");
+        let (h1_256, h1_3) = link(None, None, &pre1);
+        let pre2 = preimage("p1", 2, "t2", "U", Some(r#"{"a":1}"#), "a");
+        let (h2_256, h2_3) = link(Some(&h1_256), Some(&h1_3), &pre2);
+
+        // 2a. Both hash and prev link differ.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "a",
+                prev_sha256: None,
+                row_sha256: Some(&h1_256),
+                prev_sha3: None,
+                row_sha3: Some(&h1_3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert!(breaks.is_empty());
+        let bogus_prev = [0xAAu8; 32];
+        let bogus_hash = [0xBBu8; 32];
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 2,
+                last_updated: "t2",
+                op: "U",
+                resource: Some(r#"{"a":1}"#),
+                actor: "a",
+                prev_sha256: Some(&bogus_prev),
+                row_sha256: Some(&bogus_hash),
+                prev_sha3: Some(&bogus_prev),
+                row_sha3: Some(&bogus_hash),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2);
+        assert!(breaks[0].detail.contains("both"));
+
+        // 2b. Content differs while prev link matches.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "a",
+                prev_sha256: None,
+                row_sha256: Some(&h1_256),
+                prev_sha3: None,
+                row_sha3: Some(&h1_3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 2,
+                last_updated: "t2",
+                op: "U",
+                resource: Some(r#"{"a":2}"#),
+                actor: "a",
+                prev_sha256: Some(&h1_256),
+                row_sha256: Some(&h2_256),
+                prev_sha3: Some(&h1_3),
+                row_sha3: Some(&h2_3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2);
+        assert!(breaks[0].detail.contains("contents"));
+
+        // 2c. Link differs while row hash matches.
+        let mut verifier = ChainVerifier::new(&ring);
+        let mut breaks = Vec::new();
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 1,
+                last_updated: "t1",
+                op: "C",
+                resource: Some("{}"),
+                actor: "a",
+                prev_sha256: None,
+                row_sha256: Some(&h1_256),
+                prev_sha3: None,
+                row_sha3: Some(&h1_3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        verifier.check_row(
+            &AuditRow {
+                rtype: "Patient",
+                id: "p1",
+                version_id: 2,
+                last_updated: "t2",
+                op: "U",
+                resource: Some(r#"{"a":1}"#),
+                actor: "a",
+                prev_sha256: Some(&bogus_prev),
+                row_sha256: Some(&h2_256),
+                prev_sha3: Some(&bogus_prev),
+                row_sha3: Some(&h2_3),
+                row_mac: None,
+                countersign: None,
+            },
+            &mut breaks,
+        );
+        assert_eq!(breaks.len(), 2);
+        assert!(breaks[0].detail.contains("previous"));
+
+        // 3. Countersign fallback edges: malformed countersign and unknown-key countersign.
+        assert_eq!(
+            ring.check_with_countersign(None, Some("malformed-no-colon"), None, &pre1),
+            MacCheck::Malformed
+        );
+        assert_eq!(
+            ring.check_with_countersign(None, Some("unknown-key:abcd"), None, &pre1),
+            MacCheck::Absent
         );
     }
 }

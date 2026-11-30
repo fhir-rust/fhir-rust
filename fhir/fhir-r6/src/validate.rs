@@ -198,6 +198,32 @@ macro_rules! always_valid {
     };
 }
 
+impl Validate for types::PositiveInt {
+    fn validate(&self) -> Vec<ValidationIssue> {
+        if (1..=2_147_483_647).contains(&self.0) {
+            vec![]
+        } else {
+            vec![ValidationIssue::new(
+                "positiveInt",
+                "FHIR positiveInt must be in 1..=2147483647",
+            )]
+        }
+    }
+}
+
+impl Validate for types::UnsignedInt {
+    fn validate(&self) -> Vec<ValidationIssue> {
+        if self.0 <= 2_147_483_647 {
+            vec![]
+        } else {
+            vec![ValidationIssue::new(
+                "unsignedInt",
+                "FHIR unsignedInt must be in 0..=2147483647",
+            )]
+        }
+    }
+}
+
 always_valid!(
     types::Base64Binary,
     types::Boolean,
@@ -207,10 +233,8 @@ always_valid!(
     types::Integer,
     types::Integer64,
     types::Markdown,
-    types::PositiveInt,
     types::String,
     types::Time,
-    types::UnsignedInt,
     types::Xhtml,
 );
 

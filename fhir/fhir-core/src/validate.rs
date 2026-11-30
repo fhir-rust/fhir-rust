@@ -165,7 +165,12 @@ mod tests {
         let some: Option<String> = Some("x".to_string());
         assert!(some.validate().is_empty());
         assert!(vec!["a".to_string(), "b".to_string()].validate().is_empty());
+        assert!(::vec1::vec1!["a".to_string()].validate().is_empty());
         assert!(Box::new("a".to_string()).validate().is_empty());
+        assert!(::std::marker::PhantomData::<String>.validate().is_empty());
         assert!(::serde_json::Value::Null.validate().is_empty());
+        let issue = ValidationIssue::new("status", "missing");
+        assert_eq!(issue.path, "status");
+        assert_eq!(issue.message, "missing");
     }
 }

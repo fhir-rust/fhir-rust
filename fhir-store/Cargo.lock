@@ -225,12 +225,11 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "fhir-store"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "criterion",
  "getrandom",
  "hmac",
- "serde",
  "serde_json",
  "sha2",
  "sha3",

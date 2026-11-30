@@ -198,6 +198,32 @@ macro_rules! always_valid {
     };
 }
 
+impl Validate for types::PositiveInt {
+    fn validate(&self) -> Vec<ValidationIssue> {
+        if (1..=2_147_483_647).contains(&self.0) {
+            vec![]
+        } else {
+            vec![ValidationIssue::new(
+                "positiveInt",
+                "FHIR positiveInt must be in 1..=2147483647",
+            )]
+        }
+    }
+}
+
+impl Validate for types::UnsignedInt {
+    fn validate(&self) -> Vec<ValidationIssue> {
+        if self.0 <= 2_147_483_647 {
+            vec![]
+        } else {
+            vec![ValidationIssue::new(
+                "unsignedInt",
+                "FHIR unsignedInt must be in 0..=2147483647",
+            )]
+        }
+    }
+}
+
 always_valid!(
     types::Base64Binary,
     types::Boolean,
@@ -207,10 +233,8 @@ always_valid!(
     types::Integer,
     types::Integer64,
     types::Markdown,
-    types::PositiveInt,
     types::String,
     types::Time,
-    types::UnsignedInt,
     types::Xhtml,
 );
 
@@ -236,6 +260,18 @@ mod tests {
         assert!(types::Id("abc-123.4".to_string()).is_valid());
         assert!(!types::Id("bad id!".to_string()).is_valid());
         assert!(!types::Id("x".repeat(65)).is_valid());
+    }
+
+    #[test]
+    fn positive_int_and_unsigned_int_bounds() {
+        assert!(types::PositiveInt(1).is_valid());
+        assert!(types::PositiveInt(2_147_483_647).is_valid());
+        assert!(!types::PositiveInt(0).is_valid());
+        assert!(!types::PositiveInt(2_147_483_648).is_valid());
+
+        assert!(types::UnsignedInt(0).is_valid());
+        assert!(types::UnsignedInt(2_147_483_647).is_valid());
+        assert!(!types::UnsignedInt(2_147_483_648).is_valid());
     }
 
     #[test]

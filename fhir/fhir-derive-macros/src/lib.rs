@@ -215,6 +215,9 @@ fn ele_1_check(fields: &Fields) -> Option<proc_macro2::TokenStream> {
             return None;
         };
         match path.path.segments.last()?.ident.to_string().as_str() {
+            // Type-level markers (e.g. `Reference<T>::_marker`) are not FHIR
+            // children and must not suppress `ele-1`.
+            "PhantomData" => continue,
             "Option" => emptiness.push(quote! { self.#ident.is_none() }),
             "Vec" | "PrimVec" => emptiness.push(quote! { self.#ident.is_empty() }),
             // A `Vec1` is never empty and anything else is a required field:
@@ -521,8 +524,6 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
 
     let mut ser_arms = Vec::new();
     let mut val_decls = Vec::new();
-    let mut key_arms = Vec::new();
-    let mut build_arms = Vec::new();
     let mut slot_key_arms = Vec::new();
     let mut build_arms_slot = Vec::new();
 
@@ -553,7 +554,15 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
                 .to_compile_error()
                 .into();
         };
-        let field_ty = &f.unnamed.first().expect("one field").ty;
+        if f.unnamed.len() != 1 {
+            return syn::Error::new_spanned(
+                vident,
+                "FhirChoice variants must be single-field tuple variants",
+            )
+            .to_compile_error()
+            .into();
+        }
+        let field_ty = &f.unnamed[0].ty;
         let val_var = format_ident!("__val_{}", vident);
 
         if let Some(inner) = primitive_inner(field_ty) {
@@ -572,25 +581,40 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
                 let mut #ext_var: ::core::option::Option<#version::types::Element> =
                     ::core::option::Option::None;
             });
-            key_arms.push(quote! {
-                #key => { #val_var = ::core::option::Option::Some(map.next_value()?); }
-                #ext_key => { #ext_var = ::core::option::Option::Some(map.next_value()?); }
-            });
             slot_key_arms.push(quote! {
                 #key => {
                     __touched = true;
+                    if #val_var.is_some() {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::duplicate_field(#key),
+                        );
+                    }
+                    if __chosen.is_some_and(|prev| prev != #key) {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::custom(
+                                "multiple conflicting choice[x] variants present"
+                            ),
+                        );
+                    }
+                    __chosen = ::core::option::Option::Some(#key);
                     #val_var = ::core::option::Option::Some(map.next_value()?);
                 }
                 #ext_key => {
                     __touched = true;
+                    if #ext_var.is_some() {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::duplicate_field(#ext_key),
+                        );
+                    }
+                    if __chosen.is_some_and(|prev| prev != #key) {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::custom(
+                                "multiple conflicting choice[x] variants present"
+                            ),
+                        );
+                    }
+                    __chosen = ::core::option::Option::Some(#key);
                     #ext_var = ::core::option::Option::Some(map.next_value()?);
-                }
-            });
-            build_arms.push(quote! {
-                if let ::core::option::Option::Some(value) = #val_var {
-                    return ::core::result::Result::Ok(#name::#vident(
-                        #version::choice::Primitive { value, extension: #ext_var }
-                    ));
                 }
             });
             build_arms_slot.push(quote! {
@@ -612,18 +636,23 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
             val_decls.push(quote! {
                 let mut #val_var: ::core::option::Option<#field_ty> = ::core::option::Option::None;
             });
-            key_arms.push(quote! {
-                #key => { #val_var = ::core::option::Option::Some(map.next_value()?); }
-            });
             slot_key_arms.push(quote! {
                 #key => {
                     __touched = true;
+                    if #val_var.is_some() {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::duplicate_field(#key),
+                        );
+                    }
+                    if __chosen.is_some_and(|prev| prev != #key) {
+                        return ::core::result::Result::Err(
+                            ::serde::de::Error::custom(
+                                "multiple conflicting choice[x] variants present"
+                            ),
+                        );
+                    }
+                    __chosen = ::core::option::Option::Some(#key);
                     #val_var = ::core::option::Option::Some(map.next_value()?);
-                }
-            });
-            build_arms.push(quote! {
-                if let ::core::option::Option::Some(v) = #val_var {
-                    return ::core::result::Result::Ok(#name::#vident(v));
                 }
             });
             build_arms_slot.push(quote! {
@@ -636,8 +665,6 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
         }
     }
 
-    let expecting = format!("a FHIR {name} choice element");
-    let visitor = format_ident!("__{}Visitor", name);
     let slot_visitor = format_ident!("__{}SlotVisitor", name);
     let slot_expecting = format!("a FHIR {name} choice element, or its absence");
 
@@ -656,34 +683,16 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
             fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D)
                 -> ::core::result::Result<Self, D::Error>
             {
-                struct #visitor;
-                impl<'de> ::serde::de::Visitor<'de> for #visitor {
-                    type Value = #name;
-                    fn expecting(&self, f: &mut ::core::fmt::Formatter)
-                        -> ::core::fmt::Result
-                    {
-                        f.write_str(#expecting)
-                    }
-                    #[allow(non_snake_case)]
-                    fn visit_map<A: ::serde::de::MapAccess<'de>>(self, mut map: A)
-                        -> ::core::result::Result<Self::Value, A::Error>
-                    {
-                        #(#val_decls)*
-                        while let ::core::option::Option::Some(__k) =
-                            map.next_key::<::std::string::String>()?
-                        {
-                            match __k.as_str() {
-                                #(#key_arms)*
-                                _ => { map.next_value::<::serde::de::IgnoredAny>()?; }
-                            }
-                        }
-                        #(#build_arms)*
-                        ::core::result::Result::Err(::serde::de::Error::custom(
-                            "no value[x] variant present"
-                        ))
-                    }
+                match <#version::choice::Slot<#name> as ::serde::Deserialize>::deserialize(
+                    deserializer,
+                )?
+                .0
+                {
+                    ::core::option::Option::Some(v) => ::core::result::Result::Ok(v),
+                    ::core::option::Option::None => ::core::result::Result::Err(
+                        ::serde::de::Error::custom("no value[x] variant present"),
+                    ),
                 }
-                deserializer.deserialize_map(#visitor)
             }
         }
 
@@ -697,6 +706,43 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
             fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D)
                 -> ::core::result::Result<Self, D::Error>
             {
+                struct __Key<'de>(::std::borrow::Cow<'de, str>);
+                impl<'de> ::serde::Deserialize<'de> for __Key<'de> {
+                    fn deserialize<D2: ::serde::Deserializer<'de>>(deserializer: D2)
+                        -> ::core::result::Result<Self, D2::Error>
+                    {
+                        struct __KeyVisitor;
+                        impl<'de> ::serde::de::Visitor<'de> for __KeyVisitor {
+                            type Value = __Key<'de>;
+                            fn expecting(&self, f: &mut ::core::fmt::Formatter)
+                                -> ::core::fmt::Result
+                            {
+                                f.write_str("a string map key")
+                            }
+                            fn visit_borrowed_str<E: ::serde::de::Error>(
+                                self,
+                                v: &'de str,
+                            ) -> ::core::result::Result<Self::Value, E> {
+                                ::core::result::Result::Ok(__Key(::std::borrow::Cow::Borrowed(v)))
+                            }
+                            fn visit_str<E: ::serde::de::Error>(
+                                self,
+                                v: &str,
+                            ) -> ::core::result::Result<Self::Value, E> {
+                                ::core::result::Result::Ok(__Key(::std::borrow::Cow::Owned(
+                                    v.to_owned(),
+                                )))
+                            }
+                            fn visit_string<E: ::serde::de::Error>(
+                                self,
+                                v: ::std::string::String,
+                            ) -> ::core::result::Result<Self::Value, E> {
+                                ::core::result::Result::Ok(__Key(::std::borrow::Cow::Owned(v)))
+                            }
+                        }
+                        deserializer.deserialize_str(__KeyVisitor)
+                    }
+                }
                 struct #slot_visitor;
                 impl<'de> ::serde::de::Visitor<'de> for #slot_visitor {
                     type Value = #version::choice::Slot<#name>;
@@ -710,11 +756,13 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
                         -> ::core::result::Result<Self::Value, A::Error>
                     {
                         let mut __touched = false;
+                        let mut __chosen: ::core::option::Option<&'static str> =
+                            ::core::option::Option::None;
                         #(#val_decls)*
                         while let ::core::option::Option::Some(__k) =
-                            map.next_key::<::std::string::String>()?
+                            map.next_key::<__Key<'de>>()?
                         {
-                            match __k.as_str() {
+                            match __k.0.as_ref() {
                                 #(#slot_key_arms)*
                                 _ => { map.next_value::<::serde::de::IgnoredAny>()?; }
                             }

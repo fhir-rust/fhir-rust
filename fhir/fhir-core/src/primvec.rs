@@ -28,9 +28,9 @@ use crate::validate::{Validate, ValidationIssue};
 /// the actual values, [`iter`] to see positions.
 ///
 /// A placeholder with no corresponding `_element` entry is meaningless in
-/// FHIR; nothing here prevents constructing one, but the serializer will
-/// faithfully write the `null`, and validation flags it
-/// ([`Validate for PrimVec`](#impl-Validate-for-PrimVec<T>)).
+/// FHIR; nothing here prevents constructing one, and [`Validate`] checks each
+/// present value via [`values`] (pairing checks with `_element` live on the
+/// enclosing struct, since `PrimVec` does not own the sibling `_element` field).
 ///
 /// [`values`]: PrimVec::values
 /// [`iter`]: PrimVec::iter
@@ -157,5 +157,20 @@ mod tests {
         assert_eq!(v.len(), 2);
         let w: PrimVec<i32> = [1, 2].into_iter().collect();
         assert_eq!(v, w);
+
+        let mut p: PrimVec<String> = PrimVec::new();
+        assert!(p.is_empty());
+        assert_eq!(p.first_value(), None);
+        p.push_placeholder();
+        p.push("hello".to_string());
+        assert!(!p.is_empty());
+        assert_eq!(p.first_value().map(String::as_str), Some("hello"));
+        assert_eq!(p.iter().count(), 2);
+        assert_eq!((&p).into_iter().count(), 2);
+        assert!(p.is_valid());
+        let from_opts: PrimVec<String> = [None, Some("hello".to_string())].into_iter().collect();
+        assert_eq!(p, from_opts);
+        let collected: Vec<Option<String>> = p.into_iter().collect();
+        assert_eq!(collected, vec![None, Some("hello".to_string())]);
     }
 }

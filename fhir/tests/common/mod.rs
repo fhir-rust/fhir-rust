@@ -9,8 +9,6 @@
 //! round-trip means the model preserves every field and value in semantic
 //! terms: nothing is silently dropped or altered.
 
-#![allow(dead_code)] // Each test binary uses a subset of this module.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
