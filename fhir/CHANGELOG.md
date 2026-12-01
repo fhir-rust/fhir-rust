@@ -5,6 +5,10 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 3.3.6 (fhir-core) / 1.6.3 (fhir-derive-macros) / 4.2.5 (fhir-r5, fhir-r6) / 4.2.4 (fhir-r2, r3, r4, r4b) — 2026-12-01
+
+Version bump to clear O10.11: the tree diverged from the published 3.3.5 / 1.6.2 / 4.2.4 / 4.2.3. `fhir-core` XML now refuses an unexpected root-element attribute (anything but `xmlns*` and `xsi:*`) instead of silently dropping a client-supplied `id`, and the R2 and R5 validators gained checks. `fhir` itself and `fhir-r1`, `fhir-r7`–`fhir-r10` are unchanged.
+
 ## 4.2.5 / 3.3.4 (fhir-core) / 1.6.2 (fhir-derive-macros) / 4.2.4 (fhir-r5, fhir-r6) / 4.2.3 (fhir-r2, r3, r4, r4b) / 0.0.5 (fhir-r1, r7–r10) — 2026-11-27
 
 Version bump to clear O10.11: the tree had diverged from the published versions (licence expression now includes `OGL-UK-3.0` and `CC-BY-SA-4.0`, MSRV 1.98, plus the fix below).

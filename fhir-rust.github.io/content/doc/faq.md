@@ -65,9 +65,10 @@ attribute every endpoint to `fhir-loco`.
 ## Can I use it in production?
 
 `fhir-postgresql`: it is the reference port, its full test suite runs against
-live PostgreSQL 18 in CI, and its measured results are its own. It has one open
-high-severity defect (**F-07**, chain portability) that does not affect
-correctness within the port.
+live PostgreSQL 18 in CI, and its measured results are its own. Check the
+[audit register](../spec/databases/audit.md) and
+[conformance matrix](../spec/databases/conformance-matrix.md) for current open
+items and live-verification status before deploying.
 
 `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`: working stores, and their
 concurrency, redaction, and round-trip suites now exist and run green against

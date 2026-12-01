@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-core"
-version = "3.3.5"
+version = "3.3.6"
 dependencies = [
  "convert_case",
  "fhir",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-derive-macros"
-version = "1.6.2"
+version = "1.6.3"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -402,7 +402,7 @@ version = "0.0.5"
 
 [[package]]
 name = "fhir-r2"
-version = "4.2.3"
+version = "4.2.4"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.3"
+version = "4.2.4"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.3"
+version = "4.2.4"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4b"
-version = "4.2.3"
+version = "4.2.4"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "convert_case",
  "fhir",
@@ -468,7 +468,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r6"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "convert_case",
  "fhir",

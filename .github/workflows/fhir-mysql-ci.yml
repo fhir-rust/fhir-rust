@@ -136,7 +136,7 @@ jobs:
       - name: Generated DDL installs on a live server
         env:
           FHIR_MYSQL_DDL_FULL: "1"
-        run: cargo test --release -p fhir-mysql-map --test main -- mysql_ddl:: --nocapture --test-threads=1
+        run: 'cargo test --release -p fhir-mysql-map --test main -- mysql_ddl:: --nocapture --test-threads=1'
       - name: Round-trip and property tests + 10k proptests
         env:
           FHIR_MYSQL_SPEC_DIR: ${{ github.workspace }}/fhir-mysql/spec-cache

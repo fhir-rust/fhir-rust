@@ -228,24 +228,21 @@ unrecorded kind.
 
 ## Availability by port
 
-| | pg | sqlite | mysql | mariadb |
-| --- | :-: | :-: | :-: | :-: |
-| history, vread, audit envelope | • | • | • | • |
-| `verify_audit` | • | • | • | • |
-| `purge` | • | • | • | • |
-| `emit_checkpoint` | • | • | — | — |
-| `chain_witness` | • | — | — | — |
-| `resign_history` | • | — | — | — |
+| | pg | sqlite | mysql | mariadb | mssql | oracle |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: |
+| history, vread, audit envelope | • | • | • | • | • | • |
+| `verify_audit` (incl. counter-signatures) | • | • | • | • | • | • |
+| `purge` | • | • | • | • | • | • |
+| `emit_checkpoint` | • | • | — | — | — | — |
+| `chain_witness` | • | — | — | — | — | — |
+| `resign_history` | • | — | — | — | — | — |
 
-`fhir-mssql` and `fhir-oracle` have no store at all. And the audit **tests** —
-`audit.rs`, `redaction.rs`, `concurrency.rs` — exist only in
-`fhir-postgresql`, so the guarantees on this page are `?` rather than `•`
-elsewhere in the [conformance matrix](../spec/databases/conformance-matrix.md). Shared
-code is not evidence that this port runs it.
-
-One further caveat specific to PostgreSQL: it still derives its chain pre-image
-in SQL (`(($1::text)::jsonb)::text`), so a PostgreSQL chain cannot be verified
-by any other port ([`audit.md`](../spec/databases/audit.md) **F-07**).
+All six ports now ship Store-level crates implementing history, hash-chain
+verification, counter-signature verification, and erasure (`M3.15`–`M3.18`),
+using the shared canonical serializer (`canon.rs`, closing **F-07**). For which
+guarantees are live-tested versus unverified on each engine, consult the
+[conformance matrix](../spec/databases/conformance-matrix.md) — shared code is
+not evidence that a port has been exercised against its live engine.
 
 ## Next
 

@@ -86,4 +86,4 @@ steps:
       # and a real key here would be in reach of every fork's runner.
       - FHIR_POSTGRESQL_CHAIN_KEY=4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f
         FHIR_POSTGRESQL_CHAIN_KEY_ID=ci
-        cargo test --release --locked -p fhir-postgresql-store --test main -- audit::
+        'cargo test --release --locked -p fhir-postgresql-store --test main -- audit::'

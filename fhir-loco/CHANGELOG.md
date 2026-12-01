@@ -9,6 +9,10 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.3.11 — 2026-12-01
+
+`$expand` with no `count` now refuses an expansion over 1000 concepts with `too-costly` instead of returning a truncated first page; token verification reports a claims failure (expired, wrong `iss`/`aud`) in preference to another key's signature failure during rotation; a bad `FHIR_LOCO_EXPORT_TTL_SECS` is a 500, not a 404 (TTL `0` is valid: exports expire at once). Mounts the regenerated relmaps and shared search fixes of the 0.6.x ports. Version bump to clear O10.11: 0.3.10 is published and the source moved. (0.3.10 shipped without a changelog entry.)
+
 ## 0.3.9 — 2026-11-27
 
 ### Added

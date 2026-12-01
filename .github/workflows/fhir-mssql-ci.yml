@@ -123,7 +123,7 @@ jobs:
       - name: Generated T-SQL installs on a live SQL Server
         env:
           FHIR_MSSQL_DDL_FULL: "1"
-        run: cargo test --release -p fhir-mssql-map --test main -- mssql_ddl:: --nocapture --test-threads=1
+        run: 'cargo test --release -p fhir-mssql-map --test main -- mssql_ddl:: --nocapture --test-threads=1'
       - name: Round-trip and property tests + 10k proptests
         env:
           FHIR_MSSQL_SPEC_DIR: ${{ github.workspace }}/fhir-mssql/spec-cache

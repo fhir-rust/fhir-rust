@@ -106,7 +106,7 @@ jobs:
       # tables each — into a real SQLite database. This is the job's core claim
       # today, and it does not depend on the store port (T64).
       - name: Generated DDL installs in real SQLite
-        run: cargo test --release -p fhir-sqlite-map --test main -- sqlite_ddl:: --nocapture --test-threads=1
+        run: 'cargo test --release -p fhir-sqlite-map --test main -- sqlite_ddl:: --nocapture --test-threads=1'
       - name: Round-trip and property tests + 10k proptests
         env:
           FHIR_SQLITE_SPEC_DIR: ${{ github.workspace }}/fhir-sqlite/spec-cache

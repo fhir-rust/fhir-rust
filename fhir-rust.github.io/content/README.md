@@ -61,8 +61,8 @@ requirement, and it is the document to read before choosing one.
 > The per-port `book/` directories were rewritten on 2026-08-03: each names its
 > own engine and attributes every `serve`/endpoint to `fhir-loco`
 > (**F-56**). The [conformance matrix](spec/databases/conformance-matrix.md) is
-> the status document to trust, and [`spec/audit.md`](spec/databases/audit.md)
-> currently lists none open.
+> the status document to trust, and [`spec/databases/audit.md`](spec/databases/audit.md)
+> is the live register of open and closed findings.
 
 ## Also here: the model crate
 
@@ -162,8 +162,8 @@ SQLite needs no server, so it is the shortest path to a working store:
 
 ```toml
 [dependencies]
-fhir-sqlite-map   = "0.6.1"
-fhir-sqlite-store = "0.6.1"   # add `features = ["r3", "r4"]` for other versions
+fhir-sqlite-map   = "0.6"
+fhir-sqlite-store = "0.6"   # add `features = ["r3", "r4"]` for other versions
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
