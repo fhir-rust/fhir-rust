@@ -393,53 +393,47 @@ fn target_pred(
         TargetKind::Token { system, code } => {
             let code_c = format!("«c».`{code}`");
             let is_bool = col_is_bool(rm, t.table, code);
-            let bind_code = |binds: &mut Vec<String>, cv: &str| -> Option<String> {
+            // The SQL text must not depend on the parameter's value, only on its
+            // shape (the `search_sql` fuzz target enforces it), so a code that
+            // cannot match is still `= ?`, bound to a value that matches nothing.
+            let bind_code = |binds: &mut Vec<String>, cv: &str| -> String {
                 if is_bool {
-                    // `ColTy::Bool` is `TINYINT(1)`: MySQL coerces `'true'` to
-                    // `0.0`, so binding the string `"true"` would match `active = 0`!
-                    match cv {
-                        "true" => Some(format!("{code_c} = {}", b(binds, "1"))),
-                        "false" => Some(format!("{code_c} = {}", b(binds, "0"))),
-                        _ => None,
-                    }
+                    // `ColTy::Bool` is `TINYINT(1)`: the server coerces `'true'` to
+                    // `0.0`, so binding the string would match `active = 0`. Map
+                    // the two valid tokens to 1/0; anything else binds -1, which
+                    // no `TINYINT(1)` holds.
+                    let n = match cv {
+                        "true" => "1",
+                        "false" => "0",
+                        _ => "-1",
+                    };
+                    format!("{code_c} = {}", b(binds, n))
                 } else {
-                    Some(format!("{code_c} = {}", b(binds, cv)))
+                    format!("{code_c} = {}", b(binds, cv))
                 }
             };
             match value.split_once('|') {
-                None => Ok(bind_code(binds, value).unwrap_or_else(|| "FALSE".to_string())),
+                None => Ok(bind_code(binds, value)),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
                         // Bare-code element cannot match a system-qualified
                         // token unless the system part is empty.
                         return if sys.is_empty() {
-                            Ok(bind_code(binds, cv).unwrap_or_else(|| "FALSE".to_string()))
+                            Ok(bind_code(binds, cv))
                         } else {
                             Ok("FALSE".to_string())
                         };
                     };
                     let sys_c = format!("«c».`{sys_col}`");
                     if sys.is_empty() {
-                        Ok(match bind_code(binds, cv) {
-                            Some(cp) => format!("({sys_c} IS NULL AND {cp})"),
-                            None => "FALSE".to_string(),
-                        })
+                        Ok(format!("({sys_c} IS NULL AND {})", bind_code(binds, cv)))
                     } else if cv.is_empty() {
                         Ok(format!("{sys_c} = {}", b(binds, sys)))
                     } else {
                         // Placeholders are positional: the system appears first
-                        // in the SQL, so it must be bound first. A code that
-                        // cannot match drops the system bind again, so no
-                        // orphan value is left for the driver to reject.
-                        let mark = binds.len();
+                        // in the SQL, so it must be bound first.
                         let sys_ph = b(binds, sys);
-                        Ok(match bind_code(binds, cv) {
-                            Some(cp) => format!("({sys_c} = {sys_ph} AND {cp})"),
-                            None => {
-                                binds.truncate(mark);
-                                "FALSE".to_string()
-                            }
-                        })
+                        Ok(format!("({sys_c} = {sys_ph} AND {})", bind_code(binds, cv)))
                     }
                 }
             }
