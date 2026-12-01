@@ -13,6 +13,33 @@
 
 use fhir_postgresql_store::SslPolicy;
 
+/// Unsets an environment variable for one test and restores it on drop.
+///
+/// The integration tests are folded into one binary (`tests/main.rs`), so a
+/// bare `remove_var` here would leak into every later test in the process, such
+/// as the upgrade suite, which then talks TLS to a plain server. Restoring on
+/// drop keeps this test's premise local to it.
+struct EnvGuard(&'static str, Option<std::ffi::OsString>);
+
+impl EnvGuard {
+    fn unset(key: &'static str) -> Self {
+        let previous = std::env::var_os(key);
+        // SAFETY: the live suites run with --test-threads=1, so no other thread
+        // reads the environment while it is changed.
+        unsafe { std::env::remove_var(key) };
+        Self(key, previous)
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        if let Some(value) = &self.1 {
+            // SAFETY: as in `unset`.
+            unsafe { std::env::set_var(self.0, value) };
+        }
+    }
+}
+
 /// The requirement, stated as an equality so it cannot drift.
 #[test]
 fn the_default_verifies_the_server_certificate() {
@@ -28,8 +55,7 @@ fn the_default_verifies_the_server_certificate() {
 /// Absent configuration must not be weaker than present configuration.
 #[test]
 fn an_unset_pgsslmode_is_the_verifying_default() {
-    // SAFETY: single-threaded test binary; no other thread reads the env here.
-    unsafe { std::env::remove_var("PGSSLMODE") };
+    let _env = EnvGuard::unset("PGSSLMODE");
     assert_eq!(
         SslPolicy::from_env().expect("unset is not an error"),
         SslPolicy::Require

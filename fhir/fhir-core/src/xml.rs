@@ -352,15 +352,26 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
     // FHIR® XML carries `id` as a child element, never as a root attribute, so
     // an attribute other than a namespace declaration is refused rather than
     // dropped: silently discarding a client's `id` is worse than rejecting it.
+    // Every attribute is parsed first, so malformed XML (a duplicate attribute,
+    // a bad escape) still reports as `XmlError::Xml`; only then is a well-formed
+    // but unexpected one refused.
+    let mut unexpected: Option<String> = None;
     for attr in root.attributes() {
-        let attr = attr?;
+        let attr = attr.map_err(quick_xml::Error::from)?;
         attr.normalized_value(version)?;
         let key = attr.key.as_ref();
-        if key != "xmlns" && !key.starts_with("xmlns:") && !key.starts_with("xsi:") {
-            return Err(XmlError::Custom(format!(
-                "unexpected attribute `{key}` on the root element"
-            )));
+        if unexpected.is_none()
+            && key != "xmlns"
+            && !key.starts_with("xmlns:")
+            && !key.starts_with("xsi:")
+        {
+            unexpected = Some(key.to_owned());
         }
+    }
+    if let Some(key) = unexpected {
+        return Err(XmlError::Custom(format!(
+            "unexpected attribute `{key}` on the root element"
+        )));
     }
     let mut obj = Map::new();
     obj.insert("resourceType".to_string(), Value::String(name.to_owned()));
@@ -396,7 +407,7 @@ fn read_attrs(
 ) -> quick_xml::Result<ElementAttributes> {
     let mut attrs = ElementAttributes::default();
     for attr in e.attributes() {
-        let attr = attr?;
+        let attr = attr.map_err(quick_xml::Error::from)?;
         let value = attr.normalized_value(version)?;
         match attr.key.as_ref() {
             "id" => attrs.id = Some(value.into_owned()),

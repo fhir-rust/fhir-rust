@@ -427,9 +427,18 @@ fn target_pred(
                     } else if cv.is_empty() {
                         Ok(format!("{sys_c} = {}", b(binds, sys)))
                     } else {
+                        // Placeholders are positional: the system appears first
+                        // in the SQL, so it must be bound first. A code that
+                        // cannot match drops the system bind again, so no
+                        // orphan value is left for the driver to reject.
+                        let mark = binds.len();
+                        let sys_ph = b(binds, sys);
                         Ok(match bind_code(binds, cv) {
-                            Some(cp) => format!("({sys_c} = {} AND {cp})", b(binds, sys)),
-                            None => "FALSE".to_string(),
+                            Some(cp) => format!("({sys_c} = {sys_ph} AND {cp})"),
+                            None => {
+                                binds.truncate(mark);
+                                "FALSE".to_string()
+                            }
                         })
                     }
                 }
