@@ -96,6 +96,10 @@ async fn a_stalled_server_times_out() {
         .mount(&server)
         .await;
 
+    // `Client::new` installs the process-wide rustls provider that a bare
+    // `reqwest::Client::builder()` (built `rustls-no-provider`) needs; without
+    // it this test only passed when another test happened to run first.
+    let _ = Client::new(server.uri());
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(150))
         .build()
