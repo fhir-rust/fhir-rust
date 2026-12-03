@@ -9,6 +9,10 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.3.12 — 2026-12-03
+
+Mounts `fhir-sqlite` 0.6.7 and `fhir-postgresql` 0.6.6, whose search fixes (**F-112**–**F-118**) can change what a search returns from the same data. Dependency updates.
+
 ## 0.3.11 — 2026-12-01
 
 `$expand` with no `count` now refuses an expansion over 1000 concepts with `too-costly` instead of returning a truncated first page; token verification reports a claims failure (expired, wrong `iss`/`aud`) in preference to another key's signature failure during rotation; a bad `FHIR_LOCO_EXPORT_TTL_SECS` is a 500, not a 404 (TTL `0` is valid: exports expire at once). Mounts the regenerated relmaps and shared search fixes of the 0.6.x ports. Version bump to clear O10.11: 0.3.10 is published and the source moved. (0.3.10 shipped without a changelog entry.)

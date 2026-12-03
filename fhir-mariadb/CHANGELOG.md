@@ -12,7 +12,9 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## Unreleased
+## 0.6.5 — 2026-12-03
+
+Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.
 
 Search and upgrade fixes in this port. No schema migration and no data rewrite.
 Several searches now return different (correct) results.

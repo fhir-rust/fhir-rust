@@ -24,7 +24,9 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## Unreleased
+## 0.6.6 — 2026-12-03
+
+Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.
 
 Search fixes in this port's SQL builder. No schema change, no migration and no
 backfill. Several searches now return a **different result set** than before:

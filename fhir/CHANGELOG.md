@@ -5,6 +5,10 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 3.3.7 (fhir-core) — 2026-12-03
+
+`num-bigint` 0.4 to 0.5. No other crate in the model family changed what it packages.
+
 ## 4.2.6 / 3.3.6 (fhir-core) / 1.6.3 (fhir-derive-macros) / 4.2.5 (fhir-r5, fhir-r6) / 4.2.4 (fhir-r2, r3, r4, r4b) — 2026-12-01
 
 Version bump to clear O10.11: the tree diverged from the published 3.3.5 / 1.6.2 / 4.2.4 / 4.2.3. `fhir-core` XML now refuses an unexpected root-element attribute (anything but `xmlns*` and `xsi:*`) instead of silently dropping a client-supplied `id`, and the R2 and R5 validators gained checks. `fhir` itself changes only by this entry (and the client test fix); `fhir-r1`, `fhir-r7`–`fhir-r10` are unchanged.

@@ -878,7 +878,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir-loco"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "async-trait",
  "axum",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-map"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "flate2",
  "fnv",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-store"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "deadpool-postgres",
  "fhir-postgresql-map",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "flate2",
  "fnv",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",
@@ -977,7 +977,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-store"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.6 — 2026-12-03
+
+Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.
 
 Search fixes. No schema or map change and no migration; the same data can now
 return different results.
