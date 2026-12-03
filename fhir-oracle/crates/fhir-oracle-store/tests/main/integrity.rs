@@ -159,13 +159,39 @@ async fn writes_and_reads_that_cannot_apply_say_so() {
     assert!(store.purge("Patient", "p", &audit).await.is_err());
 }
 
-/// DEFECT. A pool that fails to build (here a user that does not exist, so no
-/// real account accrues failed logins) leaves Instant Client's session age-out
-/// thread behind: the process then dies with SIGSEGV in `libclntsh`
-/// (`kpuspConnAgeOut`), in about half of runs, before or after the assertion.
-/// It takes every other test in the binary with it, so it is not run.
+/// A history row at the last version number leaves no next one: every write
+/// is an error, not a panic or a wrap.
 #[tokio::test]
-#[ignore = "defect: a failed OracleStore::connect can SIGSEGV the process (pool.rs connect_pool)"]
+async fn an_exhausted_version_number_is_an_error() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(&store, &patient("p", "One")).await;
+    store
+        .exec_raw(
+            "INSERT INTO \"R5\".\"patient_history\" \
+             (\"id\", \"version_id\", \"last_updated\", \"op\", \"actor\") \
+             VALUES ('p', 9223372036854775807, SYSTIMESTAMP, 'U', 'x')",
+        )
+        .await
+        .expect("seed");
+    let audit = Audit::default();
+    for err in [
+        store.put(&patient("p", "Two"), &audit).await.err(),
+        store.delete("Patient", "p", &audit).await.err(),
+        store.purge("Patient", "p", &audit).await.err(),
+    ] {
+        let err = err.expect("no next version").to_string();
+        assert!(err.contains("version_id"), "{err}");
+    }
+}
+
+/// A pool that fails to build leaves Instant Client's session age-out thread
+/// behind, and the process dies with SIGSEGV in `kpuspConnAgeOut`, taking the
+/// rest of the binary with it; `connect_pool` therefore never builds one for a
+/// credential that does not connect. The failure is intermittent, so rerun
+/// this alone in a loop after touching `pool.rs`.
+#[tokio::test]
 async fn an_unknown_account_cannot_connect() {
     let Some((_, password, connect_string)) = creds() else {
         return;

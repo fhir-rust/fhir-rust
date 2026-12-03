@@ -75,10 +75,13 @@
 //!   (`M14.21`) — same syntax as SQL Server, unlike MySQL's `LIMIT`.
 
 use fhir_oracle_map::fold::{digest, fold, prefix_upper};
-use fhir_oracle_map::model::{Adjuncts, RelMap, ResourceMap, SearchDef, TargetKind};
+use fhir_oracle_map::model::{
+    Adjuncts, Elem, ElemKind, RelMap, ResourceMap, SearchDef, TargetKind,
+};
 
 use fhir_store::search::{
     ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
+    split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -175,12 +178,25 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         | TargetKind::Quantity { value: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
     };
-    // Sorting by a CLOB column is not orderable on Oracle either
-    // (`ORA-00932` on most comparison operators used by an ORDER BY over a
-    // LOB without an explicit conversion); this builder does not attempt one
-    // and callers sorting by a `Text`/`Jsonb`-typed parameter will get
-    // whatever error Oracle raises rather than a silently wrong order.
-    Ok(format!("p.{}", quote_ident(col)))
+    let cols = &rm.base_table().cols;
+    // A CLOB cannot be an ORDER BY key (`ORA-22848`): refuse by name rather
+    // than let the database fail the statement (`A7.11`).
+    if col_is_clob(cols, col) {
+        return Err(StoreError::Unsupported(format!(
+            "cannot sort by {:?}: not supported on this engine",
+            key.code
+        )));
+    }
+    // A decimal is stored as its text (`M14.7`); ordering the text would put
+    // 10 before 9.
+    let is_text_number = cols
+        .iter()
+        .any(|c| &c.name == col && matches!(c.ty, fhir_oracle_map::model::ColTy::Numeric));
+    Ok(if is_text_number {
+        format!("TO_NUMBER(p.{})", quote_ident(col))
+    } else {
+        format!("p.{}", quote_ident(col))
+    })
 }
 
 /// Build `SELECT id FROM base WHERE …` for raw query parameters
@@ -209,8 +225,8 @@ pub fn build_search_sql(
             )));
         }
         if name == "_id" {
-            let ors: Vec<String> = value
-                .split(',')
+            let ors: Vec<String> = split_or(value)
+                .iter()
                 .map(|v| format!("p.\"id\" = {}", bind_str(&mut binds, v)))
                 .collect();
             wheres.push(format!("({})", ors.join(" OR ")));
@@ -218,8 +234,8 @@ pub fn build_search_sql(
         }
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
-            for v in value.split(',') {
-                ors.push(date_pred("p.\"last_updated\"", None, v, &mut binds)?);
+            for v in split_or(value) {
+                ors.push(date_pred("p.\"last_updated\"", None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -386,13 +402,14 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in value.split(',') {
+    for v in split_or(value) {
         for t in &def.targets {
             let adjuncts = rm.tables[fhir_oracle_map::model::index(t.table)]
                 .adjunct_cols
                 .clone();
             let cols = &rm.tables[fhir_oracle_map::model::index(t.table)].cols;
-            let pred = target_pred(def, t, v, modifier, &adjuncts, cols, binds)?;
+            let end_text = period_end_text(rm, t);
+            let pred = target_pred(def, t, &v, modifier, &adjuncts, cols, end_text, binds)?;
             let tname = quote_ident(&rm.tables[fhir_oracle_map::model::index(t.table)].name);
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -494,8 +511,62 @@ fn in_text_col(
     }
 }
 
+/// For a Period target, the column holding the end as written, from which its
+/// precision is read (`period_end_instant`).
+fn period_end_text<'a>(
+    rm: &'a ResourceMap,
+    t: &fhir_oracle_map::model::SearchTarget,
+) -> Option<&'a str> {
+    let TargetKind::Date { hi: Some(hi), .. } = &t.kind else {
+        return None;
+    };
+    // Walk the element tree tracking which table each element lands in:
+    // column names are unique only within a table.
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![(rm.root, 0u32)];
+    while let Some((node, table)) = todo.pop() {
+        if !seen.insert((node, table)) {
+            continue;
+        }
+        let mut elems: Vec<(&Elem, u32)> = rm.nodes[fhir_oracle_map::model::index(node)]
+            .elems
+            .iter()
+            .map(|e| (e, table))
+            .collect();
+        while let Some((e, parent)) = elems.pop() {
+            let table = e.table.unwrap_or(parent);
+            match &e.kind {
+                ElemKind::Prim(pc) if table == t.table && pc.sort.as_ref() == Some(hi) => {
+                    return Some(&pc.col);
+                }
+                ElemKind::Group(n) => todo.push((*n, table)),
+                ElemKind::Choice(variants) => elems.extend(variants.iter().map(|v| (v, table))),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The last instant a Period end covers. The sort column holds the *first*
+/// instant of what was written, so `2018-02` would otherwise end on the 1st.
+/// `text` is the end as written: 4, 7 or 10 characters is a year, month or
+/// day. `LAST_DAY` rather than "next period minus one tick", which would
+/// overflow for the year 9999.
+fn period_end_instant(sort: &str, text: &str) -> String {
+    let rest_of_day = "INTERVAL '0 23:59:59.999999' DAY TO SECOND(6)";
+    format!(
+        "CASE LENGTH({text}) \
+         WHEN 4 THEN CAST(LAST_DAY(ADD_MONTHS({sort}, 11)) AS TIMESTAMP) + {rest_of_day} \
+         WHEN 7 THEN CAST(LAST_DAY({sort}) AS TIMESTAMP) + {rest_of_day} \
+         WHEN 10 THEN {sort} + {rest_of_day} \
+         ELSE {sort} END"
+    )
+}
+
 /// One predicate for one target and one value. Column references use the
 /// placeholder «c» for the table alias.
+#[allow(clippy::too_many_arguments)]
 fn target_pred(
     def: &SearchDef,
     t: &fhir_oracle_map::model::SearchTarget,
@@ -503,6 +574,7 @@ fn target_pred(
     modifier: Option<&str>,
     adjuncts: &[Adjuncts],
     cols: &[fhir_oracle_map::model::Column],
+    end_text: Option<&str>,
     binds: &mut Vec<Bind>,
 ) -> Result<String, StoreError> {
     // Only string and reference targets give a modifier a meaning here. On
@@ -655,7 +727,13 @@ fn target_pred(
         }
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».{}", quote_ident(lo));
-            let hi_c = hi.as_ref().map(|h| format!("«c».{}", quote_ident(h)));
+            let hi_c = hi.as_ref().map(|h| {
+                let sort = format!("«c».{}", quote_ident(h));
+                match end_text {
+                    Some(t) => period_end_instant(&sort, &format!("«c».{}", quote_ident(t))),
+                    None => sort,
+                }
+            });
             date_pred(&lo_c, hi_c.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
@@ -756,68 +834,46 @@ fn date_pred(
             bind_str(binds, v)
         )
     };
-    let end = hi_col.map(|h| h.to_string());
-    Ok(match prefix {
-        "eq" | "ne" => {
-            let inner = match &end {
+    Ok(match (prefix, hi_col) {
+        ("eq" | "ne", Some(e)) => {
+            let hi_b = ts(binds, &hi_val);
+            let lo_b = ts(binds, &lo_val);
+            // A missing start or end of a Period is unbounded, but a Period
+            // missing both is not there at all. The presence test stays
+            // outside the negation, so `ne` does not match an absent value.
+            let overlap = format!(
+                "(({lo_col} IS NULL OR {lo_col} < {hi_b}) AND ({e} IS NULL OR {e} >= {lo_b}))"
+            );
+            let not = if prefix == "ne" { "NOT " } else { "" };
+            format!("(({lo_col} IS NOT NULL OR {e} IS NOT NULL) AND {not}{overlap})")
+        }
+        ("eq" | "ne", None) => {
+            let lo_b = ts(binds, &lo_val);
+            let hi_b = ts(binds, &hi_val);
+            let not = if prefix == "ne" { "NOT " } else { "" };
+            format!("{not}({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
+        }
+        ("lt" | "le", _) => {
+            let bound = if prefix == "lt" { &lo_val } else { &hi_val };
+            let b = ts(binds, bound);
+            match hi_col {
                 Some(e) => {
-                    let hi_b = ts(binds, &hi_val);
-                    let lo_b = ts(binds, &lo_val);
-                    format!(
-                        "({lo_col} < {hi_b} AND NVL({e}, TO_TIMESTAMP('9999-12-31T23:59:59', \
-                         'YYYY-MM-DD\"T\"HH24:MI:SS')) >= {lo_b})"
-                    )
+                    format!("({lo_col} < {b} OR ({lo_col} IS NULL AND {e} IS NOT NULL))")
                 }
-                None => {
-                    let lo_b = ts(binds, &lo_val);
-                    let hi_b = ts(binds, &hi_val);
-                    format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
-                }
-            };
-            if prefix == "eq" {
-                inner
-            } else {
-                format!("NOT {inner}")
+                None => format!("{lo_col} < {b}"),
             }
         }
-        "lt" => {
-            let lo_b = ts(binds, &lo_val);
-            format!("{lo_col} < {lo_b}")
-        }
-        "eb" => {
-            let lo_b = ts(binds, &lo_val);
-            match &end {
-                Some(e) => format!("{e} < {lo_b}"),
-                None => format!("{lo_col} < {lo_b}"),
+        ("gt" | "ge", _) => {
+            let bound = if prefix == "gt" { &hi_val } else { &lo_val };
+            let b = ts(binds, bound);
+            match hi_col {
+                Some(e) => format!("({e} >= {b} OR ({e} IS NULL AND {lo_col} IS NOT NULL))"),
+                None => format!("{lo_col} >= {b}"),
             }
         }
-        "gt" => {
-            let hi_b = ts(binds, &hi_val);
-            match &end {
-                Some(e) => format!(
-                    "NVL({e}, TO_TIMESTAMP('9999-12-31T23:59:59', 'YYYY-MM-DD\"T\"HH24:MI:SS')) >= {hi_b}"
-                ),
-                None => format!("{lo_col} >= {hi_b}"),
-            }
-        }
-        "sa" => {
-            let hi_b = ts(binds, &hi_val);
-            format!("{lo_col} >= {hi_b}")
-        }
-        "ge" => {
-            let lo_b = ts(binds, &lo_val);
-            match &end {
-                Some(e) => format!(
-                    "NVL({e}, TO_TIMESTAMP('9999-12-31T23:59:59', 'YYYY-MM-DD\"T\"HH24:MI:SS')) >= {lo_b}"
-                ),
-                None => format!("{lo_col} >= {lo_b}"),
-            }
-        }
-        "le" => {
-            let hi_b = ts(binds, &hi_val);
-            format!("{lo_col} < {hi_b}")
-        }
-        other => {
+        ("sa", _) => format!("{lo_col} >= {}", ts(binds, &hi_val)),
+        ("eb", _) => format!("{} < {}", hi_col.unwrap_or(lo_col), ts(binds, &lo_val)),
+        (other, _) => {
             return Err(StoreError::Unsupported(format!(
                 "unsupported date prefix {other:?}"
             )));

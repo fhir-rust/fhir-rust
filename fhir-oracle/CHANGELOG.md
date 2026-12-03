@@ -25,6 +25,25 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased
+
+Search and connection defects in this port (no schema change):
+
+- `date=gt`/`ge` no longer match a resource that has no Period at all.
+- `date=lt`/`le`/`eq`/`ne` treat a Period with an end but no start as reaching
+  back indefinitely.
+- A partial-precision `Period.end` (year, month or day) now covers the whole of
+  it; `2018-02` was compared as 2018-02-01T00:00:00.
+- `\,` and `\\` in a search value are literal characters, including in `_id`
+  and `_lastUpdated`, instead of the comma splitting the value.
+- `_sort` on a decimal number or quantity orders numerically, not as text.
+- `_sort` on a CLOB-backed parameter (for example `gender`) is refused as
+  unsupported instead of failing inside the database.
+- `OracleStore::connect` proves the credential with one standalone connection
+  before building the pool: a pool that failed to build could kill the process
+  with SIGSEGV inside Instant Client. A failure that starts between those two
+  steps is not covered.
+
 ## 0.6.3 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.

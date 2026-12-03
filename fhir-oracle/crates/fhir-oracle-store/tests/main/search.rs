@@ -233,6 +233,8 @@ async fn sorting_paging_totals_and_cursors() {
     for (code, why) in [
         ("bogus", "unsupported sort parameter"),
         ("family", "not a base-table parameter"),
+        // A CLOB column cannot be ordered here: refused, not an internal error.
+        ("gender", "cannot sort by \"gender\": not supported"),
     ] {
         let sort = [SortKey {
             code: code.into(),
@@ -247,20 +249,6 @@ async fn sorting_paging_totals_and_cursors() {
             "{code}: {err}"
         );
     }
-    // A CLOB column cannot be ordered here: it must fail, never come back in
-    // some other order.
-    let sort = [SortKey {
-        code: "gender".into(),
-        descending: false,
-    }];
-    let err = store
-        .search_full("Patient", &[], 10, 0, &sort, false)
-        .await
-        .expect_err("ordering by a CLOB");
-    assert!(
-        err.to_string().starts_with("oracle") || err.to_string().contains("ORA-"),
-        "{err}"
-    );
 }
 
 #[tokio::test]
@@ -380,23 +368,21 @@ async fn quantities_periods_and_subjects() {
         ],
     )
     .await;
-    // `gt`/`ge`: only that the periods which really do reach past the bound
-    // are there. The exact set is `a_period_bound_does_not_match_...` below.
-    for value in ["gt2021-01-15", "ge2021-01-15"] {
-        let got = ids(&store, "Observation", &[("date", value)]).await;
-        for id in ["o2", "o3"] {
-            assert!(got.contains(&id.to_string()), "date={value}: {got:?}");
-        }
-    }
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "gt2021-01-15", &["o2", "o3"]),
+            ("date", "ge2021-01-15", &["o2", "o3"]),
+        ],
+    )
+    .await;
     let got = refusal(&store, "Observation", &[("value-quantity", "much")]).await;
     assert!(got.contains("invalid number"), "{got}");
 }
 
-/// DEFECT. `oracle_search.rs` `date_pred`, the `gt` and `ge` arms with an end
-/// column: the predicate is `NVL(end, 9999-12-31) >= bound` with no test that
-/// the period exists, so a row with no period at all satisfies it.
+/// A missing end is open, but only on a period that exists: o1 has none.
 #[tokio::test]
-#[ignore = "defect: date=gt/ge matches resources that have no Period (date_pred, oracle_search.rs)"]
 async fn a_period_bound_does_not_match_resources_without_a_period() {
     let Some(store) = observations().await else {
         return;
@@ -409,11 +395,8 @@ async fn a_period_bound_does_not_match_resources_without_a_period() {
     .await;
 }
 
-/// DEFECT. `date_pred`, the `lt`/`le` arms (and `eq`) compare the start column
-/// alone, so a Period with only an end, which reaches back indefinitely,
-/// matches nothing. `gt`/`ge` do treat a missing end as open.
+/// A Period with only an end reaches back indefinitely.
 #[tokio::test]
-#[ignore = "defect: a Period with no start is not found by date=lt/le (date_pred, oracle_search.rs)"]
 async fn a_period_open_at_the_start_is_before_any_bound() {
     let Some(store) = installed(&["Observation"]).await else {
         return;
@@ -431,6 +414,191 @@ async fn a_period_open_at_the_start_is_before_any_bound() {
         &[("date", "lt2020", &["open"]), ("date", "le2020", &["open"])],
     )
     .await;
+}
+
+async fn periods(ends: &[(&str, serde_json::Value)]) -> Option<OracleStore> {
+    let store = installed(&["Observation"]).await?;
+    for (id, period) in ends {
+        let mut r = json!({"resourceType": "Observation", "id": id, "status": "final",
+                           "code": {"text": "a"}});
+        if !period.is_null() {
+            r["effectivePeriod"] = period.clone();
+        }
+        put(&store, &r).await;
+    }
+    Some(store)
+}
+
+/// Every prefix against an absent value, a period open at either end, and a
+/// closed one. The absent value matches none of them, `ne` included.
+#[tokio::test]
+async fn open_and_absent_periods_under_every_prefix() {
+    let Some(store) = periods(&[
+        (
+            "closed",
+            json!({"start": "2019-01-01", "end": "2019-12-31"}),
+        ),
+        ("none", serde_json::Value::Null),
+        ("noend", json!({"start": "2021-06-01"})),
+        ("nostart", json!({"end": "2017-06-01"})),
+    ])
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "eq2019", &["closed"]),
+            ("date", "eq2016", &["nostart"]),
+            ("date", "eq2030", &["noend"]),
+            ("date", "ne2019", &["noend", "nostart"]),
+            ("date", "ne2016", &["closed", "noend"]),
+            ("date", "ne2030", &["closed", "nostart"]),
+            ("date", "lt2018", &["nostart"]),
+            ("date", "le2019-01-01", &["closed", "nostart"]),
+            ("date", "gt2019-06-01", &["closed", "noend"]),
+            ("date", "ge2030", &["noend"]),
+            ("date", "gt2016", &["closed", "noend", "nostart"]),
+            ("date", "sa2018", &["closed", "noend"]),
+            ("date", "eb2018", &["nostart"]),
+        ],
+    )
+    .await;
+}
+
+/// A partial `Period.end` covers its whole year, month or day.
+#[tokio::test]
+async fn a_partial_period_end_covers_its_whole_precision() {
+    let Some(store) = periods(&[
+        ("day", json!({"start": "2018-01", "end": "2018-02-15"})),
+        ("month", json!({"start": "2018-01", "end": "2018-02"})),
+        ("year", json!({"start": "2017", "end": "2018"})),
+        ("y9999", json!({"start": "9999", "end": "9999"})),
+    ])
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "2018-02-15T12:00:00Z", &["day", "month", "year"]),
+            ("date", "2018-02-20", &["month", "year"]),
+            ("date", "2018-12-31", &["year"]),
+            ("date", "ge2018-02-28", &["month", "y9999", "year"]),
+            ("date", "gt2018-03", &["y9999", "year"]),
+            ("date", "eb2018-03", &["day", "month"]),
+            ("date", "eb2019", &["day", "month", "year"]),
+            ("date", "ne2018-02-20", &["day", "y9999"]),
+        ],
+    )
+    .await;
+}
+
+/// `\,` is a literal comma, not an OR separator (FHIR search escaping).
+#[tokio::test]
+async fn an_escaped_comma_is_part_of_the_value() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    for (id, family) in [("jr", "Smith, Jr"), ("smith", "Smith")] {
+        put(
+            &store,
+            &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}],
+                    "identifier": [{"value": family}]}),
+        )
+        .await;
+    }
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("family:exact", r"Smith\, Jr", &["jr"]),
+            ("family", r"smith\, j", &["jr"]),
+            ("family:contains", r"h\, J", &["jr"]),
+            ("identifier", r"Smith\, Jr", &["jr"]),
+            ("family:exact", r"Smith\, Jr,Smith", &["jr", "smith"]),
+            ("_id", r"jr\,smith", &[]),
+        ],
+    )
+    .await;
+}
+
+/// Equality on ids, tokens, uris and `:exact` is case-sensitive.
+#[tokio::test]
+async fn equality_is_case_and_accent_sensitive() {
+    let Some(store) = installed(&["Observation", "Patient"]).await else {
+        return;
+    };
+    put(
+        &store,
+        &json!({"resourceType": "Patient", "id": "a", "name": [{"family": "Zoë"}],
+                "identifier": [{"system": "urn:s", "value": "Ab"}]}),
+    )
+    .await;
+    put(
+        &store,
+        &json!({"resourceType": "Observation", "id": "o", "status": "final",
+                "code": {"text": "a"}, "subject": {"reference": "Patient/a"}}),
+    )
+    .await;
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("_id", "A", &[]),
+            ("identifier", "ab", &[]),
+            ("identifier", "URN:S|Ab", &[]),
+            ("family:exact", "zoë", &[]),
+            ("family:exact", "Zoe", &[]),
+            ("family", "zoe", &["a"]),
+        ],
+    )
+    .await;
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("subject", "Patient/A", &[]),
+            ("subject", "A", &[]),
+            ("patient", "A", &[]),
+            ("subject", "Patient/a", &["o"]),
+        ],
+    )
+    .await;
+}
+
+/// Quantities are stored as text; sorting them must still be numeric.
+#[tokio::test]
+async fn a_quantity_sorts_by_number_not_by_text() {
+    let Some(store) = installed(&["Observation"]).await else {
+        return;
+    };
+    for (id, v) in [("ten", 10.0), ("nine", 9.0), ("neg", -1.5), ("big", 100.0)] {
+        put(
+            &store,
+            &json!({"resourceType": "Observation", "id": id, "status": "final",
+                    "code": {"text": "a"}, "valueQuantity": {"value": v}}),
+        )
+        .await;
+    }
+    for (descending, want) in [
+        (false, ["neg", "nine", "ten", "big"]),
+        (true, ["big", "ten", "nine", "neg"]),
+    ] {
+        let sort = [SortKey {
+            code: "value-quantity".into(),
+            descending,
+        }];
+        let got = store
+            .search_full("Observation", &[], 10, 0, &sort, false)
+            .await
+            .expect("sort");
+        assert_eq!(got.ids, want, "descending={descending}");
+    }
 }
 
 #[tokio::test]

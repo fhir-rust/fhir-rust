@@ -34,22 +34,29 @@ pub type OraclePool = Arc<Pool>;
 /// rather than inventing a fourth ADO-style dialect this project would then
 /// have to document.
 ///
+/// The credential is proved with one standalone connection first. A pool that
+/// fails to build (a bad account or password, an unreachable server) can leave
+/// Instant Client's session age-out thread running over freed state, which
+/// kills the process with SIGSEGV in `kpuspConnAgeOut`; so a pool is only
+/// attempted once a connection has succeeded. A failure that begins between
+/// the two steps is not covered.
+///
 /// # Errors
-/// If the pool cannot be built — including, on this host, "library not
-/// loaded" for `libclntsh`, since no Oracle Instant Client is installed.
+/// If the connection or the pool cannot be established — including "library
+/// not loaded" for `libclntsh` where no Oracle Instant Client is installed.
 pub fn connect_pool(
     username: &str,
     password: &str,
     connect_string: &str,
 ) -> Result<OraclePool, crate::StoreError> {
+    let pool_err = |e: oracle::Error| crate::StoreError::Pool(e.to_string());
+    drop(oracle::Connection::connect(username, password, connect_string).map_err(pool_err)?);
     let mut builder = PoolBuilder::new(username, password, connect_string);
     // Small and fixed rather than tuned: this is unverified code with no
     // engine to tune against, and a wrong guess here is a performance
     // question, not a correctness one — unlike the query and DDL text, which
     // is why those get the annex's full attention and this does not.
     builder.min_connections(1).max_connections(10);
-    let pool = builder
-        .build()
-        .map_err(|e| crate::StoreError::Pool(e.to_string()))?;
+    let pool = builder.build().map_err(pool_err)?;
     Ok(Arc::new(pool))
 }
