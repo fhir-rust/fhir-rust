@@ -145,7 +145,7 @@ PY
     skipped=$((skipped+1)); continue
   elif [ "$http_code" != "200" ]; then
     printf '  %-24s %-10s FAIL  (crates.io index HTTP %s)\n' "$name" "$ver" "$http_code"
-    mismatched=$((mismatched+1)); continue
+    mismatched=$((mismatched+1)); fail=1; continue
   fi
 
   if ! grep -Fq "\"vers\":\"$ver\"" "$WORK/index.json"; then
@@ -166,11 +166,11 @@ edition = "2021"
 $name = "=$ver"
 EOF
   (cd "$probe" && cargo fetch >/dev/null 2>&1) || {
-    printf '  %-24s %-10s FAIL  (cargo fetch failed)\n' "$name" "$ver"; mismatched=$((mismatched+1)); continue; }
+    printf '  %-24s %-10s FAIL  (cargo fetch failed)\n' "$name" "$ver"; mismatched=$((mismatched+1)); fail=1; continue; }
 
   cargo_home="${CARGO_HOME:-$HOME/.cargo}"
   crate_file=$(find "$cargo_home/registry/cache" -name "$name-$ver.crate" 2>/dev/null | head -1)
-  [ -n "$crate_file" ] || { printf '  %-24s %-10s FAIL  (not in cargo cache)\n' "$name" "$ver"; mismatched=$((mismatched+1)); continue; }
+  [ -n "$crate_file" ] || { printf '  %-24s %-10s FAIL  (not in cargo cache)\n' "$name" "$ver"; mismatched=$((mismatched+1)); fail=1; continue; }
 
   pub_dir="$WORK/pub-$name"; mkdir -p "$pub_dir"
   tar xzf "$crate_file" -C "$pub_dir" --strip-components=1
@@ -180,10 +180,10 @@ EOF
   # published yet.
   ws=$(cd "$dir" && cargo locate-project --workspace --message-format plain 2>/dev/null | xargs dirname)
   (cd "$ws" && cargo package --allow-dirty --no-verify -p "$name" >/dev/null 2>&1) || {
-    printf '  %-24s %-10s FAIL  (cargo package failed)\n' "$name" "$ver"; mismatched=$((mismatched+1)); continue; }
+    printf '  %-24s %-10s FAIL  (cargo package failed)\n' "$name" "$ver"; mismatched=$((mismatched+1)); fail=1; continue; }
 
   loc_crate="$ws/target/package/$name-$ver.crate"
-  [ -f "$loc_crate" ] || { printf '  %-24s %-10s FAIL  (no local artifact)\n' "$name" "$ver"; mismatched=$((mismatched+1)); continue; }
+  [ -f "$loc_crate" ] || { printf '  %-24s %-10s FAIL  (no local artifact)\n' "$name" "$ver"; mismatched=$((mismatched+1)); fail=1; continue; }
   loc_dir="$WORK/loc-$name"; mkdir -p "$loc_dir"
   tar xzf "$loc_crate" -C "$loc_dir" --strip-components=1
 
