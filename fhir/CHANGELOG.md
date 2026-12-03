@@ -5,9 +5,9 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 3.3.7 (fhir-core) — 2026-12-03
+## 4.2.7 / 3.3.7 (fhir-core) — 2026-12-03
 
-`num-bigint` 0.4 to 0.5. No other crate in the model family changed what it packages.
+`fhir-core`: `num-bigint` 0.4 to 0.5. `fhir` itself changes only by this entry. The other crates in the model family are unchanged.
 
 ## 4.2.6 / 3.3.6 (fhir-core) / 1.6.3 (fhir-derive-macros) / 4.2.5 (fhir-r5, fhir-r6) / 4.2.4 (fhir-r2, r3, r4, r4b) — 2026-12-01
 

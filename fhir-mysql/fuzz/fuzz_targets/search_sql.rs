@@ -110,10 +110,20 @@ fuzz_target!(|data: &[u8]| {
             // that routes to the URL column — CI's fuzzer found the sentinel
             // flipping that branch and flagging a legitimate difference).
             const PREFIXES: [&str; 9] = ["ge", "le", "gt", "lt", "ne", "eq", "sa", "eb", "urn:"];
+            // A leading `Type/` also steers a branch: a reference matches only
+            // if the type equals the `:Type` modifier or an allowed target
+            // (CI's fuzzer found `link:O=O/i`). Letters only, so keeping it
+            // cannot hide a quote or a comment marker.
+            let type_prefix = v.split_once('/').filter(|(ty, _)| {
+                ty.starts_with(|c: char| c.is_ascii_uppercase())
+                    && ty.bytes().all(|c| c.is_ascii_alphabetic())
+            });
             let keep = PREFIXES
                 .iter()
                 .find(|p| v.starts_with(**p))
-                .map_or(0, |p| p.len());
+                .map(|p| p.len())
+                .or_else(|| type_prefix.map(|(ty, _)| ty.len() + 1))
+                .unwrap_or(0);
             v.chars()
                 .enumerate()
                 .map(|(i, c)| {

@@ -47,6 +47,7 @@ cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ./scripts/check-site-sync.sh
 ./scripts/check-published-match.sh [--diff]   # slow; needs CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
 make ci-minimum-supported-rust-version  # MSRV (1.98) and next release, all workspaces
+make test-coverage WORKSPACE=all        # cargo-llvm-cov, 95% line floor; ports need scripts/db.sh up
 ```
 
 Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/main/<stem>.rs`
