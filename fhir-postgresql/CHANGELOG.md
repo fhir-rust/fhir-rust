@@ -11,7 +11,7 @@ return different results.
   Period (before, it matched neither `lt`/`le` nor `eq`).
 - A partial-precision `Period.end` (`2018`, `2018-02`, `2018-02-15`) now covers
   the whole year, month or day, not only its first instant.
-- The FHIR escapes `\,` and `\\` are honoured in every OR value, including
+- The FHIR® escapes `\,` and `\\` are honoured in every OR value, including
   `_id`, `_lastUpdated` and conditional criteria. A literal backslash before a
   comma or another backslash must now be written `\\`.
 

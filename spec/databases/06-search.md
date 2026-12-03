@@ -9,6 +9,17 @@
   `:contains` modifiers supported). Token search matches `system|code`
   semantics. Date search implements FHIR® range/prefix semantics (eq, ne, lt, gt,
   ge, le, sa, eb) against the `_sort` columns with precision-aware ranges.
+- **P6.2a** No date prefix, `ne` included, matches a resource that has no
+  value for the parameter. In a Period that has one boundary, an absent
+  `start` is the indefinite past and an absent `end` the indefinite future.
+  A boundary written with partial precision (`2018-02`) covers all of it.
+- **P6.2b** A comma separates OR alternatives; `\,` is a literal comma and
+  `\\` a literal backslash. Every port splits with
+  `fhir_store::search::split_or`.
+- **P6.2c** Token, `:exact`, `uri` and reference matching is exact: case,
+  accents and composition distinguish values, whatever the engine's collation
+  does by default. `Patient/A` never matches `Patient/a`.
+- **P6.2d** `_sort` on a number or quantity orders numerically.
 - **P6.3** Result parameters: `_count` (default 50, max 1000), paging via opaque
   cursor, `_sort` on searchable params, `_id`, `_lastUpdated`,
   `_total=accurate|estimate`, `_include`/`_revinclude` (single hop).

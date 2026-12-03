@@ -207,6 +207,14 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-109](#f-108-to-f-111) | **High** | A modifier on a token/number/date/quantity target was dropped silently: `status:not=entered-in-error` returned exactly the `entered-in-error` records | **fixed** (refused as `Unsupported`, HTTP 400) 2026-11-25 in all six ports; SQLite mutation-verified 2026-11-26; `:not` itself unimplemented |
 | [F-110](#f-108-to-f-111) | **High** | Number/Quantity `eq`/`ne` compared exactly instead of over the query's precision: `5.0|ucum|mg` missed 5.04 mg | **fixed** 2026-11-25 in all six ports; SQLite mutation-verified 2026-11-26; live engines other than SQLite open |
 | [F-111](#f-108-to-f-111) | **High** | Minimum cardinality is not enforced at write (V9.1): an Observation without `code` (1..1) is accepted | **fixed** 2026-11-27 in the shared core of all six ports (maps regenerated, `fhir-loco` answers 422); live-verified on all six engines (2026-11-27; see the entry); no inventory of existing rows yet |
+| [F-112](#f-112-to-f-119) | **High** | `date=gt`/`ge` matched resources with no date (five ports; all six had a Period defect), and a Period with no `start` was missed by `lt`/`le` (`P6.2a`); a partial-precision `Period.end` was read as its first instant | **fixed** 2026-12-03 in all six ports, live-tested on each |
+| [F-113](#f-112-to-f-119) | Medium | The FHIR `\,` escape was ignored (`P6.2b`) | **fixed** 2026-12-03 in all six ports (`fhir_store::search::split_or`) |
+| [F-114](#f-112-to-f-119) | **High** | MySQL and MariaDB matched token, `:exact`, `uri` and reference values ignoring case and accents: `subject=Patient/A` returned the data of `Patient/a` (`P6.2c`) | **fixed** 2026-12-03, live-tested; no schema migration |
+| [F-115](#f-112-to-f-119) | Medium | `_sort` on a number or quantity was lexical (SQLite, MariaDB, MySQL, SQL Server, Oracle) (`P6.2d`) | **fixed** 2026-12-03 |
+| [F-116](#f-112-to-f-119) | Medium | SQL Server read `[` in a string search as a `LIKE` wildcard | **fixed** 2026-12-03 |
+| [F-117](#f-112-to-f-119) | Medium | A destructive upgrade removing a resource type could fail half applied (MySQL, MariaDB); version overflow panicked (MariaDB and MySQL `put`, SQLite `purge`) | **fixed** 2026-12-03 |
+| [F-118](#f-112-to-f-119) | Medium | Oracle `connect` with an unknown user could segfault inside the client library; `_sort` on a CLOB column returned an internal error | **fixed** 2026-12-03; a failure starting between the probe connection and the pool build is not covered |
+| [F-119](#f-112-to-f-119) | Medium | A partial-precision point value (`birthDate: "2018"`) is compared as its first instant, so `birthdate=2018-06` misses it | **open** (all six ports) |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
 ## What remains, and why
@@ -217,6 +225,7 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
+| [F-119](#f-112-to-f-119) | Needs the stored precision of every point date at query time, in all six ports. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6365,6 +6374,16 @@ restriction `patient=shared` returned `["lab-g", "lab-p"]`; without the
 precision interval `5.0|…|mg` returned only `["lab-g"]` (5.04 missed);
 without the modifier refusal `status:not` succeeded. Restored, it passes.
 The other five ports were not mutation-tested.
+
+## F-112 to F-119
+
+Found 2026-12-03 by tests written to raise each port's line coverage above
+95%, and fixed the same day except where the table says open. Each fixed
+item has a regression test in the port that was seen to fail first; the
+per-port `CHANGELOG.md` lists the behaviour changes. Also open and not yet
+numbered: date `eq` against a Period is implemented as overlap, where FHIR
+asks for containment; the escaped pipe `\|` is not honoured; SQL Server's
+`=` ignores trailing spaces.
 
 ---
 
