@@ -322,7 +322,7 @@ pub fn roundtrip_file(path: &Path, parse: RoundTrip) -> Outcome {
 }
 
 /// Recursively collect the paths where `orig` and `got` differ.
-fn diff_json(path: &str, orig: &Value, got: &Value, out: &mut Vec<String>) {
+pub fn diff_json(path: &str, orig: &Value, got: &Value, out: &mut Vec<String>) {
     if out.len() >= 8 {
         return;
     }

@@ -16,8 +16,14 @@ mod coded_r5;
 mod content_reference;
 #[path = "main/convert_releases.rs"]
 mod convert_releases;
+#[path = "main/generator_cli.rs"]
+mod generator_cli;
 #[path = "main/invariants_corpus.rs"]
 mod invariants_corpus;
+#[path = "main/maximal_instances.rs"]
+mod maximal_instances;
+#[path = "main/parse_generators.rs"]
+mod parse_generators;
 #[path = "main/primitive_extensions_prototype.rs"]
 mod primitive_extensions_prototype;
 #[path = "main/proptest_roundtrip.rs"]
@@ -34,6 +40,8 @@ mod roundtrip_r4_examples;
 mod roundtrip_r4b_examples;
 #[path = "main/roundtrip_r5_examples.rs"]
 mod roundtrip_r5_examples;
+#[path = "main/spec_synth.rs"]
+mod spec_synth;
 #[path = "main/xml_choices.rs"]
 mod xml_choices;
 #[path = "main/xml_depth.rs"]
