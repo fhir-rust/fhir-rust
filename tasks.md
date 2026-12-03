@@ -18,7 +18,7 @@ dialect annex for what works. Nothing here speaks for a port.
       [audit register](spec/databases/audit.md#f-112-to-f-119).
 - [ ] **F-119: partial-precision point dates** are compared as their first
       instant (all six ports).
-- [ ] **Date `eq` against a Period is overlap**; FHIR asks for containment.
+- [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.
       Decide and specify before changing results.
 - [ ] **Escaped pipe `\|`** is not honoured in token and quantity values.
 - [ ] **SQL Server `=` ignores trailing spaces** (`A1 ` matches `A1`);

@@ -24,6 +24,11 @@ ignore = [
     # it, and this service parses no YAML from FHIR data. Dated 2026-10-16;
     # re-check on every loco-rs release and remove this entry, do not extend it.
     "RUSTSEC-2024-0449",
+    # RUSTSEC-2026-0543 — `chrono` is unmaintained. An "unmaintained" notice,
+    # not a vulnerability. It reaches this lockfile only through loco-rs 1.4.0;
+    # no crate in this repository uses it, so nothing here can replace it.
+    # Dated 2026-12-03; re-check on every loco-rs release and remove this entry.
+    "RUSTSEC-2026-0543",
 ]
 
 [licenses]
