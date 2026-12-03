@@ -31,6 +31,7 @@ use fhir_mariadb_map::fold::{fold, prefix_upper};
 use fhir_mariadb_map::model::{RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
+    split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -70,12 +71,14 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         )));
     };
     let col = match &t.kind {
+        // Numbers are stored as lexical TEXT (M3.6), under which "10" < "9".
+        TargetKind::Number { col } | TargetKind::Quantity { value: col, .. } => {
+            return Ok(format!("CAST(p.`{col}` AS DECIMAL(65,30))"));
+        }
         TargetKind::Str { col, .. }
-        | TargetKind::Number { col }
         | TargetKind::Uri { col }
         | TargetKind::Token { code: col, .. }
-        | TargetKind::Date { lo: col, .. }
-        | TargetKind::Quantity { value: col, .. } => col,
+        | TargetKind::Date { lo: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
     };
     Ok(format!("p.`{col}`"))
@@ -107,10 +110,10 @@ pub fn build_search_sql(
             )));
         }
         if name == "_id" {
-            let ors: Vec<String> = value
-                .split(',')
+            let ors: Vec<String> = split_or(value)
+                .into_iter()
                 .map(|v| {
-                    binds.push(v.to_string());
+                    binds.push(v);
                     "p.`id` = ?".to_string()
                 })
                 .collect();
@@ -119,8 +122,8 @@ pub fn build_search_sql(
         }
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
-            for v in value.split(',') {
-                ors.push(date_pred("p.`last_updated`", None, v, &mut binds)?);
+            for v in split_or(value) {
+                ors.push(date_pred("p.`last_updated`", None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -239,11 +242,11 @@ fn param_predicate(
                     )),
                 )
             };
-            binds.push(target_type.to_string());
+            let type_pred = eq_exact(&format!("{ref_alias}.`{c_type}`"), target_type, binds);
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
             let core = format!(
-                "({ref_alias}.`{c_type}` = ? AND EXISTS (SELECT 1 FROM                  `{schema}`.`{tbase}` {t_alias} WHERE {t_alias}.`id` =                  {ref_alias}.`{c_id}` AND {inner}))"
+                "({type_pred} AND EXISTS (SELECT 1 FROM                  `{schema}`.`{tbase}` {t_alias} WHERE {t_alias}.`id` =                  {ref_alias}.`{c_id}` AND {inner}))"
             );
             match wrap {
                 Some(w) => ors.push(format!("{w}{core})")),
@@ -277,9 +280,9 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in value.split(',') {
+    for v in split_or(value) {
         for t in &def.targets {
-            let pred = target_pred(rm, def, t, v, modifier, binds)?;
+            let pred = target_pred(rm, def, t, &v, modifier, binds)?;
             let tname = &rm.tables[fhir_mariadb_map::model::index(t.table)].name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -293,6 +296,18 @@ fn param_predicate(
         }
     }
     Ok(format!("({})", ors.join(" OR ")))
+}
+
+/// Literal (byte for byte) equality on a data column (`M3.6b`, `M14.7`).
+///
+/// `ColTy::Text` columns take the server's case- and accent-insensitive PAD
+/// SPACE collation, under which `Patient/A` is `Patient/a`. The plain `col = ?`
+/// stays so an index can still narrow the rows; the binary comparison then
+/// discards the collation's extra matches. Needs no schema change.
+fn eq_exact(col: &str, value: &str, binds: &mut Vec<String>) -> String {
+    binds.push(value.to_string());
+    binds.push(value.to_string());
+    format!("({col} = ? AND CAST({col} AS BINARY) = CAST(? AS BINARY))")
 }
 
 fn col_is_bool(rm: &ResourceMap, table: u32, col: &str) -> bool {
@@ -349,7 +364,7 @@ fn target_pred(
             // fix, not papering over it here.
             let Some(n) = norm else {
                 return match modifier {
-                    Some("exact") => Ok(format!("{c} = {}", b(binds, value))),
+                    Some("exact") => Ok(eq_exact(&c, value, binds)),
                     Some("contains") => Ok(format!(
                         "{c} LIKE {} ESCAPE '\\\\'",
                         b(binds, &format!("%{}%", like_escape(value)))
@@ -366,7 +381,7 @@ fn target_pred(
             let nc = format!("«c».`{n}`");
             let folded = fold(value);
             match modifier {
-                Some("exact") => Ok(format!("{c} = {}", b(binds, value))),
+                Some("exact") => Ok(eq_exact(&c, value, binds)),
                 Some("contains") => Ok(format!(
                     "{nc} LIKE {} ESCAPE '\\\\'",
                     b(binds, &format!("%{}%", like_escape(&folded)))
@@ -409,7 +424,7 @@ fn target_pred(
                     };
                     format!("{code_c} = {}", b(binds, n))
                 } else {
-                    format!("{code_c} = {}", b(binds, cv))
+                    eq_exact(&code_c, cv, binds)
                 }
             };
             match value.split_once('|') {
@@ -428,20 +443,20 @@ fn target_pred(
                     if sys.is_empty() {
                         Ok(format!("({sys_c} IS NULL AND {})", bind_code(binds, cv)))
                     } else if cv.is_empty() {
-                        Ok(format!("{sys_c} = {}", b(binds, sys)))
+                        Ok(eq_exact(&sys_c, sys, binds))
                     } else {
                         // Placeholders are positional: the system appears first
                         // in the SQL, so it must be bound first.
-                        let sys_ph = b(binds, sys);
-                        Ok(format!("({sys_c} = {sys_ph} AND {})", bind_code(binds, cv)))
+                        let sys_pred = eq_exact(&sys_c, sys, binds);
+                        Ok(format!("({sys_pred} AND {})", bind_code(binds, cv)))
                     }
                 }
             }
         }
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».`{lo}`");
-            let hi_c = hi.as_ref().map(|h| format!("«c».`{h}`"));
-            date_pred(&lo_c, hi_c.as_deref(), value, binds)
+            let end = hi.as_ref().map(|h| period_end(rm, t.table, h));
+            date_pred(&lo_c, end.as_ref(), value, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -469,10 +484,12 @@ fn target_pred(
                 |v| cast_decimal_rhs(binds, v),
             );
             if let (Some(sys), Some(sc)) = (sys.filter(|s| !s.is_empty()), system) {
-                pred = format!("({pred} AND «c».`{sc}` = {})", b(binds, sys));
+                let sys_pred = eq_exact(&format!("«c».`{sc}`"), sys, binds);
+                pred = format!("({pred} AND {sys_pred})");
             }
             if let (Some(u), Some(cc)) = (unit.filter(|s| !s.is_empty()), code) {
-                pred = format!("({pred} AND «c».`{cc}` = {})", b(binds, u));
+                let code_pred = eq_exact(&format!("«c».`{cc}`"), u, binds);
+                pred = format!("({pred} AND {code_pred})");
             }
             Ok(pred)
         }
@@ -487,35 +504,77 @@ fn target_pred(
             let url_c = format!("«c».`{c_url}`");
             match classify_reference(modifier, value, types).map_err(StoreError::Unsupported)? {
                 ReferenceMatch::Never => Ok("1 = 0".to_string()),
-                ReferenceMatch::Url(url) => Ok(format!("{url_c} = {}", b(binds, url))),
-                ReferenceMatch::Typed { ty, id } => Ok(format!(
-                    "({ty_c} = {} AND {id_c} = {})",
-                    b(binds, ty),
-                    b(binds, id)
-                )),
+                ReferenceMatch::Url(url) => Ok(eq_exact(&url_c, url, binds)),
+                ReferenceMatch::Typed { ty, id } => {
+                    let ty_pred = eq_exact(&ty_c, ty, binds);
+                    Ok(format!("({ty_pred} AND {})", eq_exact(&id_c, id, binds)))
+                }
                 ReferenceMatch::IdInTypes { id } => {
                     let ins: Vec<String> = types.iter().map(|t| b(binds, t)).collect();
+                    let exact: Vec<String> = types
+                        .iter()
+                        .map(|t| format!("CAST({} AS BINARY)", b(binds, t)))
+                        .collect();
                     Ok(format!(
-                        "({ty_c} IN ({}) AND {id_c} = {})",
+                        "({ty_c} IN ({}) AND CAST({ty_c} AS BINARY) IN ({}) AND {})",
                         ins.join(", "),
-                        b(binds, id)
+                        exact.join(", "),
+                        eq_exact(&id_c, id, binds)
                     ))
                 }
-                ReferenceMatch::BareId(id) => Ok(format!("{id_c} = {}", b(binds, id))),
+                ReferenceMatch::BareId(id) => Ok(eq_exact(&id_c, id, binds)),
             }
         }
         TargetKind::Uri { col } => {
             let _ = def;
-            Ok(format!("«c».`{col}` = {}", b(binds, value)))
+            Ok(eq_exact(&format!("«c».`{col}`"), value, binds))
         }
     }
 }
 
-/// FHIR date comparison against a derived sort column (plus an end column
-/// for Periods, where equality means overlap).
+/// The end of a Period as two SQL expressions.
+struct PeriodEnd {
+    /// The stored sort column: NULL when the Period states no end.
+    col: String,
+    /// The last instant the stated end covers.
+    last: String,
+}
+
+/// The sort column holds the *first* instant of a partial end (`2018-02` is
+/// stored as 1 February), but such an end covers its whole year, month or day.
+/// The precision is read from the length of the lexical column beside it, so
+/// existing rows need no rewrite. Built with `LAST_DAY` and friends rather than
+/// interval addition, which yields NULL past the year 9999.
+fn period_end(rm: &ResourceMap, table: u32, hi: &str) -> PeriodEnd {
+    let col = format!("«c».`{hi}`");
+    let lexical = hi.strip_suffix("_sort").filter(|raw| {
+        rm.tables
+            .get(fhir_mariadb_map::model::index(table))
+            .is_some_and(|t| t.cols.iter().any(|c| c.name == *raw))
+    });
+    let last = match lexical {
+        Some(raw) => format!(
+            "CASE CHAR_LENGTH(«c».`{raw}`) \
+             WHEN 4 THEN TIMESTAMP(CONCAT(YEAR({col}), '-12-31'), '23:59:59.999999') \
+             WHEN 7 THEN TIMESTAMP(LAST_DAY({col}), '23:59:59.999999') \
+             WHEN 10 THEN TIMESTAMP(DATE({col}), '23:59:59.999999') \
+             ELSE {col} END"
+        ),
+        None => col.clone(),
+    };
+    PeriodEnd { col, last }
+}
+
+/// FHIR date comparison against a derived sort column (plus an end for
+/// Periods, where equality means overlap).
+///
+/// In a Period a missing start is the infinite past and a missing end the
+/// infinite future, but a Period with neither (or no Period at all) matches no
+/// prefix. Each bound test below is therefore NULL, not FALSE, for an absent
+/// value, so that `NOT` (for `ne`) does not turn it into a match.
 fn date_pred(
     lo_col: &str,
-    hi_col: Option<&str>,
+    end: Option<&PeriodEnd>,
     value: &str,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
@@ -529,23 +588,39 @@ fn date_pred(
         binds.push(v.to_string());
         "?".to_string()
     };
-    let hi_of = |binds: &mut Vec<String>| bind(binds, &hi_val);
-    let end = hi_col.map(|h| h.to_string());
+    let starts_before = |binds: &mut Vec<String>, v: &str| {
+        let ph = bind(binds, v);
+        match end {
+            Some(e) => format!(
+                "({lo_col} < {ph} OR ({lo_col} IS NULL AND {} IS NOT NULL))",
+                e.col
+            ),
+            None => format!("{lo_col} < {ph}"),
+        }
+    };
+    let ends_at_or_after = |binds: &mut Vec<String>, v: &str| {
+        let ph = bind(binds, v);
+        match end {
+            Some(e) => format!(
+                "({} >= {ph} OR ({} IS NULL AND {lo_col} IS NOT NULL))",
+                e.last, e.col
+            ),
+            None => format!("{lo_col} >= {ph}"),
+        }
+    };
     Ok(match prefix {
         "eq" | "ne" => {
-            let inner = match &end {
+            let inner = match end {
                 // Period overlap: starts before the range ends, ends after
-                // it begins (open-ended periods overlap everything later).
-                Some(e) => {
-                    let hi_b = hi_of(binds);
-                    let lo_b = bind(binds, &lo_val);
-                    format!(
-                        "({lo_col} < {hi_b} AND coalesce({e}, '9999-12-31 23:59:59.999999') >= {lo_b})"
-                    )
+                // it begins.
+                Some(_) => {
+                    let before = starts_before(binds, &hi_val);
+                    let after = ends_at_or_after(binds, &lo_val);
+                    format!("({before} AND {after})")
                 }
                 None => {
                     let lo_b = bind(binds, &lo_val);
-                    let hi_b = hi_of(binds);
+                    let hi_b = bind(binds, &hi_val);
                     format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
                 }
             };
@@ -555,38 +630,18 @@ fn date_pred(
                 format!("NOT {inner}")
             }
         }
-        "lt" => {
-            let lo_b = bind(binds, &lo_val);
-            format!("{lo_col} < {lo_b}")
+        "lt" => starts_before(binds, &lo_val),
+        "le" => starts_before(binds, &hi_val),
+        "gt" => ends_at_or_after(binds, &hi_val),
+        "ge" => ends_at_or_after(binds, &lo_val),
+        "sa" => {
+            let hi_b = bind(binds, &hi_val);
+            format!("{lo_col} >= {hi_b}")
         }
         "eb" => {
             let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("{e} < {lo_b}"),
-                None => format!("{lo_col} < {lo_b}"),
-            }
-        }
-        "gt" => {
-            let hi_b = hi_of(binds);
-            match &end {
-                Some(e) => format!("coalesce({e}, '9999-12-31 23:59:59.999999') >= {hi_b}"),
-                None => format!("{lo_col} >= {hi_b}"),
-            }
-        }
-        "sa" => {
-            let hi_b = hi_of(binds);
-            format!("{lo_col} >= {hi_b}")
-        }
-        "ge" => {
-            let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("coalesce({e}, '9999-12-31 23:59:59.999999') >= {lo_b}"),
-                None => format!("{lo_col} >= {lo_b}"),
-            }
-        }
-        "le" => {
-            let hi_b = hi_of(binds);
-            format!("{lo_col} < {hi_b}")
+            let last = end.map_or(lo_col, |e| e.last.as_str());
+            format!("{last} < {lo_b}")
         }
         other => {
             return Err(StoreError::Unsupported(format!(

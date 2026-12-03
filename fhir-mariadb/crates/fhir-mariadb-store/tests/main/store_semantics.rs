@@ -206,7 +206,6 @@ async fn an_exhausted_version_counter_refuses_delete_and_purge_without_erasing()
 }
 
 #[tokio::test]
-#[ignore = "defect: put computes version_id with unchecked `v + 1` (mariadb.rs put), panicking in debug where delete and purge refuse"]
 async fn an_exhausted_version_counter_refuses_put() {
     let sc = "fm_def_overflow";
     let map = sampled(sc, &["Patient"]);
@@ -221,7 +220,9 @@ async fn an_exhausted_version_counter_refuses_put() {
         ),
     )
     .await;
-    assert!(s.put(&patient("p", "A"), &who()).await.is_err());
+    let m = message(s.put(&patient("p", "A"), &who()).await);
+    assert!(m.contains("version_id overflow"), "{m}");
+    assert!(s.get("Patient", "p").await.expect("get").is_none());
     s.drop_schema().await.expect("drop");
 }
 
@@ -706,11 +707,9 @@ async fn backfill_continues_past_one_batch() {
     s.drop_schema().await.expect("drop");
 }
 
-/// Dropping a whole resource type emits `DROP TABLE` in `HashMap` order, so a
-/// parent can precede its children and the foreign key refuses it, leaving a
-/// partial schema that a rerun cannot finish.
+/// Children are dropped before their parent, or the foreign key refuses the
+/// `DROP TABLE` and leaves a partial schema that a rerun cannot finish.
 #[tokio::test]
-#[ignore = "defect: diff_maps does not order DROP TABLE children-first (mariadb.rs diff_maps); fails with ERROR 1451"]
 async fn dropping_a_resource_type_removes_all_its_tables() {
     let full = sampled("fm_def_droptype", &["Patient", "Basic"]);
     let Some(s) = installed(&full).await else {

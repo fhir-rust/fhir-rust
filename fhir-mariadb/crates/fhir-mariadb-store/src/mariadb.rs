@@ -716,20 +716,28 @@ impl MariaDbStore {
                         Some(_) => {}
                     }
                 }
-                for name in old_cols.keys() {
-                    if !new_cols.contains(name) {
+                // In the old map's order, not the hash map's, so the plan is
+                // the same on every run.
+                for c in &old_t.cols {
+                    if !new_cols.contains(c.name.as_str()) {
                         destructive.push(format!(
-                            "ALTER TABLE {esc}.`{}` DROP COLUMN `{name}`",
-                            t.name
+                            "ALTER TABLE {esc}.`{}` DROP COLUMN `{}`",
+                            t.name, c.name
                         ));
                     }
                 }
             }
         }
-        for name in old_tables.keys() {
-            if !new_names.contains(name) {
-                destructive.push(format!("DROP TABLE {esc}.`{name}`"));
-            }
+        // Every foreign key points from a child table to its resource's base
+        // table, so base tables are dropped last; otherwise by name.
+        let mut dropped: Vec<(bool, &str)> = old_tables
+            .iter()
+            .filter(|(name, _)| !new_names.contains(*name))
+            .map(|(name, t)| (t.kind == fhir_mariadb_map::model::TableKind::Base, *name))
+            .collect();
+        dropped.sort_unstable();
+        for (_, name) in dropped {
+            destructive.push(format!("DROP TABLE {esc}.`{name}`"));
         }
         let old_ix: HashSet<String> = old_map
             .resources
@@ -780,7 +788,7 @@ impl MariaDbStore {
                 let vals: Vec<String> = conn
                     .exec(
                         format!(
-                            "SELECT DISTINCT `{src}` FROM {esc}.`{tn}` \
+                            "SELECT DISTINCT CAST(`{src}` AS BINARY) FROM {esc}.`{tn}` \
                              WHERE `{dst}` IS NULL AND `{src}` IS NOT NULL LIMIT {BATCH}"
                         ),
                         (),
@@ -790,19 +798,20 @@ impl MariaDbStore {
                 if vals.is_empty() {
                     break;
                 }
-                let n = vals.len();
+                // Byte for byte as well (see `eq_exact` in the search builder):
+                // the column's collation calls "Smith" and "Smith " equal, and
+                // they do not fold alike. No early exit on a short batch,
+                // because `DISTINCT` over a long value may compare only a prefix.
                 let sql = format!(
-                    "UPDATE {esc}.`{tn}` SET `{dst}` = ? WHERE `{src}` = ? AND `{dst}` IS NULL"
+                    "UPDATE {esc}.`{tn}` SET `{dst}` = ? WHERE `{src}` = ? \
+                     AND CAST(`{src}` AS BINARY) = CAST(? AS BINARY) AND `{dst}` IS NULL"
                 );
                 for v in &vals {
-                    conn.exec_drop(&sql, (fhir_mariadb_map::fold::fold(v), v))
+                    conn.exec_drop(&sql, (fhir_mariadb_map::fold::fold(v), v, v))
                         .await
                         .map_err(db_err)?;
                 }
-                total += n;
-                if n < BATCH {
-                    break;
-                }
+                total += vals.len();
             }
         }
         Ok(total)
@@ -1153,7 +1162,12 @@ impl MariaDbStore {
             .await
             .map_err(db_err)?;
         let (version_id, prev_256, prev_3) = match prev {
-            Some((v, a, b)) => (v + 1, a, b),
+            Some((v, a, b)) => (
+                v.checked_add(1)
+                    .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+                a,
+                b,
+            ),
             None => (1, None, None),
         };
 

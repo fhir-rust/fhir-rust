@@ -596,3 +596,38 @@ async fn a_second_reshred_upgrade_carries_nothing() {
     assert_eq!(second.reshredded, 0, "nothing left to carry");
     assert_eq!(second.additive, 0, "and nothing left to add");
 }
+
+/// Values the column's collation calls equal ("Smith" and "Smith ", under PAD
+/// SPACE) fold differently, so the backfill must tell them apart byte for byte.
+#[tokio::test]
+async fn the_backfill_does_not_merge_collation_equal_values() {
+    let Some((_, store)) = seeded("fhir_mariadb_up_bytes").await else {
+        eprintln!("skipping: set FHIR_MARIADB_TEST_DSN to run");
+        return;
+    };
+    for (id, family) in [("plain", "Smith"), ("pad", "Smith ")] {
+        // Written through the new map, then returned to the pre-folding state.
+        store.upgrade("new-sum", false).await.expect("upgrade");
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
+                &fhir_mariadb_store::Audit::default(),
+            )
+            .await
+            .expect("put");
+    }
+    store
+        .exec_raw("UPDATE `fhir_mariadb_up_bytes`.`patient_name` SET `family_norm` = NULL")
+        .await
+        .expect("unfold");
+    store.backfill_norm().await.expect("backfill");
+
+    let find = async |term: &str| {
+        store
+            .search("Patient", &[("family:contains".into(), term.into())], 10, 0)
+            .await
+            .expect("search")
+    };
+    assert_eq!(find("mith ").await, ["pad"]);
+    assert_eq!(find("smith").await, ["pad", "plain"]);
+}

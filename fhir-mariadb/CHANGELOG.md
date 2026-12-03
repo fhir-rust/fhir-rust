@@ -12,6 +12,31 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased
+
+Search and upgrade fixes in this port. No schema migration and no data rewrite.
+Several searches now return different (correct) results.
+
+- **Behaviour change: equality is now literal.** Token system and code,
+  `:exact` strings, URIs, references (type, id, URL) and quantity system and
+  unit used the columns' case- and accent-insensitive, trailing-space-ignoring
+  collation, so `subject=Patient/A` returned `Patient/a`'s records. They now
+  compare byte for byte; queries that relied on loose matching find less. The
+  default string search and `:contains` are unchanged.
+- **Behaviour change: date search on Periods.** `gt`/`ge` no longer match
+  resources with no Period at all. A Period with no start now matches
+  `eq`/`lt`/`le`. A partial `Period.end` (`2018-02`) now covers its whole
+  year, month or day.
+- `\,` and `\\` escapes in search values are honoured
+  (`family:exact=Smith\, Jr` is one value).
+- `_sort` on number and quantity parameters is numeric, not lexical.
+- The folded-column backfill no longer treats values the collation calls equal
+  as one. Folded values it already wrote that way are not rewritten.
+- A destructive upgrade that removes a resource type drops child tables before
+  the base table instead of failing on a foreign key part-way.
+- `put` returns an error, rather than panicking, when the version counter is
+  exhausted.
+
 ## 0.6.4 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.

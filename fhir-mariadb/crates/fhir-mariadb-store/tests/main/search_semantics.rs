@@ -94,7 +94,7 @@ async fn string_search_folds_unless_exact_and_escapes_wildcards() {
     assert_eq!(ids(&s, p, &[("family:text", "müll")]).await, ["a"]);
     assert_eq!(ids(&s, p, &[("family", "uller")]).await, NONE);
     assert_eq!(ids(&s, p, &[("family:contains", "ULLE")]).await, ["a"]);
-    // :exact is the literal stored string (case and accents: see the ignored
+    // :exact is the literal stored string (case and accents: see the
     // `collation` tests below).
     assert_eq!(ids(&s, p, &[("family:exact", "Müller")]).await, ["a"]);
     assert_eq!(ids(&s, p, &[("family:exact", "Mül")]).await, NONE);
@@ -599,15 +599,11 @@ async fn period_number_currency_and_uri_parameters() {
     s.drop_schema().await.expect("drop");
 }
 
-// ------------------------------------------------------------ known defects
-//
-// These state the required behaviour and fail today. They are ignored, not
-// weakened: run with `--ignored` to reproduce.
+// -------------------------------------------------------- fixed defects (guards)
 
-/// `M3.6b`/`M14.7`: every FHIR data column is bound as plain `TEXT`, so it takes
-/// the server default (`utf8mb4_uca1400_ai_ci`, case- and accent-insensitive).
+/// `M3.6b`/`M14.7`: FHIR data columns are plain `TEXT` and take the server's
+/// case- and accent-insensitive collation, so equality must compare bytes too.
 #[tokio::test]
-#[ignore = "defect: :exact is case- and accent-insensitive (ddl.rs col_sql ColTy::Text has no binary collation)"]
 async fn collation_string_exact_is_literal() {
     let Some((_, s)) = people("fm_def_exact").await else {
         return;
@@ -620,7 +616,6 @@ async fn collation_string_exact_is_literal() {
 }
 
 #[tokio::test]
-#[ignore = "defect: token system and code match case-insensitively (ci collation on TEXT columns)"]
 async fn collation_token_is_case_sensitive() {
     let Some((_, s)) = people("fm_def_token").await else {
         return;
@@ -634,7 +629,6 @@ async fn collation_token_is_case_sensitive() {
 }
 
 #[tokio::test]
-#[ignore = "defect: reference ids match case-insensitively, so Patient/A returns Patient/a's records"]
 async fn collation_reference_id_is_case_sensitive() {
     let Some((_, s)) = people("fm_def_ref").await else {
         return;
@@ -647,7 +641,6 @@ async fn collation_reference_id_is_case_sensitive() {
 }
 
 #[tokio::test]
-#[ignore = "defect: uri search is case-insensitive (ci collation on TEXT columns)"]
 async fn collation_uri_is_case_sensitive() {
     let map = sampled("fm_def_uri", &["ValueSet"]);
     let Some(s) = installed(&map).await else {
@@ -666,9 +659,8 @@ async fn collation_uri_is_case_sensitive() {
     s.drop_schema().await.expect("drop");
 }
 
-/// `sort_col` orders a quantity by its lexical TEXT column, where "10" < "9".
+/// A quantity column is lexical TEXT, where "10" < "9".
 #[tokio::test]
-#[ignore = "defect: _sort on a quantity/number orders lexically (mariadb_search.rs sort_col)"]
 async fn sorting_a_quantity_is_numeric() {
     let map = sampled("fm_def_sort", &["Observation"]);
     let Some(s) = installed(&map).await else {
@@ -686,5 +678,170 @@ async fn sorting_a_quantity_is_numeric() {
         sorted(&s, "Observation", by("value-quantity", false)).await,
         ["nine", "ten", "hundred"]
     );
+    s.drop_schema().await.expect("drop");
+}
+
+/// Equality on ci-collated TEXT columns, beyond the four tests above: trailing
+/// space (PAD SPACE), chains, external URLs, type names and quantity units.
+#[tokio::test]
+async fn collation_every_other_equality_is_literal() {
+    let Some((_, s)) = people("fm_def_coll_rest").await else {
+        return;
+    };
+    let o = "Observation";
+    let p = "Patient";
+    for (rtype, key, value) in [
+        (p, "family:exact", "Müller "),
+        (p, "family:exact", "MÜLLER"),
+        (p, "identifier", "123 "),
+        (p, "identifier", "urn:MRN|"),
+        (p, "identifier", "urn:mrn |123"),
+        (o, "subject", "A"),
+        (o, "subject", "patient/a"),
+        (o, "subject", "Patient/a "),
+        (o, "subject:Patient", "A"),
+        (o, "patient", "A"),
+        (o, "subject", "http://elsewhere.example/patient/9"),
+        (o, "subject:Patient.family", "zzz"),
+        (o, "value-quantity", "5.0||MG"),
+        (o, "value-quantity", "5.0|HTTP://unitsofmeasure.org|mg"),
+        (p, "_id", "A"),
+    ] {
+        assert_eq!(ids(&s, rtype, &[(key, value)]).await, NONE, "{key}={value}");
+    }
+    // The default string search stays case- and accent-insensitive.
+    assert_eq!(ids(&s, p, &[("family", "MULLER")]).await, ["a"]);
+    // A chain joins on the id byte for byte: `Patient/D` is not patient `d`.
+    put(
+        &s,
+        json!({"resourceType": "Patient", "id": "e", "name": [{"family": "Eve"}]}),
+    )
+    .await;
+    put(
+        &s,
+        json!({"resourceType": "Observation", "id": "o-case", "status": "final",
+        "code": {"text": "x"}, "subject": {"reference": "Patient/E"}}),
+    )
+    .await;
+    assert_eq!(ids(&s, o, &[("subject:Patient.family", "eve")]).await, NONE);
+    s.drop_schema().await.expect("drop");
+}
+
+/// FHIR escapes: `\,` is a literal comma, `\\` a literal backslash.
+#[tokio::test]
+async fn an_escaped_comma_is_part_of_the_value() {
+    let map = sampled("fm_def_escape", &["Patient"]);
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    for (id, family) in [("a", "Smith, Jr"), ("b", "Smith"), ("c", " Jr")] {
+        put(
+            &s,
+            json!({"resourceType": "Patient", "id": id, "name": [{"family": family}],
+            "gender": "male", "identifier": [{"system": "urn:x", "value": family}]}),
+        )
+        .await;
+    }
+    let p = "Patient";
+    for key in ["family:exact", "family", "family:contains", "identifier"] {
+        assert_eq!(ids(&s, p, &[(key, r"Smith\, Jr")]).await, ["a"], "{key}");
+    }
+    assert_eq!(
+        ids(&s, p, &[("family:exact", r"Smith\, Jr,Smith")]).await,
+        ["a", "b"]
+    );
+    // An escaped comma is one (here nonexistent) value, not two ids or dates.
+    assert_eq!(ids(&s, p, &[("_id", r"a\,b")]).await, NONE);
+    refused(
+        &s,
+        p,
+        &[("_lastUpdated", r"gt2000\,lt2000")],
+        "invalid date value",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+async fn encounters(schema: &str, rows: &[(&str, serde_json::Value)]) -> Option<MariaDbStore> {
+    let map = sampled(schema, &["Encounter"]);
+    let s = installed(&map).await?;
+    for (id, period) in rows {
+        let mut e = json!({"resourceType": "Encounter", "id": id, "status": "completed"});
+        if !period.is_null() {
+            e["actualPeriod"] = period.clone();
+        }
+        put(&s, e).await;
+    }
+    Some(s)
+}
+
+/// An absent Period matches no prefix at all; a missing start is the infinite
+/// past and a missing end the infinite future.
+#[tokio::test]
+async fn open_and_absent_periods_obey_every_prefix() {
+    let Some(s) = encounters(
+        "fm_def_open",
+        &[
+            ("none", serde_json::Value::Null),
+            ("nostart-old", json!({"end": "2010-01-01"})),
+            ("nostart-new", json!({"end": "2030-01-01"})),
+            ("noend-old", json!({"start": "2010-01-01"})),
+            ("noend-new", json!({"start": "2030-01-01"})),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    for (q, want) in [
+        ("2020-06-15", &["noend-old", "nostart-new"][..]),
+        ("eq2020-06-15", &["noend-old", "nostart-new"]),
+        ("ne2020-06-15", &["noend-new", "nostart-old"]),
+        ("gt2020-06-15", &["noend-new", "noend-old", "nostart-new"]),
+        ("ge2020-06-15", &["noend-new", "noend-old", "nostart-new"]),
+        ("lt2020-06-15", &["noend-old", "nostart-new", "nostart-old"]),
+        ("le2020-06-15", &["noend-old", "nostart-new", "nostart-old"]),
+        ("sa2020-06-15", &["noend-new"]),
+        ("eb2020-06-15", &["nostart-old"]),
+    ] {
+        assert_eq!(ids(&s, "Encounter", &[("date", q)]).await, want, "{q}");
+    }
+    s.drop_schema().await.expect("drop");
+}
+
+/// A partial `Period.end` covers its whole year, month or day.
+#[tokio::test]
+async fn a_partial_period_end_covers_its_whole_precision() {
+    let Some(s) = encounters(
+        "fm_def_partial",
+        &[
+            ("day", json!({"start": "2018-01", "end": "2018-02-15"})),
+            ("month", json!({"start": "2018-01", "end": "2018-02"})),
+            ("year", json!({"start": "2018-01", "end": "2018"})),
+            ("max", json!({"start": "2018-01", "end": "9999-12-31"})),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let all = &["day", "max", "month", "year"][..];
+    for (q, want) in [
+        ("2018-02-15", all),
+        ("ge2018-02-15", all),
+        ("2018-02-28", &["max", "month", "year"][..]),
+        ("gt2018-02-27", &["max", "month", "year"]),
+        ("2018-03-01", &["max", "year"]),
+        ("2018-12-31", &["max", "year"]),
+        ("2019-01-01", &["max"]),
+        ("eb2018-02-16", &["day"]),
+        ("eb2018-03-01", &["day", "month"]),
+        ("eb2018-02-28", &["day"]),
+        ("eb2019-01-01", &["day", "month", "year"]),
+        ("ne2018-02-28", &["day"]),
+        ("ge9999-12-31", &["max"]),
+    ] {
+        assert_eq!(ids(&s, "Encounter", &[("date", q)]).await, want, "{q}");
+    }
     s.drop_schema().await.expect("drop");
 }
