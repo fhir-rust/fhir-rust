@@ -1,0 +1,690 @@
+//! What each search parameter type, modifier and prefix actually returns.
+//!
+//! Every assertion is about the ids a live server hands back, chosen so that the
+//! neighbouring wrong predicate (inclusive for exclusive, folded for exact, any
+//! type for the declared one) returns a different set.
+
+use fhir_mariadb_map::model::{RelMap, TargetKind};
+use fhir_mariadb_store::StoreError;
+use fhir_mariadb_store::mariadb::MariaDbStore;
+use fhir_mariadb_store::mariadb_search::SortKey;
+use serde_json::json;
+
+use crate::support::{connect, ids, installed, params, put, refused, sampled};
+
+const NONE: [&str; 0] = [];
+
+async fn people(schema: &str) -> Option<(RelMap, MariaDbStore)> {
+    let map = sampled(
+        schema,
+        &["Patient", "Practitioner", "Organization", "Observation"],
+    );
+    let store = installed(&map).await?;
+    put(
+        &store,
+        json!({"resourceType": "Organization", "id": "o1", "name": "Acme Clinic"}),
+    )
+    .await;
+    put(
+        &store,
+        json!({"resourceType": "Practitioner", "id": "d1",
+        "name": [{"family": "Welby"}]}),
+    )
+    .await;
+    put(
+        &store,
+        json!({"resourceType": "Patient", "id": "a", "active": true,
+        "gender": "female", "birthDate": "1980-05-10",
+        "identifier": [{"system": "urn:mrn", "value": "123"}],
+        "name": [{"family": "Müller"}],
+        "generalPractitioner": [{"reference": "Practitioner/d1"}],
+        "managingOrganization": {"reference": "Organization/o1"}}),
+    )
+    .await;
+    put(
+        &store,
+        json!({"resourceType": "Patient", "id": "b", "active": false,
+        "gender": "male", "birthDate": "1990-01-01",
+        "identifier": [{"value": "123"}],
+        "name": [{"family": "Mulder%x"}]}),
+    )
+    .await;
+    put(
+        &store,
+        json!({"resourceType": "Patient", "id": "c",
+        "birthDate": "2000-12-31",
+        "identifier": [{"system": "urn:other", "value": "999"}],
+        "name": [{"family": "Zed"}]}),
+    )
+    .await;
+    put(&store, json!({"resourceType": "Patient", "id": "d"})).await;
+
+    let obs = |id: &str, subject: &str, value: &str, code: &str| {
+        let mut o: serde_json::Value = serde_json::from_str(&format!(
+            r#"{{"resourceType": "Observation", "id": "{id}", "status": "final",
+                "code": {{"text": "x"}},
+                "valueQuantity": {{"value": {value}, "system": "http://unitsofmeasure.org",
+                                  "code": "{code}"}}}}"#
+        ))
+        .expect("fixture");
+        o["subject"] = json!({"reference": subject});
+        o
+    };
+    let mut o1 = obs("o-a", "Patient/a", "5.0", "mg");
+    o1["performer"] = json!([{"reference": "Practitioner/d1"}]);
+    put(&store, o1).await;
+    put(&store, obs("o-g", "Group/a", "5.04", "g")).await;
+    put(
+        &store,
+        obs("o-url", "http://elsewhere.example/Patient/9", "7", "mg"),
+    )
+    .await;
+    Some((map, store))
+}
+
+#[tokio::test]
+async fn string_search_folds_unless_exact_and_escapes_wildcards() {
+    let Some((_, s)) = people("fm_sem_string").await else {
+        return;
+    };
+    let p = "Patient";
+    // Default is a folded prefix match: no accent, no case.
+    assert_eq!(ids(&s, p, &[("family", "mull")]).await, ["a"]);
+    assert_eq!(ids(&s, p, &[("family", "MUL")]).await, ["a", "b"]);
+    assert_eq!(ids(&s, p, &[("family:text", "müll")]).await, ["a"]);
+    assert_eq!(ids(&s, p, &[("family", "uller")]).await, NONE);
+    assert_eq!(ids(&s, p, &[("family:contains", "ULLE")]).await, ["a"]);
+    // :exact is the literal stored string (case and accents: see the ignored
+    // `collation` tests below).
+    assert_eq!(ids(&s, p, &[("family:exact", "Müller")]).await, ["a"]);
+    assert_eq!(ids(&s, p, &[("family:exact", "Mül")]).await, NONE);
+    // A wildcard in the term is a character, not a wildcard.
+    assert_eq!(ids(&s, p, &[("family:contains", "%")]).await, ["b"]);
+    assert_eq!(ids(&s, p, &[("family:contains", "_")]).await, NONE);
+    // An empty term constrains only to "has a value".
+    assert_eq!(ids(&s, p, &[("family", "")]).await, ["a", "b", "c"]);
+    // Comma is OR; repeating a parameter is AND.
+    assert_eq!(ids(&s, p, &[("family", "zed,mull")]).await, ["a", "c"]);
+    assert_eq!(
+        ids(&s, p, &[("family", "mu"), ("family:contains", "der")]).await,
+        ["b"]
+    );
+    refused(
+        &s,
+        p,
+        &[("family:above", "x")],
+        "unsupported modifier :above",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+/// A map generated before folding existed has no `_norm` columns to search.
+#[tokio::test]
+async fn a_map_without_folded_columns_still_honours_the_string_modifiers() {
+    let Some((mut map, s)) = people("fm_sem_unfolded").await else {
+        return;
+    };
+    for def in &mut map.resources.get_mut("Patient").expect("Patient").search {
+        for t in &mut def.targets {
+            if let TargetKind::Str { norm, .. } = &mut t.kind {
+                *norm = None;
+            }
+        }
+    }
+    let old = connect(&map).await;
+    let p = "Patient";
+    assert_eq!(ids(&old, p, &[("family", "Müll")]).await, ["a"]);
+    assert_eq!(ids(&old, p, &[("family:text", "Muld")]).await, ["b"]);
+    assert_eq!(ids(&old, p, &[("family:contains", "lle")]).await, ["a"]);
+    assert_eq!(ids(&old, p, &[("family:contains", "%")]).await, ["b"]);
+    assert_eq!(ids(&old, p, &[("family:exact", "Zed")]).await, ["c"]);
+    assert_eq!(ids(&old, p, &[("family:exact", "Ze")]).await, NONE);
+    refused(
+        &old,
+        p,
+        &[("family:below", "x")],
+        "unsupported modifier :below",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn token_search_distinguishes_system_forms_and_booleans() {
+    let Some((_, s)) = people("fm_sem_token").await else {
+        return;
+    };
+    let p = "Patient";
+    assert_eq!(ids(&s, p, &[("identifier", "123")]).await, ["a", "b"]);
+    assert_eq!(ids(&s, p, &[("identifier", "urn:mrn|123")]).await, ["a"]);
+    // "|code" means "with no system".
+    assert_eq!(ids(&s, p, &[("identifier", "|123")]).await, ["b"]);
+    // "system|" means "any code in that system".
+    assert_eq!(ids(&s, p, &[("identifier", "urn:other|")]).await, ["c"]);
+    assert_eq!(ids(&s, p, &[("identifier", "urn:other|123")]).await, NONE);
+    // A bare code element has no system to qualify.
+    assert_eq!(ids(&s, p, &[("gender", "|female")]).await, ["a"]);
+    assert_eq!(ids(&s, p, &[("gender", "urn:x|female")]).await, NONE);
+    // Booleans are TINYINT: only the two FHIR literals may match.
+    assert_eq!(ids(&s, p, &[("active", "true")]).await, ["a"]);
+    assert_eq!(ids(&s, p, &[("active", "false")]).await, ["b"]);
+    assert_eq!(ids(&s, p, &[("active", "yes")]).await, NONE);
+    assert_eq!(ids(&s, p, &[("active", "0")]).await, NONE);
+    // Dropping a modifier would return the opposite set.
+    refused(
+        &s,
+        p,
+        &[("gender:not", "male")],
+        "unsupported modifier :not",
+    )
+    .await;
+    refused(&s, p, &[("nonsense", "1")], "unsupported search parameter").await;
+    // A parameter the generator could not compile says so, and why.
+    refused(&s, p, &[("email", "a@b")], "is not supported: ").await;
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn date_prefixes_on_a_point_date_are_inclusive_or_exclusive_as_specified() {
+    let Some((_, s)) = people("fm_sem_date").await else {
+        return;
+    };
+    // b is born exactly on the searched day; d has no birth date and never matches.
+    for (q, want) in [
+        ("1990-01-01", &["b"][..]),
+        ("eq1990-01-01", &["b"]),
+        ("ne1990-01-01", &["a", "c"]),
+        ("lt1990-01-01", &["a"]),
+        ("eb1990-01-01", &["a"]),
+        ("le1990-01-01", &["a", "b"]),
+        ("gt1990-01-01", &["c"]),
+        ("sa1990-01-01", &["c"]),
+        ("ge1990-01-01", &["b", "c"]),
+        ("1990", &["b"]),
+        ("1980,2000", &["a", "c"]),
+    ] {
+        assert_eq!(ids(&s, "Patient", &[("birthdate", q)]).await, want, "{q}");
+    }
+    refused(
+        &s,
+        "Patient",
+        &[("birthdate", "soon")],
+        "invalid date value",
+    )
+    .await;
+    refused(
+        &s,
+        "Patient",
+        &[("birthdate", "ap1990")],
+        "unsupported date prefix",
+    )
+    .await;
+
+    let all = ["a", "b", "c", "d"];
+    assert_eq!(ids(&s, "Patient", &[("_lastUpdated", "gt2000")]).await, all);
+    assert_eq!(
+        ids(&s, "Patient", &[("_lastUpdated", "lt2000")]).await,
+        NONE
+    );
+    assert_eq!(
+        ids(&s, "Patient", &[("_lastUpdated", "lt2000,ge2000")]).await,
+        all
+    );
+    assert_eq!(ids(&s, "Patient", &[("_id", "c,a,zz")]).await, ["a", "c"]);
+    refused(
+        &s,
+        "Patient",
+        &[("_id:exact", "a")],
+        "unsupported modifier or chain",
+    )
+    .await;
+    refused(
+        &s,
+        "Patient",
+        &[("_lastUpdated.x", "a")],
+        "unsupported modifier or chain",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn quantity_search_honours_precision_system_and_code() {
+    let Some((_, s)) = people("fm_sem_quantity").await else {
+        return;
+    };
+    let o = "Observation";
+    let q = "value-quantity";
+    let ucum = "http://unitsofmeasure.org";
+    // "5.0" stands for [4.95, 5.05); "5.00" is narrower and excludes 5.04.
+    assert_eq!(ids(&s, o, &[(q, "5.0")]).await, ["o-a", "o-g"]);
+    assert_eq!(ids(&s, o, &[(q, "5.00")]).await, ["o-a"]);
+    assert_eq!(ids(&s, o, &[(q, "ne5.00")]).await, ["o-g", "o-url"]);
+    assert_eq!(ids(&s, o, &[(q, &format!("5.0|{ucum}|g"))]).await, ["o-g"]);
+    assert_eq!(ids(&s, o, &[(q, "5.0||mg")]).await, ["o-a"]);
+    assert_eq!(ids(&s, o, &[(q, "5.0|urn:other|mg")]).await, NONE);
+    assert_eq!(ids(&s, o, &[(q, &format!("ge7|{ucum}"))]).await, ["o-url"]);
+    // Exponent notation must not be truncated to its mantissa by CAST.
+    assert_eq!(ids(&s, o, &[(q, "gt6e0")]).await, ["o-url"]);
+    assert_eq!(ids(&s, o, &[(q, "gt1e1")]).await, NONE);
+    refused(&s, o, &[(q, "heavy|u|mg")], "invalid number value").await;
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn reference_search_keeps_the_target_type() {
+    let Some((mut map, s)) = people("fm_sem_ref").await else {
+        return;
+    };
+    let o = "Observation";
+    assert_eq!(ids(&s, o, &[("subject", "Patient/a")]).await, ["o-a"]);
+    assert_eq!(ids(&s, o, &[("subject", "Group/a")]).await, ["o-g"]);
+    assert_eq!(ids(&s, o, &[("subject", "a")]).await, ["o-a", "o-g"]);
+    assert_eq!(ids(&s, o, &[("subject:Group", "a")]).await, ["o-g"]);
+    assert_eq!(ids(&s, o, &[("subject:Patient", "Group/a")]).await, NONE);
+    // `patient` is restricted to Patient: Group/a must not leak in.
+    assert_eq!(ids(&s, o, &[("patient", "a")]).await, ["o-a"]);
+    assert_eq!(ids(&s, o, &[("patient", "Group/a")]).await, NONE);
+    assert_eq!(ids(&s, o, &[("patient:Group", "a")]).await, NONE);
+    assert_eq!(
+        ids(&s, o, &[("subject", "http://elsewhere.example/Patient/9")]).await,
+        ["o-url"]
+    );
+    // A reference held in a child table.
+    assert_eq!(
+        ids(&s, o, &[("performer", "Practitioner/d1")]).await,
+        ["o-a"]
+    );
+    refused(
+        &s,
+        o,
+        &[("subject:Patient", "urn:uuid:1")],
+        "cannot be combined",
+    )
+    .await;
+    refused(&s, o, &[("subject:missing", "true")], "modifier :missing").await;
+
+    // A target that declares no types constrains by id alone.
+    for def in &mut map.resources.get_mut(o).expect("Observation").search {
+        for t in &mut def.targets {
+            if let TargetKind::Reference { types, .. } = &mut t.kind {
+                types.clear();
+            }
+        }
+    }
+    let untyped = connect(&map).await;
+    assert_eq!(ids(&untyped, o, &[("patient", "a")]).await, ["o-a", "o-g"]);
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn one_hop_chains_apply_the_rest_to_the_referenced_type() {
+    let Some((_, s)) = people("fm_sem_chain").await else {
+        return;
+    };
+    let o = "Observation";
+    // Group/a shares the id, and must not match a Patient chain.
+    assert_eq!(
+        ids(&s, o, &[("subject:Patient.family", "mull")]).await,
+        ["o-a"]
+    );
+    assert_eq!(ids(&s, o, &[("subject:Patient.family", "zed")]).await, NONE);
+    assert_eq!(
+        ids(&s, o, &[("subject:Patient.gender", "female")]).await,
+        ["o-a"]
+    );
+    // The reference itself in a child table, on both sides of the hop.
+    assert_eq!(
+        ids(&s, o, &[("performer:Practitioner.family", "welby")]).await,
+        ["o-a"]
+    );
+    assert_eq!(
+        ids(
+            &s,
+            "Patient",
+            &[("general-practitioner:Practitioner.family", "welby")]
+        )
+        .await,
+        ["a"]
+    );
+    assert_eq!(
+        ids(&s, "Patient", &[("organization:Organization.name", "acme")]).await,
+        ["a"]
+    );
+    // A type the reference cannot point at matches nothing, not everything.
+    assert_eq!(
+        ids(&s, o, &[("patient:Organization.name", "acme")]).await,
+        NONE
+    );
+
+    refused(&s, o, &[("subject.family", "x")], "needs an explicit type").await;
+    refused(
+        &s,
+        o,
+        &[("nope:Patient.family", "x")],
+        "unsupported search parameter",
+    )
+    .await;
+    refused(
+        &s,
+        o,
+        &[("subject:Device.name", "x")],
+        "unknown chain target type",
+    )
+    .await;
+    refused(
+        &s,
+        o,
+        &[("status:Patient.family", "x")],
+        "is not a reference parameter",
+    )
+    .await;
+    refused(
+        &s,
+        o,
+        &[("subject:Patient.organization:Organization.name", "x")],
+        "deeper than one hop",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+fn by(code: &str, descending: bool) -> SortKey {
+    SortKey {
+        code: code.to_string(),
+        descending,
+    }
+}
+
+async fn sorted(s: &MariaDbStore, rtype: &str, key: SortKey) -> Vec<String> {
+    s.search_full(rtype, &[], 100, 0, &[key], false)
+        .await
+        .expect("sorted search")
+        .ids
+}
+
+#[tokio::test]
+async fn sorting_puts_missing_values_last_and_the_cursor_leaves_the_total_alone() {
+    let Some((_, s)) = people("fm_sem_sort").await else {
+        return;
+    };
+    let p = "Patient";
+    assert_eq!(
+        sorted(&s, p, by("birthdate", false)).await,
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(
+        sorted(&s, p, by("birthdate", true)).await,
+        ["c", "b", "a", "d"]
+    );
+    assert_eq!(
+        sorted(&s, p, by("gender", false)).await,
+        ["a", "b", "c", "d"]
+    );
+    assert_eq!(
+        sorted(&s, p, by("gender", true)).await,
+        ["b", "a", "c", "d"]
+    );
+    assert_eq!(sorted(&s, p, by("_id", true)).await, ["d", "c", "b", "a"]);
+    // Written in this order, so `_lastUpdated` descending reverses it.
+    assert_eq!(
+        sorted(&s, p, by("_lastUpdated", true)).await,
+        ["d", "c", "b", "a"]
+    );
+    assert_eq!(sorted(&s, "Organization", by("name", false)).await, ["o1"]);
+    // Reference sorts by target id; here all that is checked is nulls-last.
+    assert_eq!(sorted(&s, p, by("organization", true)).await[0], "a");
+    assert_eq!(
+        sorted(&s, "Observation", by("value-quantity", true)).await[0],
+        "o-url"
+    );
+
+    for (key, needle) in [
+        ("shoe-size", "unsupported sort"),
+        ("family", "not a base-table"),
+    ] {
+        match s.search_full(p, &[], 10, 0, &[by(key, false)], false).await {
+            Err(StoreError::Unsupported(m)) => assert!(m.contains(needle), "{m}"),
+            other => panic!("sort by {key}: {other:?}"),
+        }
+    }
+
+    // The keyset cursor narrows the page, never _total, with and without filters.
+    let page = s
+        .search_page(p, &[], 2, 0, &[], true, Some("b"))
+        .await
+        .expect("cursor");
+    assert_eq!(page.ids, ["c", "d"]);
+    assert_eq!(page.total, Some(4));
+    let page = s
+        .search_page(
+            p,
+            &params(&[("identifier", "123,999")]),
+            10,
+            0,
+            &[],
+            true,
+            Some("a"),
+        )
+        .await
+        .expect("cursor with filter");
+    assert_eq!(page.ids, ["b", "c"]);
+    assert_eq!(page.total, Some(3));
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn period_number_currency_and_uri_parameters() {
+    let map = sampled(
+        "fm_sem_other",
+        &["Encounter", "RiskAssessment", "Invoice", "ValueSet"],
+    );
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    for (id, period) in [
+        ("e1", json!({"start": "2020-01-01", "end": "2020-01-10"})),
+        ("e2", json!({"start": "2020-02-01", "end": "2020-02-10"})),
+        ("e3", json!({"start": "2020-03-01"})),
+    ] {
+        put(
+            &s,
+            json!({"resourceType": "Encounter", "id": id, "status": "completed",
+            "actualPeriod": period}),
+        )
+        .await;
+    }
+    // A period is a range: eq is overlap, and an open end never ends.
+    for (q, want) in [
+        ("2020-02-05", &["e2"][..]),
+        ("ne2020-02-05", &["e1", "e3"]),
+        ("2020-04-01", &["e3"]),
+        ("lt2020-02-05", &["e1", "e2"]),
+        ("eb2020-02-05", &["e1"]),
+        ("gt2020-02-05", &["e2", "e3"]),
+        ("sa2020-02-05", &["e3"]),
+        ("ge2020-02-05", &["e2", "e3"]),
+        ("le2020-02-05", &["e1", "e2"]),
+    ] {
+        assert_eq!(ids(&s, "Encounter", &[("date", q)]).await, want, "{q}");
+    }
+
+    for (id, p) in [("r1", "0.25"), ("r2", "0.5"), ("r3", "1000")] {
+        let v = serde_json::from_str(&format!(
+            r#"{{"resourceType": "RiskAssessment", "id": "{id}", "status": "final",
+                "subject": {{"reference": "Patient/p"}},
+                "prediction": [{{"probabilityDecimal": {p}}}]}}"#
+        ))
+        .expect("fixture");
+        put(&s, v).await;
+    }
+    for (q, want) in [
+        ("0.5", &["r2"][..]),
+        ("ne0.5", &["r1", "r3"]),
+        ("gt0.3", &["r2", "r3"]),
+        ("le0.25", &["r1"]),
+        ("lt100", &["r1", "r2"]),
+        ("1e3", &["r3"]),
+        ("gt2.5e1", &["r3"]),
+        // Beyond DECIMAL(65,30): compared as DOUBLE, not truncated to 1.
+        ("lt1e40", &["r1", "r2", "r3"]),
+        ("gt1e40", &[]),
+    ] {
+        assert_eq!(
+            ids(&s, "RiskAssessment", &[("probability", q)]).await,
+            want,
+            "{q}"
+        );
+    }
+    refused(
+        &s,
+        "RiskAssessment",
+        &[("probability", "likely")],
+        "invalid number",
+    )
+    .await;
+
+    for (id, cur) in [("i1", "USD"), ("i2", "EUR")] {
+        put(
+            &s,
+            json!({"resourceType": "Invoice", "id": id, "status": "issued",
+            "totalGross": {"value": 10, "currency": cur}}),
+        )
+        .await;
+    }
+    assert_eq!(
+        ids(&s, "Invoice", &[("totalgross", "10")]).await,
+        ["i1", "i2"]
+    );
+    assert_eq!(
+        ids(&s, "Invoice", &[("totalgross", "10||EUR")]).await,
+        ["i2"]
+    );
+    // Money has no system column; naming the currency system still matches.
+    assert_eq!(
+        ids(
+            &s,
+            "Invoice",
+            &[("totalgross", "10|urn:iso:std:iso:4217|USD")]
+        )
+        .await,
+        ["i1"]
+    );
+
+    for (id, url) in [
+        ("v1", "http://x.example/vs"),
+        ("v2", "http://x.example/vs/2"),
+    ] {
+        put(
+            &s,
+            json!({"resourceType": "ValueSet", "id": id, "status": "active",
+            "url": url}),
+        )
+        .await;
+    }
+    // A URI matches whole, never as a prefix.
+    assert_eq!(
+        ids(&s, "ValueSet", &[("url", "http://x.example/vs")]).await,
+        ["v1"]
+    );
+    assert_eq!(sorted(&s, "ValueSet", by("url", true)).await, ["v2", "v1"]);
+    refused(
+        &s,
+        "ValueSet",
+        &[("url:below", "http://x")],
+        "unsupported modifier",
+    )
+    .await;
+    s.drop_schema().await.expect("drop");
+}
+
+// ------------------------------------------------------------ known defects
+//
+// These state the required behaviour and fail today. They are ignored, not
+// weakened: run with `--ignored` to reproduce.
+
+/// `M3.6b`/`M14.7`: every FHIR data column is bound as plain `TEXT`, so it takes
+/// the server default (`utf8mb4_uca1400_ai_ci`, case- and accent-insensitive).
+#[tokio::test]
+#[ignore = "defect: :exact is case- and accent-insensitive (ddl.rs col_sql ColTy::Text has no binary collation)"]
+async fn collation_string_exact_is_literal() {
+    let Some((_, s)) = people("fm_def_exact").await else {
+        return;
+    };
+    assert_eq!(
+        ids(&s, "Patient", &[("family:exact", "muller")]).await,
+        NONE
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+#[ignore = "defect: token system and code match case-insensitively (ci collation on TEXT columns)"]
+async fn collation_token_is_case_sensitive() {
+    let Some((_, s)) = people("fm_def_token").await else {
+        return;
+    };
+    assert_eq!(
+        ids(&s, "Patient", &[("identifier", "URN:MRN|123")]).await,
+        NONE
+    );
+    assert_eq!(ids(&s, "Patient", &[("gender", "FEMALE")]).await, NONE);
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+#[ignore = "defect: reference ids match case-insensitively, so Patient/A returns Patient/a's records"]
+async fn collation_reference_id_is_case_sensitive() {
+    let Some((_, s)) = people("fm_def_ref").await else {
+        return;
+    };
+    assert_eq!(
+        ids(&s, "Observation", &[("subject", "Patient/A")]).await,
+        NONE
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+#[ignore = "defect: uri search is case-insensitive (ci collation on TEXT columns)"]
+async fn collation_uri_is_case_sensitive() {
+    let map = sampled("fm_def_uri", &["ValueSet"]);
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    put(
+        &s,
+        json!({"resourceType": "ValueSet", "id": "v1", "status": "active",
+        "url": "http://x.example/vs"}),
+    )
+    .await;
+    assert_eq!(
+        ids(&s, "ValueSet", &[("url", "HTTP://X.example/VS")]).await,
+        NONE
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// `sort_col` orders a quantity by its lexical TEXT column, where "10" < "9".
+#[tokio::test]
+#[ignore = "defect: _sort on a quantity/number orders lexically (mariadb_search.rs sort_col)"]
+async fn sorting_a_quantity_is_numeric() {
+    let map = sampled("fm_def_sort", &["Observation"]);
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    for (id, v) in [("nine", 9), ("ten", 10), ("hundred", 100)] {
+        put(
+            &s,
+            json!({"resourceType": "Observation", "id": id, "status": "final",
+            "code": {"text": "x"}, "valueQuantity": {"value": v}}),
+        )
+        .await;
+    }
+    assert_eq!(
+        sorted(&s, "Observation", by("value-quantity", false)).await,
+        ["nine", "ten", "hundred"]
+    );
+    s.drop_schema().await.expect("drop");
+}

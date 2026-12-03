@@ -12,9 +12,15 @@ mod mariadb_store;
 mod redaction;
 #[path = "main/roundtrip_types.rs"]
 mod roundtrip_types;
+#[path = "main/search_semantics.rs"]
+mod search_semantics;
 #[path = "main/ssl_default.rs"]
 mod ssl_default;
 #[path = "main/ssl_live.rs"]
 mod ssl_live;
+#[path = "main/store_semantics.rs"]
+mod store_semantics;
+#[path = "main/support.rs"]
+mod support;
 #[path = "main/upgrade.rs"]
 mod upgrade;
