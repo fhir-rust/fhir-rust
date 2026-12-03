@@ -369,7 +369,6 @@ async fn date_prefixes_on_points_and_periods() {
 }
 
 #[tokio::test]
-#[ignore = "defect: search.rs date_pred `gt`/`ge` coalesce a NULL Period end to infinity even when the Period is absent, so date=gt matches rows with no Period at all"]
 async fn later_than_does_not_match_an_earlier_point_or_a_missing_date() {
     let Some(store) = fresh("cov_date_gt", TYPES).await else {
         return;
@@ -393,7 +392,6 @@ async fn later_than_does_not_match_an_earlier_point_or_a_missing_date() {
 }
 
 #[tokio::test]
-#[ignore = "defect: search.rs date_pred compares a NULL Period start as unknown, so an open-start Period never matches `lt`/`le`"]
 async fn a_period_without_a_start_is_earlier_than_any_date() {
     let Some(store) = fresh("cov_date_lt", TYPES).await else {
         return;
@@ -409,7 +407,6 @@ async fn a_period_without_a_start_is_earlier_than_any_date() {
 }
 
 #[tokio::test]
-#[ignore = "defect: search.rs splits values on every comma, ignoring the FHIR `\\,` escape"]
 async fn an_escaped_comma_is_part_of_the_value() {
     let Some(store) = fresh("cov_escape", TYPES).await else {
         return;
@@ -425,6 +422,131 @@ async fn an_escaped_comma_is_part_of_the_value() {
         &[("family:exact", r"Smith\, Jr", &["jr"])],
     )
     .await;
+}
+
+/// An absent date matches no prefix; a Period missing one bound is unbounded
+/// on that side, including under `eq` and `ne`.
+#[tokio::test]
+async fn open_periods_and_absent_dates_under_every_prefix() {
+    let Some(store) = fresh("cov_date_open", TYPES).await else {
+        return;
+    };
+    put_all(
+        &store,
+        &[
+            json!({"resourceType": "Observation", "id": "from", "status": "final",
+                   "code": {"text": "x"}, "effectivePeriod": {"start": "2000-01-01"}}),
+            json!({"resourceType": "Observation", "id": "undated", "status": "final",
+                   "code": {"text": "x"}}),
+            json!({"resourceType": "Observation", "id": "until", "status": "final",
+                   "code": {"text": "x"}, "effectivePeriod": {"end": "2000-01-01"}}),
+        ],
+    )
+    .await;
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "eq1990", &["until"]),
+            ("date", "ne1990", &["from"]),
+            ("date", "eq2010", &["from"]),
+            ("date", "ne2010", &["until"]),
+            ("date", "lt1990", &["until"]),
+            ("date", "le1990", &["until"]),
+            ("date", "gt2010", &["from"]),
+            ("date", "ge2010", &["from"]),
+            ("date", "sa1990", &["from"]),
+            ("date", "eb2010", &["until"]),
+        ],
+    )
+    .await;
+}
+
+/// A Period.end of partial precision covers the whole year, month or day.
+#[tokio::test]
+async fn a_partial_period_end_covers_its_whole_precision() {
+    let Some(store) = fresh("cov_date_partial", TYPES).await else {
+        return;
+    };
+    let period = |id: &str, start: &str, end: &str| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+               "code": {"text": "x"}, "effectivePeriod": {"start": start, "end": end}})
+    };
+    put_all(
+        &store,
+        &[
+            period("day", "2018-01-01", "2018-02-15"),
+            period("month", "2018-01", "2018-02"),
+            period("year", "2017", "2018"),
+        ],
+    )
+    .await;
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "2018-02-15", &["day", "month", "year"]),
+            ("date", "2018-02-28", &["month", "year"]),
+            ("date", "2018-03-01", &["year"]),
+            ("date", "2019-01-01", &[]),
+            ("date", "ne2018-02-28", &["day"]),
+            ("date", "ge2018-02-28", &["month", "year"]),
+            ("date", "gt2018-02-15T12:00:00Z", &["day", "month", "year"]),
+            ("date", "gt2018-02", &["year"]),
+            ("date", "eb2018-02-28", &["day"]),
+            ("date", "eb2018-03-01", &["day", "month"]),
+        ],
+    )
+    .await;
+}
+
+/// `\,` is a literal comma wherever a value is split into OR alternatives.
+#[tokio::test]
+async fn escaped_commas_in_every_split_value() {
+    let Some(store) = fresh("cov_escape_all", TYPES).await else {
+        return;
+    };
+    put_all(&store, &people()).await;
+    store
+        .put(&json!({"resourceType": "Patient", "id": "jr",
+                     "identifier": [{"system": "http://acme.org", "value": "x,y"}]}))
+        .await
+        .expect("put");
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("identifier", r"x\,y", &["jr"]),
+            ("identifier", r"http://acme.org|x\,y", &["jr"]),
+            ("identifier", r"x\,y,2", &["b", "jr"]),
+            // One value, `a,b`, which is no one's id; not `a` or `b`.
+            ("_id", r"a\,b", &[]),
+        ],
+    )
+    .await;
+    refused(
+        &store,
+        "Patient",
+        &[("_lastUpdated", r"2000\,2001", "invalid date value")],
+    )
+    .await;
+}
+
+/// Numbers and quantities sort by magnitude, not by their digits.
+#[tokio::test]
+async fn quantities_sort_numerically() {
+    let Some(store) = fresh("cov_sort_num", TYPES).await else {
+        return;
+    };
+    let quantity = |id: &str, value: i64| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+               "code": {"text": "x"}, "valueQuantity": {"value": value}})
+    };
+    put_all(&store, &[quantity("ten", 10), quantity("nine", 9)]).await;
+    assert_eq!(
+        sorted(&store, "Observation", "value-quantity", false).await,
+        ["nine", "ten"]
+    );
 }
 
 #[tokio::test]

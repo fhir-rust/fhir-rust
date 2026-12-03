@@ -6,10 +6,10 @@
 //! into SQL text.
 
 use fhir_postgresql_map::fold::{fold, prefix_upper};
-use fhir_postgresql_map::model::{RelMap, ResourceMap, SearchDef, TargetKind};
+use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, SearchDef, Table, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, classify_reference, date_bounds, date_prefix, like_escape, num_prefix,
-    numeric_pred,
+    numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -86,10 +86,10 @@ pub fn build_search_sql(
             )));
         }
         if name == "_id" {
-            let ors: Vec<String> = value
-                .split(',')
+            let ors: Vec<String> = split_or(value)
+                .into_iter()
                 .map(|v| {
-                    binds.push(v.to_string());
+                    binds.push(v);
                     format!("p.\"id\" = ${}", binds.len())
                 })
                 .collect();
@@ -98,8 +98,8 @@ pub fn build_search_sql(
         }
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
-            for v in value.split(',') {
-                ors.push(date_pred("p.\"last_updated\"", None, v, &mut binds)?);
+            for v in split_or(value) {
+                ors.push(date_pred("p.\"last_updated\"", None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -255,10 +255,11 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in value.split(',') {
+    for v in split_or(value) {
         for t in &def.targets {
-            let pred = target_pred(def, t, v, modifier, binds)?;
-            let tname = &rm.tables[fhir_postgresql_map::model::index(t.table)].name;
+            let table = &rm.tables[fhir_postgresql_map::model::index(t.table)];
+            let pred = target_pred(def, table, t, &v, modifier, binds)?;
+            let tname = &table.name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
             } else {
@@ -277,6 +278,7 @@ fn param_predicate(
 /// placeholder «c» for the table alias.
 fn target_pred(
     def: &SearchDef,
+    table: &Table,
     t: &fhir_postgresql_map::model::SearchTarget,
     value: &str,
     modifier: Option<&str>,
@@ -384,7 +386,7 @@ fn target_pred(
         }
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».\"{lo}\"");
-            let hi_c = hi.as_ref().map(|h| format!("«c».\"{h}\""));
+            let hi_c = hi.as_ref().map(|h| period_end(table, h)).transpose()?;
             date_pred(&lo_c, hi_c.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
@@ -449,8 +451,44 @@ fn target_pred(
     }
 }
 
+/// The last instant a stored Period end covers.
+///
+/// The derived sort column holds the *first* instant of the stated value, so
+/// an end of `2018-02` would otherwise stop at 1 February. The stated
+/// precision is read from the lexical column, which the generator emits
+/// immediately before its sort column. The calendar arithmetic is done on the
+/// UTC wall clock so that the session time zone cannot move it.
+fn period_end(table: &Table, sort: &str) -> Result<String, StoreError> {
+    let lexical = table
+        .cols
+        .iter()
+        .position(|c| c.name == sort)
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| table.cols.get(i))
+        .filter(|c| c.ty == ColTy::Text)
+        .ok_or_else(|| StoreError::Other(format!("no lexical column for {sort}")))?;
+    let (end, text) = (format!("«c».\"{sort}\""), &lexical.name);
+    let last = |unit: &str| {
+        format!(
+            "(({end} AT TIME ZONE 'UTC') + interval '1 {unit}' \
+             - interval '1 microsecond') AT TIME ZONE 'UTC'"
+        )
+    };
+    Ok(format!(
+        "(CASE length(«c».\"{text}\") WHEN 4 THEN {} WHEN 7 THEN {} WHEN 10 THEN {} \
+         ELSE {end} END)",
+        last("year"),
+        last("month"),
+        last("day")
+    ))
+}
+
 /// FHIR date comparison against a derived sort column (plus an end column
 /// for Periods, where equality means overlap).
+///
+/// A Period missing one bound is unbounded on that side. One missing both
+/// (the element is absent) matches no comparison, `ne` included, exactly as
+/// an absent point value matches none.
 fn date_pred(
     lo_col: &str,
     hi_col: Option<&str>,
@@ -477,72 +515,93 @@ fn date_pred(
         }
         Some(h) => bind(binds, h),
     };
-    let end = hi_col.map(|h| h.to_string());
+    // "Starts before `bound`": an open start does, an absent Period does not.
+    let starts_before = |bound: &str| match hi_col {
+        Some(e) => format!("({lo_col} < {bound} OR ({lo_col} IS NULL AND {e} IS NOT NULL))"),
+        None => format!("{lo_col} < {bound}"),
+    };
+    // "Reaches `bound`": an open end does, an absent Period does not.
+    let reaches = |bound: &str| match hi_col {
+        Some(e) => format!("({e} >= {bound} OR ({e} IS NULL AND {lo_col} IS NOT NULL))"),
+        None => format!("{lo_col} >= {bound}"),
+    };
     Ok(match prefix {
-        "eq" | "ne" => {
-            let inner = match &end {
-                // Period overlap: starts before the range ends, ends after
-                // it begins (open-ended periods overlap everything later).
-                Some(e) => {
-                    let hi_b = hi_of(binds);
-                    let lo_b = bind(binds, &lo_val);
-                    format!(
-                        "({lo_col} < {hi_b} AND coalesce({e}, 'infinity'::timestamptz) >= {lo_b})"
-                    )
+        "eq" | "ne" => match hi_col {
+            // Period overlap: starts before the range ends, ends after it
+            // begins. The overlap test is never NULL, so `ne` can negate it,
+            // but only for a Period that has at least one bound.
+            Some(e) => {
+                let hi_b = hi_of(binds);
+                let lo_b = bind(binds, &lo_val);
+                let overlap = format!(
+                    "(({lo_col} IS NULL OR {lo_col} < {hi_b}) AND ({e} IS NULL OR {e} >= {lo_b}))"
+                );
+                let present = format!("({lo_col} IS NOT NULL OR {e} IS NOT NULL)");
+                if prefix == "eq" {
+                    format!("({present} AND {overlap})")
+                } else {
+                    format!("({present} AND NOT {overlap})")
                 }
-                None => {
-                    let lo_b = bind(binds, &lo_val);
-                    let hi_b = hi_of(binds);
-                    format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
-                }
-            };
-            if prefix == "eq" {
-                inner
-            } else {
-                format!("NOT {inner}")
             }
-        }
-        "lt" => {
-            let lo_b = bind(binds, &lo_val);
-            format!("{lo_col} < {lo_b}")
-        }
+            None => {
+                let lo_b = bind(binds, &lo_val);
+                let hi_b = hi_of(binds);
+                let inner = format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})");
+                if prefix == "eq" {
+                    inner
+                } else {
+                    format!("NOT {inner}")
+                }
+            }
+        },
+        "lt" => starts_before(&bind(binds, &lo_val)),
         "eb" => {
             // Ends before: the period's end (or point value) is strictly before
             // the search range begins; open-ended periods (NULL end) never match.
             let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("{e} < {lo_b}"),
-                None => format!("{lo_col} < {lo_b}"),
-            }
+            format!("{} < {lo_b}", hi_col.unwrap_or(lo_col))
         }
-        "gt" => {
-            let hi_b = hi_of(binds);
-            match &end {
-                Some(e) => format!("coalesce({e}, 'infinity'::timestamptz) >= {hi_b}"),
-                None => format!("{lo_col} >= {hi_b}"),
-            }
-        }
+        "gt" => reaches(&hi_of(binds)),
         "sa" => {
             // Starts after: the period's start (or point value) is at or after
             // the exclusive upper bound of the search range.
             let hi_b = hi_of(binds);
             format!("{lo_col} >= {hi_b}")
         }
-        "ge" => {
-            let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("coalesce({e}, 'infinity'::timestamptz) >= {lo_b}"),
-                None => format!("{lo_col} >= {lo_b}"),
-            }
-        }
-        "le" => {
-            let hi_b = hi_of(binds);
-            format!("{lo_col} < {hi_b}")
-        }
+        "ge" => reaches(&bind(binds, &lo_val)),
+        "le" => starts_before(&hi_of(binds)),
         other => {
             return Err(StoreError::Unsupported(format!(
                 "unsupported date prefix {other:?}"
             )));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `period_end` relies on the generator emitting the lexical column just
+    /// before its sort column; hold every bundled Period target to that.
+    #[test]
+    fn every_period_end_in_the_bundled_maps_has_its_lexical_column() {
+        let mut periods = 0;
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            for rm in map.resources.values() {
+                for target in rm.search.iter().flat_map(|d| &d.targets) {
+                    let TargetKind::Date { hi: Some(hi), .. } = &target.kind else {
+                        continue;
+                    };
+                    let table = &rm.tables[fhir_postgresql_map::model::index(target.table)];
+                    let sql = period_end(table, hi).expect("lexical column");
+                    let lexical = hi.strip_suffix("_sort").unwrap_or(hi);
+                    assert!(sql.contains(&format!("length(«c».\"{lexical}")), "{sql}");
+                    periods += 1;
+                }
+            }
+        }
+        assert!(periods > 0, "no Period target checked");
+    }
 }

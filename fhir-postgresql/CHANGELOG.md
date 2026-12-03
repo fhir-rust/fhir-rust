@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Search fixes. No schema or map change and no migration; the same data can now
+return different results.
+
+- `date=gt`/`ge` no longer matches a resource that has no date or Period at all.
+- A Period with an end but no start is treated as starting in the indefinite
+  past: it now matches `lt`/`le`, and `eq`/`ne` by overlap like an open-ended
+  Period (before, it matched neither `lt`/`le` nor `eq`).
+- A partial-precision `Period.end` (`2018`, `2018-02`, `2018-02-15`) now covers
+  the whole year, month or day, not only its first instant.
+- The FHIR escapes `\,` and `\\` are honoured in every OR value, including
+  `_id`, `_lastUpdated` and conditional criteria. A literal backslash before a
+  comma or another backslash must now be written `\\`.
+
 ## 0.6.5 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.
