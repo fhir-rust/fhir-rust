@@ -1,0 +1,343 @@
+//! Regression tests for search and store defects found across the ports
+//! (D1-D9 in the cross-port sweep): absent and open-ended Periods, escaped
+//! commas, numeric sort, partial-precision `Period.end`, literal matching,
+//! destructive upgrade order and version-counter exhaustion.
+
+use std::sync::Arc;
+
+use fhir_sqlite_map::model::RelMap;
+use fhir_sqlite_store::{Audit, sqlite::SqliteStore};
+use fhir_store::search::SortKey;
+use serde_json::{Value, json};
+
+fn sampled(types: &[&str]) -> RelMap {
+    let mut map = RelMap::bundled("r5").expect("bundled R5 map");
+    map.resources
+        .retain(|name, _| types.contains(&name.as_str()));
+    assert_eq!(
+        map.resources.len(),
+        types.len(),
+        "unknown type in {types:?}"
+    );
+    map
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-scratch")
+        .join(format!("defect-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    dir
+}
+
+async fn seeded(name: &str, types: &[&str], docs: &[Value]) -> SqliteStore {
+    let db = scratch(name).join("fhir.sqlite");
+    let store = SqliteStore::open(db, Arc::new(sampled(types)))
+        .await
+        .expect("open");
+    store.init(name).await.expect("init");
+    for doc in docs {
+        store.put(doc, &Audit::cli()).await.expect("seed");
+    }
+    store
+}
+
+/// Matching ids, sorted.
+async fn ids(store: &SqliteStore, rtype: &str, name: &str, value: &str) -> Vec<String> {
+    let mut found = store
+        .search(rtype, &[(name.to_string(), value.to_string())], 100, 0)
+        .await
+        .expect("search");
+    found.sort();
+    found
+}
+
+fn encounter(id: &str, period: Option<Value>) -> Value {
+    let mut doc = json!({"resourceType": "Encounter", "id": id, "status": "completed"});
+    if let Some(p) = period {
+        doc["actualPeriod"] = p;
+    }
+    doc
+}
+
+/// D1, D2: an absent Period matches no comparison; a missing end is +infinity
+/// and a missing start -infinity.
+#[tokio::test]
+async fn absent_and_open_periods_compare_correctly() {
+    let store = seeded(
+        "open-period",
+        &["Encounter"],
+        &[
+            encounter("none", None),
+            encounter(
+                "closed",
+                Some(json!({"start": "2018-03-01", "end": "2018-03-31"})),
+            ),
+            encounter("noend", Some(json!({"start": "2018-03-01"}))),
+            encounter("nostart", Some(json!({"end": "2018-03-31"}))),
+        ],
+    )
+    .await;
+    for (query, want) in [
+        // Wholly after every closed end.
+        ("gt2020", &["noend"][..]),
+        ("ge2020", &["noend"]),
+        ("sa2020", &[]),
+        ("eb2020", &["closed", "nostart"]),
+        ("lt2020", &["closed", "noend", "nostart"]),
+        ("le2020", &["closed", "noend", "nostart"]),
+        ("eq2020", &["noend"]),
+        ("ne2020", &["closed", "nostart"]),
+        // Wholly before every start.
+        ("gt2010", &["closed", "noend", "nostart"]),
+        ("ge2010", &["closed", "noend", "nostart"]),
+        ("sa2010", &["closed", "noend"]),
+        ("eb2010", &[]),
+        ("lt2010", &["nostart"]),
+        ("le2010", &["nostart"]),
+        ("eq2010", &["nostart"]),
+        ("ne2010", &["closed", "noend"]),
+        // Inside the data.
+        ("eq2018", &["closed", "noend", "nostart"]),
+        ("ne2018", &[]),
+    ] {
+        assert_eq!(
+            ids(&store, "Encounter", "date", query).await,
+            want,
+            "date={query}"
+        );
+    }
+}
+
+/// D8: `Period.end` of year, month or day precision covers that whole span.
+#[tokio::test]
+async fn partial_precision_period_end_covers_its_whole_span() {
+    let store = seeded(
+        "partial-end",
+        &["Encounter"],
+        &[
+            encounter("month", Some(json!({"start": "2018-01", "end": "2018-02"}))),
+            encounter("year", Some(json!({"start": "2016", "end": "2017"}))),
+            encounter(
+                "day",
+                Some(json!({"start": "2019-05-01", "end": "2019-05-02"})),
+            ),
+        ],
+    )
+    .await;
+    for (query, want) in [
+        ("2018-02-15", &["month"][..]),
+        ("ge2018-02-28", &["day", "month"]),
+        ("gt2018-02-15", &["day", "month"]),
+        ("gt2018-02", &["day"]),
+        ("ge2018-03", &["day"]),
+        ("eb2018-02-15", &["year"]),
+        ("eb2018-03", &["month", "year"]),
+        ("2017-12-31", &["year"]),
+        ("ne2017-12-31", &["day", "month"]),
+        ("gt2017", &["day", "month"]),
+        ("2019-05-02T10:00:00Z", &["day"]),
+        ("2019-05-03", &[]),
+    ] {
+        assert_eq!(
+            ids(&store, "Encounter", "date", query).await,
+            want,
+            "date={query}"
+        );
+    }
+}
+
+/// D3: `\,` is a literal comma in every OR-split value.
+#[tokio::test]
+async fn escaped_commas_are_literal() {
+    let store = seeded(
+        "escaped-comma",
+        &["Patient"],
+        &[
+            json!({"resourceType": "Patient", "id": "jr", "name": [{"family": "Smith, Jr"}],
+                   "identifier": [{"system": "urn:s", "value": "a,b"}]}),
+            json!({"resourceType": "Patient", "id": "smith", "name": [{"family": "Smith"}],
+                   "identifier": [{"system": "urn:s", "value": "a"}]}),
+        ],
+    )
+    .await;
+    for (name, value, want) in [
+        ("family:exact", r"Smith\, Jr", &["jr"][..]),
+        ("family", r"smith\, j", &["jr"]),
+        ("family:contains", r"h\, J", &["jr"]),
+        ("identifier", r"urn:s|a\,b", &["jr"]),
+        ("identifier", r"a\,b", &["jr"]),
+        ("identifier", r"a\,b,a", &["jr", "smith"]),
+        ("_id", r"jr\,smith", &[]),
+        ("_id", "jr,smith", &["jr", "smith"]),
+    ] {
+        assert_eq!(
+            ids(&store, "Patient", name, value).await,
+            want,
+            "{name}={value}"
+        );
+    }
+}
+
+/// D4: quantities sort by magnitude, not by their lexical form.
+#[tokio::test]
+async fn quantity_sort_is_numeric() {
+    let obs = |id: &str, value: u32| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+               "code": {"text": "x"}, "valueQuantity": {"value": value}})
+    };
+    let store = seeded(
+        "numeric-sort",
+        &["Observation"],
+        &[obs("hundred", 100), obs("nine", 9), obs("ten", 10)],
+    )
+    .await;
+    for (descending, want) in [
+        (false, ["nine", "ten", "hundred"]),
+        (true, ["hundred", "ten", "nine"]),
+    ] {
+        let got = store
+            .search_full(
+                "Observation",
+                &[],
+                10,
+                0,
+                &[SortKey {
+                    code: "value-quantity".into(),
+                    descending,
+                }],
+                false,
+            )
+            .await
+            .expect("sorted search");
+        assert_eq!(got.ids, want, "descending={descending}");
+    }
+}
+
+/// D5 and D9 do not arise on SQLite; this pins that equality stays
+/// case-sensitive and that `[` is not a wildcard.
+#[tokio::test]
+async fn equality_is_case_sensitive_and_brackets_are_literal() {
+    let store = seeded(
+        "literal",
+        &["Patient", "Observation"],
+        &[
+            json!({"resourceType": "Patient", "id": "a", "name": [{"family": "a[bc]d"}]}),
+            json!({"resourceType": "Patient", "id": "A", "name": [{"family": "abd"}]}),
+            json!({"resourceType": "Observation", "id": "o", "status": "final",
+                   "code": {"text": "x"}, "subject": {"reference": "Patient/a"}}),
+        ],
+    )
+    .await;
+    assert_eq!(
+        ids(&store, "Observation", "subject", "Patient/a").await,
+        ["o"]
+    );
+    assert!(
+        ids(&store, "Observation", "subject", "Patient/A")
+            .await
+            .is_empty()
+    );
+    assert_eq!(ids(&store, "Patient", "_id", "A").await, ["A"]);
+    assert!(
+        ids(&store, "Patient", "family:exact", "ABD")
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        ids(&store, "Patient", "family:contains", "[bc]").await,
+        ["a"]
+    );
+}
+
+/// D6: an acknowledged destructive upgrade that removes a whole resource type,
+/// with data in its child tables, lands completely.
+#[tokio::test]
+async fn removing_a_resource_type_drops_all_its_tables() {
+    let db = scratch("drop-type").join("fhir.sqlite");
+    let full = sampled(&["Patient", "Basic"]);
+    let store = SqliteStore::open(&db, Arc::new(full)).await.expect("open");
+    store.init("full").await.expect("init");
+    store
+        .put(
+            &json!({"resourceType": "Basic", "id": "b", "code": {"coding": [{"code": "c"}]},
+                    "identifier": [{"value": "v"}]}),
+            &Audit::cli(),
+        )
+        .await
+        .expect("seed Basic");
+    drop(store);
+
+    let store = SqliteStore::open(&db, Arc::new(sampled(&["Patient"])))
+        .await
+        .expect("reopen");
+    store.upgrade("reduced", true).await.expect("upgrade");
+    assert_eq!(
+        store.installed_checksum().await.expect("checksum"),
+        Some("reduced".to_string())
+    );
+    let again = store.upgrade("reduced", true).await.expect("again");
+    assert_eq!(again.destructive, 0);
+}
+
+/// D7: a history chain at `i64::MAX` refuses further versions with an error
+/// from every writer, never a panic or a wrapped counter.
+#[tokio::test]
+async fn an_exhausted_version_counter_is_an_error() {
+    let dir = scratch("overflow");
+    let db = dir.join("fhir.sqlite");
+    let map = Arc::new(sampled(&["Patient"]));
+    let store = SqliteStore::open(&db, map).await.expect("open");
+    store.init("overflow").await.expect("init");
+    let patient = json!({"resourceType": "Patient", "id": "p"});
+    store.put(&patient, &Audit::cli()).await.expect("v1");
+
+    let schema = store.schema().to_string();
+    let conn = rusqlite::Connection::open(dir.join(format!("fhir-{schema}.sqlite")))
+        .expect("open attached db");
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('patient_history')")
+        .expect("prepare")
+        .query_map([], |r| r.get(0))
+        .expect("columns")
+        .collect::<Result<_, _>>()
+        .expect("column names");
+    let select: Vec<String> = columns
+        .iter()
+        .map(|c| {
+            if c == "version_id" {
+                i64::MAX.to_string()
+            } else {
+                format!("\"{c}\"")
+            }
+        })
+        .collect();
+    let list: Vec<String> = columns.iter().map(|c| format!("\"{c}\"")).collect();
+    conn.execute_batch(&format!(
+        "INSERT INTO patient_history ({}) SELECT {} FROM patient_history",
+        list.join(", "),
+        select.join(", ")
+    ))
+    .expect("plant the last version");
+    drop(conn);
+
+    for (what, message) in [
+        ("put", store.put(&patient, &Audit::cli()).await.map(|_| ())),
+        (
+            "delete",
+            store
+                .delete("Patient", "p", &Audit::cli())
+                .await
+                .map(|_| ()),
+        ),
+        (
+            "purge",
+            store.purge("Patient", "p", &Audit::cli()).await.map(|_| ()),
+        ),
+    ] {
+        let err = message.expect_err(what).to_string();
+        assert!(err.contains("version_id overflow"), "{what}: {err}");
+    }
+    assert!(store.get("Patient", "p").await.expect("get").is_some());
+}

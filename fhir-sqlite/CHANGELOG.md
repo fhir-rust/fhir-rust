@@ -12,6 +12,17 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased
+
+Search and store fixes. No schema change or migration is needed.
+
+- **Behaviour change:** `date=gt`/`ge` no longer return resources that have no value for a Period-capable date parameter.
+- **Behaviour change:** a Period with an end but no start now begins in the open past, so `lt`, `le` and `eq` (and `ne` accordingly) treat it as such. An absent Period still matches no date comparison.
+- **Behaviour change:** a year, month or day precision `Period.end` now covers that whole span: `date=2018-02-15` finds a Period ending `2018-02`, and `eb2018-02-15` no longer does.
+- `\,` in a search value is a literal comma and `\\` a literal backslash, in every comma-separated value including `_id` and conditional criteria.
+- `_sort` on a quantity or number orders numerically, not as text.
+- `purge` returns an error, instead of panicking, when the version counter is exhausted.
+
 ## 0.6.6 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump. **Known gap:** timestamp sort values are now normalized to UTC with six fractional digits and a `Z`; rows written by earlier releases keep their old form and are not rewritten by `upgrade` or `backfill_norm`, so a date search can miss them until a backfill exists.

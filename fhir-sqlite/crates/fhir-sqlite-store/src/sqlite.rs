@@ -3975,7 +3975,9 @@ impl SqliteStore {
             let erased = u64::try_from(erased)
                 .map_err(|_| StoreError::Other("erased row count exceeds u64".to_string()))?;
 
-            let tomb_version = last_version + 1;
+            let tomb_version = last_version
+                .checked_add(1)
+                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
             let pre = crate::chain::preimage(&id, tomb_version, &ts, "X", None, &audit.actor);
             let (row_hash, row_sha3) =
                 crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);

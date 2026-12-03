@@ -9,6 +9,8 @@ mod history_page;
 mod redaction;
 #[path = "main/roundtrip_types.rs"]
 mod roundtrip_types;
+#[path = "main/search_defects.rs"]
+mod search_defects;
 #[path = "main/sqlite_store.rs"]
 mod sqlite_store;
 #[path = "main/upgrade.rs"]

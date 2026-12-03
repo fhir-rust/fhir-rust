@@ -20,8 +20,9 @@
 //! - **Dates need no cast.** They are stored as fixed-width ISO-8601 in UTC
 //!   (M14.12), so lexicographic order already is chronological order — which is
 //!   the whole reason for fixing the width.
-//! - **`infinity` becomes a sentinel string**, `9999-12-31T23:59:59.999999Z`,
-//!   for the same reason: it has to sort above every real timestamp *as text*.
+//! - **There is no `infinity`.** An open end of a Period is spelled as "the
+//!   bound is NULL and the other one is not", so that an absent Period (both
+//!   NULL) matches nothing.
 //! - **`ILIKE` becomes `LIKE`.** SQLite's `LIKE` is case-insensitive for ASCII
 //!   only, but that is not what carries correctness here: every non-exact string
 //!   comparison runs against the folded column, whose value came from Rust's
@@ -31,7 +32,7 @@ use fhir_sqlite_map::fold::{fold, prefix_upper};
 use fhir_sqlite_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, UtcFormat, classify_reference, date_bounds_utc, date_bounds_ymd, date_prefix,
-    like_escape, num_prefix, numeric_pred,
+    like_escape, num_prefix, numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -79,7 +80,14 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         | TargetKind::Quantity { value: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
     };
-    Ok(format!("p.\"{col}\""))
+    Ok(match &t.kind {
+        // Decimals are stored as their lexical text (M3.6), which orders "10"
+        // before "9"; sort them by magnitude, as the predicates compare them.
+        TargetKind::Number { .. } | TargetKind::Quantity { .. } => {
+            format!("CAST(p.\"{col}\" AS REAL)")
+        }
+        _ => format!("p.\"{col}\""),
+    })
 }
 
 /// Build `SELECT id FROM base WHERE …` for raw query parameters
@@ -108,10 +116,10 @@ pub fn build_search_sql(
             )));
         }
         if name == "_id" {
-            let ors: Vec<String> = value
-                .split(',')
+            let ors: Vec<String> = split_or(value)
+                .into_iter()
                 .map(|v| {
-                    binds.push(v.to_string());
+                    binds.push(v);
                     format!("p.\"id\" = ?{}", binds.len())
                 })
                 .collect();
@@ -120,11 +128,11 @@ pub fn build_search_sql(
         }
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
-            for v in value.split(',') {
+            for v in split_or(value) {
                 ors.push(date_pred_with(
                     "p.\"last_updated\"",
                     None,
-                    v,
+                    &v,
                     DateStorage::LastUpdated,
                     &mut binds,
                 )?);
@@ -283,10 +291,10 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in value.split(',') {
+    for v in split_or(value) {
         for t in &def.targets {
             let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
-            let pred = target_pred(def, t, v, modifier, cols, binds)?;
+            let pred = target_pred(def, t, &v, modifier, cols, binds)?;
             let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -450,13 +458,21 @@ fn target_pred(
         }
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».\"{lo}\"");
-            let hi_c = hi.as_ref().map(|h| format!("«c».\"{h}\""));
+            // The generator names a Period's sort column after the column
+            // holding the submitted text, which keeps the stated precision.
+            let end = hi.as_ref().map(|h| PeriodEnd {
+                sort: format!("«c».\"{h}\""),
+                text: h
+                    .strip_suffix("_sort")
+                    .filter(|raw| cols.iter().any(|c| c.name == *raw && c.ty == ColTy::Text))
+                    .map(|raw| format!("«c».\"{raw}\"")),
+            });
             let storage = if cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date) {
                 DateStorage::Date
             } else {
                 DateStorage::Timestamptz
             };
-            date_pred_with(&lo_c, hi_c.as_deref(), value, storage, binds)
+            date_pred_with(&lo_c, end.as_ref(), value, storage, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -535,6 +551,41 @@ enum DateStorage {
     LastUpdated,
 }
 
+/// The end of a Period-capable date target.
+struct PeriodEnd {
+    /// Derived sort column: the *first* instant of the stated end.
+    sort: String,
+    /// The submitted text, which says how much time that end covers.
+    text: Option<String>,
+}
+
+impl PeriodEnd {
+    /// "The stated end covers that text": true when the end has year, month or
+    /// day precision and its span includes, or lies after, the instant `x`.
+    fn partial_reaches(text: &str, x: &str) -> String {
+        format!("(length({text}) <= 10 AND {text} >= substr({x}, 1, length({text})))")
+    }
+
+    /// The end is present and some of the time it covers is at or after `x`.
+    /// A `Period.end` of "2018-02" includes the whole of February.
+    fn reaches(&self, x: &str) -> String {
+        let sort = &self.sort;
+        match &self.text {
+            Some(t) => format!("({sort} >= {x} OR {})", Self::partial_reaches(t, x)),
+            None => format!("{sort} >= {x}"),
+        }
+    }
+
+    /// The end is present and everything it covers is before `x`.
+    fn before(&self, x: &str) -> String {
+        let sort = &self.sort;
+        match &self.text {
+            Some(t) => format!("({sort} < {x} AND NOT {})", Self::partial_reaches(t, x)),
+            None => format!("{sort} < {x}"),
+        }
+    }
+}
+
 /// FHIR date comparison against a derived sort column (plus an end column
 /// for Periods, where equality means overlap).
 #[cfg(test)]
@@ -544,12 +595,19 @@ fn date_pred(
     value: &str,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
-    date_pred_with(lo_col, hi_col, value, DateStorage::Timestamptz, binds)
+    let end = hi_col.map(|h| PeriodEnd {
+        sort: h.to_string(),
+        text: None,
+    });
+    date_pred_with(lo_col, end.as_ref(), value, DateStorage::Timestamptz, binds)
 }
 
+/// For a Period, a missing start is -infinity and a missing end +infinity, but
+/// a Period with neither (the element is absent) matches no comparison, `ne`
+/// included.
 fn date_pred_with(
     lo_col: &str,
-    hi_col: Option<&str>,
+    end: Option<&PeriodEnd>,
     value: &str,
     storage: DateStorage,
     binds: &mut Vec<String>,
@@ -562,26 +620,43 @@ fn date_pred_with(
     }) else {
         return Err(StoreError::Unsupported("invalid date value".into()));
     };
-    let sentinel = match storage {
-        DateStorage::Timestamptz => "9999-12-31T23:59:59.999999Z",
-        DateStorage::Date => "9999-12-31",
-        DateStorage::LastUpdated => "9999-12-31 23:59:59.999999",
-    };
     // Bind lazily: each comparison binds only the bound(s) it actually uses.
     let bind = |binds: &mut Vec<String>, v: &str| {
         binds.push(v.to_string());
         format!("?{}", binds.len())
     };
-    let end = hi_col.map(|h| h.to_string());
+    // Starts before `x`; a Period with only an end started in the open past.
+    let starts_before = |x: &str| match end {
+        Some(e) => format!(
+            "({lo_col} < {x} OR ({lo_col} IS NULL AND {} IS NOT NULL))",
+            e.sort
+        ),
+        None => format!("{lo_col} < {x}"),
+    };
+    // Reaches `x`; a Period with only a start runs into the open future.
+    let ends_at_or_after = |x: &str| match end {
+        Some(e) => format!(
+            "({} OR ({} IS NULL AND {lo_col} IS NOT NULL))",
+            e.reaches(x),
+            e.sort
+        ),
+        None => format!("{lo_col} >= {x}"),
+    };
     Ok(match prefix {
         "eq" | "ne" => {
-            let inner = match &end {
-                // Period overlap: starts before the range ends, ends after
-                // it begins (open-ended periods overlap everything later).
+            let inner = match end {
+                // Period overlap: starts before the range ends, ends after it
+                // begins. The two arms are NULL, not true, for an absent
+                // Period, so neither `eq` nor `ne` matches it.
                 Some(e) => {
                     let hi_b = bind(binds, &hi_val);
                     let lo_b = bind(binds, &lo_val);
-                    format!("({lo_col} < {hi_b} AND coalesce({e}, '{sentinel}') >= {lo_b})")
+                    let reaches = e.reaches(&lo_b);
+                    format!(
+                        "(({lo_col} < {hi_b} AND ({} IS NULL OR {reaches})) \
+                         OR ({lo_col} IS NULL AND {reaches}))",
+                        e.sort
+                    )
                 }
                 None => {
                     let lo_b = bind(binds, &lo_val);
@@ -595,38 +670,20 @@ fn date_pred_with(
                 format!("NOT {inner}")
             }
         }
-        "lt" => {
-            let lo_b = bind(binds, &lo_val);
-            format!("{lo_col} < {lo_b}")
-        }
+        "lt" => starts_before(&bind(binds, &lo_val)),
+        "le" => starts_before(&bind(binds, &hi_val)),
+        "gt" => ends_at_or_after(&bind(binds, &hi_val)),
+        "ge" => ends_at_or_after(&bind(binds, &lo_val)),
         "eb" => {
             let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("{e} < {lo_b}"),
+            match end {
+                Some(e) => e.before(&lo_b),
                 None => format!("{lo_col} < {lo_b}"),
-            }
-        }
-        "gt" => {
-            let hi_b = bind(binds, &hi_val);
-            match &end {
-                Some(e) => format!("coalesce({e}, '{sentinel}') >= {hi_b}"),
-                None => format!("{lo_col} >= {hi_b}"),
             }
         }
         "sa" => {
             let hi_b = bind(binds, &hi_val);
             format!("{lo_col} >= {hi_b}")
-        }
-        "ge" => {
-            let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("coalesce({e}, '{sentinel}') >= {lo_b}"),
-                None => format!("{lo_col} >= {lo_b}"),
-            }
-        }
-        "le" => {
-            let hi_b = bind(binds, &hi_val);
-            format!("{lo_col} < {hi_b}")
         }
         other => {
             return Err(StoreError::Unsupported(format!(
@@ -789,7 +846,8 @@ mod tests {
         let mut binds = Vec::new();
         assert_eq!(
             date_pred("start", Some("finish"), "2024", &mut binds).unwrap(),
-            "(start < ?1 AND coalesce(finish, '9999-12-31T23:59:59.999999Z') >= ?2)"
+            "((start < ?1 AND (finish IS NULL OR finish >= ?2)) \
+             OR (start IS NULL AND finish >= ?2))"
         );
         assert_eq!(
             binds,
@@ -1208,7 +1266,7 @@ mod tests {
                     system: None,
                     code: None,
                 },
-                "p.\"quantity_value\"",
+                "CAST(p.\"quantity_value\" AS REAL)",
             ),
             (
                 "reference-sort",
@@ -1290,11 +1348,11 @@ mod tests {
         for (value, expected) in [
             (
                 "gt2024",
-                "coalesce(finish, '9999-12-31T23:59:59.999999Z') >= ?1",
+                "(finish >= ?1 OR (finish IS NULL AND start IS NOT NULL))",
             ),
             (
-                "ge2024",
-                "coalesce(finish, '9999-12-31T23:59:59.999999Z') >= ?1",
+                "lt2024",
+                "(start < ?1 OR (start IS NULL AND finish IS NOT NULL))",
             ),
         ] {
             let mut binds = Vec::new();
