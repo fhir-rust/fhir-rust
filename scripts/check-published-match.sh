@@ -75,7 +75,10 @@ name_matches() {
   return 1
 }
 
-WORK="$(mktemp -d)"
+# An explicit template: macOS's bare `mktemp -d` ignores TMPDIR, so a stray
+# Cargo.toml in the system temp directory captured every probe project with no
+# way to point elsewhere.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/published-match.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 # Files that legitimately differ between a local package and a published one,
