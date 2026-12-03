@@ -204,6 +204,9 @@ jobs:
       # by every model.
       - run: 'cargo test --features r2 --test main -- roundtrip_r2_spec::'
       - run: 'cargo test --test main -- content_reference::'
+      # The per-release instance tests are cfg-gated, so DSTU2 and R6 run only
+      # when their features are named; r3, r4 and r4b run in the step below.
+      - run: 'cargo test --features "r2 r6" --test main -- maximal_instances::'
       - run: cargo build --all-targets --features "r3 r4 r4b xml client"
       - run: cargo test --features "r3 r4 r4b xml client"
       - run: cargo clippy --all-targets --features "r3 r4 r4b xml client" -- -D warnings
