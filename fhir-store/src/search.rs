@@ -14,6 +14,42 @@ pub struct SortKey {
     pub descending: bool,
 }
 
+/// Split a search parameter value into its OR alternatives.
+///
+/// An unescaped comma separates alternatives; `\,` is a literal comma and
+/// `\\` a literal backslash (FHIR search, "Escaping Search Parameters").
+/// Any other backslash sequence (`\|`, `\$`) is left as written for the
+/// caller that splits on that character.
+///
+/// ```
+/// use fhir_store::search::split_or;
+/// assert_eq!(split_or(r"a,b"), ["a", "b"]);
+/// assert_eq!(split_or(r"Smith\, Jr"), ["Smith, Jr"]);
+/// assert_eq!(split_or(r"a\\,b"), [r"a\", "b"]);
+/// ```
+#[must_use]
+pub fn split_or(value: &str) -> Vec<String> {
+    let mut alternatives = Vec::new();
+    let mut current = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ',' => alternatives.push(std::mem::take(&mut current)),
+            '\\' => match chars.next() {
+                Some(escaped @ (',' | '\\')) => current.push(escaped),
+                Some(other) => {
+                    current.push('\\');
+                    current.push(other);
+                }
+                None => current.push('\\'),
+            },
+            _ => current.push(c),
+        }
+    }
+    alternatives.push(current);
+    alternatives
+}
+
 /// Split a date/dateTime search value into its FHIR comparison prefix and body.
 #[must_use]
 pub fn date_prefix(v: &str) -> (&str, &str) {
@@ -619,6 +655,15 @@ pub fn classify_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_or_honours_escaped_commas_and_keeps_other_escapes() {
+        assert_eq!(split_or(""), [""]);
+        assert_eq!(split_or(",b,"), ["", "b", ""]);
+        assert_eq!(split_or(r"a\,b,c"), ["a,b", "c"]);
+        assert_eq!(split_or(r"x\|y"), [r"x\|y"], "left for the token split");
+        assert_eq!(split_or(r"x\"), [r"x\"], "a trailing backslash is literal");
+    }
 
     #[test]
     fn year_9999_is_searchable_not_refused() {
