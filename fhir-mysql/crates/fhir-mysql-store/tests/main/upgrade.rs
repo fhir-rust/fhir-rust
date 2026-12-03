@@ -595,3 +595,225 @@ async fn a_second_reshred_upgrade_carries_nothing() {
     assert_eq!(second.reshredded, 0, "nothing left to carry");
     assert_eq!(second.additive, 0, "and nothing left to add");
 }
+
+/// A live schema for `want`, holding one patient with `multipleBirthBoolean`.
+async fn installed(schema: &str, want: &[&str]) -> Option<(RelMap, MySqlStore)> {
+    let map = sampled(schema, want)?;
+    let store = MySqlStore::connect(&dsn()?, Arc::new(map.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old-sum").await.expect("init");
+    store
+        .put(
+            &json!({"resourceType": "Patient", "id": "keep",
+                    "multipleBirthBoolean": true}),
+            &fhir_mysql_store::Audit::default(),
+        )
+        .await
+        .expect("seed");
+    Some((map, store))
+}
+
+async fn reconnect(map: RelMap) -> MySqlStore {
+    MySqlStore::connect(&dsn().expect("dsn"), Arc::new(map))
+        .await
+        .expect("reconnect")
+}
+
+async fn assert_still_readable(old: RelMap) {
+    let got = reconnect(old)
+        .await
+        .get("Patient", "keep")
+        .await
+        .expect("get")
+        .expect("kept");
+    assert_eq!(got["multipleBirthBoolean"], true);
+}
+
+/// Dropping a resource type needs the flag, and refusing drops nothing.
+#[tokio::test]
+async fn dropping_a_resource_type_is_refused_without_the_flag() {
+    let Some((full, store)) = installed("fhir_mysql_up_keept", &["Patient", "Basic"]).await else {
+        return;
+    };
+    let before = store.table_count().await.expect("count");
+    let mut reduced = full;
+    reduced.resources.remove("Basic");
+    let store = reconnect(reduced).await;
+    let msg = store
+        .upgrade("new-sum", false)
+        .await
+        .expect_err("refused without the flag")
+        .to_string();
+    assert!(
+        msg.contains("destructive") && msg.contains("DROP TABLE"),
+        "{msg}"
+    );
+    assert_eq!(store.table_count().await.expect("count"), before);
+    store.drop_schema().await.expect("drop");
+}
+
+/// With the flag, a resource type that left the map has its tables dropped and
+/// the others keep their data.
+///
+/// `diff_maps` collects the `DROP TABLE`s in `HashMap` order, so a base table
+/// is usually dropped while its children still reference it (error 3730),
+/// leaving a partial schema.
+#[tokio::test]
+#[ignore = "DEFECT mysql.rs diff_maps: DROP TABLE order ignores foreign keys (error 3730)"]
+async fn an_acknowledged_destructive_upgrade_drops_what_left_the_map() {
+    let Some((full, store)) = installed("fhir_mysql_up_dropt", &["Patient", "Basic"]).await else {
+        return;
+    };
+    let before = store.table_count().await.expect("count");
+    let mut reduced = full.clone();
+    let gone = reduced.resources.remove("Basic").expect("Basic");
+    let store = reconnect(reduced.clone()).await;
+
+    let report = store.upgrade("new-sum", true).await.expect("upgrade");
+    assert_eq!(report.additive, 0);
+    assert!(report.destructive > 0);
+    let tables = store.table_count().await.expect("count");
+    let dropped = before - tables;
+    assert!(
+        dropped > 0 && dropped <= gone.tables.len(),
+        "{dropped} of {}",
+        gone.tables.len()
+    );
+    assert_eq!(
+        store.installed_checksum().await.expect("sum").as_deref(),
+        Some("new-sum")
+    );
+    assert_still_readable(reduced).await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// M14.35: a statement that fails part-way is reported as leaving a partial
+/// schema, and the install is not recorded as upgraded.
+#[tokio::test]
+async fn a_failed_upgrade_reports_a_partial_schema_and_keeps_the_old_checksum() {
+    let Some((full, store)) = installed("fhir_mysql_up_fail", &["Patient"]).await else {
+        return;
+    };
+    // Something is already sitting where the upgrade wants to create a table.
+    store
+        .exec_raw("CREATE TABLE `fhir_mysql_up_fail`.`basic` (`x` INT)")
+        .await
+        .expect("squat");
+    let mut wider = sampled("fhir_mysql_up_fail", &["Patient", "Basic"]).expect("map");
+    wider.schema.clone_from(&full.schema);
+    let store = reconnect(wider).await;
+    let msg = store
+        .upgrade("new-sum", false)
+        .await
+        .expect_err("the table already exists")
+        .to_string();
+    assert!(
+        msg.contains("M14.35") && msg.contains("already been applied"),
+        "{msg}"
+    );
+    assert!(msg.contains("statement was:"), "{msg}");
+    assert_eq!(
+        store.installed_checksum().await.expect("sum").as_deref(),
+        Some("old-sum")
+    );
+    assert_still_readable(full).await;
+    store.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn a_damaged_stored_map_asset_is_named_not_guessed_around() {
+    let Some((_, store)) = installed("fhir_mysql_up_badasset", &["Patient"]).await else {
+        return;
+    };
+    for (stored, says) in [("zz", "bad hex asset"), ("00ff", "asset unreadable")] {
+        store
+            .exec_raw(&format!(
+                "UPDATE `fhir_mysql_up_badasset`.`fhir_mysql_meta` \
+                 SET `value` = '{stored}' WHERE `key` = 'map_asset'"
+            ))
+            .await
+            .expect("damage");
+        let msg = store
+            .upgrade("new-sum", true)
+            .await
+            .expect_err(stored)
+            .to_string();
+        assert!(msg.contains(says), "{stored}: {msg}");
+    }
+    store.drop_schema().await.expect("drop");
+}
+
+/// M14.38: a re-shred that cannot write the new shape rolls that resource
+/// back and drops nothing.
+#[tokio::test]
+async fn a_failed_reshred_leaves_the_resource_where_it_was() {
+    let Some((full, _)) = installed("fhir_mysql_up_rsfail", &["Patient"]).await else {
+        return;
+    };
+    // A new map that cannot shred the stored resource at all. The failure
+    // comes after the old base row was deleted inside the transaction.
+    let mut broken = with_multiple_birth_moved(&full);
+    let rm = broken.resources.get_mut("Patient").expect("Patient");
+    for node in &mut rm.nodes {
+        for e in &mut node.elems {
+            if e.json == "multipleBirth" {
+                // No longer a choice, so `multipleBirthBoolean` is unknown.
+                e.table = None;
+                e.kind = fhir_mysql_map::model::ElemKind::Spill;
+            }
+        }
+    }
+    let store = reconnect(broken).await;
+    let result = store
+        .upgrade_with(
+            "new-sum",
+            fhir_mysql_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await;
+    assert!(
+        matches!(result, Err(fhir_mysql_store::StoreError::Shred(_))),
+        "{result:?}"
+    );
+    assert_eq!(
+        store.installed_checksum().await.expect("sum").as_deref(),
+        Some("old-sum")
+    );
+    assert_still_readable(full).await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// A re-shred reads and rewrites by base table, so a renamed base table is
+/// refused before any row is touched.
+#[tokio::test]
+async fn a_reshred_refuses_a_renamed_base_table() {
+    let Some((full, _)) = installed("fhir_mysql_up_rename", &["Patient"]).await else {
+        return;
+    };
+    let mut renamed = with_multiple_birth_moved(&full);
+    renamed
+        .resources
+        .get_mut("Patient")
+        .expect("Patient")
+        .tables[0]
+        .name = "patient_v2".into();
+    let store = reconnect(renamed).await;
+    let msg = store
+        .upgrade_with(
+            "new-sum",
+            fhir_mysql_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect_err("renamed base table")
+        .to_string();
+    assert!(msg.contains("base table renamed"), "{msg}");
+    assert_still_readable(full).await;
+    store.drop_schema().await.expect("drop");
+}

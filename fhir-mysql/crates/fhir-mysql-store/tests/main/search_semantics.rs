@@ -1,0 +1,622 @@
+//! Search semantics against a live server (P6.2, P6.3, P6.5, P6.6, P6.8).
+//!
+//! Every assertion is on *which resources come back*, not on the SQL text:
+//! a predicate that compiles and selects the wrong set is the failure that
+//! matters. One schema per test, seeded once and queried many times, because
+//! installing InnoDB tables is the slow part.
+
+use std::sync::Arc;
+
+use fhir_mysql_map::model::{RelMap, TargetKind};
+use fhir_mysql_store::StoreError;
+use fhir_mysql_store::mysql::MySqlStore;
+use fhir_mysql_store::mysql_search::SortKey;
+use serde_json::{Value, json};
+
+use crate::common;
+
+pub(crate) fn sampled(schema: &str, want: &[&str]) -> RelMap {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
+    let mut m = RelMap::from_gz_bytes(&std::fs::read(path).expect("asset")).expect("map");
+    m.resources.retain(|k, _| want.contains(&k.as_str()));
+    assert_eq!(m.resources.len(), want.len(), "{want:?}");
+    m.schema = schema.to_string();
+    m
+}
+
+async fn installed(map: RelMap, seed: &[Value]) -> Option<MySqlStore> {
+    let store = MySqlStore::connect(common::dsn()?, Arc::new(map))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("search").await.expect("init");
+    for r in seed {
+        store
+            .put(r, &fhir_mysql_store::Audit::default())
+            .await
+            .expect("seed");
+    }
+    Some(store)
+}
+
+fn pairs(params: &[(&str, &str)]) -> Vec<(String, String)> {
+    params
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect()
+}
+
+/// The ids a one-parameter search returns, in id order.
+async fn ids(store: &MySqlStore, rtype: &str, name: &str, value: &str) -> Vec<String> {
+    store
+        .search(rtype, &pairs(&[(name, value)]), 100, 0)
+        .await
+        .unwrap_or_else(|e| panic!("{rtype}?{name}={value}: {e}"))
+}
+
+macro_rules! finds {
+    ($store:expr, $rtype:expr, $($name:expr, $value:expr => $want:expr;)+) => {$(
+        let want: &[&str] = &$want;
+        assert_eq!(
+            ids(&$store, $rtype, $name, $value).await,
+            want,
+            "{}?{}={}", $rtype, $name, $value
+        );
+    )+};
+}
+
+/// The refusal message for a search that must not run.
+async fn refused(store: &MySqlStore, rtype: &str, name: &str, value: &str) -> String {
+    match store.search(rtype, &pairs(&[(name, value)]), 10, 0).await {
+        Err(StoreError::Unsupported(m)) => m,
+        other => panic!("{rtype}?{name}={value} must be refused, got {other:?}"),
+    }
+}
+
+fn people() -> Vec<Value> {
+    vec![
+        json!({"resourceType": "Organization", "id": "org1", "name": "Acme Clinic"}),
+        json!({"resourceType": "Organization", "id": "org2", "name": "Beta"}),
+        json!({"resourceType": "Patient", "id": "p1", "active": true, "gender": "female",
+               "birthDate": "1980-05-05",
+               "name": [{"family": "Müller", "given": ["Anna"]}],
+               "identifier": [{"system": "urn:mrn", "value": "A1"}],
+               "managingOrganization": {"reference": "Organization/org2"},
+               "generalPractitioner": [{"reference": "Organization/org1"}]}),
+        json!({"resourceType": "Patient", "id": "p2", "active": false, "gender": "male",
+               "birthDate": "1990-01-01",
+               "name": [{"family": "Smith"}],
+               "identifier": [{"value": "A1"}],
+               "managingOrganization": {"reference": "Organization/org1"}}),
+        json!({"resourceType": "Patient", "id": "p3",
+               "name": [{"family": "100%_sure"}],
+               "identifier": [{"system": "urn:other", "value": "B2"}],
+               "managingOrganization":
+                   {"reference": "http://other.example/fhir/Organization/org9"}}),
+    ]
+}
+
+#[tokio::test]
+async fn string_token_reference_and_date_parameters_select_the_right_patients() {
+    let map = sampled("fhir_mysql_s_people", &["Patient", "Organization"]);
+    let Some(s) = installed(map, &people()).await else {
+        return;
+    };
+
+    // P6.2 / P6.6: folded prefix by default; `:exact` is the literal string.
+    finds!(s, "Patient",
+        "family", "mull" => ["p1"];
+        "family", "MÜLL" => ["p1"];
+        "family", "uller" => [];
+        "family:text", "smi" => ["p2"];
+        "family:contains", "ULL" => ["p1"];
+        "family:exact", "Müller" => ["p1"];
+        "family:exact", "Smith" => ["p2"];
+        "family:exact", "Müll" => [];
+        // LIKE metacharacters in the term are literals, not wildcards.
+        "family:contains", "%" => ["p3"];
+        "family:contains", "_" => ["p3"];
+        "family:contains", "0%_s" => ["p3"];
+        "name", "anna" => ["p1"];
+        "family", "smith,mull" => ["p1", "p2"];
+        "family", "" => ["p1", "p2", "p3"];
+    );
+
+    // Token: system|code, |code, system|, bare code.
+    finds!(s, "Patient",
+        "identifier", "A1" => ["p1", "p2"];
+        "identifier", "urn:mrn|A1" => ["p1"];
+        "identifier", "|A1" => ["p2"];
+        "identifier", "urn:mrn|" => ["p1"];
+        "identifier", "urn:mrn|B2" => [];
+        "gender", "male" => ["p2"];
+        "gender", "|male" => ["p2"];
+        // A bare code element has no system, so a qualified token matches nothing.
+        "gender", "urn:x|male" => [];
+        "active", "true" => ["p1"];
+        "active", "false" => ["p2"];
+        "active", "|true" => ["p1"];
+        // Must not be coerced to false by the TINYINT column.
+        "active", "yes" => [];
+    );
+
+    // P6.2 date prefixes on a day-precision element.
+    finds!(s, "Patient",
+        "birthdate", "1980" => ["p1"];
+        "birthdate", "1980-05" => ["p1"];
+        "birthdate", "eq1980-05-05" => ["p1"];
+        "birthdate", "ne1980-05-05" => ["p2"];
+        "birthdate", "lt1990-01-01" => ["p1"];
+        "birthdate", "le1990-01-01" => ["p1", "p2"];
+        "birthdate", "gt1980-05-05" => ["p2"];
+        "birthdate", "ge1980-05-05" => ["p1", "p2"];
+        "birthdate", "sa1980-05-05" => ["p2"];
+        "birthdate", "eb1990-01-01" => ["p1"];
+        "birthdate", "1980,1990" => ["p1", "p2"];
+    );
+
+    // References: Type/id, bare id, :Type, URL, and the never-matching shapes.
+    finds!(s, "Patient",
+        "organization", "Organization/org1" => ["p2"];
+        "organization", "org1" => ["p2"];
+        "organization:Organization", "org2" => ["p1"];
+        "organization:Patient", "org1" => [];
+        "organization", "Patient/org1" => [];
+        "organization", "http://other.example/fhir/Organization/org9" => ["p3"];
+        "general-practitioner", "Organization/org1" => ["p1"];
+    );
+
+    // Chains, through a base-table reference and through a child-table one.
+    finds!(s, "Patient",
+        "organization:Organization.name", "acme" => ["p2"];
+        "organization:Organization.name", "beta" => ["p1"];
+        "organization:Organization.name:exact", "Beta" => ["p1"];
+        "organization:Organization.name", "nobody" => [];
+        "general-practitioner:Organization.name", "acme" => ["p1"];
+        "general-practitioner:Organization.name", "beta" => [];
+        // A type the parameter cannot point at matches nothing.
+        "organization:Patient.family", "smith" => [];
+    );
+
+    // _id and _lastUpdated.
+    finds!(s, "Patient",
+        "_id", "p2" => ["p2"];
+        "_id", "p3,p1" => ["p1", "p3"];
+        "_lastUpdated", "gt2000-01-01" => ["p1", "p2", "p3"];
+        "_lastUpdated", "lt2000-01-01" => [];
+    );
+
+    // Parameters AND together.
+    let both = s
+        .search(
+            "Patient",
+            &pairs(&[("identifier", "A1"), ("birthdate", "gt1985")]),
+            100,
+            0,
+        )
+        .await
+        .expect("and");
+    assert_eq!(both, ["p2"]);
+
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.2: `:exact` is the literal string, and token and uri values are
+/// case-sensitive identifiers. `ddl.rs` emits plain `TEXT` for `ColTy::Text`,
+/// which takes the table default `utf8mb4_0900_ai_ci`, so all three compare
+/// case- and accent-insensitively.
+#[tokio::test]
+#[ignore = "DEFECT ddl.rs col_sql: ColTy::Text is accent/case-insensitive, so :exact, token and uri over-match"]
+async fn exact_token_and_uri_matching_is_case_and_accent_sensitive() {
+    let map = sampled(
+        "fhir_mysql_s_case",
+        &["Patient", "Organization", "ValueSet"],
+    );
+    let mut seed = people();
+    seed.push(
+        json!({"resourceType": "ValueSet", "id": "v1", "status": "active",
+                     "url": "http://example.org/vs/A"}),
+    );
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Patient",
+        "family:exact", "muller" => [];
+        "family:exact", "SMITH" => [];
+        "identifier", "a1" => [];
+        "gender", "MALE" => [];
+    );
+    finds!(s, "ValueSet", "url", "http://example.org/vs/a" => [];);
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.5: what this port cannot answer is refused, never silently ignored or
+/// reinterpreted.
+#[tokio::test]
+async fn unanswerable_searches_are_refused_by_name() {
+    let map = sampled("fhir_mysql_s_refuse", &["Patient", "Organization"]);
+    let Some(s) = installed(map, &people()).await else {
+        return;
+    };
+    for (name, value, says) in [
+        ("nonesuch", "x", "unsupported search parameter"),
+        ("family:bogus", "x", ":bogus"),
+        ("gender:not", "male", ":not"),
+        ("birthdate:missing", "true", ":missing"),
+        ("email", "a@b", "is not supported"),
+        ("_id:exact", "p1", "modifier or chain"),
+        ("_lastUpdated.x", "2020", "modifier or chain"),
+        ("birthdate", "ap1980", "date prefix"),
+        ("birthdate", "yesterday", "invalid date value"),
+        ("_lastUpdated", "soon", "invalid date value"),
+        ("organization:identifier", "x", ":identifier"),
+        ("organization:Patient", "urn:uuid:1", "cannot be combined"),
+        ("organization.name", "acme", "needs an explicit type"),
+        (
+            "nonesuch:Organization.name",
+            "x",
+            "unsupported search parameter",
+        ),
+        ("organization:Nope.name", "x", "unknown chain target"),
+        (
+            "gender:Organization.name",
+            "x",
+            "is not a reference parameter",
+        ),
+        (
+            "organization:Organization.partof:Organization.name",
+            "x",
+            "deeper than one hop",
+        ),
+        ("organization:Organization.nonesuch", "x", "nonesuch"),
+    ] {
+        let msg = refused(&s, "Patient", name, value).await;
+        assert!(msg.contains(says), "{name}={value}: {msg}");
+    }
+    assert!(matches!(
+        s.search("Nonesuch", &[], 10, 0).await,
+        Err(StoreError::Unsupported(m)) if m.contains("unknown resource type")
+    ));
+    for code in ["nonesuch", "family"] {
+        let sort = [SortKey {
+            code: code.into(),
+            descending: false,
+        }];
+        let err = s
+            .search_full("Patient", &[], 10, 0, &sort, false)
+            .await
+            .expect_err("unsortable");
+        assert!(
+            matches!(&err, StoreError::Unsupported(m) if m.contains(code)),
+            "{code}: {err}"
+        );
+    }
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.3: ordering, paging, keyset cursor and `_total`.
+#[tokio::test]
+async fn sorting_paging_and_totals() {
+    let map = sampled("fhir_mysql_s_sort", &["Patient", "Organization"]);
+    let Some(s) = installed(map, &people()).await else {
+        return;
+    };
+    // Nulls sort after values in both directions.
+    for (code, descending, want) in [
+        ("birthdate", false, ["p1", "p2", "p3"]),
+        ("birthdate", true, ["p2", "p1", "p3"]),
+        ("_id", true, ["p3", "p2", "p1"]),
+        ("gender", false, ["p1", "p2", "p3"]),
+        ("gender", true, ["p2", "p1", "p3"]),
+        ("organization", false, ["p2", "p1", "p3"]),
+        // Seeded in id order, so write time ascends with id.
+        ("_lastUpdated", true, ["p3", "p2", "p1"]),
+    ] {
+        let sort = [SortKey {
+            code: code.into(),
+            descending,
+        }];
+        let page = s
+            .search_full("Patient", &[], 10, 0, &sort, false)
+            .await
+            .expect(code);
+        assert_eq!(page.ids, want, "sort {code} desc={descending}");
+        assert_eq!(page.total, None, "no total was asked for");
+    }
+
+    assert_eq!(
+        s.search("Patient", &[], 2, 0).await.expect("page 1"),
+        ["p1", "p2"]
+    );
+    assert_eq!(
+        s.search("Patient", &[], 2, 2).await.expect("page 2"),
+        ["p3"]
+    );
+
+    let page = s
+        .search_full("Patient", &pairs(&[("identifier", "A1")]), 1, 0, &[], true)
+        .await
+        .expect("total");
+    assert_eq!(page.ids, ["p1"]);
+    assert_eq!(
+        page.total,
+        Some(2),
+        "_total counts every match, not the page"
+    );
+
+    // The cursor narrows the page but never the count, with and without a filter.
+    let page = s
+        .search_page("Patient", &[], 10, 0, &[], true, Some("p1"))
+        .await
+        .expect("cursor");
+    assert_eq!(page.ids, ["p2", "p3"]);
+    assert_eq!(page.total, Some(3));
+    let page = s
+        .search_page(
+            "Patient",
+            &pairs(&[("identifier", "A1")]),
+            10,
+            0,
+            &[],
+            true,
+            Some("p1"),
+        )
+        .await
+        .expect("cursor + filter");
+    assert_eq!(page.ids, ["p2"]);
+    assert_eq!(page.total, Some(2));
+    s.drop_schema().await.expect("drop");
+}
+
+fn observations() -> Vec<Value> {
+    let q = |id: &str, subject: &str, value: Value, code: &str| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+               "code": {"text": "x"},
+               "subject": {"reference": subject},
+               "valueQuantity": {"value": value,
+                                 "system": "http://unitsofmeasure.org", "code": code}})
+    };
+    vec![
+        json!({"resourceType": "Patient", "id": "p1", "birthDate": "1980-01-01",
+               "name": [{"family": "Müller"}]}),
+        json!({"resourceType": "Patient", "id": "p2", "birthDate": "1995-01-01",
+               "name": [{"family": "Smith"}]}),
+        q("o1", "Patient/p1", json!(5.04), "mg"),
+        q("o2", "Patient/p2", json!(5.2), "g"),
+        q("o3", "Group/g1", json!(100), "mg"),
+    ]
+}
+
+#[tokio::test]
+async fn quantities_compare_numerically_with_precision_and_units() {
+    let map = sampled("fhir_mysql_s_qty", &["Observation", "Patient"]);
+    let Some(s) = installed(map, &observations()).await else {
+        return;
+    };
+    finds!(s, "Observation",
+        // `5.0` stands for [4.95, 5.05).
+        "value-quantity", "5.0" => ["o1"];
+        "value-quantity", "ne5.0" => ["o2", "o3"];
+        // Text order would put "100" before "9".
+        "value-quantity", "gt9" => ["o3"];
+        "value-quantity", "lt9" => ["o1", "o2"];
+        "value-quantity", "ge5.2" => ["o2", "o3"];
+        "value-quantity", "le5.2" => ["o1", "o2"];
+        // Exponent notation means its value.
+        "value-quantity", "lt1e1" => ["o1", "o2"];
+        "value-quantity", "gt1E1" => ["o3"];
+        // Outside DECIMAL(65,30): compared as a double.
+        "value-quantity", "lt1e40" => ["o1", "o2", "o3"];
+        "value-quantity", "gt1e40" => [];
+        "value-quantity", "gt1|http://unitsofmeasure.org|mg" => ["o1", "o3"];
+        "value-quantity", "gt1||g" => ["o2"];
+        "value-quantity", "gt1|http://unitsofmeasure.org" => ["o1", "o2", "o3"];
+        "value-quantity", "gt1|urn:other|mg" => [];
+    );
+    for bad in ["abc", "gtNaN"] {
+        let msg = refused(&s, "Observation", "value-quantity", bad).await;
+        assert!(msg.contains("invalid number"), "{msg}");
+    }
+
+    finds!(s, "Observation",
+        "subject", "Patient/p1" => ["o1"];
+        "subject", "p2" => ["o2"];
+        "subject:Patient", "p2" => ["o2"];
+        "subject", "Group/g1" => ["o3"];
+        "patient", "p1" => ["o1"];
+        // Chain from a base reference into a child-table string.
+        "subject:Patient.family", "muller" => ["o1"];
+        "subject:Patient.birthdate", "gt1990" => ["o2"];
+        "patient:Patient.family", "smith" => ["o2"];
+    );
+    let page = s
+        .search_full(
+            "Observation",
+            &pairs(&[("subject:Patient.family", "smith"), ("status", "final")]),
+            10,
+            0,
+            &[SortKey {
+                code: "value-quantity".into(),
+                descending: false,
+            }],
+            true,
+        )
+        .await
+        .expect("chain + total");
+    assert_eq!((page.ids, page.total), (vec!["o2".to_string()], Some(1)));
+    s.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn numbers_and_uris() {
+    let ra = |id: &str, probs: &[f64]| {
+        let predictions: Vec<Value> = probs
+            .iter()
+            .map(|p| json!({"probabilityDecimal": p}))
+            .collect();
+        json!({"resourceType": "RiskAssessment", "id": id, "status": "final",
+               "subject": {"reference": "Patient/x"}, "prediction": predictions})
+    };
+    let map = sampled("fhir_mysql_s_num", &["RiskAssessment", "ValueSet"]);
+    let seed = [
+        ra("r1", &[0.5]),
+        ra("r2", &[0.05]),
+        ra("r3", &[0.9, 0.1]),
+        json!({"resourceType": "ValueSet", "id": "v1", "status": "active",
+               "url": "http://example.org/vs/A"}),
+        json!({"resourceType": "ValueSet", "id": "v2", "status": "active",
+               "url": "http://example.org/vs/B"}),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "RiskAssessment",
+        "probability", "0.50" => ["r1"];
+        "probability", "gt0.4" => ["r1", "r3"];
+        "probability", "lt0.08" => ["r2"];
+        "probability", "ge0.9" => ["r3"];
+        "probability", "le0.05" => ["r2"];
+        "probability", "gt8e-1" => ["r3"];
+    );
+    let msg = refused(&s, "RiskAssessment", "probability", "high").await;
+    assert!(msg.contains("invalid number"), "{msg}");
+
+    finds!(s, "ValueSet",
+        "url", "http://example.org/vs/A" => ["v1"];
+        "url", "http://example.org/vs/B" => ["v2"];
+        "url", "http://example.org/vs" => [];
+    );
+    let page = s
+        .search_full(
+            "ValueSet",
+            &[],
+            10,
+            0,
+            &[SortKey {
+                code: "url".into(),
+                descending: true,
+            }],
+            false,
+        )
+        .await
+        .expect("sort by uri");
+    assert_eq!(page.ids, ["v2", "v1"]);
+    s.drop_schema().await.expect("drop");
+}
+
+fn encounters() -> Vec<Value> {
+    let e = |id: &str, period: Value| {
+        json!({"resourceType": "Encounter", "id": id, "status": "completed",
+               "actualPeriod": period})
+    };
+    vec![
+        e(
+            "closed",
+            json!({"start": "2020-01-10", "end": "2020-01-20"}),
+        ),
+        e("open", json!({"start": "2021-06-01"})),
+    ]
+}
+
+/// P6.2 date prefixes against a Period, including an open end.
+#[tokio::test]
+async fn date_prefixes_against_a_period() {
+    let map = sampled("fhir_mysql_s_period", &["Encounter"]);
+    let Some(s) = installed(map, &encounters()).await else {
+        return;
+    };
+    finds!(s, "Encounter",
+        "date", "2020-01" => ["closed"];
+        "date", "2019" => [];
+        "date", "ne2020-01" => ["open"];
+        "date", "lt2020-01-15" => ["closed"];
+        "date", "le2020-01-10" => ["closed"];
+        "date", "gt2020-01-15" => ["closed", "open"];
+        "date", "gt2020-02" => ["open"];
+        "date", "ge2020-01-20" => ["closed", "open"];
+        "date", "sa2020-01-15" => ["open"];
+        "date", "sa2020-01-05" => ["closed", "open"];
+        "date", "eb2020-02" => ["closed"];
+        // An open end is never "ends before".
+        "date", "eb2030" => ["closed"];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// FHIR: a Period without a `start` extends indefinitely into the past, so it
+/// lies (partly) before any date. `date_pred` coalesces a missing end but
+/// compares a missing start as SQL NULL, which matches nothing.
+#[tokio::test]
+#[ignore = "DEFECT mysql_search.rs date_pred: a Period with no start never matches eq/lt/le"]
+async fn a_period_with_no_start_extends_into_the_past() {
+    let map = sampled("fhir_mysql_s_nostart", &["Encounter"]);
+    let seed = [json!({"resourceType": "Encounter", "id": "nostart",
+                       "status": "completed", "actualPeriod": {"end": "2019-03-01"}})];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Encounter",
+        "date", "lt2021" => ["nostart"];
+        "date", "le2021" => ["nostart"];
+        "date", "2019-02" => ["nostart"];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// FHIR: `end: "2018-02"` includes the whole of February.
+#[tokio::test]
+#[ignore = "DEFECT: a partial-precision Period.end is compared as the first instant of that precision"]
+async fn a_partial_period_end_covers_its_whole_precision() {
+    let map = sampled("fhir_mysql_s_partend", &["Encounter"]);
+    let seed = [
+        json!({"resourceType": "Encounter", "id": "feb", "status": "completed",
+                       "actualPeriod": {"start": "2018-01", "end": "2018-02"}}),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Encounter",
+        "date", "2018-02-15" => ["feb"];
+        "date", "ge2018-02-15" => ["feb"];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// A map generated before folding existed has no `_norm` companions; string
+/// search falls back to the stored column and must still honour modifiers and
+/// escape metacharacters.
+#[tokio::test]
+async fn string_search_on_a_map_without_folded_columns() {
+    let mut map = sampled("fhir_mysql_s_legacy", &["Patient", "Organization"]);
+    for rm in map.resources.values_mut() {
+        for t in &mut rm.tables {
+            let norm: Vec<String> = t.norm_cols.iter().map(|(_, d)| d.clone()).collect();
+            t.cols.retain(|c| !norm.contains(&c.name));
+            t.norm_cols.clear();
+        }
+        for def in &mut rm.search {
+            for target in &mut def.targets {
+                if let TargetKind::Str { norm, .. } = &mut target.kind {
+                    *norm = None;
+                }
+            }
+        }
+    }
+    let Some(s) = installed(map, &people()).await else {
+        return;
+    };
+    finds!(s, "Patient",
+        "family", "Smi" => ["p2"];
+        "family", "mith" => [];
+        "family:text", "Smi" => ["p2"];
+        "family:contains", "mit" => ["p2"];
+        "family:contains", "%" => ["p3"];
+        "family", "100_" => [];
+        "family:exact", "Smith" => ["p2"];
+        "family:exact", "Smit" => [];
+    );
+    let msg = refused(&s, "Patient", "family:bogus", "x").await;
+    assert!(msg.contains(":bogus"), "{msg}");
+    s.drop_schema().await.expect("drop");
+}
