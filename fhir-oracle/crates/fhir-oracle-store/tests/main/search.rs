@@ -1,0 +1,597 @@
+//! Search semantics against a live server (`T11.2`): which resources each
+//! query returns, and which queries are refused rather than answered.
+
+use fhir_oracle_map::model::{ColTy, RelMap, TargetKind};
+use fhir_oracle_store::StoreError;
+use fhir_oracle_store::oracle::OracleStore;
+use fhir_oracle_store::oracle_search::{SortKey, build_search_sql};
+use serde_json::json;
+
+use crate::live::{connect, ids, installed, params, put, refusal, sampled};
+
+const PEOPLE: &[&str] = &["Patient", "Organization", "Practitioner"];
+
+/// Three patients that differ in every searched element, plus the
+/// organizations and the practitioner they point at.
+async fn people() -> Option<OracleStore> {
+    let store = installed(PEOPLE).await?;
+    for r in [
+        json!({"resourceType": "Organization", "id": "org1", "name": "Acme"}),
+        json!({"resourceType": "Organization", "id": "org2", "name": "Beta"}),
+        json!({"resourceType": "Practitioner", "id": "dr1", "name": [{"family": "House"}]}),
+        json!({"resourceType": "Patient", "id": "ann", "active": true, "gender": "female",
+               "birthDate": "1974-12-25",
+               "name": [{"family": "Ærø", "given": ["Anna"]}],
+               "address": [{"city": "São Paulo"}],
+               "identifier": [{"system": "urn:mrn", "value": "1"}],
+               "managingOrganization": {"reference": "Organization/org1"},
+               "generalPractitioner": [{"reference": "Practitioner/dr1"}]}),
+        json!({"resourceType": "Patient", "id": "bob", "active": false, "gender": "male",
+               "birthDate": "1980-01-15",
+               "name": [{"family": "Brown", "given": ["Robert"]}],
+               "identifier": [{"system": "urn:other", "value": "1"}, {"value": "bare"}],
+               "managingOrganization": {"reference": "Organization/org2"},
+               "generalPractitioner": [{"reference": "Organization/org1"}]}),
+        json!({"resourceType": "Patient", "id": "cat",
+               "name": [{"family": "Per_%cent"}],
+               "managingOrganization": {"reference": "http://ext.example/Organization/9"}}),
+    ] {
+        put(&store, &r).await;
+    }
+    Some(store)
+}
+
+/// `(parameter, value, expected ids)`, all run so one failure names itself.
+async fn expect(store: &OracleStore, rtype: &str, cases: &[(&str, &str, &[&str])]) {
+    let mut wrong = Vec::new();
+    for (name, value, want) in cases {
+        let got = ids(store, rtype, &[(name, value)]).await;
+        if got != *want {
+            wrong.push(format!("{name}={value}: want {want:?}, got {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{rtype}:\n{}", wrong.join("\n"));
+}
+
+#[tokio::test]
+async fn string_token_date_and_id_parameters_select_the_right_patients() {
+    let Some(store) = people().await else { return };
+    expect(
+        &store,
+        "Patient",
+        &[
+            // Strings: folded prefix by default, byte-exact on :exact.
+            ("family", "aer", &["ann"]),
+            ("family:text", "BRO", &["bob"]),
+            ("family", "rown", &[]),
+            ("family:contains", "RO", &["ann", "bob"]),
+            // LIKE metacharacters are literals, not wildcards.
+            ("family:contains", "_%c", &["cat"]),
+            ("family:contains", "%", &["cat"]),
+            ("family:exact", "Ærø", &["ann"]),
+            ("family:exact", "aero", &[]),
+            ("family", "brown,per", &["bob", "cat"]),
+            ("name", "anna", &["ann"]),
+            ("address-city", "sao", &["ann"]),
+            // Tokens.
+            ("gender", "female", &["ann"]),
+            ("gender", "female,male", &["ann", "bob"]),
+            ("gender", "|female", &["ann"]),
+            ("gender", "urn:x|female", &[]),
+            ("active", "true", &["ann"]),
+            ("active", "false", &["bob"]),
+            // Not a boolean: matches nothing, in particular not `false`.
+            ("active", "yes", &[]),
+            ("active", "|false", &["bob"]),
+            ("identifier", "1", &["ann", "bob"]),
+            ("identifier", "urn:mrn|1", &["ann"]),
+            ("identifier", "|bare", &["bob"]),
+            ("identifier", "|1", &[]),
+            ("identifier", "urn:other|", &["bob"]),
+            ("identifier", "urn:mrn|2", &[]),
+            // Dates: a patient without a birthDate never matches.
+            ("birthdate", "1974", &["ann"]),
+            ("birthdate", "eq1974-12", &["ann"]),
+            ("birthdate", "ne1974-12-25", &["bob"]),
+            ("birthdate", "lt1980-01-15", &["ann"]),
+            ("birthdate", "le1980-01-15", &["ann", "bob"]),
+            ("birthdate", "gt1974-12-25", &["bob"]),
+            ("birthdate", "ge1974-12-25", &["ann", "bob"]),
+            ("birthdate", "sa1974", &["bob"]),
+            ("birthdate", "eb1980", &["ann"]),
+            ("birthdate", "1974,1980", &["ann", "bob"]),
+            // Result parameters.
+            ("_id", "cat,ann", &["ann", "cat"]),
+            ("_lastUpdated", "ge2000", &["ann", "bob", "cat"]),
+            ("_lastUpdated", "lt2000", &[]),
+        ],
+    )
+    .await;
+    assert_eq!(
+        ids(
+            &store,
+            "Patient",
+            &[("family", "brown"), ("gender", "female")]
+        )
+        .await,
+        Vec::<String>::new(),
+        "two parameters are a conjunction"
+    );
+}
+
+#[tokio::test]
+async fn references_and_one_hop_chains_honour_target_types() {
+    let Some(store) = people().await else { return };
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("organization", "Organization/org1", &["ann"]),
+        ("organization", "org1", &["ann"]),
+        ("organization:Organization", "org2", &["bob"]),
+        ("organization", "Patient/org1", &[]),
+        (
+            "organization",
+            "http://ext.example/Organization/9",
+            &["cat"],
+        ),
+        // A reference held in a child table.
+        ("general-practitioner", "Practitioner/dr1", &["ann"]),
+        ("general-practitioner", "org1", &["bob"]),
+        ("general-practitioner:Practitioner", "org1", &[]),
+        // Chains, from a base column and from a child table.
+        ("organization:Organization.name", "acme", &["ann"]),
+        (
+            "organization:Organization.name",
+            "acme,beta",
+            &["ann", "bob"],
+        ),
+        (
+            "general-practitioner:Practitioner.family",
+            "house",
+            &["ann"],
+        ),
+        ("general-practitioner:Organization.name", "acme", &["bob"]),
+        ("general-practitioner:Practitioner.family", "nobody", &[]),
+        // A type the reference can never point at matches nothing.
+        ("general-practitioner:Patient.family", "brown", &[]),
+    ];
+    expect(&store, "Patient", cases).await;
+
+    // The same questions on a map with no digest adjuncts on reference
+    // columns: the CLOB comparison must give the same answers.
+    let mut plain = sampled(PEOPLE);
+    for rm in plain.resources.values_mut() {
+        for t in &mut rm.tables {
+            for a in &mut t.adjunct_cols {
+                if a.source.contains("ref_") {
+                    a.digest = None;
+                }
+            }
+        }
+    }
+    let plain_store = connect(plain.clone()).await.expect("creds");
+    expect(&plain_store, "Patient", cases).await;
+
+    // And with a reference parameter that names no target types at all.
+    for def in &mut plain.resources.get_mut("Patient").expect("Patient").search {
+        for t in &mut def.targets {
+            if let TargetKind::Reference { types, .. } = &mut t.kind {
+                types.clear();
+            }
+        }
+    }
+    let untyped = connect(plain).await.expect("creds");
+    expect(&untyped, "Patient", &[("organization", "org2", &["bob"])]).await;
+}
+
+#[tokio::test]
+async fn sorting_paging_totals_and_cursors() {
+    let Some(store) = people().await else { return };
+    let page = async |query: &[(&str, &str)],
+                      count: i64,
+                      offset: i64,
+                      sort: &[(&str, bool)],
+                      after: Option<&str>| {
+        let sort: Vec<SortKey> = sort
+            .iter()
+            .map(|(code, descending)| SortKey {
+                code: (*code).to_string(),
+                descending: *descending,
+            })
+            .collect();
+        store
+            .search_page("Patient", &params(query), count, offset, &sort, true, after)
+            .await
+            .unwrap_or_else(|e| panic!("{query:?} {sort:?}: {e}"))
+    };
+    // Missing values sort last in both directions.
+    let up = page(&[], 10, 0, &[("birthdate", false)], None).await;
+    assert_eq!(up.ids, ["ann", "bob", "cat"]);
+    let down = page(&[], 10, 0, &[("birthdate", true)], None).await;
+    assert_eq!(down.ids, ["bob", "ann", "cat"]);
+    let by_id = page(&[], 10, 0, &[("_id", true)], None).await;
+    assert_eq!(by_id.ids, ["cat", "bob", "ann"]);
+    let by_time = page(&[], 10, 0, &[("_lastUpdated", true)], None).await;
+    assert_eq!(by_time.ids, ["cat", "bob", "ann"], "newest first");
+
+    let second = page(&[], 1, 1, &[], None).await;
+    assert_eq!(second.ids, ["bob"]);
+    assert_eq!(second.total, Some(3), "total ignores paging");
+
+    let after = page(&[], 10, 0, &[], Some("ann")).await;
+    assert_eq!(after.ids, ["bob", "cat"]);
+    assert_eq!(after.total, Some(3), "total ignores the cursor");
+    let filtered = page(&[("_id", "ann,cat")], 10, 0, &[], Some("ann")).await;
+    assert_eq!(filtered.ids, ["cat"]);
+    assert_eq!(filtered.total, Some(2));
+
+    let without = store
+        .search_full("Patient", &[], 2, 0, &[], false)
+        .await
+        .expect("no total");
+    assert_eq!(without.ids, ["ann", "bob"]);
+    assert_eq!(without.total, None);
+
+    for (code, why) in [
+        ("bogus", "unsupported sort parameter"),
+        ("family", "not a base-table parameter"),
+    ] {
+        let sort = [SortKey {
+            code: code.into(),
+            descending: false,
+        }];
+        let err = store
+            .search_full("Patient", &[], 10, 0, &sort, false)
+            .await
+            .expect_err(code);
+        assert!(
+            matches!(&err, StoreError::Unsupported(m) if m.contains(why)),
+            "{code}: {err}"
+        );
+    }
+    // A CLOB column cannot be ordered here: it must fail, never come back in
+    // some other order.
+    let sort = [SortKey {
+        code: "gender".into(),
+        descending: false,
+    }];
+    let err = store
+        .search_full("Patient", &[], 10, 0, &sort, false)
+        .await
+        .expect_err("ordering by a CLOB");
+    assert!(
+        err.to_string().starts_with("oracle") || err.to_string().contains("ORA-"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn queries_that_cannot_be_answered_are_refused_by_name() {
+    let Some(store) = people().await else { return };
+    for (name, value, why) in [
+        ("bogus", "1", "unsupported search parameter \"bogus\""),
+        ("email", "a@b.example", "\"email\" is not supported"),
+        ("_id:exact", "ann", "unsupported modifier or chain"),
+        (
+            "_lastUpdated:missing",
+            "true",
+            "unsupported modifier or chain",
+        ),
+        // Dropping `:not` would return the opposite set.
+        ("gender:not", "female", "unsupported modifier :not"),
+        ("birthdate:missing", "true", "unsupported modifier :missing"),
+        ("family:missing", "true", "unsupported modifier :missing"),
+        (
+            "organization:not",
+            "org1",
+            "unsupported search modifier :not",
+        ),
+        ("birthdate", "yesterday", "invalid date value"),
+        ("birthdate", "ap1974", "unsupported date prefix"),
+        ("organization.name", "acme", "needs an explicit type"),
+        (
+            "bogus:Organization.name",
+            "acme",
+            "unsupported search parameter \"bogus\"",
+        ),
+        (
+            "organization:Nope.name",
+            "acme",
+            "unknown chain target type",
+        ),
+        (
+            "family:Organization.name",
+            "acme",
+            "is not a reference parameter",
+        ),
+        (
+            "organization:Organization.partof:Organization.name",
+            "acme",
+            "deeper than one hop",
+        ),
+    ] {
+        let got = refusal(&store, "Patient", &[(name, value)]).await;
+        assert!(got.contains(why), "{name}={value}: {got}");
+    }
+    let got = refusal(&store, "Observation", &[]).await;
+    assert!(got.contains("unknown resource type Observation"), "{got}");
+}
+
+async fn observations() -> Option<OracleStore> {
+    let store = installed(&["Observation", "Patient"]).await?;
+    let ucum = "http://unitsofmeasure.org";
+    for r in [
+        json!({"resourceType": "Patient", "id": "bob", "name": [{"family": "Brown"}]}),
+        json!({"resourceType": "Observation", "id": "o1", "status": "final", "code": {"text": "a"},
+               "subject": {"reference": "Patient/ann"},
+               "effectiveDateTime": "2020-05-10T12:00:00Z",
+               "valueQuantity": {"value": 5.4, "system": ucum, "code": "mg"}}),
+        json!({"resourceType": "Observation", "id": "o2", "status": "amended", "code": {"text": "b"},
+               "subject": {"reference": "Group/g1"},
+               "effectivePeriod": {"start": "2021-01-01T00:00:00Z", "end": "2021-01-31T00:00:00Z"},
+               "valueQuantity": {"value": 7, "system": ucum, "code": "g"}}),
+        json!({"resourceType": "Observation", "id": "o3", "status": "final", "code": {"text": "c"},
+               "subject": {"reference": "Patient/bob"},
+               "effectivePeriod": {"start": "2022-03-01T00:00:00Z"},
+               "component": [{"code": {"text": "sys"},
+                              "valueQuantity": {"value": 120, "code": "mm[Hg]"}}]}),
+    ] {
+        put(&store, &r).await;
+    }
+    Some(store)
+}
+
+#[tokio::test]
+async fn quantities_periods_and_subjects() {
+    let Some(store) = observations().await else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("status", "final", &["o1", "o3"]),
+            ("patient", "ann", &["o1"]),
+            ("subject", "g1", &["o2"]),
+            // `patient` is restricted to Patient targets.
+            ("patient", "g1", &[]),
+            ("subject:Patient.family", "brown", &["o3"]),
+            ("value-quantity", "5.4", &["o1"]),
+            ("value-quantity", "gt6", &["o2"]),
+            ("value-quantity", "le5.4", &["o1"]),
+            (
+                "value-quantity",
+                "5.4|http://unitsofmeasure.org|mg",
+                &["o1"],
+            ),
+            ("value-quantity", "5.4|http://other.example|mg", &[]),
+            ("value-quantity", "5.4||mg", &["o1"]),
+            ("value-quantity", "5.4||g", &[]),
+            ("value-quantity", "5.4|http://unitsofmeasure.org", &["o1"]),
+            ("component-value-quantity", "120", &["o3"]),
+            ("component-value-quantity", "120||mm[Hg]", &["o3"]),
+            ("date", "2020", &["o1"]),
+            ("date", "2021-01", &["o2"]),
+            ("date", "ne2020", &["o2", "o3"]),
+            ("date", "lt2021", &["o1"]),
+            ("date", "le2020-05-10", &["o1"]),
+            ("date", "sa2021", &["o3"]),
+            ("date", "eb2022", &["o1", "o2"]),
+            // o2 starts before this day but does not end before it.
+            ("date", "eb2021-01-15", &["o1"]),
+        ],
+    )
+    .await;
+    // `gt`/`ge`: only that the periods which really do reach past the bound
+    // are there. The exact set is `a_period_bound_does_not_match_...` below.
+    for value in ["gt2021-01-15", "ge2021-01-15"] {
+        let got = ids(&store, "Observation", &[("date", value)]).await;
+        for id in ["o2", "o3"] {
+            assert!(got.contains(&id.to_string()), "date={value}: {got:?}");
+        }
+    }
+    let got = refusal(&store, "Observation", &[("value-quantity", "much")]).await;
+    assert!(got.contains("invalid number"), "{got}");
+}
+
+/// DEFECT. `oracle_search.rs` `date_pred`, the `gt` and `ge` arms with an end
+/// column: the predicate is `NVL(end, 9999-12-31) >= bound` with no test that
+/// the period exists, so a row with no period at all satisfies it.
+#[tokio::test]
+#[ignore = "defect: date=gt/ge matches resources that have no Period (date_pred, oracle_search.rs)"]
+async fn a_period_bound_does_not_match_resources_without_a_period() {
+    let Some(store) = observations().await else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[("date", "gt2030", &["o3"]), ("date", "ge2030", &["o3"])],
+    )
+    .await;
+}
+
+/// DEFECT. `date_pred`, the `lt`/`le` arms (and `eq`) compare the start column
+/// alone, so a Period with only an end, which reaches back indefinitely,
+/// matches nothing. `gt`/`ge` do treat a missing end as open.
+#[tokio::test]
+#[ignore = "defect: a Period with no start is not found by date=lt/le (date_pred, oracle_search.rs)"]
+async fn a_period_open_at_the_start_is_before_any_bound() {
+    let Some(store) = installed(&["Observation"]).await else {
+        return;
+    };
+    put(
+        &store,
+        &json!({"resourceType": "Observation", "id": "open", "status": "final",
+                "code": {"text": "a"},
+                "effectivePeriod": {"end": "2019-06-01T00:00:00Z"}}),
+    )
+    .await;
+    expect(
+        &store,
+        "Observation",
+        &[("date", "lt2020", &["open"]), ("date", "le2020", &["open"])],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn numbers_compare_numerically_with_fhir_precision() {
+    let Some(store) = installed(&["RiskAssessment"]).await else {
+        return;
+    };
+    for (id, p) in [("low", 0.25), ("high", 0.8)] {
+        put(
+            &store,
+            &json!({"resourceType": "RiskAssessment", "id": id, "status": "final",
+                    "subject": {"reference": "Patient/p"},
+                    "prediction": [{"probabilityDecimal": p}]}),
+        )
+        .await;
+    }
+    expect(
+        &store,
+        "RiskAssessment",
+        &[
+            ("probability", "0.25", &["low"]),
+            // 0.3 stands for [0.25, 0.35).
+            ("probability", "0.3", &["low"]),
+            ("probability", "ne0.3", &["high"]),
+            ("probability", "gt0.5", &["high"]),
+            ("probability", "ge0.8", &["high"]),
+            ("probability", "lt0.5", &["low"]),
+            ("probability", "le0.25", &["low"]),
+        ],
+    )
+    .await;
+    let got = refusal(&store, "RiskAssessment", &[("probability", "likely")]).await;
+    assert!(got.contains("invalid number"), "{got}");
+}
+
+#[tokio::test]
+async fn uris_are_matched_whole_and_versions_as_tokens() {
+    let Some(store) = installed(&["ValueSet"]).await else {
+        return;
+    };
+    for (id, n, v) in [("a", 1, "1.0"), ("b", 2, "2.0")] {
+        put(
+            &store,
+            &json!({"resourceType": "ValueSet", "id": id, "status": "active",
+                    "url": format!("http://example.org/vs/{n}"), "version": v,
+                    "name": format!("Set{n}"),
+                    "compose": {"include": [{"system": format!("http://example.org/cs/{n}")}]},
+                    "useContext": [{"code": {"code": "age"},
+                                    "valueQuantity": {"value": n * 10, "code": "a"}}]}),
+        )
+        .await;
+    }
+    expect(
+        &store,
+        "ValueSet",
+        &[
+            ("url", "http://example.org/vs/1", &["a"]),
+            ("url", "http://example.org/vs", &[]),
+            ("url", "HTTP://EXAMPLE.ORG/VS/1", &[]),
+            ("reference", "http://example.org/cs/2", &["b"]),
+            ("version", "2.0", &["b"]),
+            ("name", "set1", &["a"]),
+            ("context-quantity", "gt15", &["b"]),
+            ("context-quantity", "10||a", &["a"]),
+        ],
+    )
+    .await;
+    let got = refusal(&store, "ValueSet", &[("url:below", "http://example.org")]).await;
+    assert!(got.contains("unsupported modifier :below"), "{got}");
+}
+
+/// A map generated before folding existed has no `_norm` column: strings are
+/// then matched exactly through the digest, and anything looser is refused.
+#[tokio::test]
+async fn strings_without_a_folded_column_match_exactly_or_refuse() {
+    let Some(_) = people().await else { return };
+    let mut old = sampled(PEOPLE);
+    for def in &mut old.resources.get_mut("Patient").expect("Patient").search {
+        for t in &mut def.targets {
+            if let TargetKind::Str { norm, .. } = &mut t.kind {
+                *norm = None;
+            }
+        }
+    }
+    let store = connect(old).await.expect("creds");
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("family", "Brown", &["bob"]),
+            ("family:exact", "Brown", &["bob"]),
+            ("family:text", "Brown", &["bob"]),
+            ("family", "brown", &[]),
+            ("family", "Bro", &[]),
+        ],
+    )
+    .await;
+    for (name, why) in [
+        ("family:contains", ":contains without a folded column"),
+        ("family:above", "unsupported modifier :above"),
+    ] {
+        let got = refusal(&store, "Patient", &[(name, "Brown")]).await;
+        assert!(got.contains(why), "{name}: {got}");
+    }
+    let got = refusal(
+        &people().await.expect("creds"),
+        "Patient",
+        &[("family:above", "x")],
+    )
+    .await;
+    assert!(got.contains("unsupported modifier :above"), "{got}");
+}
+
+fn sql_for(map: &RelMap, query: &[(&str, &str)]) -> Result<String, String> {
+    build_search_sql(
+        map,
+        &map.resources["Patient"],
+        &params(query),
+        10,
+        0,
+        &[],
+        None,
+    )
+    .map(|q| q.sql)
+    .map_err(|e| e.to_string())
+}
+
+/// No server needed: what the builder does with column shapes the shipped map
+/// does not contain.
+#[test]
+fn the_builder_refuses_missing_digests_and_compares_bounded_columns_directly() {
+    let mut bare = sampled(&["Patient"]);
+    let rm = bare.resources.get_mut("Patient").expect("Patient");
+    for t in &mut rm.tables {
+        t.adjunct_cols.clear();
+    }
+    let err = sql_for(&bare, &[("family:exact", "x")]).expect_err("no digest");
+    assert!(err.contains("no digest adjunct"), "{err}");
+    for def in &mut bare.resources.get_mut("Patient").expect("Patient").search {
+        for t in &mut def.targets {
+            if let TargetKind::Str { norm, .. } = &mut t.kind {
+                *norm = None;
+            }
+        }
+    }
+    let err = sql_for(&bare, &[("family", "x")]).expect_err("no digest, no norm");
+    assert!(err.contains("regenerate the map"), "{err}");
+
+    // VARCHAR2 reference columns need neither a digest nor DBMS_LOB.
+    for t in &mut bare.resources.get_mut("Patient").expect("Patient").tables {
+        for c in &mut t.cols {
+            if c.name.contains("ref_") {
+                c.ty = ColTy::TextC;
+            }
+        }
+    }
+    let sql = sql_for(&bare, &[("organization", "org1")]).expect("bare id");
+    assert!(
+        sql.contains("p.\"managing_organization_ref_type\" IN (:1)")
+            && sql.contains("p.\"managing_organization_ref_id\" = :2"),
+        "{sql}"
+    );
+    assert!(!sql.contains("DBMS_LOB"), "{sql}");
+}

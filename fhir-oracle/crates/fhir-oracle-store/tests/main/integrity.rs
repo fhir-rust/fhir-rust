@@ -1,0 +1,517 @@
+//! History, delete, purge, the audit chain, the access log, and what happens
+//! when stored rows or the schema are not what the store wrote.
+
+use fhir_oracle_store::chain::{ChainKey, KeyRing};
+use fhir_oracle_store::oracle::OracleStore;
+use fhir_oracle_store::{AccessRecord, Audit, StoreError};
+use serde_json::{Value, json};
+
+use crate::live::{connect, creds, ids, installed, put, raw, sampled, scalar};
+
+fn patient(id: &str, family: &str) -> Value {
+    json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]})
+}
+
+fn key(byte: &str) -> KeyRing {
+    KeyRing::new(vec![
+        ChainKey::from_hex("k1", &byte.repeat(32)).expect("key"),
+    ])
+}
+
+async fn keyed(byte: &str) -> OracleStore {
+    let store = connect(sampled(&["Patient"])).await.expect("creds");
+    store.with_chain_keys(key(byte))
+}
+
+/// `(id, version, algorithm, detail)` of every break, sorted.
+async fn breaks(store: &OracleStore) -> Vec<(String, i64, String, String)> {
+    let mut out: Vec<_> = store
+        .verify_audit()
+        .await
+        .expect("verify")
+        .into_iter()
+        .map(|b| (b.id, b.version_id, b.algorithm.to_string(), b.detail))
+        .collect();
+    out.sort();
+    out
+}
+
+fn both(id: &str, version: i64, detail: &str) -> Vec<(String, i64, String, String)> {
+    ["sha256", "sha3-256"]
+        .map(|a| (id.to_string(), version, a.to_string(), detail.to_string()))
+        .to_vec()
+}
+
+/// Run `sql` with the append-only trigger off, as someone with the schema
+/// owner's password could.
+async fn tamper(store: &OracleStore, sql: &str) {
+    let trigger =
+        scalar("SELECT trigger_name FROM user_triggers WHERE table_name = 'patient_history'");
+    let toggle = |state: &str| format!("ALTER TRIGGER \"R5\".\"{trigger}\" {state}");
+    store.exec_raw(&toggle("DISABLE")).await.expect("disable");
+    store.exec_raw(sql).await.expect(sql);
+    store.exec_raw(&toggle("ENABLE")).await.expect("enable");
+}
+
+#[tokio::test]
+async fn writes_and_reads_that_cannot_apply_say_so() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+
+    for (resource, why) in [
+        (json!({"id": "x"}), "no resourceType"),
+        (json!({"resourceType": "Patient"}), "no id"),
+        (
+            json!({"resourceType": "Basic", "id": "x"}),
+            "unknown resource type Basic",
+        ),
+    ] {
+        let err = store.put(&resource, &audit).await.expect_err(why);
+        assert!(err.to_string().contains(why), "{err}");
+    }
+    let unknown = [
+        store.get("Basic", "x").await.map(drop),
+        store.history("Basic", "x").await.map(drop),
+        store.vread("Basic", "x", 1).await.map(drop),
+        store.delete("Basic", "x", &audit).await.map(drop),
+        store.purge("Basic", "x", &audit).await.map(drop),
+        store.search("Basic", &[], 1, 0).await.map(drop),
+    ];
+    for r in unknown {
+        assert!(
+            matches!(&r, Err(StoreError::Unsupported(m)) if m == "unknown resource type Basic"),
+            "{r:?}"
+        );
+    }
+
+    assert_eq!(
+        store
+            .delete("Patient", "nobody", &audit)
+            .await
+            .expect("delete"),
+        None
+    );
+    assert!(
+        store
+            .history("Patient", "nobody")
+            .await
+            .expect("history")
+            .is_empty()
+    );
+    assert!(
+        store
+            .vread("Patient", "nobody", 1)
+            .await
+            .expect("vread")
+            .is_none()
+    );
+
+    // Delete, delete again, recreate: the version sequence never restarts.
+    put(&store, &patient("p", "One")).await;
+    assert_eq!(
+        store.delete("Patient", "p", &audit).await.expect("delete"),
+        Some(2)
+    );
+    assert_eq!(
+        store.delete("Patient", "p", &audit).await.expect("again"),
+        None
+    );
+    let again = store
+        .put(&patient("p", "Two"), &audit)
+        .await
+        .expect("recreate");
+    assert_eq!((again.version_id, again.created), (3, true));
+    let ops: Vec<(i64, char)> = store
+        .history("Patient", "p")
+        .await
+        .expect("history")
+        .iter()
+        .map(|h| (h.version_id, h.op))
+        .collect();
+    assert_eq!(ops, [(3, 'C'), (2, 'D'), (1, 'C')]);
+    assert!(breaks(&store).await.is_empty());
+
+    // A second `init` is not an upgrade.
+    let err = store.init("sum").await.expect_err("already installed");
+    assert!(err.to_string().contains("init: statement"), "{err}");
+
+    store.drop_schema().await.expect("drop");
+    assert_eq!(store.installed_checksum().await.expect("uninstalled"), None);
+    let rec = access(None);
+    let err = store.log_access(&rec).await.expect_err("no log table");
+    assert!(err.to_string().contains("log_access"), "{err}");
+    assert!(
+        store.access_log_len().await.is_err(),
+        "no log is not an empty log"
+    );
+    let err = store
+        .search("Patient", &[], 1, 0)
+        .await
+        .expect_err("no table");
+    assert!(err.to_string().contains("search:"), "{err}");
+    let err = store
+        .search_full("Patient", &[], 1, 0, &[], true)
+        .await
+        .expect_err("no table");
+    assert!(err.to_string().contains("count:"), "{err}");
+    assert!(store.purge("Patient", "p", &audit).await.is_err());
+}
+
+/// DEFECT. A pool that fails to build (here a user that does not exist, so no
+/// real account accrues failed logins) leaves Instant Client's session age-out
+/// thread behind: the process then dies with SIGSEGV in `libclntsh`
+/// (`kpuspConnAgeOut`), in about half of runs, before or after the assertion.
+/// It takes every other test in the binary with it, so it is not run.
+#[tokio::test]
+#[ignore = "defect: a failed OracleStore::connect can SIGSEGV the process (pool.rs connect_pool)"]
+async fn an_unknown_account_cannot_connect() {
+    let Some((_, password, connect_string)) = creds() else {
+        return;
+    };
+    // A user that does not exist, so no real account accrues failed logins.
+    let result = OracleStore::connect(
+        "NO_SUCH_FHIR_USER",
+        &password,
+        &connect_string,
+        std::sync::Arc::new(sampled(&["Patient"])),
+    )
+    .await;
+    let err = match result {
+        Err(e) => e,
+        Ok(store) => store.ping().await.expect_err("no such account"),
+    };
+    assert!(err.to_string().contains("ORA-"), "{err}");
+}
+
+fn access(rtype: Option<&str>) -> AccessRecord {
+    AccessRecord {
+        audit: Audit {
+            actor: "dr-who".into(),
+            actor_source: None,
+            client: None,
+            request_id: Some("req-7".into()),
+            reason: None,
+        },
+        interaction: "search".into(),
+        rtype: rtype.map(str::to_string),
+        id: None,
+        version_id: None,
+        outcome: "denied".into(),
+        result_count: Some(0),
+    }
+}
+
+#[tokio::test]
+async fn a_batch_of_disclosures_is_stored_field_for_field() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    store
+        .log_access_batch(&[access(Some("Patient")), access(None), access(None)])
+        .await
+        .expect("batch");
+    assert_eq!(store.access_log_len().await.expect("len"), 3);
+    let first = scalar(
+        "SELECT TO_CHAR(\"actor\") || '|' || \"interaction\" || '|' || \"rtype\" || '|' || \
+         \"outcome\" || '|' || \"result_count\" || '|' || TO_CHAR(\"request_id\") || '|' || \
+         NVL(TO_CHAR(\"version_id\"), 'null') \
+         FROM \"fhir_oracle_access_log\" WHERE \"rtype\" IS NOT NULL",
+    );
+    assert_eq!(first, "dr-who|search|Patient|denied|0|req-7|null");
+}
+
+/// `M3.17`, executed rather than reviewed, and again after a purge has used
+/// the erasure declaration on a pooled connection.
+#[tokio::test]
+async fn history_refuses_update_and_delete_before_and_after_a_purge() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(&store, &patient("keep", "Keep")).await;
+    put(&store, &patient("gone", "Gone")).await;
+    for round in ["before", "after"] {
+        for (sql, why) in [
+            (
+                "UPDATE \"R5\".\"patient_history\" SET \"actor\" = 'x'",
+                "UPDATE forbidden",
+            ),
+            ("DELETE FROM \"R5\".\"patient_history\"", "DELETE forbidden"),
+        ] {
+            let err = store.exec_raw(sql).await.expect_err(round);
+            assert!(err.to_string().contains(why), "{round}: {err}");
+        }
+        store
+            .purge("Patient", "gone", &Audit::default())
+            .await
+            .expect("purge");
+    }
+    assert_eq!(store.history("Patient", "keep").await.expect("h").len(), 1);
+}
+
+#[tokio::test]
+async fn purging_a_deleted_resource_leaves_one_tombstone_that_the_chain_continues_from() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::principal("eraser", "test").with_reason(Some("art-17".into()));
+    put(&store, &patient("p", "One")).await;
+    store.delete("Patient", "p", &audit).await.expect("delete");
+
+    let report = store.purge("Patient", "p", &audit).await.expect("purge");
+    assert_eq!((report.existed, report.versions_erased), (false, 2));
+    let h = store.history("Patient", "p").await.expect("history");
+    assert_eq!(h.len(), 1);
+    assert_eq!((h[0].version_id, h[0].op), (3, 'P'));
+    assert_eq!(
+        scalar("SELECT TO_CHAR(\"actor\") || '|' || TO_CHAR(\"reason\") FROM \"patient_history\""),
+        "eraser|art-17",
+        "the tombstone names who erased and why (M3.18)"
+    );
+
+    let next = store.put(&patient("p", "Back"), &audit).await.expect("put");
+    assert_eq!(next.version_id, 4);
+    assert!(breaks(&store).await.is_empty());
+
+    // The tombstone's own hashes are checked, not taken on trust.
+    tamper(
+        &store,
+        "UPDATE \"R5\".\"patient_history\" SET \"actor\" = 'someone-else' WHERE \"version_id\" = 3",
+    )
+    .await;
+    assert_eq!(
+        breaks(&store).await,
+        both("p", 3, "erasure tombstone hash does not match")
+    );
+}
+
+#[tokio::test]
+async fn altered_removed_and_unhashed_history_rows_are_reported() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    for id in ["altered", "gap", "nulled"] {
+        for family in ["A", "B", "C"] {
+            put(&store, &patient(id, family)).await;
+        }
+    }
+    assert!(breaks(&store).await.is_empty());
+
+    let h = "\"R5\".\"patient_history\"";
+    tamper(
+        &store,
+        &format!(
+            "UPDATE {h} SET \"actor\" = 'forger' WHERE \"id\" = 'altered' AND \"version_id\" = 2"
+        ),
+    )
+    .await;
+    tamper(
+        &store,
+        &format!("DELETE FROM {h} WHERE \"id\" = 'gap' AND \"version_id\" = 2"),
+    )
+    .await;
+    tamper(
+        &store,
+        &format!(
+            "UPDATE {h} SET \"row_hash\" = NULL, \"row_hash_sha3\" = NULL \
+             WHERE \"id\" = 'nulled' AND \"version_id\" = 3"
+        ),
+    )
+    .await;
+
+    let mut want = both("altered", 2, "row contents differ from their hash");
+    want.extend(both("gap", 3, "row hash and link both differ"));
+    want.extend(both("nulled", 3, "row hash is missing"));
+    assert_eq!(breaks(&store).await, want);
+}
+
+#[tokio::test]
+async fn keyed_tags_are_written_on_every_operation_and_checked() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let signed = keyed("11").await;
+    let audit = Audit::default();
+    put(&signed, &patient("a", "A")).await;
+    signed.delete("Patient", "a", &audit).await.expect("delete");
+    put(&signed, &patient("b", "B")).await;
+    signed.purge("Patient", "b", &audit).await.expect("purge");
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM \"patient_history\" WHERE \"row_mac\" LIKE 'k1:%'"),
+        "3",
+        "create, delete and tombstone are all signed"
+    );
+    assert!(breaks(&signed).await.is_empty());
+    // A process without the key cannot check the tags, which is not a break.
+    assert!(breaks(&store).await.is_empty());
+
+    // The same key id with another secret: every tag is wrong.
+    let wrong = keyed("22").await;
+    let got = breaks(&wrong).await;
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().all(|b| b.2 == "hmac-sha256"), "{got:?}");
+
+    // A tag that is not `<key-id>:<hex>` is logged, not reported.
+    tamper(
+        &store,
+        "UPDATE \"R5\".\"patient_history\" SET \"row_mac\" = 'garbage' WHERE \"id\" = 'a'",
+    )
+    .await;
+    assert!(breaks(&signed).await.is_empty());
+
+    // An untagged row is judged by its counter-signature (`M3.16d`).
+    tamper(
+        &store,
+        "UPDATE \"R5\".\"patient_history\" SET \"row_mac\" = NULL \
+         WHERE \"id\" = 'a' AND \"version_id\" = 1",
+    )
+    .await;
+    store
+        .exec_raw(
+            "INSERT INTO \"R5\".\"fhir_oracle_countersign\" \
+             (\"rtype\", \"id\", \"version_id\", \"row_mac\", \"actor\", \"reason\") \
+             VALUES ('Patient', 'a', 1, 'k1:00', 'op', 'rotation')",
+        )
+        .await
+        .expect("countersign");
+    assert_eq!(
+        breaks(&signed).await,
+        [(
+            "a".to_string(),
+            1,
+            "hmac-sha256".to_string(),
+            "keyed tag does not match".to_string()
+        )]
+    );
+
+    // A schema older than the countersign table still verifies.
+    store
+        .exec_raw("DROP TABLE \"R5\".\"fhir_oracle_countersign\"")
+        .await
+        .expect("drop countersign");
+    assert!(breaks(&signed).await.is_empty());
+}
+
+/// Contained resources, values past the recursion limit (the deep spill),
+/// integers, extensions of several kinds, and text longer than the folded
+/// column can hold all come back as written.
+#[tokio::test]
+async fn spilled_and_contained_content_round_trips_and_long_text_stays_searchable() {
+    let Some(store) = installed(&["Patient", "Observation"]).await else {
+        return;
+    };
+    let ext = |v: &str, value: Value| {
+        let mut e = json!({"url": "http://x.example/e"});
+        e[v] = value;
+        e
+    };
+    // `Identifier.assigner.identifier` recurses, so it spills to the deep
+    // table, here with a string, a boolean, a number and a null.
+    let spilled = json!({"value": "inner", "assigner": {"display": "registry"},
+        "extension": [ext("valueBoolean", json!(false)), ext("valueDecimal", json!(2.5))],
+        "use": "official"});
+    let long = "é".repeat(600);
+    let docs = [
+        json!({"resourceType": "Patient", "id": "q",
+               "identifier": [{"value": "outer", "assigner": {"identifier": spilled}}]}),
+        json!({"resourceType": "Observation", "id": "o", "status": "final",
+               "code": {"text": "count"}, "valueInteger": 42,
+               "contained": [{"resourceType": "Patient", "id": "c1"},
+                             {"resourceType": "Patient", "id": "c2", "active": true}],
+               "subject": {"reference": "#c1"}}),
+        json!({"resourceType": "Patient", "id": "p",
+               "extension": [ext("valueInteger", json!(7)), ext("valueBoolean", json!(true)),
+                             ext("valueString", json!("s")), ext("valueDecimal", json!(1.5))],
+               "name": [{"family": long, "given": ["a", null],
+                         "_given": [null, {"extension": [ext("valueCode", json!("x"))]}]}]}),
+    ];
+    for doc in &docs {
+        put(&store, doc).await;
+        let rtype = doc["resourceType"].as_str().expect("type");
+        let id = doc["id"].as_str().expect("id");
+        let got = store.get(rtype, id).await.expect("get").expect("stored");
+        assert_eq!(&got, doc, "{rtype} did not round trip");
+    }
+    assert!(
+        scalar("SELECT COUNT(*) FROM \"patient_deep\"") != "0",
+        "the fixture must reach the deep table"
+    );
+    assert_eq!(
+        ids(&store, "Patient", &[("family", &"e".repeat(449))]).await,
+        ["p"]
+    );
+    assert_eq!(
+        ids(&store, "Patient", &[("family:exact", &long)]).await,
+        ["p"]
+    );
+    assert_eq!(
+        ids(&store, "Observation", &[("subject", "#c1")]).await,
+        ["o"]
+    );
+}
+
+/// A stored value the store could not have written fails the read (RCA-IN-6);
+/// it is never replaced by a default or silently dropped.
+#[tokio::test]
+async fn corrupt_rows_fail_the_read() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(
+        &store,
+        &json!({"resourceType": "Patient", "id": "p",
+                "contained": [{"resourceType": "Patient", "id": "c"}],
+                "extension": [{"url": "http://x.example/e", "valueString": "v"}]}),
+    )
+    .await;
+    let conn = raw();
+    // (table, column, corrupt value, what the error says)
+    let cases = [
+        ("patient_ext", "v_kind", "'q'", "unknown leaf kind"),
+        ("patient_ext", "ords", "HEXTORAW('FF')", "ords not utf8"),
+        ("patient_ext", "ords", "HEXTORAW('7B787D')", "bad ords"),
+        ("patient_ext", "ext_ord", "99999", "ext_ord out of range"),
+        (
+            "patient_contained",
+            "ord",
+            "99999",
+            "contained ord out of range",
+        ),
+        ("patient_contained", "resource", "'{'", "contained:"),
+    ];
+    for (table, column, bad, why) in cases {
+        let keep = format!("{table}_keep");
+        let exec = |sql: String| {
+            conn.execute(&sql, &[])
+                .unwrap_or_else(|e| panic!("{e}: {sql}"));
+            conn.commit().expect("commit");
+        };
+        exec(format!(
+            "CREATE TABLE \"{keep}\" AS SELECT * FROM \"{table}\""
+        ));
+        exec(format!("UPDATE \"{table}\" SET \"{column}\" = {bad}"));
+        let err = store.get("Patient", "p").await.expect_err(why);
+        assert!(err.to_string().contains(why), "{column}={bad}: {err}");
+        exec(format!(
+            "UPDATE \"{table}\" t SET \"{column}\" = (SELECT k.\"{column}\" FROM \"{keep}\" k \
+             WHERE k.\"rid\" = t.\"rid\")"
+        ));
+        exec(format!("DROP TABLE \"{keep}\" PURGE"));
+        assert!(store.get("Patient", "p").await.expect(column).is_some());
+    }
+
+    // History content that is not JSON fails both ways of reading it.
+    store
+        .exec_raw(
+            "INSERT INTO \"R5\".\"patient_history\" \
+             (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \"actor\") \
+             VALUES ('bad', 8, SYSTIMESTAMP, 'U', 'not json', 'x')",
+        )
+        .await
+        .expect("plant");
+    let err = store.history("Patient", "bad").await.expect_err("history");
+    assert!(err.to_string().contains("history 8"), "{err}");
+    let err = store.vread("Patient", "bad", 8).await.expect_err("vread");
+    assert!(err.to_string().contains("history 8"), "{err}");
+}

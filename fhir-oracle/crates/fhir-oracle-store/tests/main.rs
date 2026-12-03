@@ -4,9 +4,17 @@
 #[allow(dead_code)]
 mod common;
 
+#[path = "main/integrity.rs"]
+mod integrity;
+#[path = "main/live.rs"]
+mod live;
 #[path = "main/oracle_store.rs"]
 mod oracle_store;
 #[path = "main/root_extension.rs"]
 mod root_extension;
+#[path = "main/search.rs"]
+mod search;
 #[path = "main/upgrade.rs"]
 mod upgrade;
+#[path = "main/upgrade_state.rs"]
+mod upgrade_state;
