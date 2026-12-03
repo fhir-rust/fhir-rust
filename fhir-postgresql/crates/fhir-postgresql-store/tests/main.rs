@@ -12,6 +12,8 @@ mod bench;
 mod chain_portability;
 #[path = "main/concurrency.rs"]
 mod concurrency;
+#[path = "main/connection.rs"]
+mod connection;
 #[path = "main/history_page.rs"]
 mod history_page;
 #[path = "main/live.rs"]
@@ -20,9 +22,17 @@ mod live;
 mod m2_semantics;
 #[path = "main/redaction.rs"]
 mod redaction;
+#[path = "main/search_matrix.rs"]
+mod search_matrix;
 #[path = "main/search_semantics.rs"]
 mod search_semantics;
 #[path = "main/ssl_default.rs"]
 mod ssl_default;
+#[path = "main/store_api.rs"]
+mod store_api;
+#[path = "main/support.rs"]
+mod support;
 #[path = "main/upgrade.rs"]
 mod upgrade;
+#[path = "main/upgrade_refusals.rs"]
+mod upgrade_refusals;

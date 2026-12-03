@@ -1,0 +1,108 @@
+//! `upgrade` must refuse, with a reason, whenever it cannot know what is
+//! installed or cannot change it safely (O10.4).
+
+use fhir_postgresql_map::model::ColTy;
+use fhir_postgresql_store::UpgradeOpts;
+use serde_json::json;
+
+use crate::support::{connect, fresh, reduced_map};
+
+async fn refusal(store: &fhir_postgresql_store::Store, why: &str) {
+    let err = store
+        .upgrade("next", true)
+        .await
+        .expect_err("upgrade must refuse");
+    assert!(err.to_string().contains(why), "expected {why:?}: {err}");
+}
+
+#[tokio::test]
+async fn upgrade_refuses_what_it_cannot_verify_or_migrate() {
+    let Some(map) = reduced_map("cov_upgrade_none", &["Patient"]) else {
+        return;
+    };
+    let absent = connect(map).await;
+    absent.drop_schema().await.expect("drop");
+    refusal(&absent, "is not installed").await;
+
+    let Some(store) = fresh("cov_upgrade", &["Patient"]).await else {
+        return;
+    };
+    store
+        .put(&json!({"resourceType": "Patient", "id": "p", "active": true}))
+        .await
+        .expect("put");
+
+    // A column type change needs a manual migration, flag or no flag.
+    let mut retyped = store.map().clone();
+    let col = retyped
+        .resources
+        .get_mut("Patient")
+        .expect("Patient")
+        .tables[0]
+        .cols
+        .iter_mut()
+        .find(|c| c.name == "active")
+        .expect("active");
+    col.ty = ColTy::Text;
+    refusal(&connect(retyped).await, "changed type").await;
+    assert_eq!(
+        store.installed_checksum().await.expect("probe").as_deref(),
+        Some("reduced-checksum"),
+        "a refused upgrade records nothing"
+    );
+
+    // The stored map is the only record of the installed shape.
+    for (value, why) in [
+        ("abcd", "stored map asset unreadable"),
+        ("zz", "bad hex asset"),
+    ] {
+        store
+            .execute_raw_for_test(&format!(
+                "UPDATE fhir_postgresql_meta SET value = '{value}' WHERE key = 'map_asset'"
+            ))
+            .await
+            .expect("corrupt");
+        refusal(&store, why).await;
+    }
+    store
+        .execute_raw_for_test("DELETE FROM fhir_postgresql_meta WHERE key = 'map_asset'")
+        .await
+        .expect("remove");
+    refusal(&store, "predates upgrade support").await;
+    assert!(store.get("Patient", "p").await.expect("get").is_some());
+}
+
+/// Re-shredding cannot follow a renamed base table. It must say so and leave
+/// every row where it was, even with destructive changes allowed.
+#[tokio::test]
+async fn a_renamed_base_table_is_refused_and_keeps_its_data() {
+    let Some(store) = fresh("cov_upgrade_rename", &["Patient"]).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "active": true});
+    store.put(&doc).await.expect("put");
+
+    let mut renamed = store.map().clone();
+    renamed
+        .resources
+        .get_mut("Patient")
+        .expect("Patient")
+        .tables[0]
+        .name = "patient_new".into();
+    let renamed = connect(renamed).await;
+    refusal(&renamed, "moved column").await;
+    let err = renamed
+        .upgrade_with(
+            "next",
+            UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect_err("re-shred must refuse a base rename");
+    assert!(err.to_string().contains("base table renamed"), "{err}");
+
+    let got = store.get("Patient", "p").await.expect("get").expect("kept");
+    assert_eq!(got.resource, doc);
+}
