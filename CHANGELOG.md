@@ -32,6 +32,15 @@ tokens, references, URIs and `:exact` values byte for byte; `\,` is a literal
 comma. No schema migration is needed. **F-119** (partial-precision point
 dates) stays open. The website moved to the `@lilydesignsystem` packages.
 
+Released as `fhir-store` 0.3.7, `fhir-core` 3.3.7, `fhir-sqlite` 0.6.7,
+`fhir-postgresql` 0.6.6, `fhir-mysql` 0.6.5, `fhir-mariadb` 0.6.5,
+`fhir-mssql` 0.6.6, `fhir-oracle` 0.6.4 and `fhir-loco` 0.3.12. Local
+release gates passed (`agents/release.md` §1 generator assets and doc
+examples, §3 `cargo deny` and `cargo audit`, with "unmaintained" notices for
+`chrono`, `unsafe-libyaml` and `paste`); §2 is hosted CI on the released
+commit. `pin-project-lite` 0.2.19 was taken inside the two-day publish-age
+window, with the owner's approval, because every earlier release is yanked.
+
 ## 2026-11-24 — CC-BY-NC-SA-4.0 replaced by CC-BY-SA-4.0
 
 The seventh option of the licence expression is now `CC-BY-SA-4.0` (Creative
