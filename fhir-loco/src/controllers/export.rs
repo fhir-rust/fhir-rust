@@ -655,6 +655,34 @@ mod tests {
         std::env::remove_var("FHIR_LOCO_EXPORT_DIR");
         let fallback = super::export_root();
         assert!(fallback.to_string_lossy().ends_with(".exports"));
+
+        // The boot path: `start_retention` removes what a previous process
+        // left under the configured root, then starts the sweeper. In this
+        // test, not its own, because the variable is process-wide.
+        let boot = std::env::temp_dir().join(format!("fhir-loco-boot-{}", std::process::id()));
+        let left_behind = boot.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&left_behind).expect("dir");
+        std::fs::write(left_behind.join("Patient.ndjson"), "{}\n").expect("file");
+        std::env::set_var("FHIR_LOCO_EXPORT_DIR", &boot);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        runtime.block_on(async {
+            super::start_retention().expect("boot sweep");
+            assert!(!left_behind.exists(), "boot removes a previous export");
+            // Let the sweeper take its first, immediate tick.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        });
+
+        // A root that cannot be read stops the boot (PHI with no lifetime).
+        let not_a_root = boot.join("a-file");
+        std::fs::write(&not_a_root, "x").expect("file");
+        std::env::set_var("FHIR_LOCO_EXPORT_DIR", &not_a_root);
+        let refused = super::start_retention().expect_err("unreadable root");
+        assert!(refused.starts_with("export directory "), "{refused}");
+        std::env::remove_var("FHIR_LOCO_EXPORT_DIR");
+        std::fs::remove_dir_all(&boot).ok();
     }
 
     #[tokio::test]
