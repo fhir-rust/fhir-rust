@@ -10,7 +10,7 @@
 		PaginationNav,
 		PaginationList,
 		PaginationListItem
-	} from 'lily-design-system-svelte-headless';
+	} from '@lilydesignsystem/svelte-headless';
 	import { REPOSITORY, SITE_URL } from '#lib/site.js';
 
 	let { data } = $props();

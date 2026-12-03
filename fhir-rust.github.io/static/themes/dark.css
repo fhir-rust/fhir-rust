@@ -2879,6 +2879,12 @@
             inset: auto;
             position-area: block-end span-inline-end;
             position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+            /* A long list opens on the side with more room and is never taller than the room there, so it neither covers
+               its own button nor runs off the screen (a 52-language menu on a 390 px phone did both, 2026-12-03). The
+               percentage is of the area beside the button, and border-box keeps the padding inside that cap. */
+            position-try-order: most-block-size;
+            box-sizing: border-box;
+            max-height: min(60vh, calc(100% - 2 * var(--lily-space-xs)));
             min-width: 0;
             width: max-content;
             max-width: calc(100vw - 1rem);

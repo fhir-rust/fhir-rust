@@ -94,10 +94,10 @@ LILY=/path/to/lily-design-system pnpm run sync:lily-themes
 document's own relative links resolve exactly as they do in the repository.
 
 Lily's Svelte components and picker helpers are installed from npm
-(`lily-design-system-svelte-headless`,
-`lily-design-system-svelte-theme-picker`,
-`lily-design-system-svelte-text-size-picker`,
-`lily-design-system-svelte-share-picker` — see `dependencies` in
+(`@lilydesignsystem/svelte-headless`,
+`@lilydesignsystem/svelte-theme-picker`,
+`@lilydesignsystem/svelte-text-size-picker`,
+`@lilydesignsystem/svelte-share-picker` — see `dependencies` in
 `package.json`), not vendored. **Done 2026-08-30**, replacing a checkout-vendored
 copy: those packages didn't exist on npm when this site was first built,
 so `src/lib/lily/` carried the components and helpers verbatim, ahead of what

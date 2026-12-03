@@ -4,9 +4,9 @@
 // Lily's Svelte components (SkipLink, Header, Footer, ArticleLayout, Card,
 // SectionHeading, ContentsNav/List/ListItem, BreadcrumbNav/List/ListItem,
 // PaginationNav/List/ListItem) and the theme/text-size picker helpers are
-// installed from npm (`lily-design-system-svelte-headless`,
-// `lily-design-system-svelte-theme-picker`,
-// `lily-design-system-svelte-text-size-picker`) — see package.json. Those
+// installed from npm (`@lilydesignsystem/svelte-headless`,
+// `@lilydesignsystem/svelte-theme-picker`,
+// `@lilydesignsystem/svelte-text-size-picker`) — see package.json. Those
 // packages are headless: no CSS ships with them by design, and each
 // consumer supplies its own theme stylesheets via ThemePicker's `themesUrl`
 // prop. Lily's theme CSS itself has no npm package (as of 2026-08-30), so
@@ -69,9 +69,9 @@ These files are copied verbatim from the Lily Design System (MIT licence) by
 re-run \`pnpm run sync:lily-themes\`.
 
 Lily's Svelte components and picker helpers are installed from npm instead of
-vendored (\`lily-design-system-svelte-headless\`,
-\`lily-design-system-svelte-theme-picker\`,
-\`lily-design-system-svelte-text-size-picker\` in package.json) — only the
+vendored (\`@lilydesignsystem/svelte-headless\`,
+\`@lilydesignsystem/svelte-theme-picker\`,
+\`@lilydesignsystem/svelte-text-size-picker\` in package.json) — only the
 theme CSS has no npm package yet.
 
 - Source: <https://github.com/LilyDesignSystem>

@@ -1,9 +1,9 @@
 <script>
 	import { page } from '$app/state';
-	import { SkipLink, Header, Footer } from 'lily-design-system-svelte-headless';
-	import { ThemePicker } from 'lily-design-system-svelte-theme-picker';
-	import { TextSizePicker } from 'lily-design-system-svelte-text-size-picker';
-	import { SharePicker } from 'lily-design-system-svelte-share-picker';
+	import { SkipLink, Header, Footer } from '@lilydesignsystem/svelte-headless';
+	import { ThemePicker } from '@lilydesignsystem/svelte-theme-picker';
+	import { TextSizePicker } from '@lilydesignsystem/svelte-text-size-picker';
+	import { SharePicker } from '@lilydesignsystem/svelte-share-picker';
 	import {
 		REPOSITORY,
 		SITE_NAME,
