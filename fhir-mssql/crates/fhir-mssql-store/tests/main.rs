@@ -12,7 +12,11 @@ mod mssql_store;
 mod redaction;
 #[path = "main/roundtrip_types.rs"]
 mod roundtrip_types;
+#[path = "main/search_semantics.rs"]
+mod search_semantics;
 #[path = "main/ssl_live.rs"]
 mod ssl_live;
+#[path = "main/store_paths.rs"]
+mod store_paths;
 #[path = "main/upgrade.rs"]
 mod upgrade;
