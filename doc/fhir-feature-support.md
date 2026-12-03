@@ -74,6 +74,9 @@ Oracle).
 | composite and special parameters | — | `P6.1` permits deferral, "documented per parameter in generated docs" |
 | string: case-, accent- and composition-insensitive prefix | • | `P6.2`, `P6.6`; `Ærø` is found by `aero` |
 | `:exact`, `:contains` | • | `P6.2` |
+| token, `:exact`, `uri`, reference matching is case- and accent-exact | • | `P6.2c`; MySQL and MariaDB fixed 2026-12-03 (**F-114**) |
+| escaped `\,` in values | • | `P6.2b`; escaped `\|` is not honoured |
+| `date` on partial-precision point values | ~ | compared as the first instant (**F-119**) |
 | date prefixes `eq ne lt gt ge le sa eb` | • specified | `P6.2` |
 | token `system\|code` | • | `P6.2` |
 | `_count` (default 50, max 1000), `_offset`, `_total` | • | `P6.3`, `SV2.12` |

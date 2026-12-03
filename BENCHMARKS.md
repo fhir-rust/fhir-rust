@@ -38,9 +38,26 @@ Not produced by hosted CI. Reproduce with `make test-benchmarks`.
 Verifying a history (link + tag per 1 KiB row) runs at roughly 200,000 rows/s
 (1,000 rows in about 4.6 ms) — far below any store's own per-row cost.
 
-**Coverage:** `make test-coverage` (cargo-llvm-cov) reports **99.3 %**
-of `fhir-store`'s lines on 2026-11-29; the uncovered lines are the
-environment-variable key loaders and the `Audit::cli` fallback.
+## Measured — line coverage
+
+**Apple Silicon development machine, 2026-12-03, cargo-llvm-cov 0.9.1, live
+databases for the server ports.** Not produced by hosted CI. Reproduce with
+`make test-coverage WORKSPACE=all` (`bin/test-coverage` fails under 95 %).
+
+| Workspace | Lines | Engine under test |
+| --- | --- | --- |
+| `fhir` | 96.31 % | none |
+| `fhir-store` | 99.39 % | none |
+| `fhir-loco` | 95.01 % | SQLite (the ignored PostgreSQL test not run) |
+| `fhir-sqlite` | 96.99 % | SQLite |
+| `fhir-postgresql` | 95.96 % | PostgreSQL 18 |
+| `fhir-mysql` | 95.74 % | MySQL 8.4 |
+| `fhir-mariadb` | 95.88 % | MariaDB 11.4 |
+| `fhir-mssql` | 96.61 % | Azure SQL Edge |
+| `fhir-oracle` | 96.39 % | Oracle Free 23 |
+
+These were measured before the same day's search fixes; those add tests with
+the code they change.
 
 ## Measured — `fhir-postgresql`
 

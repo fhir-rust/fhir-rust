@@ -18,7 +18,7 @@ ci-minimum-supported-rust-version:
 test-benchmarks:
 	bin/test-benchmarks
 
-# Line coverage for fhir-store with cargo-llvm-cov (cargo install cargo-llvm-cov).
-# Command: bin/test-coverage; HTML report in fhir-store/target/llvm-cov/html/.
+# Line coverage with cargo-llvm-cov (cargo install cargo-llvm-cov). Default:
+# fhir-store; `make test-coverage WORKSPACE=all` or a workspace name.
 test-coverage:
-	bin/test-coverage
+	bin/test-coverage $(WORKSPACE)

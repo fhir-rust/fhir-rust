@@ -38,6 +38,13 @@ Composite and special parameters may be deferred; the generated documentation
 records support per parameter (`P6.1`). For R5, 94.8% of parameters compile —
 measured on `fhir-postgresql`.
 
+A comma separates alternatives (`name=smith,jones`). To search for a value
+that contains a comma, escape it: `family:exact=Smith\, Jr` (`P6.2b`).
+
+No date prefix matches a resource that has no value for the parameter. In a
+Period with one boundary, the missing side is open-ended (`P6.2a`). Token,
+reference, `uri` and `:exact` matching is case- and accent-exact (`P6.2c`).
+
 ## String search
 
 Default is **case- and accent-insensitive prefix match**:

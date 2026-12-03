@@ -10,6 +10,37 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Coverage and search correctness — 2026-12-03
+
+- [x] **Every workspace at or above 95 % lines** (cargo-llvm-cov, live
+      engines); figures in [BENCHMARKS.md](BENCHMARKS.md#measured--line-coverage).
+- [x] **Fix what the new tests found** — F-112 to F-118 in the
+      [audit register](spec/databases/audit.md#f-112-to-f-119).
+- [ ] **F-119: partial-precision point dates** are compared as their first
+      instant (all six ports).
+- [ ] **Date `eq` against a Period is overlap**; FHIR asks for containment.
+      Decide and specify before changing results.
+- [ ] **Escaped pipe `\|`** is not honoured in token and quantity values.
+- [ ] **SQL Server `=` ignores trailing spaces** (`A1 ` matches `A1`);
+      untested.
+- [ ] **PostgreSQL `date` columns compared with `timestamptz` bounds** may
+      depend on the session time zone; untested.
+- [ ] **Possible, read from the code, untested:** a second `purge` of one id
+      replaces the first tombstone; `conditional_delete` with empty criteria
+      deletes a lone resource (library; `fhir-loco` refuses it); the
+      `fhir-store` verifier does not report a `row_mac` with no `key:`
+      prefix.
+- [ ] **`fhir/src/r5/parse/meta.rs` `render_generated_rs`** omits
+      `content_reference` (pinned by an ignored test; the shipped model does
+      not use it).
+- [ ] **`pin-project-lite` 0.2.19** is the fix for an unsoundness in every
+      earlier release, which upstream yanked; `cargo deny` (`yanked =
+      "deny"`) fails until each lockfile takes it.
+- [ ] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27 and is
+      still open on GitHub; closing it with credit is the owner's.
+- [ ] **`fhir-loco` stays on edition 2021**: 2024 makes `set_var` unsafe,
+      which its tests use under `forbid(unsafe_code)`.
+
 ## Coverage — 2026-11-26 (macOS arm64, cargo-llvm-cov 0.9.1)
 
 - [x] **`fhir-sqlite-store` above 95%:** **98.92%** lines (4,307/4,354;

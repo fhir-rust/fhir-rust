@@ -22,6 +22,16 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-03 — search correctness, and coverage above 95 % everywhere
+
+Tests written to raise line coverage found search defects that returned wrong
+results; they are fixed (audit **F-112**–**F-118**, requirements
+`P6.2a`–`P6.2d`). **Searches can now return different results from the same
+data:** date prefixes no longer match absent values; MySQL and MariaDB match
+tokens, references, URIs and `:exact` values byte for byte; `\,` is a literal
+comma. No schema migration is needed. **F-119** (partial-precision point
+dates) stays open. The website moved to the `@lilydesignsystem` packages.
+
 ## 2026-11-24 — CC-BY-NC-SA-4.0 replaced by CC-BY-SA-4.0
 
 The seventh option of the licence expression is now `CC-BY-SA-4.0` (Creative

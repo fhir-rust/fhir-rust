@@ -1,12 +1,46 @@
 #!/usr/bin/env bash
-# Line coverage for fhir-store with cargo-llvm-cov (cargo install cargo-llvm-cov;
-# rustup component add llvm-tools-preview). Pure library, no database.
-# Reports: fhir-store/target/llvm-cov/html/, cobertura.xml; summary on stdout.
+# Line coverage with cargo-llvm-cov (cargo install cargo-llvm-cov;
+# rustup component add llvm-tools-preview).
+#
+#   bin/test-coverage                 # fhir-store (pure library, fast)
+#   bin/test-coverage fhir-sqlite     # any workspace
+#   bin/test-coverage all             # every workspace
+#
+# The five server ports measure against a live database: start it first with
+# <port>/scripts/db.sh up (and `db.sh corpus`); a missing database fails the
+# run instead of skipping. Test sources and registry crates are outside the
+# denominator. Fails under 95% lines. Reports: <workspace>/target/llvm-cov/.
+# A figure is a measurement: name the date and machine when quoting it (W16.10).
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../fhir-store"
-out=target/llvm-cov
-ex=(--ignore-filename-regex "(^|/)tests/")
-cargo llvm-cov --lib --tests --no-report "${ex[@]}"
-cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
-cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
-cargo llvm-cov report "${ex[@]}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+all=(fhir fhir-store fhir-loco fhir-mariadb fhir-mssql fhir-mysql fhir-oracle fhir-postgresql fhir-sqlite)
+if [[ $# -eq 0 ]]; then set -- fhir-store; elif [[ "$1" == all ]]; then set -- "${all[@]}"; fi
+
+for ws in "$@"; do
+  echo "==> coverage: ${ws}"
+  (
+    cd "$root/$ws"
+    serial=()
+    case "$ws" in
+      fhir | fhir-store | fhir-loco) ;;
+      fhir-sqlite) serial=(-- --test-threads=1) ;;
+      fhir-mariadb | fhir-mssql | fhir-mysql | fhir-oracle | fhir-postgresql)
+        engine="${ws#fhir-}"
+        eval "$(scripts/db.sh dsn)"
+        export "FHIR_$(echo "$engine" | tr '[:lower:]' '[:upper:]')_REQUIRE_DB=1"
+        serial=(-- --test-threads=1)
+        ;;
+      *)
+        echo "error: unknown workspace ${ws}" >&2
+        exit 2
+        ;;
+    esac
+    out=target/llvm-cov
+    ex=(--remap-path-prefix --ignore-filename-regex '(^|/)(tests|benches|\.cargo)/')
+    cargo llvm-cov --locked --workspace --no-report "${ex[@]:0:1}" ${serial[@]+"${serial[@]}"}
+    cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
+    cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
+    cargo llvm-cov report "${ex[@]}" --fail-under-lines 95
+  )
+done
