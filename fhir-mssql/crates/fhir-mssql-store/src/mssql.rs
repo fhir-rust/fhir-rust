@@ -953,9 +953,10 @@ impl MsSqlStore {
         raw: &str,
         esc: &str,
     ) -> Result<(Vec<String>, Vec<String>), StoreError> {
-        use std::collections::{HashMap, HashSet};
+        use std::collections::{BTreeMap, HashMap, HashSet};
         let (mut adds, mut destructive) = (Vec::new(), Vec::new());
-        let mut old_tables: HashMap<&str, &fhir_mssql_map::model::Table> = HashMap::new();
+        // Ordered, so the statements below come out the same way every run.
+        let mut old_tables: BTreeMap<&str, &fhir_mssql_map::model::Table> = BTreeMap::new();
         for rm in old_map.resources.values() {
             for t in &rm.tables {
                 old_tables.insert(t.name.as_str(), t);

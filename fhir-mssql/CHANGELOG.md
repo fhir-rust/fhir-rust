@@ -24,6 +24,23 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased
+
+Search fixes in this port's SQL builder. No schema change, no migration and no
+backfill. Several searches now return a **different result set** than before:
+
+- `date=gt`/`ge` no longer match resources that have no date or Period at all.
+- A Period with an end but no start is now open towards the past: it matches
+  `lt`/`le`, and `eq`/`ne` treat it as overlapping from the beginning of time.
+- A partial-precision `Period.end` (`2018-02`) now covers the whole month,
+  day or year, so `date=2018-02-15` finds it and `eb2018-02-15` does not.
+- `\,` and `\\` in a search value are now a literal comma and backslash
+  (`family:exact=Smith\, Jr`) instead of splitting the value.
+- `_sort` on a number or quantity orders numerically, not as text.
+- `[` in a string search term is a literal, no longer a `LIKE` wildcard.
+- A destructive `upgrade` issues its `DROP TABLE` statements in a
+  deterministic order (children before base tables, as before).
+
 ## 0.6.5 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump. **Known gap (pre-existing):** `LIKE` does not escape `[`, which T-SQL treats as a wildcard class.

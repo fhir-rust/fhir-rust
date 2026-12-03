@@ -46,9 +46,10 @@
 //!   comparison against a `Text` column is correct and unindexed, not broken.
 
 use fhir_mssql_map::fold::{fold, prefix_upper};
-use fhir_mssql_map::model::{RelMap, ResourceMap, SearchDef, TargetKind};
+use fhir_mssql_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
+    split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -75,6 +76,12 @@ fn bind(binds: &mut Vec<String>, v: &str) -> String {
     format!("@P{}", binds.len())
 }
 
+/// [`like_escape`] plus `[`, which T-SQL `LIKE` (alone among the six engines)
+/// reads as the start of a character class.
+fn like_literal(v: &str) -> String {
+    like_escape(v).replace('[', "\\[")
+}
+
 /// Resolve a sort key to a base-table column. Sorting on child-table
 /// parameters is not supported (kept honest with an error, not a wrong
 /// order).
@@ -98,12 +105,15 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         )));
     };
     let col = match &t.kind {
+        // Numbers are stored as their lexical text (`M3.6`), under which "10"
+        // sorts before "9": order by the same cast filtering compares with.
+        TargetKind::Number { col } | TargetKind::Quantity { value: col, .. } => {
+            return Ok(format!("CAST(p.{} AS FLOAT)", quote_ident(col)));
+        }
         TargetKind::Str { col, .. }
-        | TargetKind::Number { col }
         | TargetKind::Uri { col }
         | TargetKind::Token { code: col, .. }
-        | TargetKind::Date { lo: col, .. }
-        | TargetKind::Quantity { value: col, .. } => col,
+        | TargetKind::Date { lo: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
     };
     Ok(format!("p.{}", quote_ident(col)))
@@ -135,8 +145,8 @@ pub fn build_search_sql(
             )));
         }
         if name == "_id" {
-            let ors: Vec<String> = value
-                .split(',')
+            let ors: Vec<String> = split_or(value)
+                .iter()
                 .map(|v| format!("p.[id] = {}", bind(&mut binds, v)))
                 .collect();
             wheres.push(format!("({})", ors.join(" OR ")));
@@ -144,8 +154,8 @@ pub fn build_search_sql(
         }
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
-            for v in value.split(',') {
-                ors.push(date_pred("p.[last_updated]", None, v, &mut binds)?);
+            for v in split_or(value) {
+                ors.push(date_pred("p.[last_updated]", None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -332,9 +342,10 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in value.split(',') {
+    for v in split_or(value) {
         for t in &def.targets {
-            let pred = target_pred(def, t, v, modifier, binds)?;
+            let end_text = period_end_text(rm, t);
+            let pred = target_pred(def, t, end_text, &v, modifier, binds)?;
             let tname = quote_ident(&rm.tables[fhir_mssql_map::model::index(t.table)].name);
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -350,11 +361,48 @@ fn param_predicate(
     Ok(format!("({})", ors.join(" OR ")))
 }
 
+/// The lexical column behind a Period target's end sort column: the one that
+/// still says how precise the stated end was. The generator adds both under
+/// the same element path.
+fn period_end_text<'a>(
+    rm: &'a ResourceMap,
+    t: &fhir_mssql_map::model::SearchTarget,
+) -> Option<&'a str> {
+    let TargetKind::Date { hi: Some(hi), .. } = &t.kind else {
+        return None;
+    };
+    let cols = &rm.tables[fhir_mssql_map::model::index(t.table)].cols;
+    let sort = cols.iter().find(|c| &c.name == hi)?;
+    cols.iter()
+        .find(|c| c.path == sort.path && c.ty == ColTy::Text)
+        .map(|c| c.name.as_str())
+}
+
+/// The last instant a Period's stated end covers. The sort column holds the
+/// *first* instant of a partial value (`2018-02` → 1 February 00:00), but the
+/// end of a Period includes the whole of the precision it was written to. The
+/// lexical length gives that precision; longer values are full instants.
+/// Year 9999 is answered directly, because `DATEADD` past it is an error.
+fn period_end_sql(sort_col: &str, text_col: &str) -> String {
+    let last = |unit: &str| format!("DATEADD(microsecond, -1, DATEADD({unit}, 1, {sort_col}))");
+    format!(
+        "CASE WHEN LEN({text_col}) > 10 THEN {sort_col} \
+         WHEN {sort_col} >= '9999-01-01' THEN '9999-12-31T23:59:59.999999' \
+         WHEN LEN({text_col}) = 4 THEN {} \
+         WHEN LEN({text_col}) = 7 THEN {} \
+         ELSE {} END",
+        last("year"),
+        last("month"),
+        last("day")
+    )
+}
+
 /// One predicate for one target and one value. Column references use the
 /// placeholder «c» for the table alias.
 fn target_pred(
     def: &SearchDef,
     t: &fhir_mssql_map::model::SearchTarget,
+    end_text: Option<&str>,
     value: &str,
     modifier: Option<&str>,
     binds: &mut Vec<String>,
@@ -391,11 +439,11 @@ fn target_pred(
                     Some("exact") => Ok(format!("{c} = {}", bind(binds, value))),
                     Some("contains") => Ok(format!(
                         "{c} LIKE {} ESCAPE '\\'",
-                        bind(binds, &format!("%{}%", like_escape(value)))
+                        bind(binds, &format!("%{}%", like_literal(value)))
                     )),
                     None | Some("text") => Ok(format!(
                         "{c} LIKE {} ESCAPE '\\'",
-                        bind(binds, &format!("{}%", like_escape(value)))
+                        bind(binds, &format!("{}%", like_literal(value)))
                     )),
                     Some(m) => Err(StoreError::Unsupported(format!(
                         "unsupported modifier :{m}"
@@ -408,7 +456,7 @@ fn target_pred(
                 Some("exact") => Ok(format!("{c} = {}", bind(binds, value))),
                 Some("contains") => Ok(format!(
                     "{nc} LIKE {} ESCAPE '\\'",
-                    bind(binds, &format!("%{}%", like_escape(&folded)))
+                    bind(binds, &format!("%{}%", like_literal(&folded)))
                 )),
                 None | Some("text") => {
                     // A range scan rather than `LIKE $1 + '%'`: a bound
@@ -462,7 +510,13 @@ fn target_pred(
         }
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».{}", quote_ident(lo));
-            let hi_c = hi.as_ref().map(|h| format!("«c».{}", quote_ident(h)));
+            let hi_c = hi.as_ref().map(|h| {
+                let sort = format!("«c».{}", quote_ident(h));
+                match end_text {
+                    Some(text) => period_end_sql(&sort, &format!("«c».{}", quote_ident(text))),
+                    None => sort,
+                }
+            });
             date_pred(&lo_c, hi_c.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
@@ -539,6 +593,10 @@ fn target_pred(
 
 /// FHIR date comparison against a derived sort column (plus an end column
 /// for Periods, where equality means overlap).
+///
+/// For a Period, a missing start reads as -infinity and a missing end as
+/// +infinity, but only when the other bound exists: a Period with neither is
+/// an absent value and matches nothing, `ne` included.
 fn date_pred(
     lo_col: &str,
     hi_col: Option<&str>,
@@ -551,18 +609,22 @@ fn date_pred(
     else {
         return Err(StoreError::Unsupported("invalid date value".into()));
     };
-    let end = hi_col.map(|h| h.to_string());
+    // "Starts before `b`" and "ends at or after `b`".
+    let starts_before = |b: &str| match hi_col {
+        Some(e) => format!("({lo_col} < {b} OR ({lo_col} IS NULL AND {e} IS NOT NULL))"),
+        None => format!("{lo_col} < {b}"),
+    };
+    let ends_from =
+        |e: &str, b: &str| format!("({e} >= {b} OR ({e} IS NULL AND {lo_col} IS NOT NULL))");
     Ok(match prefix {
         "eq" | "ne" => {
-            let inner = match &end {
+            let inner = match hi_col {
                 // Period overlap: starts before the range ends, ends after
-                // it begins (open-ended periods overlap everything later).
+                // it begins.
                 Some(e) => {
                     let hi_b = bind(binds, &hi_val);
                     let lo_b = bind(binds, &lo_val);
-                    format!(
-                        "({lo_col} < {hi_b} AND COALESCE({e}, '9999-12-31T23:59:59.999999') >= {lo_b})"
-                    )
+                    format!("({} AND {})", starts_before(&hi_b), ends_from(e, &lo_b))
                 }
                 None => {
                     let lo_b = bind(binds, &lo_val);
@@ -570,44 +632,30 @@ fn date_pred(
                     format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
                 }
             };
+            // An absent Period makes `inner` UNKNOWN (not false), so `NOT`
+            // does not turn it into a match.
             if prefix == "eq" {
                 inner
             } else {
                 format!("NOT {inner}")
             }
         }
-        "lt" => {
-            let lo_b = bind(binds, &lo_val);
-            format!("{lo_col} < {lo_b}")
-        }
+        "lt" => starts_before(&bind(binds, &lo_val)),
+        "le" => starts_before(&bind(binds, &hi_val)),
         "eb" => {
             let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("{e} < {lo_b}"),
-                None => format!("{lo_col} < {lo_b}"),
-            }
-        }
-        "gt" => {
-            let hi_b = bind(binds, &hi_val);
-            match &end {
-                Some(e) => format!("COALESCE({e}, '9999-12-31T23:59:59.999999') >= {hi_b}"),
-                None => format!("{lo_col} >= {hi_b}"),
-            }
+            format!("{} < {lo_b}", hi_col.unwrap_or(lo_col))
         }
         "sa" => {
             let hi_b = bind(binds, &hi_val);
             format!("{lo_col} >= {hi_b}")
         }
-        "ge" => {
-            let lo_b = bind(binds, &lo_val);
-            match &end {
-                Some(e) => format!("COALESCE({e}, '9999-12-31T23:59:59.999999') >= {lo_b}"),
-                None => format!("{lo_col} >= {lo_b}"),
+        "gt" | "ge" => {
+            let b = bind(binds, if prefix == "gt" { &hi_val } else { &lo_val });
+            match hi_col {
+                Some(e) => ends_from(e, &b),
+                None => format!("{lo_col} >= {b}"),
             }
-        }
-        "le" => {
-            let hi_b = bind(binds, &hi_val);
-            format!("{lo_col} < {hi_b}")
         }
         other => {
             return Err(StoreError::Unsupported(format!(

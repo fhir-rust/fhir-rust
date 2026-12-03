@@ -463,7 +463,6 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
     .await;
 
     // Dates that are a dateTime on one resource and a Period on another.
-    // (`gt`/`ge` are covered by the ignored defect test below.)
     expect(
         &store,
         "Observation",
@@ -482,12 +481,13 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
     )
     .await;
 
-    // An open-ended period reaches into any later range. Only membership is
-    // asserted: the full result set is the subject of that defect test.
-    for q in ["gt2030", "ge2030"] {
-        let ids = find(&store, "Observation", &[("date", q)]).await;
-        assert!(ids.contains(&"o3".to_string()), "date={q}: {ids:?}");
-    }
+    // An open-ended period reaches into any later range.
+    expect(
+        &store,
+        "Observation",
+        &[("date", "gt2030", &["o3"]), ("date", "ge2030", &["o3"])],
+    )
+    .await;
 
     // Resources were all written during this test run.
     expect(
@@ -610,13 +610,9 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
     store.drop_schema().await.expect("drop");
 }
 
-/// Defect: `mssql_search.rs` `date_pred`, `gt`/`ge` arms with an end column.
-/// `COALESCE(end, '9999-…') >= bound` is also true when the resource has no
-/// Period at all (start and end both NULL), so every resource without an
-/// `effectivePeriod` matches `date=gt…`, whatever its date.
+/// `date=gt/ge` must not match a resource that has no date or Period at all.
 #[tokio::test]
-#[ignore = "defect: date=gt/ge on a Period-capable parameter matches rows with no Period"]
-async fn defect_date_gt_matches_resources_without_a_period() {
+async fn regression_date_gt_matches_resources_without_a_period() {
     let Some(store) = install(
         "fhir_mssql_defect_gt",
         &[
@@ -634,12 +630,9 @@ async fn defect_date_gt_matches_resources_without_a_period() {
     assert_eq!((gt, ge), (Vec::<String>::new(), Vec::<String>::new()));
 }
 
-/// Defect: `mssql_search.rs` `date_pred`, `lt`/`le` arms compare the start
-/// column only, so a Period with no start (open towards the past) never
-/// matches.
+/// A Period with no start is open towards the past.
 #[tokio::test]
-#[ignore = "defect: date=lt/le misses a Period that has an end but no start"]
-async fn defect_date_lt_misses_a_period_with_no_start() {
+async fn regression_date_lt_misses_a_period_with_no_start() {
     let Some(store) = install(
         "fhir_mssql_defect_lt",
         &[observation(
@@ -660,11 +653,9 @@ async fn defect_date_lt_misses_a_period_with_no_start() {
     );
 }
 
-/// Defect: `mssql_search.rs` `sort_col` orders a quantity or number by its
-/// lexical text column without the `CAST(… AS FLOAT)` that filtering uses.
+/// `_sort` on a quantity orders numerically, not lexically.
 #[tokio::test]
-#[ignore = "defect: _sort on a quantity orders lexicographically (10 before 9)"]
-async fn defect_sort_by_quantity_is_lexicographic() {
+async fn regression_sort_by_quantity_is_lexicographic() {
     let Some(store) = install(
         "fhir_mssql_defect_sort",
         &[
@@ -681,11 +672,9 @@ async fn defect_sort_by_quantity_is_lexicographic() {
     assert_eq!(ids, ["nine", "ten"]);
 }
 
-/// Defect: T-SQL `LIKE` treats `[…]` as a character class, and the shared
-/// `like_escape` used by `target_pred` does not escape `[`.
+/// `[` is a literal in a string search term, not a T-SQL `LIKE` class.
 #[tokio::test]
-#[ignore = "defect: '[' in a string search term is a LIKE wildcard on SQL Server"]
-async fn defect_bracket_in_contains_is_a_wildcard() {
+async fn regression_bracket_in_contains_is_a_wildcard() {
     let Some(store) = install(
         "fhir_mssql_defect_like",
         &[
@@ -700,4 +689,217 @@ async fn defect_bracket_in_contains_is_a_wildcard() {
     let ids = find(&store, "Patient", &[("family:contains", "[bc]")]).await;
     store.drop_schema().await.expect("drop");
     assert_eq!(ids, ["literal"]);
+}
+
+/// `[` in the default prefix search and on a map without folded columns.
+#[tokio::test]
+async fn regression_bracket_is_literal_on_a_map_without_folded_columns() {
+    let Some(store) = install(
+        "fhir_mssql_defect_like_legacy",
+        &[
+            json!({"resourceType": "Patient", "id": "literal", "name": [{"family": "[bc]d"}]}),
+            json!({"resourceType": "Patient", "id": "other", "name": [{"family": "bd"}]}),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(&store, "Patient", &[("family", "[bc]", &["literal"])]).await;
+    let mut legacy = map("fhir_mssql_defect_like_legacy");
+    for def in &mut legacy.resources.get_mut("Patient").expect("Patient").search {
+        for target in &mut def.targets {
+            if let TargetKind::Str { norm, .. } = &mut target.kind {
+                *norm = None;
+            }
+        }
+    }
+    let old = MsSqlStore::connect(common::dsn().expect("dsn"), Arc::new(legacy))
+        .await
+        .expect("connect legacy");
+    expect(
+        &old,
+        "Patient",
+        &[
+            ("family", "[bc]", &["literal"]),
+            ("family:contains", "[bc]", &["literal"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// Every prefix against absent values and Periods open at either end.
+#[tokio::test]
+async fn regression_period_prefixes_with_open_and_absent_values() {
+    let Some(store) = install(
+        "fhir_mssql_defect_period",
+        &[
+            observation(
+                "closed",
+                json!({"effectivePeriod": {"start": "2018-03-01", "end": "2018-03-31"}}),
+            ),
+            observation("empty", json!({})),
+            observation("noend", json!({"effectivePeriod": {"start": "2022-06-01"}})),
+            observation("nostart", json!({"effectivePeriod": {"end": "2016-01-01"}})),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "eq2015", &["nostart"]),
+            ("date", "eq2018", &["closed"]),
+            ("date", "eq2023", &["noend"]),
+            ("date", "ne2015", &["closed", "noend"]),
+            ("date", "ne2018", &["noend", "nostart"]),
+            ("date", "lt2018", &["nostart"]),
+            ("date", "le2018", &["closed", "nostart"]),
+            ("date", "gt2018", &["noend"]),
+            ("date", "ge2018", &["closed", "noend"]),
+            ("date", "sa2018", &["noend"]),
+            ("date", "eb2018", &["nostart"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// A partial-precision `Period.end` covers the whole of that precision.
+#[tokio::test]
+async fn regression_partial_period_end_covers_its_precision() {
+    let Some(store) = install(
+        "fhir_mssql_defect_partend",
+        &[
+            observation(
+                "day",
+                json!({"effectivePeriod": {"start": "2018-01-01", "end": "2018-02-15"}}),
+            ),
+            observation(
+                "last",
+                json!({"effectivePeriod": {"start": "9999", "end": "9999"}}),
+            ),
+            observation(
+                "month",
+                json!({"effectivePeriod": {"start": "2018-01", "end": "2018-02"}}),
+            ),
+            observation(
+                "year",
+                json!({"effectivePeriod": {"start": "2017", "end": "2018"}}),
+            ),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("date", "2018-02-15", &["day", "month", "year"]),
+            ("date", "ge2018-02-15", &["day", "last", "month", "year"]),
+            ("date", "gt2018-02-15", &["last", "month", "year"]),
+            ("date", "gt2018-02", &["last", "year"]),
+            ("date", "ge2018-03-01", &["last", "year"]),
+            ("date", "ge2019", &["last"]),
+            ("date", "eb2018-02-28", &["day"]),
+            ("date", "eb2018-03-01", &["day", "month"]),
+            ("date", "eb2019", &["day", "month", "year"]),
+            ("date", "ne2018-02-20", &["day", "last"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// FHIR `\,` is a literal comma, in every parameter kind.
+#[tokio::test]
+async fn regression_escaped_comma_is_part_of_the_value() {
+    let Some(store) = install(
+        "fhir_mssql_defect_comma",
+        &[
+            json!({"resourceType": "Patient", "id": "jr", "name": [{"family": "Smith, Jr"}],
+                   "identifier": [{"system": "urn:x", "value": "a,b"}],
+                   "managingOrganization": {"reference": "https://ex.org/o?ids=1,2"}}),
+            json!({"resourceType": "Patient", "id": "plain", "name": [{"family": "Smith"}],
+                   "identifier": [{"system": "urn:x", "value": "a"}]}),
+            json!({"resourceType": "ValueSet", "id": "v", "status": "active",
+                   "url": "http://ex.org/a,b"}),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("family:exact", r"Smith\, Jr", &["jr"]),
+            ("family", r"smith\, j", &["jr"]),
+            ("family:contains", r"th\, J", &["jr"]),
+            ("identifier", r"a\,b", &["jr"]),
+            ("identifier", r"urn:x|a\,b", &["jr"]),
+            ("organization", r"https://ex.org/o?ids=1\,2", &["jr"]),
+            ("organization:Organization.name", r"a\,b", &[]),
+            ("_id", r"plain\,jr", &[]),
+        ],
+    )
+    .await;
+    expect(
+        &store,
+        "ValueSet",
+        &[("url", r"http://ex.org/a\,b", &["v"])],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// Ids, tokens, `:exact` and uris are case- and accent-sensitive (the columns
+/// carry a `BIN2` collation); default string search is not.
+#[tokio::test]
+async fn equality_lookups_are_binary() {
+    let Some(store) = install(
+        "fhir_mssql_sem_binary",
+        &[
+            observation("upper", json!({"subject": {"reference": "Patient/A"}})),
+            observation("lower", json!({"subject": {"reference": "Patient/a"}})),
+            json!({"resourceType": "Patient", "id": "a", "name": [{"family": "Ámy"}],
+                   "identifier": [{"system": "urn:x", "value": "k"}]}),
+            json!({"resourceType": "Patient", "id": "A", "name": [{"family": "amy"}],
+                   "identifier": [{"system": "urn:X", "value": "K"}]}),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("subject", "Patient/A", &["upper"]),
+            ("subject", "a", &["lower"]),
+            ("subject:Patient.identifier", "k", &["lower"]),
+        ],
+    )
+    .await;
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("_id", "a", &["a"]),
+            ("identifier", "k", &["a"]),
+            ("identifier", "urn:X|K", &["A"]),
+            ("family:exact", "Amy", &[]),
+            ("family", "amy", &["A", "a"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
 }
