@@ -680,9 +680,10 @@ impl MySqlStore {
         raw: &str,
         esc: &str,
     ) -> Result<(Vec<String>, Vec<String>), StoreError> {
-        use std::collections::{HashMap, HashSet};
+        use std::collections::{BTreeMap, HashSet};
         let (mut adds, mut destructive) = (Vec::new(), Vec::new());
-        let mut old_tables: HashMap<&str, &fhir_mysql_map::model::Table> = HashMap::new();
+        // Ordered, so the destructive statements come out the same every run.
+        let mut old_tables: BTreeMap<&str, &fhir_mysql_map::model::Table> = BTreeMap::new();
         for rm in old_map.resources.values() {
             for t in &rm.tables {
                 old_tables.insert(t.name.as_str(), t);
@@ -696,7 +697,7 @@ impl MySqlStore {
                     adds.push(fhir_mysql_map::ddl::create_table(raw, rm, t));
                     continue;
                 };
-                let old_cols: HashMap<&str, ColTy> =
+                let old_cols: BTreeMap<&str, ColTy> =
                     old_t.cols.iter().map(|c| (c.name.as_str(), c.ty)).collect();
                 let new_cols: HashSet<&str> = t.cols.iter().map(|c| c.name.as_str()).collect();
                 for c in &t.cols {
@@ -726,10 +727,17 @@ impl MySqlStore {
                 }
             }
         }
-        for name in old_tables.keys() {
-            if !new_names.contains(name) {
-                destructive.push(format!("DROP TABLE {esc}.`{name}`"));
-            }
+        // Every foreign key points from a child table to its base table, and
+        // the server refuses to drop a referenced table: children go
+        // first. DDL cannot be rolled back, so a refusal here would strand the
+        // schema half upgraded.
+        let mut gone: Vec<_> = old_tables
+            .values()
+            .filter(|t| !new_names.contains(t.name.as_str()))
+            .collect();
+        gone.sort_by_key(|t| t.kind == fhir_mysql_map::model::TableKind::Base);
+        for t in gone {
+            destructive.push(format!("DROP TABLE {esc}.`{}`", t.name));
         }
         let old_ix: HashSet<String> = old_map
             .resources
@@ -780,7 +788,7 @@ impl MySqlStore {
                 let vals: Vec<String> = conn
                     .exec(
                         format!(
-                            "SELECT DISTINCT `{src}` FROM {esc}.`{tn}` \
+                            "SELECT DISTINCT `{src}` COLLATE utf8mb4_0900_bin FROM {esc}.`{tn}` \
                              WHERE `{dst}` IS NULL AND `{src}` IS NOT NULL LIMIT {BATCH}"
                         ),
                         (),
@@ -792,10 +800,11 @@ impl MySqlStore {
                 }
                 let n = vals.len();
                 let sql = format!(
-                    "UPDATE {esc}.`{tn}` SET `{dst}` = ? WHERE `{src}` = ? AND `{dst}` IS NULL"
+                    "UPDATE {esc}.`{tn}` SET `{dst}` = ? WHERE `{src}` = ? \
+                     AND CAST(`{src}` AS BINARY) = CAST(? AS BINARY) AND `{dst}` IS NULL"
                 );
                 for v in &vals {
-                    conn.exec_drop(&sql, (fhir_mysql_map::fold::fold(v), v))
+                    conn.exec_drop(&sql, (fhir_mysql_map::fold::fold(v), v, v))
                         .await
                         .map_err(db_err)?;
                 }
@@ -1153,7 +1162,12 @@ impl MySqlStore {
             .await
             .map_err(db_err)?;
         let (version_id, prev_256, prev_3) = match prev {
-            Some((v, a, b)) => (v + 1, a, b),
+            Some((v, a, b)) => (
+                v.checked_add(1)
+                    .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+                a,
+                b,
+            ),
             None => (1, None, None),
         };
 

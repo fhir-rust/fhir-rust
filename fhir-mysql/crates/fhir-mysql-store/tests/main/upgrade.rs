@@ -108,6 +108,36 @@ async fn seeded(schema: &str) -> Option<(RelMap, MySqlStore)> {
     Some((full, new_store))
 }
 
+/// `ai_ci` equates hiragana with katakana, which the fold does not: the backfill
+/// must fold each stored spelling, not one representative of its collation class.
+#[tokio::test]
+async fn the_backfill_folds_each_spelling_separately() {
+    let Some((_, store)) = seeded("fhir_mysql_up_kana").await else {
+        return;
+    };
+    let old = reconnect(pre_folding(
+        &sampled("fhir_mysql_up_kana", &["Patient"]).expect("map"),
+    ))
+    .await;
+    for (id, family) in [("hira", "かな"), ("kata", "カナ")] {
+        old.put(
+            &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
+            &fhir_mysql_store::Audit::default(),
+        )
+        .await
+        .expect("seed");
+    }
+    store.upgrade("new-sum", false).await.expect("upgrade");
+    for (id, family) in [("hira", "かな"), ("kata", "カナ")] {
+        let got = store
+            .search("Patient", &[("family".into(), family.into())], 10, 0)
+            .await
+            .expect("search");
+        assert_eq!(got, [id], "{family}");
+    }
+    store.drop_schema().await.expect("drop");
+}
+
 /// New tables and columns arrive, and the data already there survives.
 #[tokio::test]
 async fn upgrade_applies_the_additive_diff_and_keeps_existing_data() {
@@ -657,11 +687,9 @@ async fn dropping_a_resource_type_is_refused_without_the_flag() {
 /// With the flag, a resource type that left the map has its tables dropped and
 /// the others keep their data.
 ///
-/// `diff_maps` collects the `DROP TABLE`s in `HashMap` order, so a base table
-/// is usually dropped while its children still reference it (error 3730),
-/// leaving a partial schema.
+/// Child tables must be dropped before the base table they reference, or the
+/// server refuses (error 3730) with the schema already half upgraded.
 #[tokio::test]
-#[ignore = "DEFECT mysql.rs diff_maps: DROP TABLE order ignores foreign keys (error 3730)"]
 async fn an_acknowledged_destructive_upgrade_drops_what_left_the_map() {
     let Some((full, store)) = installed("fhir_mysql_up_dropt", &["Patient", "Basic"]).await else {
         return;

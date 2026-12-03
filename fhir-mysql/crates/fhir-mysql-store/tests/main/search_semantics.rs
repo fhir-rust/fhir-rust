@@ -203,11 +203,9 @@ async fn string_token_reference_and_date_parameters_select_the_right_patients() 
 }
 
 /// P6.2: `:exact` is the literal string, and token and uri values are
-/// case-sensitive identifiers. `ddl.rs` emits plain `TEXT` for `ColTy::Text`,
-/// which takes the table default `utf8mb4_0900_ai_ci`, so all three compare
-/// case- and accent-insensitively.
+/// case-sensitive identifiers, although the columns themselves are `TEXT` under
+/// the case- and accent-insensitive table default.
 #[tokio::test]
-#[ignore = "DEFECT ddl.rs col_sql: ColTy::Text is accent/case-insensitive, so :exact, token and uri over-match"]
 async fn exact_token_and_uri_matching_is_case_and_accent_sensitive() {
     let map = sampled(
         "fhir_mysql_s_case",
@@ -545,10 +543,8 @@ async fn date_prefixes_against_a_period() {
 }
 
 /// FHIR: a Period without a `start` extends indefinitely into the past, so it
-/// lies (partly) before any date. `date_pred` coalesces a missing end but
-/// compares a missing start as SQL NULL, which matches nothing.
+/// lies (partly) before any date.
 #[tokio::test]
-#[ignore = "DEFECT mysql_search.rs date_pred: a Period with no start never matches eq/lt/le"]
 async fn a_period_with_no_start_extends_into_the_past() {
     let map = sampled("fhir_mysql_s_nostart", &["Encounter"]);
     let seed = [json!({"resourceType": "Encounter", "id": "nostart",
@@ -566,7 +562,6 @@ async fn a_period_with_no_start_extends_into_the_past() {
 
 /// FHIR: `end: "2018-02"` includes the whole of February.
 #[tokio::test]
-#[ignore = "DEFECT: a partial-precision Period.end is compared as the first instant of that precision"]
 async fn a_partial_period_end_covers_its_whole_precision() {
     let map = sampled("fhir_mysql_s_partend", &["Encounter"]);
     let seed = [
@@ -618,5 +613,211 @@ async fn string_search_on_a_map_without_folded_columns() {
     );
     let msg = refused(&s, "Patient", "family:bogus", "x").await;
     assert!(msg.contains(":bogus"), "{msg}");
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.2: every prefix against closed, open-ended, open-started and absent
+/// Periods. An absent value matches no prefix, `ne` included.
+#[tokio::test]
+async fn every_date_prefix_treats_open_and_absent_periods_correctly() {
+    let map = sampled("fhir_mysql_s_open", &["Encounter"]);
+    let mut seed = encounters();
+    seed.push(json!({"resourceType": "Encounter", "id": "nostart",
+                     "status": "completed", "actualPeriod": {"end": "2019-03-01"}}));
+    seed.push(json!({"resourceType": "Encounter", "id": "absent", "status": "completed"}));
+    seed.push(
+        json!({"resourceType": "Encounter", "id": "hollow", "status": "completed",
+                     "actualPeriod": {"extension": [
+                         {"url": "http://example.org/x", "valueBoolean": true}]}}),
+    );
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Encounter",
+        "date", "2020-01-15" => ["closed"];
+        "date", "ne2020-01-15" => ["nostart", "open"];
+        "date", "lt2020-01-15" => ["closed", "nostart"];
+        "date", "le2020-01-15" => ["closed", "nostart"];
+        "date", "gt2020-01-15" => ["closed", "open"];
+        "date", "ge2020-01-15" => ["closed", "open"];
+        "date", "sa2020-01-15" => ["open"];
+        "date", "eb2020-01-15" => ["nostart"];
+        "date", "2018" => ["nostart"];
+        "date", "ne2018" => ["closed", "open"];
+        "date", "lt2018" => ["nostart"];
+        "date", "le2018" => ["nostart"];
+        "date", "gt2018" => ["closed", "nostart", "open"];
+        "date", "ge2018" => ["closed", "nostart", "open"];
+        "date", "sa2018" => ["closed", "open"];
+        "date", "eb2018" => [];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// A partial `Period.end` lasts to the end of its year, month or day, and the
+/// last representable year does not overflow into "no end".
+#[tokio::test]
+async fn partial_period_ends_of_every_precision() {
+    let e = |id: &str, end: &str| {
+        json!({"resourceType": "Encounter", "id": id, "status": "completed",
+               "actualPeriod": {"start": "2017-01-01", "end": end}})
+    };
+    let map = sampled("fhir_mysql_s_precend", &["Encounter"]);
+    let seed = [
+        e("day", "2018-02-15"),
+        e("instant", "2018-02-15T00:00:00Z"),
+        e("last", "9999-12"),
+        e("month", "2018-02"),
+        e("year", "2018"),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Encounter",
+        "date", "ge2018-02-15T12:00:00Z" => ["day", "last", "month", "year"];
+        "date", "gt2018-02-15" => ["last", "month", "year"];
+        "date", "2018-06" => ["last", "year"];
+        "date", "ne2018-06" => ["day", "instant", "month"];
+        "date", "eb2018-03" => ["day", "instant", "month"];
+        "date", "eb2019" => ["day", "instant", "month", "year"];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// FHIR escaping: `\,` is a literal comma, not an OR separator.
+#[tokio::test]
+async fn an_escaped_comma_is_part_of_the_value() {
+    let p = |id: &str, family: &str, code: &str| {
+        json!({"resourceType": "Patient", "id": id, "name": [{"family": family}],
+               "identifier": [{"system": "urn:mrn", "value": code}]})
+    };
+    let map = sampled("fhir_mysql_s_comma", &["Patient", "ValueSet"]);
+    let seed = [
+        p("p1", "Smith, Jr", "a,b"),
+        p("p2", "Smith", "a"),
+        p("p3", " Jr", "b"),
+        p("p4", r"back\slash", "c"),
+        json!({"resourceType": "ValueSet", "id": "v1", "status": "active",
+               "url": "http://example.org/vs/a,b"}),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Patient",
+        "family:exact", r"Smith\, Jr" => ["p1"];
+        "family", r"smith\, j" => ["p1"];
+        "family:contains", r"h\, J" => ["p1"];
+        "family:exact", r"Smith\, Jr,Smith" => ["p1", "p2"];
+        "family:exact", r"back\\slash" => ["p4"];
+        "identifier", r"a\,b" => ["p1"];
+        "identifier", r"urn:mrn|a\,b" => ["p1"];
+        "identifier", "a,b" => ["p2", "p3"];
+        "_id", r"p1\,p2" => [];
+    );
+    finds!(s, "ValueSet", "url", r"http://example.org/vs/a\,b" => ["v1"];);
+    let msg = refused(&s, "Patient", "_lastUpdated", r"2020\,2021").await;
+    assert!(msg.contains("invalid date"), "{msg}");
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.3: a quantity or number sorts by value, not by its text.
+#[tokio::test]
+async fn sorting_numbers_and_quantities_is_numeric() {
+    let map = sampled("fhir_mysql_s_numsort", &["Observation"]);
+    let mut seed = Vec::new();
+    for (id, v) in [("a", 10), ("b", 9), ("c", 100)] {
+        seed.push(
+            json!({"resourceType": "Observation", "id": id, "status": "final",
+                         "code": {"text": "x"}, "valueQuantity": {"value": v}}),
+        );
+    }
+    seed.push(
+        json!({"resourceType": "Observation", "id": "d", "status": "final",
+                     "code": {"text": "x"}}),
+    );
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    for (descending, want) in [(false, ["b", "a", "c", "d"]), (true, ["c", "a", "b", "d"])] {
+        let sort = [SortKey {
+            code: "value-quantity".into(),
+            descending,
+        }];
+        let page = s
+            .search_full("Observation", &[], 10, 0, &sort, false)
+            .await
+            .expect("sort");
+        assert_eq!(page.ids, want, "descending={descending}");
+    }
+    s.drop_schema().await.expect("drop");
+}
+
+/// P6.2: reference ids, URLs, quantity units and chained joins compare
+/// exactly. `Patient/A` must never return `Patient/a`'s records, and `Mg`
+/// (megagram) is not `mg`.
+#[tokio::test]
+async fn identifiers_compare_exactly_and_strings_stay_insensitive() {
+    let patient = |id: &str, family: &str| json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]});
+    let obs = |id: &str, subject: &str, unit: &str| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+               "code": {"text": "x"}, "subject": {"reference": subject},
+               "valueQuantity": {"value": 1, "system": "urn:u", "code": unit}})
+    };
+    let map = sampled("fhir_mysql_s_exactid", &["Observation", "Patient"]);
+    let seed = [
+        patient("a", "Müller"),
+        patient("A", "Smith"),
+        obs("o1", "Patient/a", "mg"),
+        obs("o2", "Patient/A", "Mg"),
+        obs("o3", "http://x.example/Patient/q", "mg"),
+        obs("o4", "Patient/b", "mg"),
+        patient("B", "Jones"),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Observation",
+        "subject", "Patient/a" => ["o1"];
+        "subject", "Patient/A" => ["o2"];
+        "subject", "a" => ["o1"];
+        "subject:Patient", "A" => ["o2"];
+        "patient", "A" => ["o2"];
+        "subject", "http://x.example/Patient/q" => ["o3"];
+        "subject", "http://x.example/patient/Q" => [];
+        "value-quantity", "1|urn:u|mg" => ["o1", "o3", "o4"];
+        "value-quantity", "1|urn:u|Mg" => ["o2"];
+        "value-quantity", "1|URN:U" => [];
+        // The chain join must not cross from `Patient/b` to `Patient/B`.
+        "subject:Patient.family", "jones" => [];
+        "subject:Patient.family", "muller" => ["o1"];
+        "subject:Patient.family", "SMITH" => ["o2"];
+        "subject:Patient.family:exact", "smith" => [];
+    );
+    finds!(s, "Patient",
+        "family", "MULLER" => ["a"];
+        "family:contains", "ULL" => ["a"];
+        "family:exact", "Müller" => ["a"];
+        "family:exact", "MÜLLER" => [];
+        "_id", "a" => ["a"];
+        "_id", "A" => ["A"];
+    );
+    s.drop_schema().await.expect("drop");
+}
+
+/// `[` is a wildcard in SQL Server's `LIKE`, not in MySQL's: pin that.
+#[tokio::test]
+async fn a_bracket_in_a_string_search_is_literal() {
+    let map = sampled("fhir_mysql_s_bracket", &["Patient"]);
+    let seed = [
+        json!({"resourceType": "Patient", "id": "p1", "name": [{"family": "x[ab]y"}]}),
+        json!({"resourceType": "Patient", "id": "p2", "name": [{"family": "xay"}]}),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Patient",
+        "family", "x[ab]" => ["p1"];
+        "family:contains", "[ab]" => ["p1"];
+    );
     s.drop_schema().await.expect("drop");
 }

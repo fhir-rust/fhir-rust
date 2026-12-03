@@ -690,6 +690,43 @@ async fn purge_erases_history_and_leaves_a_verifiable_hole() {
 }
 
 #[tokio::test]
+async fn a_put_past_the_last_version_number_is_refused() {
+    let Some(store) = fresh("fhir_mysql_store_vmax").await else {
+        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+        return;
+    };
+    store.init("vmax").await.expect("init");
+    store
+        .exec_raw(
+            "INSERT INTO `fhir_mysql_store_vmax`.`observation_history` \
+             (`id`, `version_id`, `last_updated`, `op`, `actor`) \
+             VALUES ('obs-1', 9223372036854775807, '2020-01-01', 'C', 'seed')",
+        )
+        .await
+        .expect("seed the last version");
+    let err = store
+        .put(
+            &observation("obs-1", "final"),
+            &fhir_mysql_store::Audit::default(),
+        )
+        .await
+        .expect_err("no version number is left");
+    assert!(
+        matches!(&err, fhir_mysql_store::StoreError::Unsupported(m) if m.contains("overflow")),
+        "{err:?}"
+    );
+    assert!(
+        store
+            .get("Observation", "obs-1")
+            .await
+            .expect("get")
+            .is_none(),
+        "a refused put must write nothing"
+    );
+    store.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
 async fn history_cannot_be_deleted_without_the_erasure_flag() {
     // The session variable is what separates a sanctioned erasure from a stray
     // DELETE. It is per-connection, which is exactly why `purge` holds one

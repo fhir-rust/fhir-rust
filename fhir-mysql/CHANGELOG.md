@@ -12,6 +12,35 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased
+
+Search correctness and robustness fixes. **No schema migration or reload is
+needed**; several searches now return different (correct) results.
+
+- **Patient safety: equality is now exact.** Token system and code, `:exact`
+  strings, `uri`, reference type, id and URL, and quantity system and unit used
+  the column's case- and accent-insensitive collation, so `subject=Patient/A`
+  also returned `Patient/a`'s data and unit `Mg` matched `mg`. Default and
+  `:contains` string search stay case- and accent-insensitive.
+- `date=gt`/`ge` no longer match resources whose Period is absent or has
+  neither boundary.
+- A Period with an end but no start now matches `lt`, `le`, `eq` and `ne` as
+  reaching indefinitely into the past.
+- A Period end given as a year, month or day now lasts to the end of that
+  period (`2018-02` includes all of February). This changes `eq`, `ne`, `gt`,
+  `ge` and `eb` results.
+- `\,` and `\\` escapes are honoured in search values, including `_id` and
+  `_lastUpdated`.
+- `_sort` on a number or quantity orders by value, not text.
+- An acknowledged destructive upgrade drops child tables before base tables;
+  it could previously fail on a foreign key and leave the schema half upgraded.
+- `put` on a resource whose history is at the last version number returns an
+  error instead of overflowing.
+- `backfill_norm` folds each stored spelling separately. Earlier runs could give
+  values the collation treats as equal (such as hiragana and katakana) the same
+  folded value, and a rerun does not revisit rows already filled: set the
+  affected `_norm` columns to NULL, then run it again.
+
 ## 0.6.4 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.
