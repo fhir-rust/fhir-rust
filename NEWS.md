@@ -8,6 +8,18 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-04 — search and write-safety fixes released
+
+`fhir-store` 0.3.7, `fhir` 4.2.7, `fhir-core` 3.3.7, `fhir-sqlite` 0.6.7,
+`fhir-postgresql` 0.6.6, `fhir-mysql` 0.6.5, `fhir-mariadb` 0.6.5,
+`fhir-mssql` 0.6.6, `fhir-oracle` 0.6.4 and `fhir-loco` 0.3.12 are published.
+They fix defects that returned wrong search results or let concurrent writers
+overwrite each other, so upgrading is worthwhile; read the behaviour changes in
+[`CHANGELOG.md`](CHANGELOG.md) first. Six audit findings from this round are
+still open ([register](spec/databases/audit.md#f-120-to-f-131)).
+
+---
+
 ## 2026-08-29 — the N-2 MSRV release, and F-67 closed
 
 All 34 crates republished in one pass, byte-verified against the registry

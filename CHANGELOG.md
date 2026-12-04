@@ -47,6 +47,10 @@ examples, §3 `cargo deny` and `cargo audit`, with "unmaintained" notices for
 `chrono`, `unsafe-libyaml` and `paste`); §2 is hosted CI on the released
 commit. `pin-project-lite` 0.2.19 was taken inside the two-day publish-age
 window, with the owner's approval, because every earlier release is yanked.
+The same window blocks a crate that depends on one published minutes earlier,
+so the ports and `fhir-loco` were published on 2026-12-04, again with the
+owner's approval, with the age check overridden and `--locked`. Afterwards
+`check-published-match.sh` reported 34 matched, 0 mismatched.
 
 ## 2026-11-24 — CC-BY-NC-SA-4.0 replaced by CC-BY-SA-4.0
 

@@ -44,9 +44,12 @@ dialect annex for what works. Nothing here speaks for a port.
 - [ ] **`fhir/src/r5/parse/meta.rs` `render_generated_rs`** omits
       `content_reference` (pinned by an ignored test; the shipped model does
       not use it).
-- [ ] **`pin-project-lite` 0.2.19** is the fix for an unsoundness in every
-      earlier release, which upstream yanked; `cargo deny` (`yanked =
-      "deny"`) fails until each lockfile takes it.
+- [x] **`pin-project-lite` 0.2.19** taken in every lockfile (2026-12-03).
+- [ ] **Release tags for `fhir-r1`, `fhir-r7`–`fhir-r10` 0.0.5** are missing
+      (`check-tags.sh`, `TG1.1`).
+- [ ] **A multi-crate release needs the publish-age check overridden** (or two
+      days between layers): `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`
+      with `--locked`. Say so in `agents/release.md` if it is to be routine.
 - [ ] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27 and is
       still open on GitHub; closing it with credit is the owner's.
 - [ ] **`fhir-loco` stays on edition 2021**: 2024 makes `set_var` unsafe,
