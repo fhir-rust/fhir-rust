@@ -16,6 +16,24 @@ dialect annex for what works. Nothing here speaks for a port.
       engines); figures in [BENCHMARKS.md](BENCHMARKS.md#measured--line-coverage).
 - [x] **Fix what the new tests found** — F-112 to F-118 in the
       [audit register](spec/databases/audit.md#f-112-to-f-119).
+Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
+34 crates matching, `main` pushed. Left to do:
+
+- [ ] **Publish the website.** `make github-pages` is rejected:
+      `fhir-rust.github.io` has a commit made directly there (`c44a98a`,
+      "Update dependencies", 2026-11-16; `package.json` and the lockfile only,
+      and the monorepo's `package.json` is newer). Owner to decide. Without a
+      force-push: a merge commit on that repository whose tree is the
+      `git subtree split` of `fhir-rust.github.io/`, with both histories as
+      parents. Check the live site afterwards.
+- [ ] **`docs/audits/codex-2026-12-03.md`** is untracked. Its findings are
+      recorded (F-120 to F-130); owner to say whether to delete it.
+- [ ] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
+      `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
+      and write-safety fixes.
+- [ ] **Run tests, not only checks, on Rust 1.98 and 1.99**
+      (`make ci-minimum-supported-rust-version`).
+
 - [x] **F-120 to F-125** (High, outside review of 2026-12-03): fixed
       2026-12-04. See the [audit register](spec/databases/audit.md#f-120-to-f-131).
 - [ ] **F-126: `/metadata` does not deserialize** into the release models.
