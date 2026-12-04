@@ -155,11 +155,35 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
             .await;
         assert_eq!(res.status_code(), 204);
 
+        // `SV2.5a` on the second backend: a stale version deletes nothing.
         let res = request
             .delete("/r5/Patient/pg-1")
             .add_header("authorization", &bearer("dr-pg"))
+            .add_header("if-match", "W/\"99\"")
             .await;
-        assert!(res.status_code().is_success());
+        assert_eq!(res.status_code(), 412, "stale If-Match: {}", res.text());
+        let res = request
+            .get("/r5/Patient/pg-1")
+            .add_header("authorization", &bearer("dr-pg"))
+            .await;
+        assert_eq!(res.status_code(), 200);
+
+        let res = request
+            .delete("/r5/Patient/pg-1")
+            .add_header("authorization", &bearer("dr-pg"))
+            .add_header("if-match", "W/\"1\"")
+            .await;
+        assert_eq!(res.status_code(), 204, "{}", res.text());
+        // The backends differ on an already-deleted id with version 0
+        // (`SV2.5a`): PostgreSQL accepts it, SQLite answers 412.
+        for (tag, want) in [("W/\"1\"", 412), ("W/\"2\"", 412), ("W/\"0\"", 204)] {
+            let res = request
+                .delete("/r5/Patient/pg-1")
+                .add_header("authorization", &bearer("dr-pg"))
+                .add_header("if-match", tag)
+                .await;
+            assert_eq!(res.status_code(), want, "deleted, {tag}");
+        }
         // Deleted answers 410, never-existed 404 — the distinction is the
         // store's; the second backend must preserve it too.
         let res = request

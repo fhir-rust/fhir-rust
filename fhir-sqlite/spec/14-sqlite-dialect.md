@@ -227,6 +227,14 @@ preserve the invariants that are not about SQL at all: round-trip fidelity
   MUST be replaced by `BEGIN IMMEDIATE`, which acquires the write lock up
   front. SQLite admits one writer at a time, so the serialization those
   constructs bought for conditional create/delete is structural here.
+- **M14.19a** It is structural only inside one transaction. Every
+  read-then-write (guarded put, guarded delete, conditional create, conditional
+  delete) MUST take `BEGIN IMMEDIATE` **before** it reads the version or runs
+  the criteria search, and MUST write and commit on that transaction
+  (`H5.4a`–`H5.4c`). An in-process mutex MUST NOT stand in for it: two handles
+  on one file do not share one (audit **F-121**). A waiting writer is bounded by
+  `busy_timeout` (30 s), past which it fails with `SQLITE_BUSY`, having
+  written nothing.
 - **M14.20** The database MUST run in WAL mode with a configured
   `busy_timeout`. `snapshot()`'s `REPEATABLE READ READ ONLY` MUST become a
   deferred read transaction, which in WAL mode observes a stable snapshot for

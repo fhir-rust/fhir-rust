@@ -40,12 +40,13 @@ Supported semantics:
   own query against the same `WHERE` clause, so a caller can ask for it (a
   `_total=accurate` equivalent) without paying for it on every page; and
   paging takes both an explicit count/offset **and** an optional keyset
-  cursor — the last id already seen, which adds a `WHERE id > ?` predicate
+  cursor — the last id already seen, which adds a `WHERE id > ?` predicate (`<` under `-_id`)
   ahead of the ordinary `ORDER BY … LIMIT ? OFFSET ?`. The two compose but
   are not the same tool: pass the cursor with `offset = 0` for genuine
   index-friendly keyset paging through a large result set, or use `offset`
   alone for conventional page-N paging, whose cost grows with how deep the
   page is.
+  A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
 - **Not implemented at all: `_include` and `_revinclude`.** There is no
   reference-expansion code anywhere in this store — searching still returns
   only matching resources of the requested type, never resources they (or

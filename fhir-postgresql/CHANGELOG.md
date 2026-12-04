@@ -17,6 +17,30 @@ return different results.
   `_id`, `_lastUpdated` and conditional criteria. A literal backslash before a
   comma or another backslash must now be written `\\`.
 
+Store fixes (same release):
+
+- Concurrent writes to one resource id are now serialized by a per-id advisory
+  lock (`H5.4b`, `M14.16a`; audit **F-121**). Before, a concurrent update could
+  fail on the primary key, a losing create-if-absent returned a database error
+  instead of `Conflict`, and a delete racing an update could report that there
+  was nothing to delete and leave the resource in place.
+- `conditional_delete` re-checks its match after locking the resource, so it no
+  longer deletes one that has stopped matching.
+- New `Store::delete_expected_audited(rtype, id, expected_version, audit)`: a
+  delete guarded by the current version (`H5.4c`).
+
+**Search results change; no schema or data migration is needed.**
+
+- A page cursor (`after_id`) is accepted only with no sort, `_id` or `-_id`
+  (`P6.3a`, F-122). It always selected `id > after_id`, so sorted paging
+  repeated some rows and skipped others, `-_id` included. `-_id` now selects
+  ids before the cursor; any other sort with a cursor is an `Unsupported`
+  error. Page such a sort by `offset`.
+- A `dateTime` search value spans one unit of its own precision (`P6.2e`,
+  F-124): `…00.123Z` matches `[00.123, 00.124)`, no longer up to
+  `01.123`.
+  A value written to the minute now spans the minute, not one second.
+
 ## 0.6.5 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.

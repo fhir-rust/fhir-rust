@@ -14,6 +14,36 @@ pub struct SortKey {
     pub descending: bool,
 }
 
+/// The comparison a page cursor (`after_id`) applies to `id` under `sort`
+/// (`P6.3a`).
+///
+/// The cursor carries an id and nothing else, so it can only follow an
+/// ordering by id: `>` with no sort or `_id` ascending, `<` with `_id`
+/// descending.
+///
+/// # Errors
+/// Returns the reason for every other sort: an id cursor would repeat some
+/// rows and skip others.
+///
+/// ```
+/// use fhir_store::search::{SortKey, cursor_comparison};
+/// let by = |code: &str, descending| SortKey { code: code.into(), descending };
+/// assert_eq!(cursor_comparison(&[]), Ok(">"));
+/// assert_eq!(cursor_comparison(&[by("_id", true)]), Ok("<"));
+/// assert!(cursor_comparison(&[by("birthdate", false)]).is_err());
+/// ```
+pub fn cursor_comparison(sort: &[SortKey]) -> Result<&'static str, String> {
+    match sort {
+        [] => Ok(">"),
+        [key] if key.code == "_id" => Ok(if key.descending { "<" } else { ">" }),
+        _ => Err(
+            "a page cursor (after_id) follows _id order only; use no sort, _id or -_id, \
+             or page this sort by offset"
+                .to_string(),
+        ),
+    }
+}
+
 /// Split a search parameter value into its OR alternatives.
 ///
 /// An unescaped comma separates alternatives; `\,` is a literal comma and
@@ -296,7 +326,8 @@ fn valid_time_tail(t: &str) -> bool {
 }
 
 /// `[start, end)` instants for a FHIR `date`/`dateTime` of any precision.
-/// A `None` end means "one second after start", computed in SQL.
+/// A `None` end means a full timestamp, whose end is `start` plus
+/// [`date_step_micros`] (`P6.2e`).
 #[must_use]
 pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
     // Year 9999 has no next year to bound it. Clamp the exclusive end to the
@@ -360,7 +391,7 @@ pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
         }
         _ => {
             // Full dateTime: validate YYYY-MM-DDT<time> before passing to SQL
-            // for [t, t + 1 second).
+            // for [t, t + one unit of its precision).
             if b.len() < 16
                 || b.get(4) != Some(&b'-')
                 || b.get(7) != Some(&b'-')
@@ -422,8 +453,9 @@ fn civil_from_days(days: i64) -> Option<(i64, i64, i64)> {
 }
 
 /// Parse a FHIR `dateTime` (`YYYY-MM-DDTHH:MM(:SS(.digits)?)?(Z|[+-]HH:MM)?`)
-/// into UTC `(epoch_secs, micros, has_seconds)`.
-fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, bool)> {
+/// into UTC `(epoch_secs, micros, step_micros)`, where `step_micros` is one
+/// unit of the precision written. Fraction digits past the sixth are dropped.
+fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, u32)> {
     let b = v.as_bytes();
     if b.len() < 16
         || b.get(4) != Some(&b'-')
@@ -449,10 +481,10 @@ fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, bool)> {
     }
     let mut pos = 16;
     let mut ss = 0_i64;
-    let mut has_seconds = false;
+    let mut step_micros = 60_000_000_u32;
     let mut micros = 0_u32;
     if b.get(pos) == Some(&b':') {
-        has_seconds = true;
+        step_micros = 1_000_000;
         pos += 1;
         ss = parse_digits(b, pos, 2)?;
         if !(0..=60).contains(&ss) {
@@ -475,6 +507,9 @@ fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, bool)> {
                 acc = acc * 10 + u32::from(digit);
             }
             micros = acc;
+            for _ in 0..frac.len().min(6) {
+                step_micros /= 10;
+            }
         }
     }
     let offset_secs: i64 = match b.get(pos) {
@@ -499,7 +534,7 @@ fn parse_fhir_datetime_utc(v: &str) -> Option<(i64, u32, bool)> {
         .checked_mul(86_400)?
         .checked_add(hh * 3600 + mi * 60 + ss)?;
     let utc_secs = local_secs.checked_sub(offset_secs)?;
-    Some((utc_secs, micros, has_seconds))
+    Some((utc_secs, micros, step_micros))
 }
 
 fn format_utc_secs(secs: i64, micros: u32, fmt: UtcFormat) -> Option<String> {
@@ -527,6 +562,21 @@ pub fn normalize_fhir_ts(v: &str, fmt: UtcFormat) -> Option<String> {
     format_utc_secs(secs, micros, fmt)
 }
 
+/// Microseconds in one unit of the precision a full `dateTime` was written to
+/// (`P6.2e`): a minute, a second, or `10^-n` seconds for `n` fraction digits.
+/// Storage holds microseconds, so six or more digits give 1.
+///
+/// ```
+/// use fhir_store::search::date_step_micros;
+/// assert_eq!(date_step_micros("2026-12-03T12:00:00.123Z"), Some(1_000));
+/// assert_eq!(date_step_micros("2026-12-03T12:00:00Z"), Some(1_000_000));
+/// assert_eq!(date_step_micros("2026-12-03"), None);
+/// ```
+#[must_use]
+pub fn date_step_micros(v: &str) -> Option<u32> {
+    parse_fhir_datetime_utc(v).map(|(_, _, step)| step)
+}
+
 /// Compute exact `[lo, hi)` UTC strings for any FHIR `date`/`dateTime` search
 /// value, computing the exclusive upper bound in pure Rust so engines do not
 /// disagree on `datetime()` / `DATEADD` / `TO_TIMESTAMP` formatting.
@@ -538,10 +588,17 @@ pub fn date_bounds_utc(v: &str, fmt: UtcFormat) -> Option<(String, String)> {
         let hi_s = normalize_fhir_ts(&h, fmt)?;
         return Some((lo_s, hi_s));
     }
-    let (secs, micros, has_seconds) = parse_fhir_datetime_utc(&lo)?;
-    let step = if has_seconds { 1 } else { 60 };
+    let (secs, micros, step) = parse_fhir_datetime_utc(&lo)?;
     let lo_s = format_utc_secs(secs, micros, fmt)?;
-    let hi_s = format_utc_secs(secs.checked_add(step)?, micros, fmt)?;
+    let end = secs
+        .checked_mul(1_000_000)?
+        .checked_add(i64::from(micros))?
+        .checked_add(i64::from(step))?;
+    let end_micros = u32::try_from(end.rem_euclid(1_000_000)).ok()?;
+    // There is no year 10000 to end in: clamp to the last microsecond of 9999,
+    // as `date_bounds` clamps the coarser precisions.
+    let hi_s = format_utc_secs(end.div_euclid(1_000_000), end_micros, fmt)
+        .or_else(|| format_utc_secs(secs, 999_999, fmt))?;
     Some((lo_s, hi_s))
 }
 
@@ -672,6 +729,60 @@ mod tests {
         assert_eq!(date_bounds("9999-12").map(|b| b.1), Some(end.clone()));
         assert_eq!(date_bounds("9999-12-31").map(|b| b.1), Some(end));
         assert!(date_bounds_utc("9999", UtcFormat::IsoZ).is_some());
+    }
+
+    /// P6.2e: the exclusive upper bound follows the precision written.
+    #[test]
+    fn a_timestamp_upper_bound_follows_its_precision() {
+        for (value, lo, hi) in [
+            (
+                "2026-12-03T12:00:00.123Z",
+                "2026-12-03T12:00:00.123000Z",
+                "2026-12-03T12:00:00.124000Z",
+            ),
+            (
+                "2026-12-03T12:00:00.1Z",
+                "2026-12-03T12:00:00.100000Z",
+                "2026-12-03T12:00:00.200000Z",
+            ),
+            (
+                "2026-12-31T23:59:59.999Z",
+                "2026-12-31T23:59:59.999000Z",
+                "2027-01-01T00:00:00.000000Z",
+            ),
+            (
+                "2026-12-03T12:00:00.123456Z",
+                "2026-12-03T12:00:00.123456Z",
+                "2026-12-03T12:00:00.123457Z",
+            ),
+            (
+                "2026-12-03T12:00:00.123456789Z",
+                "2026-12-03T12:00:00.123456Z",
+                "2026-12-03T12:00:00.123457Z",
+            ),
+            (
+                "2026-12-03T12:00:00Z",
+                "2026-12-03T12:00:00.000000Z",
+                "2026-12-03T12:00:01.000000Z",
+            ),
+            (
+                "2026-12-03T12:00Z",
+                "2026-12-03T12:00:00.000000Z",
+                "2026-12-03T12:01:00.000000Z",
+            ),
+            // No year 10000: the exclusive end is clamped.
+            (
+                "9999-12-31T23:59:59Z",
+                "9999-12-31T23:59:59.000000Z",
+                "9999-12-31T23:59:59.999999Z",
+            ),
+        ] {
+            assert_eq!(
+                date_bounds_utc(value, UtcFormat::IsoZ),
+                Some((lo.to_string(), hi.to_string())),
+                "{value}"
+            );
+        }
     }
 
     #[test]

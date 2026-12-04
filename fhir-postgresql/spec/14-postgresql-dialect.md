@@ -168,6 +168,15 @@ were invisible while this port defined the spec.
   before the history append (`H5.4`). This is also what preserves the property
   that moving the digest computation out of SQL would otherwise have cost: the
   read of the previous digest cannot race the insert.
+- **M14.16a** The row lock of `M14.16` is not sufficient alone: a write deletes
+  and reinserts the base row, so a waiter wakes to no row, and an absent id has
+  none to lock (audit **F-121**). Every write, delete and purge MUST first take
+  a transaction-scoped advisory lock derived from schema, resource type and id
+  (`H5.4b`), relying on `READ COMMITTED` so that later statements see the
+  previous holder's commit. Ids are hashed onto a bounded number of lock
+  stripes (1024) so that a large Bundle cannot fill the shared lock table, and
+  a Bundle MUST take all its stripes in one order before its first write. A
+  conditional delete MUST re-run its match after locking the matched resource.
 - **M14.17** The hashed timestamp MUST be the database's own `now()`, read in
   the same transaction and written back verbatim, so the value hashed is the
   value stored.

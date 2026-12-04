@@ -153,9 +153,9 @@ async fn append_history(
     keys: &crate::chain::KeyRing,
 ) -> Result<(), StoreError> {
     // One read gathers everything the chain commits to. It is safe to split
-    // this from the insert because the write path already holds a
-    // `SELECT … FOR UPDATE` row lock on this resource's base row, so no other
-    // writer can append a version in between.
+    // this from the insert because the write path already holds this id's
+    // writer lock (`Store::lock_current`, H5.4b), so no other writer can append
+    // a version in between.
     //
     // The timestamp is rendered in UTC with an explicit format rather than
     // `::text`: the default rendering follows the session's TimeZone, so a
@@ -281,6 +281,36 @@ fn criteria_lock_key(schema: &str, rtype: &str, criteria: &[(String, String)]) -
     }
     let d = h.finalize();
     i64::from_be_bytes(d[..8].try_into().expect("32-byte digest"))
+}
+
+/// How many advisory-lock stripes resource ids are spread over. Bounded so that
+/// a large transaction Bundle cannot fill the server's shared lock table; two
+/// ids that share a stripe merely wait for each other.
+const ID_LOCK_STRIPES: u32 = 1024;
+
+/// The two-part advisory-lock key serializing writers of one resource id
+/// (`H5.4b`). The two-integer key space is distinct from the single-`bigint`
+/// one [`criteria_lock_key`] uses, so the two cannot collide.
+fn id_lock_key(schema: &str, rtype: &str, id: &str) -> (i32, i32) {
+    use sha2::{Digest, Sha256};
+    let class = Sha256::digest(schema.as_bytes());
+    let mut h = Sha256::new();
+    h.update(rtype.as_bytes());
+    h.update([0]);
+    h.update(id.as_bytes());
+    let d = h.finalize();
+    let stripe = u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % ID_LOCK_STRIPES;
+    (
+        i32::from_be_bytes([class[0], class[1], class[2], class[3]]),
+        i32::try_from(stripe).expect("below the stripe count"),
+    )
+}
+
+/// Hold the writer lock for `key` until the transaction ends.
+async fn lock_key(tx: &tokio_postgres::Transaction<'_>, key: (i32, i32)) -> Result<(), StoreError> {
+    tx.execute("SELECT pg_advisory_xact_lock($1, $2)", &[&key.0, &key.1])
+        .await?;
+    Ok(())
 }
 
 fn hist_entry(row: tokio_postgres::Row) -> Result<HistEntry, StoreError> {
@@ -1106,6 +1136,42 @@ impl Store {
         Ok(existed)
     }
 
+    /// Delete only if the current version is the one the caller expects
+    /// (H5.4c), the delete counterpart of [`Store::put_audited`].
+    ///
+    /// `None` is [`Store::delete_audited`]. With `Some(expected)` the version is
+    /// checked inside the deleting transaction, and the outcome is:
+    ///
+    /// - current version equals `expected`: deleted, `Ok(true)`;
+    /// - current version differs: [`StoreError::Conflict`];
+    /// - no current version (already deleted, or never existed): `Ok(false)`
+    ///   for `Some(0)` ("must not exist"), otherwise `Conflict` with
+    ///   `found: 0`.
+    ///
+    /// A conflict deletes nothing and appends no history row.
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &Audit,
+    ) -> Result<bool, StoreError> {
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        if let Some(expected) = expected_version {
+            let found = self
+                .lock_current(&tx, self.rm(rtype)?, id)
+                .await?
+                .unwrap_or(0);
+            if found != expected {
+                return Err(StoreError::Conflict { expected, found });
+            }
+        }
+        let existed = self.delete_in_audited(&tx, rtype, id, audit).await?;
+        tx.commit().await?;
+        Ok(existed)
+    }
+
     /// Like [`Store::put`], but honoring an If-Match expectation: the write
     /// only proceeds when the stored version equals `expected_version`
     /// (0 = "must not exist yet").
@@ -1133,6 +1199,23 @@ impl Store {
     ) -> Result<Vec<TxOutcome>, StoreError> {
         let mut client = self.pool.get().await?;
         let tx = client.transaction().await?;
+        // Every id's writer lock, in one global order, before the first write:
+        // two Bundles naming the same ids in opposite orders would otherwise
+        // deadlock.
+        let keys: BTreeSet<(i32, i32)> = ops
+            .iter()
+            .filter_map(|op| match op {
+                TxOp::Put { resource, .. } => Some((
+                    resource.get("resourceType")?.as_str()?,
+                    resource.get("id")?.as_str()?,
+                )),
+                TxOp::Delete { rtype, id } => Some((rtype.as_str(), id.as_str())),
+            })
+            .map(|(rtype, id)| id_lock_key(&self.map.schema, rtype, id))
+            .collect();
+        for key in keys {
+            lock_key(&tx, key).await?;
+        }
         let mut outcomes = Vec::with_capacity(ops.len());
         for op in ops {
             match op {
@@ -1175,15 +1258,7 @@ impl Store {
         let base = &rm.base_table().name;
         let json = serde_json::to_string(resource).map_err(|e| StoreError::Other(e.to_string()))?;
 
-        let old: Option<i64> = tx
-            .query_opt(
-                &format!(
-                    "SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = $1 FOR UPDATE"
-                ),
-                &[&id],
-            )
-            .await?
-            .map(|r| r.get(0));
+        let old = self.lock_current(tx, rm, &id).await?;
         if let Some(expected) = expected_version {
             let found = old.unwrap_or(0);
             if found != expected {
@@ -1698,14 +1773,24 @@ impl Store {
     ) -> Result<CondDelete, StoreError> {
         let mut client = self.pool.get().await?;
         let tx = client.transaction().await?;
-        let ids = self.locked_match(&tx, rtype, criteria).await?;
-        let out = match ids.len() {
-            0 => CondDelete::NoMatch,
-            1 => {
-                self.delete_in_audited(&tx, rtype, &ids[0], audit).await?;
-                CondDelete::Deleted
+        let mut ids = self.locked_match(&tx, rtype, criteria).await?;
+        let out = loop {
+            let id = match ids.as_slice() {
+                [] => break CondDelete::NoMatch,
+                [id] => id.clone(),
+                _ => break CondDelete::Multiple,
+            };
+            // The criteria lock only holds off requests with the same criteria.
+            // Lock the matched resource, then match again, so that what is
+            // deleted still matches (H5.4b): an update may have landed since.
+            self.lock_current(&tx, self.rm(rtype)?, &id).await?;
+            let again = self.locked_match(&tx, rtype, criteria).await?;
+            if again != ids {
+                ids = again;
+                continue;
             }
-            _ => CondDelete::Multiple,
+            self.delete_in_audited(&tx, rtype, &id, audit).await?;
+            break CondDelete::Deleted;
         };
         tx.commit().await?;
         Ok(out)
@@ -1742,6 +1827,36 @@ impl Store {
         self.delete_audited(rtype, id, &Audit::unattributed()).await
     }
 
+    /// Take this id's writer lock, then read and row-lock its current version
+    /// (`H5.4b`). `None` means there is no current version.
+    ///
+    /// The row lock alone does not serialize writers. A write replaces the base
+    /// row, so a second writer waiting on it wakes to find nothing, and an id
+    /// with no row has nothing to lock: updates failed on the primary key,
+    /// create-if-absent losers saw a database error instead of a conflict, and
+    /// a delete reported there was nothing to delete (audit F-121). The
+    /// advisory lock is held on the id itself; each statement after it takes a
+    /// fresh `READ COMMITTED` snapshot and so sees the winner's row.
+    async fn lock_current(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        rm: &ResourceMap,
+        id: &str,
+    ) -> Result<Option<i64>, StoreError> {
+        let s = &self.map.schema;
+        lock_key(tx, id_lock_key(s, &rm.name, id)).await?;
+        let base = &rm.base_table().name;
+        Ok(tx
+            .query_opt(
+                &format!(
+                    "SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = $1 FOR UPDATE"
+                ),
+                &[&id],
+            )
+            .await?
+            .map(|r| r.get(0)))
+    }
+
     async fn delete_in_audited(
         &self,
         tx: &tokio_postgres::Transaction<'_>,
@@ -1758,15 +1873,7 @@ impl Store {
             .1
             .name
             .clone();
-        let old: Option<i64> = tx
-            .query_opt(
-                &format!(
-                    "SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = $1 FOR UPDATE"
-                ),
-                &[&id],
-            )
-            .await?
-            .map(|r| r.get(0));
+        let old = self.lock_current(tx, rm, id).await?;
         let Some(old) = old else {
             return Ok(false);
         };
@@ -1979,13 +2086,9 @@ impl Store {
         tx.batch_execute("SET LOCAL fhir_postgresql.erasure = 'on'")
             .await?;
 
-        // Lock the base row (if present) and history tip so a concurrent `put`
-        // cannot race between reading the chain tip and erasing the rows.
-        tx.query_opt(
-            &format!("SELECT 1 FROM \"{s}\".\"{base}\" WHERE \"id\" = $1 FOR UPDATE"),
-            &[&id],
-        )
-        .await?;
+        // Take the id's writer lock so a concurrent `put` cannot race between
+        // reading the chain tip and erasing the rows (H5.4b).
+        self.lock_current(&tx, rm, id).await?;
 
         let last = tx
             .query_opt(

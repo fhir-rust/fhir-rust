@@ -32,6 +32,13 @@ tokens, references, URIs and `:exact` values byte for byte; `\,` is a literal
 comma. No schema migration is needed. **F-119** (partial-precision point
 dates) stays open. The website moved to the `@lilydesignsystem` packages.
 
+An outside review then reported six High defects, all older than this work,
+and they were fixed before publishing (**F-120**–**F-125**): guarded and
+conditional writes are atomic, `DELETE` honours `If-Match`, a page cursor is
+refused with a sort other than `_id`, searches carry `next` links, fractional
+seconds keep their precision, and failed export cleanup is retried. Medium
+findings **F-126**–**F-131** are open.
+
 Released as `fhir-store` 0.3.7, `fhir` 4.2.7, `fhir-core` 3.3.7, `fhir-sqlite` 0.6.7,
 `fhir-postgresql` 0.6.6, `fhir-mysql` 0.6.5, `fhir-mariadb` 0.6.5,
 `fhir-mssql` 0.6.6, `fhir-oracle` 0.6.4 and `fhir-loco` 0.3.12. Local

@@ -2262,6 +2262,8 @@ impl MsSqlStore {
     /// # Errors
     /// If the resource type or a search parameter is unsupported, or on a
     /// database failure.
+    ///
+    /// The cursor is accepted only with no sort, `_id` or `-_id` (`P6.3a`).
     #[allow(clippy::too_many_arguments)]
     pub async fn search_page(
         &self,

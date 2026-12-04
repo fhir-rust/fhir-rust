@@ -165,7 +165,7 @@ expected to hold it.
 | `POST /{version}/{type}` | create (server assigns the id) |
 | `GET /{version}/{type}/{id}` | read |
 | `PUT /{version}/{type}/{id}` | update, honouring `If-Match` |
-| `DELETE /{version}/{type}/{id}` | delete |
+| `DELETE /{version}/{type}/{id}` | delete, honouring `If-Match` (`SV2.5a`) |
 | `GET /{version}/{type}/{id}/_history` | history |
 | `GET /{version}/{type}/{id}/_history/{vid}` | vread |
 | `GET /{version}/{type}/_history` | type-level history (`SV2.17`) |
@@ -175,6 +175,9 @@ Search accepts `_count`, `_offset`, and `_total`; everything else is treated as
 a search parameter. `If-Match` takes a weak ETag (`W/"3"`); a header that is
 present but unparseable is an error rather than being ignored, because a client
 asking for optimistic concurrency and not getting it is worse than one told no.
+For the same reason create and conditional delete, which cannot check it, refuse
+the header (`SV2.5b`). A search that has more matches than the page carries a
+`next` link, relative to the service base (`SV2.12a`).
 
 Reads are recorded in the store's disclosure log — "who looked at this patient"
 is usually the first question an audit asks, and reads are where it is easiest

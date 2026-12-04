@@ -69,6 +69,8 @@ implements it.
   syntax into these calls is `fhir-loco`'s job, not this crate's — see
   [Architecture](architecture.md).
 
+  A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
+
 Everything a query sends is bound as a SQL parameter (`?N`); user input is
 never interpolated into SQL text — the fuzz target `fuzz/fuzz_targets/search_sql.rs`
 exists specifically to keep that true under adversarial input.

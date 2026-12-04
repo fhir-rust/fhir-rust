@@ -12,6 +12,8 @@ mod mariadb_store;
 mod redaction;
 #[path = "main/roundtrip_types.rs"]
 mod roundtrip_types;
+#[path = "main/search_cursor.rs"]
+mod search_cursor;
 #[path = "main/search_semantics.rs"]
 mod search_semantics;
 #[path = "main/ssl_default.rs"]

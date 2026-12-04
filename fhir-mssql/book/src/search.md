@@ -71,10 +71,11 @@ Supported semantics, checked against `target_pred` in `mssql_search.rs`:
   `mssql_search.rs` or `mssql.rs` builds an inclusion query; do not claim
   them for this port.
 - Keyset paging is `search_page`'s `after_id: Option<&str>` parameter,
-  compiled as `p.[id] > @Pn` added to the page query only — never to the
+  compiled as `p.[id] > @Pn` (`<` under `-_id`) added to the page query only — never to the
   `_total` count, so a `_total` that shrank as a caller paged would make
   paging impossible to drive. Building a `next` link from it is a caller's
   job, not this crate's.
+  A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
 
 Everything a value binds to is a `@P`*n* parameter — user input is never
 interpolated into SQL text (checked in the search-builder's own binding

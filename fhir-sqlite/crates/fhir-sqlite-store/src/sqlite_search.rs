@@ -31,8 +31,8 @@
 use fhir_sqlite_map::fold::{fold, prefix_upper};
 use fhir_sqlite_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
-    ReferenceMatch, UtcFormat, classify_reference, date_bounds_utc, date_bounds_ymd, date_prefix,
-    like_escape, num_prefix, numeric_pred, split_or,
+    ReferenceMatch, UtcFormat, classify_reference, cursor_comparison, date_bounds_utc,
+    date_bounds_ymd, date_prefix, like_escape, num_prefix, numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -153,8 +153,9 @@ pub fn build_search_sql(
     let count_sql = format!("SELECT count(*) {from}{where_clause}");
     let count_binds = binds.len();
     if let Some(after) = after_id {
+        let op = cursor_comparison(sort).map_err(StoreError::Unsupported)?;
         binds.push(after.to_string());
-        let pred = format!("p.\"id\" > ?{}", binds.len());
+        let pred = format!("p.\"id\" {op} ?{}", binds.len());
         where_clause = if where_clause.is_empty() {
             format!(" WHERE {pred}")
         } else {
@@ -1151,18 +1152,18 @@ mod tests {
             25,
             10,
             &[SortKey {
-                code: "_lastUpdated".into(),
+                code: "_id".into(),
                 descending: true,
             }],
             Some("cursor"),
         )
         .unwrap();
         assert!(query.sql.contains("p.\"id\" = ?1 OR p.\"id\" = ?2"));
-        assert!(query.sql.contains("p.\"id\" > ?"));
+        assert!(query.sql.contains("p.\"id\" < ?"));
         assert!(
             query
                 .sql
-                .contains("ORDER BY p.\"last_updated\" DESC NULLS LAST, p.\"id\" ASC")
+                .contains("ORDER BY p.\"id\" DESC NULLS LAST, p.\"id\" ASC")
         );
         assert!(!query.count_sql.contains("cursor"));
         assert_eq!(query.count_binds + 3, query.binds.len());

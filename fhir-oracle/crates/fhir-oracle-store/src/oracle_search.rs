@@ -80,8 +80,8 @@ use fhir_oracle_map::model::{
 };
 
 use fhir_store::search::{
-    ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
-    split_or,
+    ReferenceMatch, classify_reference, cursor_comparison, date_prefix, like_escape, num_prefix,
+    numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -251,7 +251,8 @@ pub fn build_search_sql(
     let count_sql = format!("SELECT COUNT(*) {from}{where_clause}");
     let count_binds = binds.len();
     if let Some(after) = after_id {
-        let pred = format!("p.\"id\" > {}", bind_str(&mut binds, after));
+        let op = cursor_comparison(sort).map_err(StoreError::Unsupported)?;
+        let pred = format!("p.\"id\" {op} {}", bind_str(&mut binds, after));
         where_clause = if where_clause.is_empty() {
             format!(" WHERE {pred}")
         } else {

@@ -146,6 +146,8 @@ Paging is by **opaque cursor** rather than offset, via `search_page` (`P6.3`).
 Offset paging is available and is the wrong default for large result sets, for
 the usual reason.
 
+A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
+
 ## Bounded cost is a requirement, not a nicety
 
 `P6.7` requires that a single search have bounded cost, and it has a clause that

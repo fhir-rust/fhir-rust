@@ -46,8 +46,7 @@ Supported semantics:
 - **OR** within a parameter (`code=a,b`), **AND** across parameters.
 - Result parameters: `_id`, `_lastUpdated`, `_count`, `_sort` (base-table
   parameters, `-` for descending), keyset `_cursor` paging via
-  `search_page` — implemented, but no live test yet requests a second page
-  with a cursor.
+  `search_page`. A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
 
 Everything a query sends is bound as a positional SQL parameter (`:1`,
 `:2`, …, per `M14.21`) — user input is never interpolated into SQL text.

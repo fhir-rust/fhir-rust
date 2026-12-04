@@ -87,6 +87,7 @@ column is `ColTy::Bool`.
 | `get` | • | • | • | • | • | • |
 | `delete` | • | • | • | • | • | • |
 | `delete_audited` | • | • | — | — | — | — |
+| `delete_expected_audited` (`H5.4c`) | • | • | — | — | — | — |
 | `history` | • | • | • | • | • | • |
 | `history_page` (type/system) | • | • | — | — | — | — | added 2026-08-10 for `fhir-loco`'s `SV2.17`; merged per-type history, newest first, `_since` at-or-after. pg's landed with the multi-port wiring (`SV1.10`), live-tested. sqlite's `_since` dropped same-day versions until 2026-11-26 (**F-105**) |
 | `vread` | • | • | • | • | • | • |

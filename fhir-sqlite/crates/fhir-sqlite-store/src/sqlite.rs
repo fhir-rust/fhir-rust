@@ -120,16 +120,6 @@ pub struct SqliteStore {
     path: PathBuf,
     map: Arc<RelMap>,
     conn: Arc<tokio::sync::Mutex<Connection>>,
-    /// Serialises read-then-write sequences within this process.
-    ///
-    /// SQLite already admits one writer at a time, but a conditional create is
-    /// a *search* followed by a write, and the engine's lock does not span the
-    /// gap between them. This does. It is the local equivalent of the advisory
-    /// lock the PostgreSQL store takes on the criteria — coarser, since it
-    /// serialises all conditional operations rather than just colliding ones,
-    /// which is an acceptable trade when the engine permits one writer anyway.
-    write_gate: Arc<tokio::sync::Mutex<()>>,
-
     /// Keys for signing and verifying history rows.
     ///
     /// Held on the store rather than passed per call, matching the PostgreSQL
@@ -174,7 +164,6 @@ impl SqliteStore {
             path,
             map,
             conn: Arc::new(tokio::sync::Mutex::new(conn)),
-            write_gate: Arc::new(tokio::sync::Mutex::new(())),
             keys: crate::chain::KeyRing::default(),
         })
     }
@@ -1625,7 +1614,6 @@ mod tests {
             conn: Arc::new(tokio::sync::Mutex::new(
                 Connection::open_in_memory().unwrap(),
             )),
-            write_gate: Arc::new(tokio::sync::Mutex::new(())),
             keys: crate::chain::KeyRing::default(),
         };
         assert!(matches!(
@@ -1735,7 +1723,6 @@ mod tests {
             conn: Arc::new(tokio::sync::Mutex::new(
                 Connection::open_in_memory().unwrap(),
             )),
-            write_gate: Arc::new(tokio::sync::Mutex::new(())),
             keys: crate::chain::KeyRing::default(),
         };
         assert_eq!(
@@ -2493,7 +2480,17 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<Put, StoreError> {
         self.attach().await?;
+        let prepared = self.prepare_put(resource)?;
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| put_in_tx(tx, &prepared, &audit, signing.as_ref()))
+            .await
+    }
 
+    /// Everything a write can work out before it holds the write lock: the
+    /// shredded rows, the canonical bytes and the table names. Kept outside the
+    /// transaction so that time spent here is not time other writers wait.
+    fn prepare_put(&self, resource: &serde_json::Value) -> Result<PreparedPut, StoreError> {
         let rtype = resource
             .get("resourceType")
             .and_then(serde_json::Value::as_str)
@@ -2522,13 +2519,6 @@ impl SqliteStore {
         // another. `canon::canonicalize` is dialect-independent by construction.
         let canon = fhir_sqlite_map::canon::canonicalize(resource);
 
-        // Rendered here too, and in UTC: the PostgreSQL store took pains to
-        // avoid the session time zone leaking into the hashed image, and a
-        // verifier in another zone recomputing different bytes would report
-        // every row as broken.
-        let now = std::time::SystemTime::now();
-        let ts = crate::sqlite::utc_micros(now);
-
         let plan = InsertPlan::build(rm, &out, &id)?;
         let schema = self.map.schema.clone();
         let hist = rm
@@ -2536,113 +2526,38 @@ impl SqliteStore {
             .map(|(_, t)| t.name.clone())
             .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?;
         let base = rm.base_table().name.clone();
-        let audit = audit.clone();
-        let signing = self.keys.signing().cloned();
-        let conn = self.conn.clone();
+        Ok(PreparedPut {
+            id,
+            canon,
+            plan,
+            schema,
+            hist,
+            base,
+        })
+    }
 
-        tokio::task::spawn_blocking(move || -> Result<Put, StoreError> {
+    /// Run `work` on this connection inside one `BEGIN IMMEDIATE` transaction,
+    /// committing only if it succeeds (M14.19a).
+    ///
+    /// The write lock is taken before `work` reads anything, so whatever it
+    /// decides from (a version precondition, a criteria match) cannot change
+    /// before it writes, whether the other writer is another task, another
+    /// handle or another process. A second writer waits in `BEGIN` for up to
+    /// `busy_timeout`, then reads the committed result.
+    async fn write_transaction<T, F>(&self, work: F) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<T, StoreError> + Send + 'static,
+    {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || -> Result<T, StoreError> {
             let mut c = conn.blocking_lock();
             let tx = c
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .store()?;
-            let s = escape_ident(&schema);
-
-            // Previous version and chain tips, from history rather than the base
-            // row: history is the record that cannot be deleted, so it is the
-            // authority on what version number comes next even for a resource
-            // that was deleted and is being recreated.
-            let prev: Option<ChainTip> = tx
-                .query_row(
-                    &format!(
-                        "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
-                         WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-                    ),
-                    [&id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .store()?;
-            let (version_id, prev_sha256, prev_sha3) = match prev {
-                Some((v, a, b)) => (
-                    v.checked_add(1)
-                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-                    a,
-                    b,
-                ),
-                None => (1, None, None),
-            };
-
-            let existed: i64 = tx
-                .query_row(
-                    &format!("SELECT count(*) FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .store()?;
-            if existed > 0 {
-                tx.execute(
-                    &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                    [&id],
-                )
-                .store()?;
-            }
-
-            plan.apply(&tx, &s, version_id, &ts)?;
-
-            // 'C' and 'U' are distinct in the history op column; recording every
-            // version as an update would lose the distinction, and the op is part
-            // of the hashed preimage, so it cannot be corrected later.
-            let op = if existed > 0 { "U" } else { "C" };
-            let pre = crate::chain::preimage(&id, version_id, &ts, op, Some(&canon), &audit.actor);
-            let (row_hash, row_hash_sha3) =
-                crate::chain::link(prev_sha256.as_deref(), prev_sha3.as_deref(), &pre);
-            let row_mac = signing
-                .as_ref()
-                .map(|k| crate::chain::mac(k, prev_sha256.as_deref(), &pre));
-
-            tx.execute(
-                &format!(
-                    "INSERT INTO \"{s}\".\"{hist}\" \
-                       (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                        \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
-                        \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
-                        \"row_mac\") \
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"
-                ),
-                rusqlite::params![
-                    &id,
-                    version_id,
-                    &ts,
-                    op,
-                    // The canonical bytes are what is stored, so what is read
-                    // back is exactly what was signed. Storing the submitted
-                    // text instead would make verification depend on the
-                    // client's key order and whitespace.
-                    &canon,
-                    &audit.actor,
-                    &audit.actor_source,
-                    &audit.client,
-                    &audit.request_id,
-                    &audit.reason,
-                    &prev_sha256,
-                    &row_hash,
-                    &prev_sha3,
-                    &row_hash_sha3,
-                    &row_mac,
-                ],
-            )
-            .store()?;
-
+            let out = work(&tx)?;
             tx.commit().store()?;
-            Ok(Put {
-                id,
-                version_id,
-                kind: if existed > 0 {
-                    PutKind::Updated
-                } else {
-                    PutKind::Created
-                },
-            })
+            Ok(out)
         })
         .await
         .map_err(join_err)?
@@ -2775,6 +2690,301 @@ impl SqliteStore {
         .await
         .map_err(join_err)?
     }
+}
+
+/// A write that has been shredded and is waiting for the write lock.
+struct PreparedPut {
+    id: String,
+    canon: String,
+    plan: InsertPlan,
+    schema: String,
+    hist: String,
+    base: String,
+}
+
+/// The body of a create-or-update, inside the caller's write transaction.
+fn put_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    prepared: &PreparedPut,
+    audit: &crate::Audit,
+    signing: Option<&crate::chain::ChainKey>,
+) -> Result<Put, StoreError> {
+    use rusqlite::OptionalExtension as _;
+    let PreparedPut {
+        id,
+        canon,
+        plan,
+        schema,
+        hist,
+        base,
+    } = prepared;
+    // Rendered here, in UTC, and under the write lock so that a writer that had
+    // to wait does not record an instant earlier than the version before it. The
+    // PostgreSQL store took pains to avoid the session time zone leaking into
+    // the hashed image, and a verifier in another zone recomputing different
+    // bytes would report every row as broken.
+    let ts = utc_micros(std::time::SystemTime::now());
+    let s = escape_ident(schema);
+
+    // Previous version and chain tips, from history rather than the base
+    // row: history is the record that cannot be deleted, so it is the
+    // authority on what version number comes next even for a resource
+    // that was deleted and is being recreated.
+    let prev: Option<ChainTip> = tx
+        .query_row(
+            &format!(
+                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
+                     WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
+            ),
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .store()?;
+    let (version_id, prev_sha256, prev_sha3) = match prev {
+        Some((v, a, b)) => (
+            v.checked_add(1)
+                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+            a,
+            b,
+        ),
+        None => (1, None, None),
+    };
+
+    let existed: i64 = tx
+        .query_row(
+            &format!("SELECT count(*) FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+            [&id],
+            |r| r.get(0),
+        )
+        .store()?;
+    if existed > 0 {
+        tx.execute(
+            &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+            [&id],
+        )
+        .store()?;
+    }
+
+    plan.apply(tx, &s, version_id, &ts)?;
+
+    // 'C' and 'U' are distinct in the history op column; recording every
+    // version as an update would lose the distinction, and the op is part
+    // of the hashed preimage, so it cannot be corrected later.
+    let op = if existed > 0 { "U" } else { "C" };
+    let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), &audit.actor);
+    let (row_hash, row_hash_sha3) =
+        crate::chain::link(prev_sha256.as_deref(), prev_sha3.as_deref(), &pre);
+    let row_mac = signing
+        .as_ref()
+        .map(|k| crate::chain::mac(k, prev_sha256.as_deref(), &pre));
+
+    tx.execute(
+        &format!(
+            "INSERT INTO \"{s}\".\"{hist}\" \
+                   (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
+                    \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
+                    \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
+                    \"row_mac\") \
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"
+        ),
+        rusqlite::params![
+            &id,
+            version_id,
+            &ts,
+            op,
+            // The canonical bytes are what is stored, so what is read
+            // back is exactly what was signed. Storing the submitted
+            // text instead would make verification depend on the
+            // client's key order and whitespace.
+            &canon,
+            &audit.actor,
+            &audit.actor_source,
+            &audit.client,
+            &audit.request_id,
+            &audit.reason,
+            &prev_sha256,
+            &row_hash,
+            &prev_sha3,
+            &row_hash_sha3,
+            &row_mac,
+        ],
+    )
+    .store()?;
+
+    Ok(Put {
+        id: id.clone(),
+        version_id,
+        kind: if existed > 0 {
+            PutKind::Updated
+        } else {
+            PutKind::Created
+        },
+    })
+}
+
+/// Where one resource type's current rows and history live.
+struct Target {
+    schema: String,
+    base: String,
+    hist: String,
+}
+
+/// The body of a delete, inside the caller's write transaction. `None` when
+/// there was no current version to delete; nothing is written then.
+fn delete_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    target: &Target,
+    id: &str,
+    audit: &crate::Audit,
+    signing: Option<&crate::chain::ChainKey>,
+) -> Result<Option<i64>, StoreError> {
+    use rusqlite::OptionalExtension as _;
+    let Target { schema, base, hist } = target;
+    let ts = utc_micros(std::time::SystemTime::now());
+    let s = escape_ident(schema);
+
+    let present: i64 = tx
+        .query_row(
+            &format!("SELECT count(*) FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+            [&id],
+            |r| r.get(0),
+        )
+        .store()?;
+    if present == 0 {
+        return Ok(None);
+    }
+
+    let prev: Option<ChainTip> = tx
+        .query_row(
+            &format!(
+                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
+                     WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
+            ),
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .store()?;
+    let (version_id, prev_256, prev_3) = match prev {
+        Some((v, a, b)) => (
+            v.checked_add(1)
+                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+            a,
+            b,
+        ),
+        None => (1, None, None),
+    };
+
+    tx.execute(
+        &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+        [&id],
+    )
+    .store()?;
+
+    // No resource in the preimage: there is no content to commit to, and
+    // an empty string is what `preimage` substitutes for `None`, so a
+    // tombstone still extends the chain.
+    let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+    let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
+    let row_mac = signing
+        .as_ref()
+        .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+
+    tx.execute(
+        &format!(
+            "INSERT INTO \"{s}\".\"{hist}\" \
+                   (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
+                    \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
+                    \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
+                    \"row_mac\") \
+                 VALUES (?1,?2,?3,'D',NULL,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"
+        ),
+        rusqlite::params![
+            &id,
+            version_id,
+            &ts,
+            &audit.actor,
+            &audit.actor_source,
+            &audit.client,
+            &audit.request_id,
+            &audit.reason,
+            &prev_256,
+            &row_hash,
+            &prev_3,
+            &row_sha3,
+            &row_mac,
+        ],
+    )
+    .store()?;
+
+    Ok(Some(version_id))
+}
+
+/// Whether `id` is live, deleted or unknown, read on `c`. The caller supplies
+/// the transaction that makes the two statements one observation.
+fn status_in(
+    c: &rusqlite::Connection,
+    target: &Target,
+    id: &str,
+) -> Result<crate::ResourceStatus, StoreError> {
+    use rusqlite::OptionalExtension as _;
+    let Target { schema, base, hist } = target;
+    let s = escape_ident(schema);
+    // `.optional()`, not `.ok()`: no row is "absent", but a failed read is an
+    // error. `.ok()` reported any SQL failure as Unknown — a 404 for a
+    // resource the store simply could not read.
+    let live: Option<i64> = c
+        .query_row(
+            &format!("SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .store()?;
+    if let Some(v) = live {
+        return Ok(crate::ResourceStatus::Active(v));
+    }
+    let tomb: Option<i64> = c
+        .query_row(
+            &format!(
+                "SELECT \"version_id\" FROM \"{s}\".\"{hist}\" \
+                 WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
+            ),
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .store()?;
+    Ok(match tomb {
+        Some(v) => crate::ResourceStatus::Deleted(v),
+        None => crate::ResourceStatus::Unknown,
+    })
+}
+
+/// The version precondition shared by guarded writes and guarded deletes
+/// (H5.4a, H5.4c). `0` means "must not exist yet", matching PostgreSQL; a
+/// deleted id matches no expectation.
+fn check_expected(status: &crate::ResourceStatus, expected: i64) -> Result<(), StoreError> {
+    let found = match *status {
+        crate::ResourceStatus::Active(v) if v == expected => return Ok(()),
+        crate::ResourceStatus::Unknown if expected == 0 => return Ok(()),
+        crate::ResourceStatus::Active(v) | crate::ResourceStatus::Deleted(v) => v,
+        crate::ResourceStatus::Unknown => 0,
+    };
+    Err(StoreError::Conflict { expected, found })
+}
+
+/// Ids matching compiled conditional criteria, on the caller's connection so
+/// that the match and what follows from it share one transaction.
+fn matching_in(
+    c: &rusqlite::Connection,
+    q: &crate::sqlite_search::CompiledQuery,
+) -> Result<Vec<String>, StoreError> {
+    let mut st = c
+        .prepare(&q.sql)
+        .map_err(|e| StoreError::Other(format!("preparing search: {e}\n{}", q.sql)))?;
+    query_search_ids(&mut st, &q.binds, &q.sql)
 }
 
 /// Rebuild a `LeafVal` from its four stored column images.
@@ -3459,6 +3669,16 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
         self.attach().await?;
+        let target = self.delete_target(rtype)?;
+        let id = id.to_string();
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| delete_in_tx(tx, &target, &id, &audit, signing.as_ref()))
+            .await
+    }
+
+    /// The tables a read-then-write on `rtype` has to consult.
+    fn delete_target(&self, rtype: &str) -> Result<Target, StoreError> {
         let rm = self
             .map
             .resources
@@ -3466,99 +3686,7 @@ impl SqliteStore {
             .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
         let base = rm.base_table().name.clone();
         let (schema, hist) = self.hist_target(rtype)?;
-        let id = id.to_string();
-        let audit = audit.clone();
-        let signing = self.keys.signing().cloned();
-        let ts = utc_micros(std::time::SystemTime::now());
-        let conn = self.conn.clone();
-
-        tokio::task::spawn_blocking(move || -> Result<Option<i64>, StoreError> {
-            let mut c = conn.blocking_lock();
-            let tx = c
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .store()?;
-            let s = escape_ident(&schema);
-
-            let present: i64 = tx
-                .query_row(
-                    &format!("SELECT count(*) FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .store()?;
-            if present == 0 {
-                return Ok(None);
-            }
-
-            let prev: Option<ChainTip> = tx
-                .query_row(
-                    &format!(
-                        "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
-                         WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-                    ),
-                    [&id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .store()?;
-            let (version_id, prev_256, prev_3) = match prev {
-                Some((v, a, b)) => (
-                    v.checked_add(1)
-                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-                    a,
-                    b,
-                ),
-                None => (1, None, None),
-            };
-
-            tx.execute(
-                &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                [&id],
-            )
-            .store()?;
-
-            // No resource in the preimage: there is no content to commit to, and
-            // an empty string is what `preimage` substitutes for `None`, so a
-            // tombstone still extends the chain.
-            let pre = crate::chain::preimage(&id, version_id, &ts, "D", None, &audit.actor);
-            let (row_hash, row_sha3) =
-                crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
-            let row_mac = signing
-                .as_ref()
-                .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
-
-            tx.execute(
-                &format!(
-                    "INSERT INTO \"{s}\".\"{hist}\" \
-                       (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                        \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
-                        \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
-                        \"row_mac\") \
-                     VALUES (?1,?2,?3,'D',NULL,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"
-                ),
-                rusqlite::params![
-                    &id,
-                    version_id,
-                    &ts,
-                    &audit.actor,
-                    &audit.actor_source,
-                    &audit.client,
-                    &audit.request_id,
-                    &audit.reason,
-                    &prev_256,
-                    &row_hash,
-                    &prev_3,
-                    &row_sha3,
-                    &row_mac,
-                ],
-            )
-            .store()?;
-
-            tx.commit().store()?;
-            Ok(Some(version_id))
-        })
-        .await
-        .map_err(join_err)?
+        Ok(Target { schema, base, hist })
     }
 
     /// Recompute every history chain and report what does not match.
@@ -4098,138 +4226,66 @@ impl SqliteStore {
     /// it once held never existed.
     pub async fn status(&self, rtype: &str, id: &str) -> Result<crate::ResourceStatus, StoreError> {
         self.attach().await?;
-        let rm = self
-            .map
-            .resources
-            .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
-        let base = rm.base_table().name.clone();
-        let (schema, hist) = self.hist_target(rtype)?;
+        let target = self.delete_target(rtype)?;
         let id = id.to_string();
         let conn = self.conn.clone();
 
         tokio::task::spawn_blocking(move || -> Result<crate::ResourceStatus, StoreError> {
-            use rusqlite::OptionalExtension as _;
             let guard = conn.blocking_lock();
             // One read transaction over both tables: a delete landing between
             // two independent statements would report Unknown for a resource
             // that is merely gone, which is a 404 where a 410 is owed. Deferred,
             // as in `get`: read-only, snapshot pinned at the first statement.
             let tx = guard.unchecked_transaction().store()?;
-            let c = &*tx;
-            let s = escape_ident(&schema);
-            // `.optional()`, not `.ok()`: no row is "absent", but a failed
-            // read is an error. `.ok()` reported any SQL failure as Unknown —
-            // a 404 for a resource the store simply could not read.
-            let live: Option<i64> = c
-                .query_row(
-                    &format!("SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .store()?;
-            if let Some(v) = live {
-                return Ok(crate::ResourceStatus::Active(v));
-            }
-            let tomb: Option<i64> = c
-                .query_row(
-                    &format!(
-                        "SELECT \"version_id\" FROM \"{s}\".\"{hist}\" \
-                         WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-                    ),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .store()?;
-            Ok(match tomb {
-                Some(v) => crate::ResourceStatus::Deleted(v),
-                None => crate::ResourceStatus::Unknown,
-            })
+            status_in(&tx, &target, &id)
         })
         .await
         .map_err(join_err)?
     }
 
-    /// Store a resource, honouring an `If-Match` version if one was given.
+    /// Write a resource, optionally guarded by the version the caller expects
+    /// (H5.4a). `Some(0)` means "must not exist yet"; a stale or deleted
+    /// version is [`StoreError::Conflict`] and nothing is written.
     ///
-    /// `expected_version` is optimistic concurrency: the write is refused if the
-    /// resource has moved on since the caller read it. Checked inside the same
-    /// `BEGIN IMMEDIATE` as the write, because a check in a separate transaction
-    /// is a race dressed up as a guarantee.
-    /// Write a resource, optionally guarded by the version the caller expects.
-    ///
-    /// The guard is a **read-then-write**, and the two halves must not be
-    /// separable: `status` runs in one transaction and `put` in another, so
-    /// without a lock spanning both, N racing writers all read the same version,
-    /// all find it matches, and all write. Every one of them is told it won.
-    ///
-    /// That is a lost update, and it is silent — which is why it survived until
-    /// a concurrency test looked for it: eight racers presenting the same
-    /// expected version produced eight successes (audit F-22). Optimistic
-    /// concurrency that never refuses anything is not optimistic concurrency.
-    ///
-    /// `write_gate` is the same lock `conditional_create_audited` takes, and for
-    /// the same reason — SQLite serialises writers, but its lock does not span
-    /// the gap between a look and a write.
+    /// The check and the write are one `BEGIN IMMEDIATE` transaction. They were
+    /// two, first with nothing spanning them (audit F-22) and then with a
+    /// process-local lock, which a second handle on the same file did not share:
+    /// every racer was told it had won (audit F-121).
     pub async fn put_audited(
         &self,
         resource: &serde_json::Value,
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
-        // Hold `write_gate` for BOTH guarded and unguarded writes so an
-        // unguarded `put_audited` cannot commit between a concurrent guarded
-        // writer's `status` check and its `put` (lost update).
         self.attach().await?;
-        let _lock = self.write_gate.lock().await;
-        self.put_audited_locked(resource, expected_version, audit)
-            .await
-    }
-
-    /// The body of [`Self::put_audited`], assuming `write_gate` is already held
-    /// when `expected_version` is `Some`.
-    ///
-    /// Separate because `tokio::sync::Mutex` is not reentrant and
-    /// `conditional_create_audited` calls this while holding the gate itself.
-    async fn put_audited_locked(
-        &self,
-        resource: &serde_json::Value,
-        expected_version: Option<i64>,
-        audit: &crate::Audit,
-    ) -> Result<crate::PutOutcome, StoreError> {
-        if let Some(expected) = expected_version {
-            let rtype = resource
-                .get("resourceType")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?;
-            let id = resource
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
-            match self.status(rtype, id).await? {
-                crate::ResourceStatus::Active(v) if v == expected => {}
-                crate::ResourceStatus::Active(v) => {
-                    return Err(StoreError::Conflict { expected, found: v });
-                }
-                crate::ResourceStatus::Deleted(v) => {
-                    return Err(StoreError::Conflict { expected, found: v });
-                }
-                // `expected == 0` means "must not exist yet", matching
-                // PostgreSQL; any other expected version conflicts against `0`.
-                crate::ResourceStatus::Unknown if expected == 0 => {}
-                crate::ResourceStatus::Unknown => {
-                    return Err(StoreError::Conflict { expected, found: 0 });
-                }
+        let guard = match expected_version {
+            None => None,
+            Some(expected) => {
+                let rtype = resource
+                    .get("resourceType")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?;
+                let id = resource
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
+                Some((self.delete_target(rtype)?, id.to_string(), expected))
             }
-        }
-        let put = self.put(resource, audit).await?;
-        Ok(crate::PutOutcome {
-            id: put.id,
-            version_id: put.version_id,
-            created: put.kind == PutKind::Created,
-        })
+        };
+        // Not `?` yet: a stale caller is told about the conflict even when the
+        // body it sent would also have been refused.
+        let prepared = self.prepare_put(resource);
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        let put = self
+            .write_transaction(move |tx| {
+                if let Some((target, id, expected)) = &guard {
+                    check_expected(&status_in(tx, target, id)?, *expected)?;
+                }
+                put_in_tx(tx, &prepared?, &audit, signing.as_ref())
+            })
+            .await?;
+        Ok(put_outcome(put))
     }
 
     /// Delete, reporting whether there was anything to delete.
@@ -4240,6 +4296,41 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<bool, StoreError> {
         Ok(self.delete(rtype, id, audit).await?.is_some())
+    }
+
+    /// Delete only if the current version is the one the caller expects
+    /// (H5.4c), the delete counterpart of [`Self::put_audited`].
+    ///
+    /// `None` is [`Self::delete_audited`]. With `Some(expected)` the version is
+    /// checked inside the deleting transaction, and the outcome is:
+    ///
+    /// - current version equals `expected`: deleted, `Ok(true)`;
+    /// - current version differs: [`StoreError::Conflict`];
+    /// - already deleted: `Conflict` whatever is expected, with `found` the
+    ///   delete marker's version;
+    /// - never existed: `Ok(false)` for `Some(0)` ("must not exist"), otherwise
+    ///   `Conflict` with `found: 0`.
+    ///
+    /// A conflict deletes nothing and appends no history row.
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        self.attach().await?;
+        let target = self.delete_target(rtype)?;
+        let id = id.to_string();
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| {
+            if let Some(expected) = expected_version {
+                check_expected(&status_in(tx, &target, &id)?, expected)?;
+            }
+            Ok(delete_in_tx(tx, &target, &id, &audit, signing.as_ref())?.is_some())
+        })
+        .await
     }
 
     /// Record several disclosures.
@@ -4445,35 +4536,43 @@ fn query_audit_rows(statement: &mut rusqlite::Statement<'_>) -> Result<Vec<Audit
     rows.collect::<Result<_, _>>().store()
 }
 
+fn put_outcome(put: Put) -> crate::PutOutcome {
+    crate::PutOutcome {
+        id: put.id,
+        version_id: put.version_id,
+        created: put.kind == PutKind::Created,
+    }
+}
+
 // ----------------------------------------------------------- conditional ops
 
 impl SqliteStore {
-    /// Ids matching conditional criteria.
+    /// Conditional criteria compiled to SQL.
     ///
     /// Capped at two results, because every caller only needs to distinguish
     /// none / exactly one / more than one — and "more than one" is a 412
     /// regardless of whether it is two matches or two thousand.
-    async fn matching(
+    fn criteria_query(
         &self,
         rtype: &str,
         criteria: &[(String, String)],
-    ) -> Result<Vec<String>, StoreError> {
-        self.search(rtype, criteria, 2, 0).await
+    ) -> Result<crate::sqlite_search::CompiledQuery, StoreError> {
+        let rm = self
+            .map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+        crate::sqlite_search::build_search_sql(&self.map, rm, criteria, 2, 0, &[], None)
     }
 
     /// Create only if nothing matches the criteria (`If-None-Exist`).
     ///
     /// The race this has to survive is two callers submitting the same
     /// `If-None-Exist` at once: both search, both find nothing, and both create.
-    /// PostgreSQL needs an advisory lock keyed on the criteria to prevent that.
-    /// SQLite does not, but only because of how the write lock behaves —
-    /// `BEGIN IMMEDIATE` admits one writer at a time, so taking it *before* the
-    /// search makes the search-then-create sequence indivisible with respect to
-    /// other writers.
-    ///
-    /// That is why this opens a write transaction and holds it across the
-    /// search: doing the search outside it would be the same race with extra
-    /// steps.
+    /// The search and the create share one `BEGIN IMMEDIATE` transaction
+    /// (M14.19a), which admits one writer at a time across every handle and
+    /// process on the file, so the second caller searches after the first has
+    /// committed.
     pub async fn conditional_create_audited(
         &self,
         rtype: &str,
@@ -4482,28 +4581,34 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<crate::CondCreate, StoreError> {
         self.attach().await?;
-        // Take the write lock first, then look. `_lock` is held for the whole
-        // function: SQLite serialises writers, so no other writer can slip a
-        // matching resource in between the search and the create.
-        let _lock = self.write_gate.lock().await;
-        let ids = self.matching(rtype, criteria).await?;
-        match ids.len() {
-            0 => {
-                // `_locked`, because the gate is held here and
-                // `tokio::sync::Mutex` is not reentrant.
-                let out = self.put_audited_locked(resource, None, audit).await?;
-                Ok(crate::CondCreate::Created(out))
-            }
-            1 => Ok(crate::CondCreate::Existing(ids[0].clone())),
-            _ => Ok(crate::CondCreate::Multiple),
-        }
+        let q = self.criteria_query(rtype, criteria)?;
+        // Not `?` yet: a body that would be refused only matters if it is
+        // about to be written.
+        let prepared = self.prepare_put(resource);
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| {
+            let mut ids = matching_in(tx, &q)?;
+            Ok(match ids.len() {
+                0 => crate::CondCreate::Created(put_outcome(put_in_tx(
+                    tx,
+                    &prepared?,
+                    &audit,
+                    signing.as_ref(),
+                )?)),
+                1 => crate::CondCreate::Existing(ids.remove(0)),
+                _ => crate::CondCreate::Multiple,
+            })
+        })
+        .await
     }
 
     /// Delete the single resource matching the criteria, if there is exactly one.
     ///
     /// More than one match is refused rather than resolved: deleting several
     /// records because a query was less selective than its author believed is
-    /// not something to do on a guess.
+    /// not something to do on a guess. The match and the delete share one
+    /// transaction (M14.19a).
     pub async fn conditional_delete_audited(
         &self,
         rtype: &str,
@@ -4511,16 +4616,22 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<crate::CondDelete, StoreError> {
         self.attach().await?;
-        let _lock = self.write_gate.lock().await;
-        let ids = self.matching(rtype, criteria).await?;
-        match ids.len() {
-            0 => Ok(crate::CondDelete::NoMatch),
-            1 => {
-                self.delete_audited(rtype, &ids[0], audit).await?;
-                Ok(crate::CondDelete::Deleted)
-            }
-            _ => Ok(crate::CondDelete::Multiple),
-        }
+        let q = self.criteria_query(rtype, criteria)?;
+        let target = self.delete_target(rtype)?;
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| {
+            let ids = matching_in(tx, &q)?;
+            Ok(match ids.as_slice() {
+                [] => crate::CondDelete::NoMatch,
+                [id] => {
+                    delete_in_tx(tx, &target, id, &audit, signing.as_ref())?;
+                    crate::CondDelete::Deleted
+                }
+                _ => crate::CondDelete::Multiple,
+            })
+        })
+        .await
     }
 }
 

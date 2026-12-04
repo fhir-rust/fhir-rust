@@ -13,6 +13,24 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 Mounts `fhir-sqlite` 0.6.7 and `fhir-postgresql` 0.6.6, whose search fixes (**F-112**–**F-118**) can change what a search returns from the same data. Dependency updates.
 
+### Fixed
+
+- `DELETE /{version}/{type}/{id}` honours `If-Match` (`SV2.5a`, **F-120**). It
+  was ignored, so a client holding a stale version deleted newer data. A stale
+  version is `412` and deletes nothing; an unparseable header is `400`.
+- Searchset Bundles carry `self` and, when more matches exist, `next` links
+  (`SV2.12a`, **F-123**). Without `next`, a client following links stopped
+  after the first page.
+- A failed deletion of export files, on cancel, expiry or a failed export, is
+  logged and retried by later sweeps (`SV2.15a`, **F-125**). The job was
+  forgotten and removal reported as done, leaving patient data on disk. Access
+  is still revoked at once.
+
+### Changed
+
+- Create, conditional create and conditional delete refuse a request carrying
+  `If-Match` with `400` instead of ignoring it (`SV2.5b`).
+
 ## 0.3.11 — 2026-12-01
 
 `$expand` with no `count` now refuses an expansion over 1000 concepts with `too-costly` instead of returning a truncated first page; token verification reports a claims failure (expired, wrong `iss`/`aud`) in preference to another key's signature failure during rotation; a bad `FHIR_LOCO_EXPORT_TTL_SECS` is a 500, not a 404 (TTL `0` is valid: exports expire at once). Mounts the regenerated relmaps and shared search fixes of the 0.6.x ports. Version bump to clear O10.11: 0.3.10 is published and the source moved. (0.3.10 shipped without a changelog entry.)

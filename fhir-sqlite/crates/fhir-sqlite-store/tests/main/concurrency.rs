@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use fhir_sqlite_map::model::RelMap;
 use fhir_sqlite_store::sqlite::SqliteStore;
-use fhir_sqlite_store::{Audit, CondCreate};
+use fhir_sqlite_store::{Audit, CondCreate, CondDelete, StoreError};
 use serde_json::{Value, json};
 
 fn relmap(version: &str) -> Option<Arc<RelMap>> {
@@ -473,4 +473,272 @@ async fn racing_writers_get_distinct_versions_and_a_verifiable_chain() {
         breaks.is_empty(),
         "the chain does not verify after concurrent appends: {breaks:?}"
     );
+}
+
+// Audit F-121: everything above shares one handle, so its connection mutex (and,
+// until F-121, an in-process write gate) did the serialising. The tests below
+// give every racer its own handle on one file, as separate processes would
+// have, so only the database transaction stands between them.
+
+const HANDLES: usize = 6;
+const ROUNDS: usize = 5;
+
+async fn handles(db: &std::path::Path) -> Vec<Arc<SqliteStore>> {
+    let mut out = Vec::with_capacity(HANDLES);
+    for _ in 0..HANDLES {
+        let store = second_handle(db).await;
+        // Attach before the race, so the racers start level.
+        store.installed_checksum().await.expect("attach");
+        out.push(store);
+    }
+    out
+}
+
+/// Exactly one `Ok`, and every loser an explicit version conflict — not a
+/// driver error such as `SQLITE_BUSY`.
+async fn race_puts(stores: &[Arc<SqliteStore>], id: &str, expected: i64) {
+    let racers: Vec<_> = stores
+        .iter()
+        .enumerate()
+        .map(|(n, store)| {
+            let store = store.clone();
+            let body = patient(id, n + 1);
+            tokio::spawn(async move {
+                store
+                    .put_audited(&body, Some(expected), &Audit::cli())
+                    .await
+            })
+        })
+        .collect();
+    let mut won = 0;
+    let mut other = Vec::new();
+    for r in racers {
+        match r.await.expect("join") {
+            Ok(_) => won += 1,
+            Err(StoreError::Conflict { expected: e, .. }) => assert_eq!(e, expected),
+            Err(e) => other.push(e.to_string()),
+        }
+    }
+    assert!(other.is_empty(), "losers must see Conflict: {other:?}");
+    assert_eq!(won, 1, "exactly one writer may win {id} at {expected}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_handles_guarded_updates_have_one_winner() {
+    let Some((store, db)) = fresh("handles-ifmatch").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let mut version = store
+        .put(&patient("multi", 0), &Audit::cli())
+        .await
+        .expect("seed")
+        .version_id;
+    let stores = handles(&db).await;
+    for _ in 0..ROUNDS {
+        race_puts(&stores, "multi", version).await;
+        version += 1;
+    }
+    let history = store.history("Patient", "multi").await.expect("history");
+    assert_eq!(history.len(), ROUNDS + 1);
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_handles_create_expected_zero_has_one_winner() {
+    let Some((store, db)) = fresh("handles-create0").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let stores = handles(&db).await;
+    for round in 0..ROUNDS {
+        let id = format!("new-{round}");
+        race_puts(&stores, &id, 0).await;
+        let history = store.history("Patient", &id).await.expect("history");
+        assert_eq!(history.len(), 1, "{id}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_handles_conditional_create_makes_one_resource() {
+    let Some((store, db)) = fresh("handles-condcreate").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let stores = handles(&db).await;
+    for round in 0..ROUNDS {
+        let mrn = format!("{round:05}");
+        let criteria = vec![("identifier".to_string(), format!("urn:mrn|{mrn}"))];
+        let racers: Vec<_> = stores
+            .iter()
+            .enumerate()
+            .map(|(n, handle)| {
+                let handle = handle.clone();
+                let criteria = criteria.clone();
+                let body = json!({
+                    "resourceType": "Patient",
+                    "id": format!("cc-{round}-{n}"),
+                    "identifier": [{"system": "urn:mrn", "value": mrn}]
+                });
+                tokio::spawn(async move {
+                    handle
+                        .conditional_create_audited("Patient", &criteria, &body, &Audit::cli())
+                        .await
+                })
+            })
+            .collect();
+        let (mut created, mut existing) = (0, 0);
+        for r in racers {
+            match r.await.expect("join").expect("conditional create") {
+                CondCreate::Created(_) => created += 1,
+                CondCreate::Existing(_) => existing += 1,
+                CondCreate::Multiple => panic!("criteria matched several resources"),
+            }
+        }
+        assert_eq!((created, existing), (1, HANDLES - 1), "round {round}");
+        let all = store
+            .search("Patient", &criteria, 100, 0)
+            .await
+            .expect("search");
+        assert_eq!(all.len(), 1, "round {round}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_handles_conditional_delete_reports_one_deletion() {
+    let Some((store, db)) = fresh("handles-conddelete").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let stores = handles(&db).await;
+    for round in 0..ROUNDS {
+        let id = format!("cd-{round}");
+        let mrn = format!("{round:05}");
+        store
+            .put(
+                &json!({
+                    "resourceType": "Patient",
+                    "id": id,
+                    "identifier": [{"system": "urn:mrn", "value": mrn}]
+                }),
+                &Audit::cli(),
+            )
+            .await
+            .expect("seed");
+        let criteria = vec![("identifier".to_string(), format!("urn:mrn|{mrn}"))];
+        let racers: Vec<_> = stores
+            .iter()
+            .map(|handle| {
+                let handle = handle.clone();
+                let criteria = criteria.clone();
+                tokio::spawn(async move {
+                    handle
+                        .conditional_delete_audited("Patient", &criteria, &Audit::cli())
+                        .await
+                })
+            })
+            .collect();
+        let (mut deleted, mut nothing) = (0, 0);
+        for r in racers {
+            match r.await.expect("join").expect("conditional delete") {
+                CondDelete::Deleted => deleted += 1,
+                CondDelete::NoMatch => nothing += 1,
+                CondDelete::Multiple => panic!("criteria matched several resources"),
+            }
+        }
+        assert_eq!((deleted, nothing), (1, HANDLES - 1), "round {round}");
+        let history = store.history("Patient", &id).await.expect("history");
+        assert_eq!(history.len(), 2, "one create, one delete marker");
+    }
+}
+
+/// H5.4c — a guarded delete removes only the version the caller read, and a
+/// refused one leaves neither a change nor a history row.
+#[tokio::test]
+async fn guarded_delete_checks_the_version_inside_the_delete() {
+    let Some((store, _db)) = fresh("guarded-delete").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let audit = Audit::cli();
+    let delete = async |id: &str, expected| {
+        store
+            .delete_expected_audited("Patient", id, expected, &audit)
+            .await
+    };
+    let conflict = |r: Result<bool, StoreError>| match r {
+        Err(StoreError::Conflict { expected, found }) => (expected, found),
+        other => panic!("expected a version conflict, got {other:?}"),
+    };
+
+    // Never existed.
+    assert!(!delete("gone", None).await.expect("unguarded"));
+    assert!(!delete("gone", Some(0)).await.expect("must not exist"));
+    assert_eq!(conflict(delete("gone", Some(1)).await), (1, 0));
+
+    store.put(&patient("g", 0), &audit).await.expect("v1");
+    store.put(&patient("g", 1), &audit).await.expect("v2");
+    assert_eq!(conflict(delete("g", Some(1)).await), (1, 2));
+    assert_eq!(conflict(delete("g", Some(0)).await), (0, 2));
+    assert!(store.get("Patient", "g").await.expect("get").is_some());
+    assert_eq!(store.history("Patient", "g").await.expect("h").len(), 2);
+
+    assert!(delete("g", Some(2)).await.expect("current version"));
+    assert!(store.get("Patient", "g").await.expect("get").is_none());
+    // Already deleted: the delete marker is version 3 and matches nothing.
+    assert_eq!(conflict(delete("g", Some(2)).await), (2, 3));
+    assert_eq!(conflict(delete("g", Some(3)).await), (3, 3));
+    assert!(!delete("g", None).await.expect("unguarded"));
+    assert_eq!(store.history("Patient", "g").await.expect("h").len(), 3);
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}
+
+/// A guarded delete racing a guarded update on another handle: one of the two
+/// wins, never both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn independent_handles_guarded_delete_and_update_have_one_winner() {
+    let Some((store, db)) = fresh("handles-delete-update").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let stores = handles(&db).await;
+    for round in 0..ROUNDS {
+        let id = format!("du-{round}");
+        store
+            .put(&patient(&id, 0), &Audit::cli())
+            .await
+            .expect("seed");
+        let racers: Vec<_> = stores
+            .iter()
+            .enumerate()
+            .map(|(n, handle)| {
+                let handle = handle.clone();
+                let id = id.clone();
+                tokio::spawn(async move {
+                    if n % 2 == 0 {
+                        handle
+                            .delete_expected_audited("Patient", &id, Some(1), &Audit::cli())
+                            .await
+                            .map(|deleted| assert!(deleted))
+                    } else {
+                        handle
+                            .put_audited(&patient(&id, n), Some(1), &Audit::cli())
+                            .await
+                            .map(drop)
+                    }
+                })
+            })
+            .collect();
+        let mut won = 0;
+        for r in racers {
+            match r.await.expect("join") {
+                Ok(()) => won += 1,
+                Err(StoreError::Conflict { .. }) => {}
+                Err(e) => panic!("losers must see Conflict: {e}"),
+            }
+        }
+        assert_eq!(won, 1, "round {round}");
+        let history = store.history("Patient", &id).await.expect("history");
+        assert_eq!(history.len(), 2, "round {round}");
+    }
 }

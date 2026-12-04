@@ -56,7 +56,7 @@ parameter list:
 | `_count`, `_offset` | `count: i64`, `offset: i64` arguments |
 | `_sort` | `sort: &[search::SortKey]` — base-table columns only (`_id`, `_lastUpdated`, or a base-table search parameter); a child-table sort key is refused, not silently misordered |
 | `_total=accurate` | `want_total: bool` |
-| keyset paging | `after_id: Option<&str>` on `search_page`, ordering by `id` |
+| keyset paging | `after_id: Option<&str>` on `search_page`, with no sort, `_id` or `-_id` only; any other sort with a cursor is refused (`P6.3a`) |
 
 There is no ceiling on `count` enforced here — `search_page` binds whatever
 `i64` it is given. A caller exposing this over HTTP (`fhir-loco`, or your own

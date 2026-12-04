@@ -215,6 +215,18 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-117](#f-112-to-f-119) | Medium | A destructive upgrade removing a resource type could fail half applied (MySQL, MariaDB); version overflow panicked (MariaDB and MySQL `put`, SQLite `purge`) | **fixed** 2026-12-03 |
 | [F-118](#f-112-to-f-119) | Medium | Oracle `connect` with an unknown user could segfault inside the client library; `_sort` on a CLOB column returned an internal error | **fixed** 2026-12-03; a failure starting between the probe connection and the pool build is not covered |
 | [F-119](#f-112-to-f-119) | Medium | A partial-precision point value (`birthDate: "2018"`) is compared as its first instant, so `birthdate=2018-06` misses it | **open** (all six ports) |
+| [F-120](#f-120-to-f-131) | High | `fhir-loco` instance `DELETE` ignored `If-Match`, so a stale client deleted a newer version | **fixed** 2026-12-04 (`SV2.5a`) |
+| [F-121](#f-120-to-f-131) | High | SQLite and PostgreSQL checked a write precondition apart from the write: independent SQLite handles all won one expected version; PostgreSQL losers got a key error, and a delete could miss a racing update | **fixed** 2026-12-04 (`H5.4a`–`H5.4c`) |
+| [F-122](#f-120-to-f-131) | High | A sorted search with a page cursor repeated and skipped rows (all six ports; also Oracle under a non-binary `NLS_LANG`) | **fixed** 2026-12-04 (`P6.3a`, `M14.41`) |
+| [F-123](#f-120-to-f-131) | High | Search Bundles had no `next` link, so a client stopped after one page and saw a partial result as complete | **fixed** 2026-12-04 (`SV2.12a`) |
+| [F-124](#f-120-to-f-131) | High | A fractional-second date search also matched times up to a second later | **fixed** 2026-12-04 (`P6.2e`) |
+| [F-125](#f-120-to-f-131) | High | A failed `$export` cleanup was logged as done and not retried until restart, leaving patient data on disk | **fixed** 2026-12-04 (`SV2.15a`) |
+| [F-126](#f-120-to-f-131) | Medium | `/metadata` does not deserialize into the repository's own release models | **open** (reported, not yet verified) |
+| [F-127](#f-120-to-f-131) | Medium | The client's documented typed create sends a resource without `resourceType` | **open** (reported, not yet verified) |
+| [F-128](#f-120-to-f-131) | Medium | A history `lastModified` from the SQLite server cannot be passed back as `_since` | **open** (reported, not yet verified) |
+| [F-129](#f-120-to-f-131) | Medium | The XML writer emits elements out of schema order | **open** (reported, not yet verified) |
+| [F-130](#f-120-to-f-131) | Medium | `check-published-match.sh` succeeds for an unknown crate name or an unresolvable version | **open** (reported, not yet verified) |
+| [F-131](#f-120-to-f-131) | Medium | SQLite attached per-version databases, which hold the data, are not in WAL mode (contradicts `M14.20`) | **open** |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
 ## What remains, and why
@@ -226,6 +238,8 @@ own closures — every one of them contradicted the summary table above.*
 | Finding | Why it is not fixed here |
 | --- | --- |
 | [F-119](#f-112-to-f-119) | Needs the stored precision of every point date at query time, in all six ports. |
+| [F-126](#f-120-to-f-131)–[F-130](#f-120-to-f-131) | Reported 2026-12-03; each needs a reproducing test before a fix. |
+| [F-131](#f-120-to-f-131) | Needs `journal_mode` set per attached database, and a check that existing files convert safely. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6384,6 +6398,24 @@ per-port `CHANGELOG.md` lists the behaviour changes. Also open and not yet
 numbered: date `eq` against a Period is implemented as overlap, where FHIR
 asks for containment; the escaped pipe `\|` is not honoured; SQL Server's
 `=` ignores trailing spaces.
+
+## F-120 to F-131
+
+F-120 to F-130 come from an outside review of commit `b93c568` on 2026-12-03
+(OpenAI Codex), numbered in the order it gave them. It observed most High ones
+running and F-125 by reading the code. None was introduced by the 2026-12-03
+changes. The High ones were fixed on 2026-12-04, before the versions that
+carried those changes were published. The Medium ones are recorded as
+reported and have not been verified here. F-131 was found while fixing F-121.
+
+F-121 reopens [F-22](#f-22): its "fixed" disposition held only for tasks that
+shared one store handle.
+
+What is not covered: races between separate operating-system processes were
+not tested (independent handles in one process were); the other four ports'
+write concurrency was not examined; the Oracle locale half of F-122 is
+exercised only when the tests run with a non-binary `NLS_LANG`; search
+`next` links page by offset, so concurrent writes can repeat or skip a match.
 
 ---
 

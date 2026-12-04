@@ -30,8 +30,8 @@
 use fhir_mariadb_map::fold::{fold, prefix_upper};
 use fhir_mariadb_map::model::{RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
-    ReferenceMatch, classify_reference, date_prefix, like_escape, num_prefix, numeric_pred,
-    split_or,
+    ReferenceMatch, classify_reference, cursor_comparison, date_prefix, like_escape, num_prefix,
+    numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -141,8 +141,9 @@ pub fn build_search_sql(
     let count_sql = format!("SELECT count(*) {from}{where_clause}");
     let count_binds = binds.len();
     if let Some(after) = after_id {
+        let op = cursor_comparison(sort).map_err(StoreError::Unsupported)?;
         binds.push(after.to_string());
-        let pred = "p.`id` > ?".to_string();
+        let pred = format!("p.`id` {op} ?");
         where_clause = if where_clause.is_empty() {
             format!(" WHERE {pred}")
         } else {

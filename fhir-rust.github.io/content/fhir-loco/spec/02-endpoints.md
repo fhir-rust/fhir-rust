@@ -56,6 +56,31 @@
   precondition turns an optimistic-concurrency check into an unconditional
   write, which is the failure the header exists to prevent.
 
+- **SV2.5a** *(added 2026-12-03)* `If-Match` MUST be honoured on
+  instance-level `DELETE` too, read exactly as `SV2.5` reads it on `PUT`. The
+  version MUST be checked by the store in the transaction that deletes
+  (`delete_expected_audited`), never by a read before the delete. A mismatch is
+  `412`; nothing is deleted and no history row is written. A match is `204`.
+  Without the header, delete stays unconditional and idempotent.
+
+  With the header, an id that is not currently live is the store's decision
+  (`H5.4c`), and the two mounted backends differ in one case:
+
+  | State of the id | `If-Match` | SQLite | PostgreSQL |
+  | --- | --- | --- | --- |
+  | deleted | `W/"0"` | `412` | `204` |
+  | deleted | any other version | `412` | `412` |
+  | never existed | `W/"0"` | `204` | `204` |
+  | never existed | any other version | `412` | `412` |
+
+  A client retrying a guarded delete whose response was lost therefore sees
+  `412`, not `204`.
+
+- **SV2.5b** *(added 2026-12-03)* A write that cannot check `If-Match` MUST
+  refuse a request carrying it, with `400` `not-supported`, and change
+  nothing: create and conditional create (`POST /{version}/{rtype}`) and
+  conditional delete (`SV2.19`). Ignoring it is the failure `SV2.5` names.
+
 ## Errors
 
 - **SV2.6** An error response MUST carry an `OperationOutcome`.
@@ -108,6 +133,23 @@
 - **SV2.13** A search parameter the store does not support MUST be refused,
   naming the parameter, rather than silently ignored. A filter that is dropped
   returns **more** results than asked for, and the caller cannot tell.
+
+- **SV2.12a** *(added 2026-12-03)* A searchset Bundle MUST carry a `self`
+  link, and MUST carry a `next` link exactly when further matches exist beyond
+  the page, whether or not `_total` was asked for. The last page has none.
+
+  - Both are **relative to the service base** (`Patient?…`, resolved under
+    `/{version}/`). This server cannot know the scheme, host or path prefix a
+    TLS-terminating proxy publishes, and a client MUST NOT send its credential
+    to a different origin.
+  - They carry the parameters received, in order, repeated ones and
+    `_include`/`_revinclude`/`_count`/`_total` included, percent-encoded.
+    `next` differs only in `_offset`, which advances by the page size
+    (`_count`, or the default of 50). `_sort` is not served (`SV2.13`).
+  - Paging is by offset and each page is a separate read: writes between two
+    requests can repeat or skip a match.
+  - Only type-level search is paged; history has no continuation link
+    (`SV2.17`).
 
 ## Conditional create
 
@@ -166,6 +208,14 @@
 
   *Served since 2026-08-09; until then this requirement recorded the gap —
   the last of **F-58**'s feature gaps.*
+
+- **SV2.15a** *(added 2026-12-03)* Cancel and expiry MUST revoke access to a
+  job's status and files at once, and MUST NOT forget the job's directory until
+  it is deleted or found already absent. A failed deletion, including that of a
+  failed export's partial files, MUST be logged as a failure and retried by
+  later sweeps; success MUST NOT be logged for it. Cancel answers `202` either
+  way. The record is held in memory: after a restart, the boot-time removal of
+  orphaned job directories takes over, and a boot that cannot remove one fails.
 
 ## Search includes
 

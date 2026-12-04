@@ -8,8 +8,8 @@
 use fhir_postgresql_map::fold::{fold, prefix_upper};
 use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, SearchDef, Table, TargetKind};
 use fhir_store::search::{
-    ReferenceMatch, classify_reference, date_bounds, date_prefix, like_escape, num_prefix,
-    numeric_pred, split_or,
+    ReferenceMatch, classify_reference, cursor_comparison, date_bounds, date_prefix,
+    date_step_micros, like_escape, num_prefix, numeric_pred, split_or,
 };
 
 pub use fhir_store::search::SortKey;
@@ -117,8 +117,9 @@ pub fn build_search_sql(
     let count_sql = format!("SELECT count(*) {from}{where_clause}");
     let count_binds = binds.len();
     if let Some(after) = after_id {
+        let op = cursor_comparison(sort).map_err(StoreError::Unsupported)?;
         binds.push(after.to_string());
-        let pred = format!("p.\"id\" > ${}", binds.len());
+        let pred = format!("p.\"id\" {op} ${}", binds.len());
         where_clause = if where_clause.is_empty() {
             format!(" WHERE {pred}")
         } else {
@@ -506,14 +507,17 @@ fn date_pred(
         format!("(${}::text)::timestamptz", binds.len())
     };
     let lo_val = lo;
+    // Full timestamps: the exclusive upper bound is one unit of the precision
+    // written (P6.2e), added in SQL so that digits past the microsecond round
+    // here as they did when the value was stored.
+    // `None` only for the coarser precisions, whose end `date_bounds` gives.
+    let step = date_step_micros(&lo_val).unwrap_or(1);
     let hi_of = |binds: &mut Vec<String>| match &hi {
-        // Full timestamps: exclusive upper bound one second later, computed
-        // in SQL to sidestep calendar arithmetic.
+        Some(h) => bind(binds, h),
         None => {
             let lo_b = bind(binds, &lo_val);
-            format!("({lo_b} + interval '1 second')")
+            format!("({lo_b} + interval '{step} microseconds')")
         }
-        Some(h) => bind(binds, h),
     };
     // "Starts before `bound`": an open start does, an absent Period does not.
     let starts_before = |bound: &str| match hi_col {

@@ -578,6 +578,9 @@ async fn create(
         Ok(s) => s,
         Err(r) => return r,
     };
+    if let Err(r) = refuse_if_match(&headers, "create") {
+        return r;
+    }
     let mut resource = match parse_body(&body, &rtype) {
         Ok(v) => v,
         Err(r) => return r,
@@ -758,21 +761,44 @@ async fn update(
     }
 }
 
+/// Refuse `If-Match` on a write that cannot check it (`SV2.5b`).
+#[allow(clippy::result_large_err)]
+fn refuse_if_match(headers: &HeaderMap, what: &str) -> Result<(), AxumResponse> {
+    if headers.contains_key(header::IF_MATCH) {
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "not-supported",
+            &format!("If-Match is not supported on {what}; refusing rather than ignoring it"),
+        ));
+    }
+    Ok(())
+}
+
 /// `DELETE /{version}/{type}/{id}`
 ///
-/// Deleting something already gone is not an error: FHIR treats delete as
-/// idempotent, and a client retrying after a dropped response must not get a
-/// failure for having succeeded.
+/// Without `If-Match`, deleting something already gone is not an error: FHIR
+/// treats delete as idempotent, and a client retrying after a dropped response
+/// must not get a failure for having succeeded. With it, the store checks the
+/// version in the deleting transaction and a mismatch is `412` (`SV2.5a`).
 #[debug_handler]
 async fn delete_(
     Path((version, rtype, id)): Path<(String, String, String)>,
     Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
 ) -> AxumResponse {
     let store = match version_of(&version) {
         Ok(s) => s,
         Err(r) => return r,
     };
-    match store.delete_audited(&rtype, &id, &audit).await {
+    let expected = match if_match(&headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    match store
+        .delete_expected_audited(&rtype, &id, expected, &audit)
+        .await
+    {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => store_error(e),
     }
@@ -790,11 +816,15 @@ async fn conditional_delete(
     Path((version, rtype)): Path<(String, String)>,
     Query(criteria): Query<Vec<(String, String)>>,
     Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
 ) -> AxumResponse {
     let store = match version_of(&version) {
         Ok(s) => s,
         Err(r) => return r,
     };
+    if let Err(r) = refuse_if_match(&headers, "conditional delete") {
+        return r;
+    }
     // Empty criteria match every resource of the type. Refusing this rather
     // than treating it as a search-and-maybe-delete-one is the same
     // principle SV2.13 states for a dropped filter, aimed at a sharper
@@ -1238,15 +1268,17 @@ async fn search(
         Ok(s) => s,
         Err(r) => return r,
     };
-    let parsed = match parse_search_params(params) {
+    let parsed = match parse_search_params(params.clone()) {
         Ok(p) => p,
         Err(r) => return r,
     };
-    let page = match store
+    // One id beyond the page says whether a `next` link is due, with or
+    // without `_total` (SV2.12a). `count` is at most `MAX_COUNT`.
+    let mut page = match store
         .search_full(
             &rtype,
             &parsed.criteria,
-            parsed.count,
+            parsed.count.saturating_add(1),
             parsed.offset,
             parsed.total,
         )
@@ -1254,6 +1286,23 @@ async fn search(
     {
         Ok(p) => p,
         Err(e) => return store_error(e),
+    };
+    let size = usize::try_from(parsed.count).unwrap_or(usize::MAX);
+    let next_offset = (page.ids.len() > size)
+        .then(|| parsed.offset.checked_add(parsed.count))
+        .flatten();
+    page.ids.truncate(size);
+    let links = match search_links(&rtype, params, next_offset) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to encode search links");
+            return outcome(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "fatal",
+                "exception",
+                "internal serialization error",
+            );
+        }
     };
     let included = match resolve_includes(
         store,
@@ -1305,11 +1354,43 @@ async fn search(
     {
         return r;
     }
-    fhir_json(
-        StatusCode::OK,
-        &bundle("searchset", entries, page.total),
-        None,
-    )
+    let mut body = bundle("searchset", entries, page.total);
+    if let Some(o) = body.as_object_mut() {
+        o.insert("link".to_string(), links);
+    }
+    fhir_json(StatusCode::OK, &body, None)
+}
+
+/// A searchset's `self` and, when `next_offset` is given, `next` links
+/// (`SV2.12a`).
+///
+/// Each is relative to the service base (`Patient?…`): this server cannot
+/// know the scheme, host or path prefix a fronting proxy publishes, and a
+/// guessed absolute link is one a client must refuse to follow with its
+/// credential. The parameters are those received, in order, re-encoded;
+/// `next` differs only in `_offset`.
+fn search_links(
+    rtype: &str,
+    mut params: Vec<(String, String)>,
+    next_offset: Option<i64>,
+) -> Result<serde_json::Value, serde_urlencoded::ser::Error> {
+    let link = |relation: &str, params: &[(String, String)]| {
+        serde_urlencoded::to_string(params).map(|query| {
+            let url = if query.is_empty() {
+                rtype.to_string()
+            } else {
+                format!("{rtype}?{query}")
+            };
+            serde_json::json!({ "relation": relation, "url": url })
+        })
+    };
+    let mut links = vec![link("self", &params)?];
+    if let Some(offset) = next_offset {
+        params.retain(|(k, _)| k != "_offset");
+        params.push(("_offset".to_string(), offset.to_string()));
+        links.push(link("next", &params)?);
+    }
+    Ok(serde_json::Value::Array(links))
 }
 
 /// `GET /{version}/{type}/{id}/_history`

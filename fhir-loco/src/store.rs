@@ -267,6 +267,21 @@ impl AnyStore {
         forward!(self, delete_audited(rtype, id, audit))
     }
 
+    /// Delete only if the current version is the expected one (`SV2.5a`);
+    /// `None` is [`Self::delete_audited`].
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &Audit,
+    ) -> Result<bool, StoreFailure> {
+        forward!(
+            self,
+            delete_expected_audited(rtype, id, expected_version, audit)
+        )
+    }
+
     pub async fn conditional_create_audited(
         &self,
         rtype: &str,

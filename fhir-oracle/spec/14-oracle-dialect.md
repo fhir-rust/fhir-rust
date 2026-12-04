@@ -286,8 +286,8 @@ RFC 2119 keywords.
   present and plausible, not contention-verified.
 - **M14.21** Paging. `OFFSET … FETCH` exists from 12c, so it is available at the
   `M14.2` floor. Placeholders are `:1`, `:2`, …. Implemented in
-  `oracle_search.rs::search_page`; not yet exercised by a test that requests
-  a second page with a cursor.
+  `oracle.rs::search_page`; cursor paging is exercised by
+  `tests/main/search_cursor.rs` (`db:P6.3a`, `M14.41`).
 - **M14.22** Transport security (`O10.7`) — Oracle Net encryption and/or TLS,
   and which is the documented production setting. Still undecided; the live
   container this pass connects to over a plain local Docker/Podman port with
@@ -820,6 +820,13 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   The documentation MUST state the fourth point alongside the first three.
   `O10.4` requires each dialect to state its failure story, and a story that
   gives only the reassuring half satisfies that on paper and not in fact.
+- **M14.41** Search MUST set `NLS_SORT` and `NLS_COMP` to `BINARY` on its
+  session (`db:P6.3a`). `NLS_SORT` otherwise follows the client's locale
+  (`NLS_LANG`) and applies to `ORDER BY` while `>` and `<` stay binary: under
+  `FRENCH_FRANCE` a page cursor repeated and skipped ids. Writing
+  `NLSSORT(…)` into the query instead loses the primary-key index range scan.
+  The reproduction is `tests/main/search_cursor.rs` run with
+  `NLS_LANG=FRENCH_FRANCE.AL32UTF8`; a run without it does not exercise this.
 
 ## Trademarks
 

@@ -14,6 +14,8 @@ mod oracle_store;
 mod root_extension;
 #[path = "main/search.rs"]
 mod search;
+#[path = "main/search_cursor.rs"]
+mod search_cursor;
 #[path = "main/upgrade.rs"]
 mod upgrade;
 #[path = "main/upgrade_state.rs"]

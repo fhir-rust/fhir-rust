@@ -25,6 +25,29 @@ Search and store fixes. No schema change or migration is needed.
 - `_sort` on a quantity or number orders numerically, not as text.
 - `purge` returns an error, instead of panicking, when the version counter is exhausted.
 
+Store fixes (same release):
+
+- `put_audited` with an expected version, `conditional_create_audited` and
+  `conditional_delete_audited` now check and write in one `BEGIN IMMEDIATE`
+  transaction (`H5.4a`, `H5.4b`, `M14.19a`; audit **F-121**). Handles opened
+  separately on one file, or separate processes, could all succeed against the
+  same expected version, create duplicates, or each report one deletion. Losers
+  now get `Conflict`.
+- New `SqliteStore::delete_expected_audited(rtype, id, expected_version,
+  audit)`: a delete guarded by the current version (`H5.4c`).
+- A history row's timestamp is now taken once the write lock is held.
+
+**Search results change; no schema or data migration is needed.**
+
+- A page cursor (`after_id`) is accepted only with no sort, `_id` or `-_id`
+  (`P6.3a`, F-122). It always selected `id > after_id`, so sorted paging
+  repeated some rows and skipped others, `-_id` included. `-_id` now selects
+  ids before the cursor; any other sort with a cursor is an `Unsupported`
+  error. Page such a sort by `offset`.
+- A `dateTime` search value spans one unit of its own precision (`P6.2e`,
+  F-124): `…00.123Z` matches `[00.123, 00.124)`, no longer up to
+  `01.123`.
+
 ## 0.6.6 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump. **Known gap:** timestamp sort values are now normalized to UTC with six fractional digits and a `Z`; rows written by earlier releases keep their old form and are not rewritten by `upgrade` or `backfill_norm`, so a date search can miss them until a backfill exists.

@@ -16,6 +16,17 @@ dialect annex for what works. Nothing here speaks for a port.
       engines); figures in [BENCHMARKS.md](BENCHMARKS.md#measured--line-coverage).
 - [x] **Fix what the new tests found** — F-112 to F-118 in the
       [audit register](spec/databases/audit.md#f-112-to-f-119).
+- [x] **F-120 to F-125** (High, outside review of 2026-12-03): fixed
+      2026-12-04. See the [audit register](spec/databases/audit.md#f-120-to-f-131).
+- [ ] **F-126: `/metadata` does not deserialize** into the release models.
+- [ ] **F-127: typed client create omits `resourceType`.**
+- [ ] **F-128: SQLite history timestamps are not valid `_since` values.**
+- [ ] **F-129: XML element order** does not follow the schema.
+- [ ] **F-130: `check-published-match.sh` passes on an unknown name** or
+      unresolvable version.
+- [ ] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`).
+- [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
+      id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
 - [ ] **F-119: partial-precision point dates** are compared as their first
       instant (all six ports).
 - [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.

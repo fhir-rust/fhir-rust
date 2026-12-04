@@ -64,6 +64,8 @@ against the same predicate, unnarrowed by the cursor, so a client can always
 tell how far it has left to page. There is no `_total=estimate` mode — a
 requested total is always an exact count.
 
+A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
+
 Everything a value contributes to the query is bound as a parameter
 (`?`), never interpolated into SQL text — `search_values_are_bound_never_interpolated`
 in `mysql_store.rs` is the test that would fail if this regressed, and a fuzz

@@ -22,6 +22,8 @@ mod live;
 mod m2_semantics;
 #[path = "main/redaction.rs"]
 mod redaction;
+#[path = "main/search_cursor.rs"]
+mod search_cursor;
 #[path = "main/search_matrix.rs"]
 mod search_matrix;
 #[path = "main/search_semantics.rs"]

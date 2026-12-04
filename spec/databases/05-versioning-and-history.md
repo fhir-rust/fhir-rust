@@ -22,6 +22,28 @@
   digest of version *n* commits to the digest of version *n−1*, so a race that
   interleaved two appends would produce two rows claiming the same predecessor
   and a chain that verifies for neither.
+- **H5.4a** A version precondition and the write it guards MUST be one database
+  transaction: the check, the mutation and the history append commit together
+  or not at all, and the guarantee MUST hold between independent handles and
+  processes, not only between tasks sharing a store object. Of N writers
+  presenting one expected version, exactly one succeeds and each of the others
+  receives the version conflict, not a lock or constraint error from the
+  engine. `0` means "must not exist yet", under the same terms. A writer that
+  waits longer than the engine's configured lock timeout MAY fail with the
+  engine's error; it MUST NOT have written.
+- **H5.4b** The lock of `H5.4` MUST hold for every operation that changes a
+  resource id's current version, delete and erasure included, and for an id
+  with no current row. A conditional create or delete MUST match its criteria
+  and act in that same transaction, and a conditional delete MUST NOT delete a
+  resource that has stopped matching by the time it is locked.
+- **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
+  guarded delete (`delete_expected_audited`) on the same terms: the expected
+  version is checked inside the deleting transaction, a mismatch is the same
+  version conflict, and a refused delete removes nothing and appends no history
+  row. With no current version, it succeeds, reporting that nothing was
+  deleted, only where `put_audited` would accept the same expectation for that
+  id; otherwise it is a conflict. Without an expectation it behaves as the
+  unguarded delete.
 
 ---
 

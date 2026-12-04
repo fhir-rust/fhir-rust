@@ -199,3 +199,222 @@ async fn racing_if_match_updates_have_one_winner() {
     assert_eq!(winners, 1, "exactly one If-Match writer may win");
     assert_eq!(conflicts, 7);
 }
+
+// Audit F-121 on this port. A writer's `SELECT … FOR UPDATE` on the base row is
+// not enough by itself: a write replaces that row (delete and insert), so a
+// writer waiting on it wakes to find no row, and an id with no row has nothing
+// to lock at all.
+
+use fhir_postgresql_store::{Audit, CondDelete};
+
+use crate::support::{fresh, params};
+
+const RACERS: usize = 8;
+const ROUNDS: usize = 10;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_unguarded_updates_all_succeed_with_distinct_versions() {
+    let Some(store) = fresh("conc_put", &["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    store.put(&patient("u", 0)).await.expect("seed");
+    let racers: Vec<_> = (1..=RACERS)
+        .map(|n| {
+            let store = store.clone();
+            tokio::spawn(async move { store.put(&patient("u", n)).await })
+        })
+        .collect();
+    let mut versions = Vec::new();
+    for r in racers {
+        let out = r.await.expect("join").expect("an unguarded write");
+        assert!(!out.created, "the resource existed throughout");
+        versions.push(out.version_id);
+    }
+    versions.sort_unstable();
+    assert_eq!(versions, (2..=RACERS as i64 + 1).collect::<Vec<_>>());
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_creates_expecting_nothing_get_one_winner_and_conflicts() {
+    let Some(store) = fresh("conc_create0", &["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    for round in 0..ROUNDS {
+        let id = format!("n-{round}");
+        let racers: Vec<_> = (0..RACERS)
+            .map(|n| {
+                let store = store.clone();
+                let body = patient(&id, n);
+                tokio::spawn(async move { store.put_if(&body, Some(0)).await })
+            })
+            .collect();
+        let mut won = 0;
+        for r in racers {
+            match r.await.expect("join") {
+                Ok(_) => won += 1,
+                Err(StoreError::Conflict { expected, found }) => {
+                    assert_eq!((expected, found), (0, 1));
+                }
+                Err(e) => panic!("losers must see Conflict: {e}"),
+            }
+        }
+        assert_eq!(won, 1, "round {round}");
+    }
+}
+
+/// The resource exists before, during and after the update, so a delete racing
+/// it must always find something to delete.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_delete_racing_an_update_is_not_silently_dropped() {
+    let Some(store) = fresh("conc_delete", &["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    for round in 0..ROUNDS * 3 {
+        let id = format!("d-{round}");
+        store.put(&patient(&id, 0)).await.expect("seed");
+        let writer = {
+            let store = store.clone();
+            let body = patient(&id, 1);
+            tokio::spawn(async move { store.put(&body).await })
+        };
+        let deleter = {
+            let store = store.clone();
+            let id = id.clone();
+            tokio::spawn(async move { store.delete("Patient", &id).await })
+        };
+        writer.await.expect("join").expect("update");
+        assert!(
+            deleter.await.expect("join").expect("delete"),
+            "round {round}: the delete reported nothing to delete"
+        );
+    }
+}
+
+/// The match a conditional delete acts on must still hold when it deletes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn conditional_delete_rechecks_the_match_under_the_row_lock() {
+    let Some(store) = fresh("conc_conddel", &["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    store
+        .put(&json!({"resourceType": "Patient", "id": "c", "active": true}))
+        .await
+        .expect("seed");
+
+    // Another transaction changes the row so it no longer matches, and has not
+    // committed when the conditional delete does its search.
+    let cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+    let (mut other, conn) = cfg.connect(tokio_postgres::NoTls).await.expect("connect");
+    tokio::spawn(conn);
+    let tx = other.transaction().await.expect("begin");
+    tx.execute(
+        "UPDATE \"conc_conddel\".\"patient\" SET \"active\" = false WHERE \"id\" = 'c'",
+        &[],
+    )
+    .await
+    .expect("update");
+
+    let deleter = {
+        let store = store.clone();
+        tokio::spawn(async move {
+            store
+                .conditional_delete_audited(
+                    "Patient",
+                    &params(&[("active", "true")]),
+                    &Audit::unattributed(),
+                )
+                .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    tx.commit().await.expect("commit");
+
+    let out = deleter.await.expect("join").expect("conditional delete");
+    assert!(matches!(out, CondDelete::NoMatch), "{out:?}");
+    assert!(store.get("Patient", "c").await.expect("get").is_some());
+}
+
+/// H5.4c — a guarded delete removes only the version the caller read, and a
+/// refused one leaves neither a change nor a history row.
+#[tokio::test]
+async fn guarded_delete_checks_the_version_inside_the_delete() {
+    let Some(store) = fresh("conc_guarded", &["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::unattributed();
+    let delete = async |id: &str, expected| {
+        store
+            .delete_expected_audited("Patient", id, expected, &audit)
+            .await
+    };
+    let conflict = |r: Result<bool, StoreError>| match r {
+        Err(StoreError::Conflict { expected, found }) => (expected, found),
+        other => panic!("expected a version conflict, got {other:?}"),
+    };
+
+    assert!(!delete("gone", None).await.expect("unguarded"));
+    assert!(!delete("gone", Some(0)).await.expect("must not exist"));
+    assert_eq!(conflict(delete("gone", Some(1)).await), (1, 0));
+
+    store.put(&patient("g", 0)).await.expect("v1");
+    store.put(&patient("g", 1)).await.expect("v2");
+    assert_eq!(conflict(delete("g", Some(1)).await), (1, 2));
+    assert_eq!(conflict(delete("g", Some(0)).await), (0, 2));
+    assert!(store.get("Patient", "g").await.expect("get").is_some());
+    assert_eq!(store.history("Patient", "g").await.expect("h").len(), 2);
+
+    assert!(delete("g", Some(2)).await.expect("current version"));
+    assert!(store.get("Patient", "g").await.expect("get").is_none());
+    assert_eq!(conflict(delete("g", Some(2)).await), (2, 0));
+    assert!(!delete("g", Some(0)).await.expect("must not exist"));
+    assert_eq!(store.history("Patient", "g").await.expect("h").len(), 3);
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_guarded_delete_and_update_have_one_winner() {
+    let Some(store) = fresh("conc_du", &["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    for round in 0..ROUNDS {
+        let id = format!("du-{round}");
+        store.put(&patient(&id, 0)).await.expect("seed");
+        let racers: Vec<_> = (0..RACERS)
+            .map(|n| {
+                let store = store.clone();
+                let id = id.clone();
+                tokio::spawn(async move {
+                    if n % 2 == 0 {
+                        store
+                            .delete_expected_audited(
+                                "Patient",
+                                &id,
+                                Some(1),
+                                &Audit::unattributed(),
+                            )
+                            .await
+                            .map(|deleted| assert!(deleted))
+                    } else {
+                        store.put_if(&patient(&id, n), Some(1)).await.map(drop)
+                    }
+                })
+            })
+            .collect();
+        let mut won = 0;
+        for r in racers {
+            match r.await.expect("join") {
+                Ok(()) => won += 1,
+                Err(StoreError::Conflict { .. }) => {}
+                Err(e) => panic!("losers must see Conflict: {e}"),
+            }
+        }
+        assert_eq!(won, 1, "round {round}");
+        assert_eq!(store.history("Patient", &id).await.expect("h").len(), 2);
+    }
+}

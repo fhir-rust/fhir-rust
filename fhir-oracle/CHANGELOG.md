@@ -46,6 +46,20 @@ Search and connection defects in this port (no schema change):
   with SIGSEGV inside Instant Client. A failure that starts between those two
   steps is not covered.
 
+**Search results change; no schema or data migration is needed.**
+
+- A page cursor (`after_id`) is accepted only with no sort, `_id` or `-_id`
+  (`P6.3a`, F-122). It always selected `id > after_id`, so sorted paging
+  repeated some rows and skipped others, `-_id` included. `-_id` now selects
+  ids before the cursor; any other sort with a cursor is an `Unsupported`
+  error. Page such a sort by `offset`.
+- A `dateTime` search value spans one unit of its own precision (`P6.2e`,
+  F-124): `…00.123Z` matches `[00.123, 00.124)`, no longer up to
+  `01.123`.
+- Search sets `NLS_SORT` and `NLS_COMP` to `BINARY` on its session
+  (`M14.41`): under a linguistic client locale (`NLS_LANG`) the order and the
+  cursor comparison disagreed.
+
 ## 0.6.3 — 2026-11-30
 
 Shared-core search and shred fixes landed across all six ports (date and boolean search, `_id`/`_lastUpdated` modifiers, calendar-date validation, minimum-cardinality edge cases), and the bundled R3/R4/R5 relmaps were regenerated to carry reference target `types` (G2.2; additive, no existing key changed; L12, O10.4a). Integration tests are folded into one `tests/main.rs` per crate, which changes the packaged files (O10.11), so this is a version bump.

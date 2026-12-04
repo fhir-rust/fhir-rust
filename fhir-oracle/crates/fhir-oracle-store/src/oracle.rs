@@ -1806,6 +1806,8 @@ impl OracleStore {
     /// # Errors
     /// If the resource type or a search parameter is unsupported, or on a
     /// database failure.
+    ///
+    /// The cursor is accepted only with no sort, `_id` or `-_id` (`P6.3a`).
     #[allow(clippy::too_many_arguments)]
     pub async fn search_page(
         &self,
@@ -1838,6 +1840,11 @@ impl OracleStore {
                 after_id.as_deref(),
             )?;
             let conn = pool.get().map_err(db_err)?;
+            // M14.41: `NLS_SORT` follows the client's locale and governs
+            // `ORDER BY` but not `>`, so a page cursor would disagree with
+            // the order it pages through.
+            conn.execute("ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY", &[])
+                .map_err(db_err)?;
 
             let total = if want_total {
                 let binds: Vec<crate::oracle_search::Bind> =

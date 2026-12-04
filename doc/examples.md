@@ -188,6 +188,8 @@ loop {
 For large result sets prefer `search_page`, which is cursor-based. Offset paging
 re-scans, and the results shift under concurrent writes.
 
+A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
+
 ## Verify the audit chain
 
 ```rust

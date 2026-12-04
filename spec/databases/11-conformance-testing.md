@@ -20,6 +20,10 @@
   N racing precondition-guarded updates MUST produce exactly one success and
   N−1 failures; N racing writers to one resource id MUST produce N distinct
   consecutive `version_id`s and a chain that verifies (`H5.4`).
+- **T11.6a** The precondition and conditional races of `T11.6` MUST also be run
+  with each racer on its own store handle (`H5.4a`), wherever a handle holds a
+  lock of its own that could otherwise do the serializing; and a guarded delete
+  racing a guarded update on one version MUST have one winner (`H5.4c`).
 - **T11.7** A redaction test asserts that no log line emitted during a full
   CRUD + search cycle over a resource containing a distinctive marker value ever
   contains that marker (`O10.2`), and that no error surfaced to a caller echoes

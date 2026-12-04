@@ -11,7 +11,8 @@
 //! written under a per-job directory and every file fetch is
 //! disclosure-logged — an export is the largest disclosure this server can
 //! make, and `PR12` wants each one recorded. Exported PHI on disk has a
-//! lifetime: a sweep on each kick-off removes jobs past their TTL.
+//! lifetime: a sweep on a timer and on each kick-off removes jobs past their
+//! TTL, and retries any deletion that failed (`SV2.15a`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -81,34 +82,74 @@ fn lock_jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Remove jobs past their TTL, and their files. Exported PHI is a disclosure
-/// with a lifetime; nothing here may outlive it silently.
+/// Directories awaiting deletion, by job id (`SV2.15a`). An entry leaves only
+/// once its directory is gone. Lock order: [`jobs`] before this.
+fn cleanups() -> &'static Mutex<HashMap<String, PathBuf>> {
+    static CLEANUPS: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    CLEANUPS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_cleanups() -> std::sync::MutexGuard<'static, HashMap<String, PathBuf>> {
+    cleanups()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Delete one recorded directory. The record is dropped on success or if the
+/// directory is already absent; otherwise it stays for the next sweep.
+fn clean_up(id: &str, dir: &std::path::Path) {
+    let result = std::fs::remove_dir_all(dir);
+    // `NotFound` can also name a child that vanished mid-walk, so ask about
+    // the directory itself.
+    let absent = || matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+    match result {
+        Err(e) if !absent() => {
+            tracing::error!(
+                job = %id,
+                error = %e,
+                "export files could not be deleted; will retry"
+            );
+        }
+        _ => {
+            lock_cleanups().remove(id);
+            tracing::info!(job = %id, "export files removed");
+        }
+    }
+}
+
+/// Remove jobs past their TTL, and their files, and retry every deletion that
+/// has not yet succeeded. Exported PHI is a disclosure with a lifetime; nothing
+/// here may outlive it silently.
 async fn sweep_expired() -> Result<(), String> {
     let ttl = ttl()?;
-    let dirs_to_remove: Vec<(String, PathBuf)> = {
+    {
         let mut jobs = lock_jobs();
         let expired: Vec<String> = jobs
             .iter()
             .filter(|(_, j)| j.created.elapsed() > ttl)
             .map(|(id, _)| id.clone())
             .collect();
-        let mut dirs = Vec::with_capacity(expired.len());
         for id in expired {
+            // Leaving the registry revokes access; the cleanup record is what
+            // remembers the files.
             if let Some(job) = jobs.remove(&id) {
                 job.cancelled.store(true, Ordering::Relaxed);
-                dirs.push((id, job.dir));
+                lock_cleanups().insert(id, job.dir);
             }
         }
-        dirs
-    };
-    if !dirs_to_remove.is_empty() {
-        let _ = tokio::task::spawn_blocking(move || {
-            for (id, dir) in dirs_to_remove {
-                let _ = std::fs::remove_dir_all(&dir);
-                tracing::info!(job = %id, "export job expired and was removed");
+    }
+    let pending: Vec<(String, PathBuf)> = lock_cleanups()
+        .iter()
+        .map(|(id, dir)| (id.clone(), dir.clone()))
+        .collect();
+    if !pending.is_empty() {
+        tokio::task::spawn_blocking(move || {
+            for (id, dir) in pending {
+                clean_up(&id, &dir);
             }
         })
-        .await;
+        .await
+        .map_err(|e| format!("export cleanup task: {e}"))?;
     }
     Ok(())
 }
@@ -431,13 +472,14 @@ fn fail(id: &str, internal_message: &str) {
         let mut jobs = lock_jobs();
         if let Some(job) = jobs.get_mut(id) {
             job.status = JobStatus::Failed("export failed".to_string());
+            lock_cleanups().insert(id.to_string(), job.dir.clone());
             Some(job.dir.clone())
         } else {
             None
         }
     };
     if let Some(dir) = dir {
-        let _ = std::fs::remove_dir_all(&dir);
+        clean_up(id, &dir);
     }
 }
 
@@ -525,10 +567,15 @@ async fn cancel(Path((version, id)): Path<(String, String)>) -> AxumResponse {
         };
         job.cancelled.store(true, Ordering::Relaxed);
         let dir = job.dir.clone();
+        lock_cleanups().insert(id.clone(), dir.clone());
         jobs.remove(&id);
         dir
     };
-    let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await;
+    // `202` whatever the outcome: access is already revoked, and a failed
+    // deletion is logged and retried by the sweep (`SV2.15a`).
+    if let Err(e) = tokio::task::spawn_blocking(move || clean_up(&id, &dir)).await {
+        tracing::error!(error = %e, "export cleanup task failed; will retry");
+    }
     StatusCode::ACCEPTED.into_response()
 }
 
@@ -685,9 +732,104 @@ mod tests {
         std::fs::remove_dir_all(&boot).ok();
     }
 
+    /// The registry and the TTL variable are process-wide; tests that sweep
+    /// take turns.
+    static SWEEP_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// `SV2.15a`: a directory that cannot be deleted is not forgotten.
+    /// Access is revoked at once; a later sweep removes the files.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_export_cleanup_revokes_access_and_is_retried() {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let _turn = SWEEP_TESTS.lock().await;
+        std::env::set_var("FHIR_LOCO_EXPORT_TTL_SECS", "3600");
+        let root = std::env::temp_dir().join(format!("fhir-loco-retry-{}", std::process::id()));
+        let mode = |dir: &std::path::Path, m: u32| {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).expect("chmod");
+        };
+        let job = |dir: &std::path::Path, created: Instant| {
+            std::fs::create_dir_all(dir).expect("dir");
+            std::fs::write(dir.join("Patient.ndjson"), "{}\n").expect("file");
+            let id = uuid::Uuid::new_v4().to_string();
+            lock_jobs().insert(
+                id.clone(),
+                Job {
+                    version: "r5".into(),
+                    request_url: "/r5/$export".into(),
+                    transaction_time: "2024-01-01T00:00:00Z".into(),
+                    status: JobStatus::Complete,
+                    outputs: vec![Output {
+                        rtype: "Patient".into(),
+                        count: 1,
+                    }],
+                    dir: dir.to_path_buf(),
+                    created,
+                    cancelled: Arc::new(AtomicBool::new(false)),
+                },
+            );
+            id
+        };
+        let gone = |id: &str| {
+            let id = id.to_string();
+            async move { status(Path(("r5".into(), id))).await.status() == StatusCode::NOT_FOUND }
+        };
+
+        let cancelled_dir = root.join("cancelled");
+        let expired_dir = root.join("expired");
+        let cancelled_id = job(&cancelled_dir, Instant::now());
+        let expired_id = job(
+            &expired_dir,
+            Instant::now()
+                .checked_sub(std::time::Duration::from_secs(7200))
+                .expect("clock"),
+        );
+        // Not writable: the files inside cannot be unlinked.
+        mode(&cancelled_dir, 0o500);
+        mode(&expired_dir, 0o500);
+
+        let res = cancel(Path(("r5".into(), cancelled_id.clone()))).await;
+        assert_eq!(res.status(), StatusCode::ACCEPTED);
+        sweep_expired().await.expect("sweep");
+        for (id, dir) in [(&cancelled_id, &cancelled_dir), (&expired_id, &expired_dir)] {
+            assert!(
+                dir.join("Patient.ndjson").exists(),
+                "precondition: deletion failed (not running as root?)"
+            );
+            assert!(gone(id).await, "access is revoked while cleanup is pending");
+            assert!(!lock_jobs().contains_key(id));
+        }
+        // Still failing: still remembered.
+        sweep_expired().await.expect("sweep");
+
+        mode(&cancelled_dir, 0o700);
+        mode(&expired_dir, 0o700);
+        sweep_expired().await.expect("sweep");
+        assert!(!cancelled_dir.exists(), "retried after cancel");
+        assert!(!expired_dir.exists(), "retried after expiry");
+        assert!(gone(&cancelled_id).await && gone(&expired_id).await);
+
+        // A failed export whose partial files cannot be removed is retried too.
+        let failed_dir = root.join("failed");
+        let failed_id = job(&failed_dir, Instant::now());
+        mode(&failed_dir, 0o500);
+        fail(&failed_id, "simulated io error");
+        mode(&failed_dir, 0o700);
+        sweep_expired().await.expect("sweep");
+        assert!(!failed_dir.exists(), "retried after a failed export");
+
+        lock_jobs().remove(&failed_id);
+        std::env::remove_var("FHIR_LOCO_EXPORT_TTL_SECS");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn sweep_expired_fail_and_running_status_paths_work() {
         use super::*;
+
+        let _turn = SWEEP_TESTS.lock().await;
 
         let dir = std::env::temp_dir().join(format!("fhir-loco-exp-unit-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);

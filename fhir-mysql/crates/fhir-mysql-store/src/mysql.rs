@@ -1710,6 +1710,8 @@ impl MySqlStore {
     /// Values are bound, never interpolated — the invariant the fuzz target
     /// protects. MySQL binds strictly in order, so the builder's binds are
     /// handed over as a positional list exactly as emitted.
+    ///
+    /// The cursor is accepted only with no sort, `_id` or `-_id` (`P6.3a`).
     #[allow(clippy::too_many_arguments)]
     pub async fn search_page(
         &self,

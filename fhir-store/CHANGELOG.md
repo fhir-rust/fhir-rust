@@ -15,6 +15,8 @@ would be guessing at dates this crate itself has no record of.
 
 Adds `search::split_or`, which splits a comma-separated search value and honours the `\,` and `\\` escapes (`P6.2b`).
 
+Adds `search::cursor_comparison`, the one rule for which sorts a page cursor can follow (`P6.3a`, F-122), and `search::date_step_micros`. `date_bounds_utc` now ends a timestamp's range one unit of its written precision after its start, not always one second (`P6.2e`, F-124), clamping at the end of year 9999.
+
 ## 0.3.6 — 2026-11-30
 
 The single copy of engine-agnostic search helpers (`search`: date bounds, number precision, LIKE escaping) now lives here instead of six drifting copies, and `chain` gains hex helpers, `zeroize` for key material and a stricter key-id check. 0.3.5 (bumped without an entry) carried the test-folding repackaging.
