@@ -108,7 +108,12 @@ fn write_complex(
     };
     for (key, value) in obj {
         let k = key.as_str();
-        if k == "resourceType" || (consumed_url && k == "url") || (consumed_id && k == "id") {
+        // On a resource `resourceType` is the element name; elsewhere it is an
+        // element like any other.
+        if (is_resource && k == "resourceType")
+            || (consumed_url && k == "url")
+            || (consumed_id && k == "id")
+        {
             continue;
         }
         if let Some(base) = k.strip_prefix('_') {
@@ -204,6 +209,9 @@ fn write_one_primitive(
     }
 }
 
+/// The names of the elements typed `Resource`, in every release.
+const RESOURCE_SLOTS: [&str; 4] = ["contained", "issues", "outcome", "resource"];
+
 fn write_child(out: &mut String, key: &str, value: &Value) {
     match value {
         Value::Null => {}
@@ -213,7 +221,11 @@ fn write_child(out: &mut String, key: &str, value: &Value) {
             }
         }
         Value::Object(o) => {
-            if let Some(Value::String(rt)) = o.get("resourceType") {
+            // The slot says so, not the object: `ExampleScenario.instance` has a
+            // string `resourceType` of its own.
+            if RESOURCE_SLOTS.contains(&key)
+                && let Some(Value::String(rt)) = o.get("resourceType")
+            {
                 // Embedded FHIR resource (`Bundle.entry.resource`,
                 // `Parameters.parameter.resource`, `contained`): FHIR XML wraps
                 // the typed resource element inside `<key><ResourceType>...</ResourceType></key>`.

@@ -7,8 +7,8 @@
 #![cfg(all(feature = "client", feature = "r5"))]
 
 use fhir::client::{Client, ClientError, ReleaseClientError};
-use fhir::r5::resources::Resource;
-use wiremock::matchers::{method, path};
+use fhir::r5::resources::{Patient, Resource};
+use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -351,4 +351,69 @@ async fn search_all_spends_exactly_its_page_budget() {
         .await
         .unwrap();
     assert_eq!(pages.len(), 1);
+}
+
+/// Audit F-127: the typed structs carry no `resourceType`, so the client has
+/// to supply it, or every documented typed write is refused by the server.
+#[tokio::test]
+async fn typed_writes_send_resource_type() {
+    let server = MockServer::start().await;
+    let reply = || {
+        ResponseTemplate::new(200)
+            .set_body_json(::serde_json::json!({"resourceType": "Patient", "id": "abc"}))
+    };
+    let sent = ::serde_json::json!({"resourceType": "Patient", "id": "abc", "active": true});
+    for (verb, at, times) in [("POST", "/Patient", 2), ("PUT", "/Patient/abc", 2)] {
+        Mock::given(method(verb))
+            .and(path(at))
+            .and(body_json(sent.clone()))
+            .respond_with(reply())
+            .expect(times)
+            .mount(&server)
+            .await;
+    }
+
+    let client = Client::new(server.uri());
+    let patient = Patient {
+        id: Some(fhir::r5::types::String("abc".to_string())),
+        active: Some(fhir::r5::types::Boolean(true)),
+        ..Default::default()
+    };
+    client.create("Patient", &patient).await.unwrap();
+    client
+        .create_conditional("Patient", &patient, "identifier=x")
+        .await
+        .unwrap();
+    client.update("Patient", "abc", &patient).await.unwrap();
+    client
+        .update_if_match("Patient", "abc", &patient, "W/\"1\"")
+        .await
+        .unwrap();
+}
+
+/// A body that says it is something else, or is not an object at all, is
+/// refused before anything is sent.
+#[tokio::test]
+async fn a_write_whose_body_contradicts_the_type_sends_nothing() {
+    let server = MockServer::start().await;
+    let client = Client::new(server.uri());
+    for body in [
+        ::serde_json::json!({"resourceType": "Observation"}),
+        ::serde_json::json!({"resourceType": 5}),
+        ::serde_json::json!(["Patient"]),
+    ] {
+        for result in [
+            client.create("Patient", &body).await,
+            client
+                .create_conditional("Patient", &body, "identifier=x")
+                .await,
+            client.update("Patient", "abc", &body).await,
+        ] {
+            assert!(
+                matches!(result, Err(ReleaseClientError::Url(_))),
+                "{body} must be refused"
+            );
+        }
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }

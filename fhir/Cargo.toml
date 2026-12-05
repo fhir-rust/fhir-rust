@@ -58,10 +58,26 @@ r6 = ["dep:fhir-r6"]
 # Kept for one release so dependents' manifests keep building.
 precise-decimal = ["fhir-core/precise-decimal"]
 # An async FHIR REST client (`fhir::client`). Pulls in reqwest + tokio.
-client = ["fhir-core/client"]
+client = [
+    "fhir-core/client",
+    "fhir-r2?/client",
+    "fhir-r3?/client",
+    "fhir-r4?/client",
+    "fhir-r4b?/client",
+    "fhir-r5?/client",
+    "fhir-r6?/client",
+]
 # FHIR XML serialization (`fhir::r3::xml`, `fhir::r4::xml`, `fhir::r5::xml`).
 # Pulls in quick-xml.
-xml = ["fhir-core/xml"]
+xml = [
+    "fhir-core/xml",
+    "fhir-r2?/xml",
+    "fhir-r3?/xml",
+    "fhir-r4?/xml",
+    "fhir-r4b?/xml",
+    "fhir-r5?/xml",
+    "fhir-r6?/xml",
+]
 
 [workspace]
 members = [

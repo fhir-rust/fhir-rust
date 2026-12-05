@@ -16,10 +16,14 @@ mod coded_r5;
 mod content_reference;
 #[path = "main/convert_releases.rs"]
 mod convert_releases;
+#[path = "main/facade_features.rs"]
+mod facade_features;
 #[path = "main/generator_cli.rs"]
 mod generator_cli;
 #[path = "main/invariants_corpus.rs"]
 mod invariants_corpus;
+#[path = "main/mandatory_choices.rs"]
+mod mandatory_choices;
 #[path = "main/maximal_instances.rs"]
 mod maximal_instances;
 #[path = "main/parse_generators.rs"]
@@ -48,3 +52,5 @@ mod xml_choices;
 mod xml_depth;
 #[path = "main/xml_elements.rs"]
 mod xml_elements;
+#[path = "main/xml_resource_type.rs"]
+mod xml_resource_type;

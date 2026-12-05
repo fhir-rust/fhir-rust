@@ -121,6 +121,12 @@ elements exist, never in how an element is mapped.
   reader uses the referenced definition for the types and cardinalities of
   its children.
 
+- **R6.14** In XML, `resourceType` names a resource's element and is written
+  nowhere else. An object is written as an embedded resource only in a slot
+  typed `Resource` (`contained`, `issues`, `outcome`, `resource`); an element
+  *named* `resourceType` MUST be written like any other. *Added 2026-12-05
+  (audit **F-137**).*
+
 ## Acceptance criteria
 
 1. A representative resource with nested backbones and choice fields round-trips

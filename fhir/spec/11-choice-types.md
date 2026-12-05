@@ -58,6 +58,7 @@ pub struct Observation {
 - **R11.2** The field MUST be `Option<Enum>` with `#[serde(flatten)]` — always
   `Option`, even where the specification makes the element mandatory, because a
   choice enum has no default and every struct must derive one (spec 06, R6.1).
+  Where it is mandatory, `Validate` reports its absence (R7.12).
 - **R11.3** Primitive variants MUST use that release's
   `choice::Primitive<T> { value: T, extension: Option<Element> }` to carry the
   paired `_value<Type>` extension. Complex variants hold `Box<T>`; boxing keeps

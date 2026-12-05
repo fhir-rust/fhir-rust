@@ -344,3 +344,29 @@ fn removed_nested_resources_are_omitted_at_their_source_paths() {
     );
     serde_json::from_value::<fhir::r5::resources::Resource>(out.value).expect("R5 Bundle");
 }
+
+/// R14.7a: a datatype or backbone path is not a resource type.
+#[test]
+fn a_datatype_named_as_a_resource_type_is_refused() {
+    for name in ["HumanName", "Patient.contact", "Element", "DomainResource"] {
+        let out = convert::between::<R4, R5>(&json!({"resourceType": name, "id": "x"}));
+        assert_eq!(out.value, Value::Null, "{name}");
+        assert_eq!(
+            out.report.of_kind(LossKind::NotAResource).count(),
+            1,
+            "{name}: {}",
+            out.report
+        );
+    }
+}
+
+/// R14.7a: `resourceType` is also the name of an ordinary element.
+#[test]
+fn an_element_called_resource_type_does_not_make_its_parent_a_resource() {
+    let scenario = json!({
+        "resourceType": "ExampleScenario", "status": "draft",
+        "instance": [{"resourceId": "p1", "resourceType": "Patient", "name": "Ann"}]
+    });
+    let out = convert::between::<R4, R4>(&scenario);
+    assert_eq!(out.value, scenario, "{}", out.report);
+}

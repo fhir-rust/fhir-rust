@@ -30,9 +30,11 @@ serde = { version = "~1.0.229", features = ["derive"] }
 serde_json = { version = "~1.0.154", features = ["arbitrary_precision", "float_roundtrip"] }
 vec1 = { version = "1.12", features = ["serde"] }
 convert_case = { version = "0.12" }
-# rustls with the `ring` provider: reqwest's default `rustls` feature selects aws-lc-rs.
+# TLS is rustls with the aws-lc-rs provider, preferring the hybrid
+# post-quantum group X25519MLKEM768 (doc/post-quantum-cryptography.md).
+# `ring` has no such group, so it must not come back (deny.toml bans it).
 reqwest = { version = "0.13", features = ["json", "query", "rustls-no-provider", "http2", "charset", "system-proxy"], default-features = false, optional = true }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"], optional = true }
 tokio = { version = "1", features = [
     "rt-multi-thread",
     "macros",

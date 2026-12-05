@@ -47,7 +47,8 @@ pub enum LossKind {
     ResourceRemoved,
     /// The document is not a resource: it has no `resourceType` to convert by.
     /// Serializing a bare resource struct rather than the release's `Resource`
-    /// enum produces exactly this, because the tag lives on the enum.
+    /// enum produces exactly this, because the tag lives on the enum. So does a
+    /// `resourceType` naming a datatype or an abstract base.
     NotAResource,
     /// A `value[x]` variant whose type the target's choice does not allow. The
     /// value was dropped.
@@ -250,6 +251,20 @@ pub fn resource(
     }
 }
 
+/// Whether `name` is a concrete resource type: only resources have
+/// `implicitRules`, which the abstract bases also declare.
+fn is_resource_type(table: &'static [ElementMeta], name: &str) -> bool {
+    const ABSTRACT: [&str; 4] = [
+        "Resource",
+        "DomainResource",
+        "CanonicalResource",
+        "MetadataResource",
+    ];
+    !name.contains('.')
+        && !ABSTRACT.contains(&name)
+        && meta::find(table, &format!("{name}.implicitRules")).is_some()
+}
+
 /// Convert a resource object, using its own `resourceType` as the context.
 ///
 /// `Returns` `None` when the target release has no such resource type, which is
@@ -289,11 +304,25 @@ fn convert_resource(
         path.to_string()
     };
 
-    if !meta::has_children(target, type_name) {
+    if !is_resource_type(target, type_name) {
+        // Known to the source as something else (a datatype, a backbone, an
+        // abstract base) is a different fault from a resource the target lacks.
+        let (kind, detail) =
+            if meta::has_children(source, type_name) && !is_resource_type(source, type_name) {
+                (
+                    LossKind::NotAResource,
+                    format!("{type_name} is not a resource type"),
+                )
+            } else {
+                (
+                    LossKind::ResourceRemoved,
+                    format!("no {type_name} in the target release"),
+                )
+            };
         losses.push(Loss {
             path: here,
-            kind: LossKind::ResourceRemoved,
-            detail: format!("no {type_name} in the target release"),
+            kind,
+            detail,
         });
         return None;
     }
@@ -458,7 +487,9 @@ impl Ctx<'_> {
             Value::Object(obj) => {
                 // `contained`, and `Bundle.entry.resource`, hold whole resources
                 // whose context is their own `resourceType`, not this path.
-                if type_code == Some("Resource") || obj.contains_key("resourceType") {
+                // The type says so, not the keys: `resourceType` is also the name
+                // of ordinary elements (`ExampleScenario.instance.resourceType`).
+                if type_code == Some("Resource") {
                     return convert_resource(self.source, self.target, value, path, self.losses);
                 }
                 Some(Value::Object(self.object(
@@ -648,6 +679,7 @@ mod tests {
 
     static SRC: &[ElementMeta] = &[
         el!("Thing.gone", 0, "1", "string"),
+        el!("Thing.implicitRules", 0, "1", "uri"),
         el!("Thing.kept", 0, "1", "string"),
         el!("Thing.many", 0, "*", "string"),
         el!("Thing.num", 0, "1", "string"),
@@ -655,6 +687,7 @@ mod tests {
 
     // Sorted by path, as the generated tables are: `meta::find` binary-searches.
     static TGT: &[ElementMeta] = &[
+        el!("Thing.implicitRules", 0, "1", "uri"),
         el!("Thing.kept", 0, "1", "string"),
         el!("Thing.many", 0, "1", "string"),
         el!("Thing.needed", 1, "1", "string"),
@@ -820,6 +853,7 @@ mod tests {
             },
             el!("Box.contained", 0, "*", "Resource"),
             el!("Box.detail", 0, "1", "HumanName"),
+            el!("Box.implicitRules", 0, "1", "uri"),
             el!("Box.one", 0, "1", "string"),
             el!("Box.single", 0, "*", "string"),
             ElementMeta {
@@ -841,6 +875,7 @@ mod tests {
                 content_reference: None,
             },
             el!("HumanName.family", 0, "1", "string"),
+            el!("Sub.implicitRules", 0, "1", "uri"),
             el!("Sub.x", 0, "1", "string"),
         ];
 
@@ -862,6 +897,7 @@ mod tests {
             },
             el!("Box.contained", 0, "*", "Resource"),
             el!("Box.detail", 0, "1", "HumanName"),
+            el!("Box.implicitRules", 0, "1", "uri"),
             el!("Box.one", 0, "*", "string"),
             el!("Box.single", 0, "1", "string"),
             ElementMeta {
@@ -926,6 +962,7 @@ mod tests {
             &[
                 el!("B.c", 0, "1", "code"),
                 el!("B.ex", 0, "1", "code"),
+                el!("B.implicitRules", 0, "1", "uri"),
                 ElementMeta {
                     path: "B.same",
                     min: 0,
@@ -973,6 +1010,7 @@ mod tests {
                     }],
                     content_reference: None,
                 },
+                el!("B.implicitRules", 0, "1", "uri"),
                 ElementMeta {
                     path: "B.same",
                     min: 0,

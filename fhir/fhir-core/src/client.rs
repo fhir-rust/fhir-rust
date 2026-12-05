@@ -40,6 +40,22 @@ use ::serde::Serialize;
 
 use crate::release::Release;
 
+/// The wait before a retry: a random point in the upper half of `delay`, so
+/// clients that failed together do not all come back together (spec R13.8).
+///
+/// The randomness is that of a freshly keyed std `RandomState`: ample for
+/// spreading retries, not for anything secret, and no extra dependency.
+fn jittered(delay: std::time::Duration) -> std::time::Duration {
+    use std::hash::BuildHasher;
+
+    let half = delay / 2;
+    let span = u64::try_from((delay - half).as_nanos()).unwrap_or(u64::MAX);
+    let random = std::hash::RandomState::new().hash_one(0_u8);
+    // A span of `u64::MAX` has no successor, and then any `random` is in range.
+    let offset = span.checked_add(1).map_or(random, |n| random % n);
+    half + std::time::Duration::from_nanos(offset)
+}
+
 /// FHIR JSON media type.
 const FHIR_JSON: &str = "application/fhir+json";
 
@@ -79,7 +95,9 @@ pub enum ReleaseClientError<R: Release> {
         /// resource instead, so do not log this at large (spec R13.10).
         body: String,
     },
-    /// The resource type or id could not be made into a URL.
+    /// The request could not be formed: the resource type or id could not be
+    /// made into a URL, or the resource to be written contradicts the type
+    /// it was to be written as. Nothing was sent.
     Url(String),
     /// The response exceeded the configured body cap (spec R13.5).
     BodyTooLarge {
@@ -186,7 +204,8 @@ const DEFAULT_MAX_BODY: usize = 64 * 1024 * 1024;
 pub struct RetryPolicy {
     /// Additional attempts after the first. Zero disables retrying.
     pub attempts: u32,
-    /// Delay before the first retry; doubled each time.
+    /// Delay before the first retry; doubled each time. The actual wait is a
+    /// random point between half of it and all of it.
     pub backoff: std::time::Duration,
 }
 
@@ -229,6 +248,14 @@ impl<R: Release> std::fmt::Debug for ReleaseClient<R> {
     }
 }
 
+/// reqwest is built with `rustls-no-provider`, so a provider must be installed
+/// before the first client is built or reqwest panics. aws-lc-rs, because its
+/// first group is the hybrid post-quantum `X25519MLKEM768`.
+fn install_tls_provider() {
+    // An error means the application installed one first: theirs wins.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 impl<R: Release> ReleaseClient<R> {
     /// A client for the given service base URL (e.g. `https://.../baseR5`),
     /// with request and connect timeouts already set.
@@ -237,12 +264,15 @@ impl<R: Release> ReleaseClient<R> {
     /// waits forever on a server that accepts the connection and then stops
     /// talking — which is what a stalled FHIR server looks like from the
     /// outside (spec R13.5).
+    ///
+    /// # Panics
+    ///
+    /// If the TLS backend cannot be initialised. There is no fallback: a
+    /// default `reqwest::Client` has no timeouts, follows redirects and sends
+    /// `Referer`.
     #[must_use]
     pub fn new(base_url: impl Into<String>) -> Self {
-        // reqwest is built with `rustls-no-provider` (ring only, no aws-lc-rs),
-        // so a provider must be installed before the first client is built or
-        // reqwest panics. An error means one is already installed — fine.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        install_tls_provider();
         let http = reqwest::Client::builder()
             .timeout(DEFAULT_TIMEOUT)
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
@@ -253,7 +283,7 @@ impl<R: Release> ReleaseClient<R> {
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .build()
-            .unwrap_or_default();
+            .expect("the HTTP client's TLS backend could not be initialised");
         Self::with_http(base_url, http)
     }
 
@@ -368,8 +398,12 @@ impl<R: Release> ReleaseClient<R> {
             match self.send_once(this).await {
                 Ok(resp) => return Ok(resp),
                 Err(e) if is_retryable(&e) => {
-                    tokio::time::sleep(delay).await;
-                    delay = delay.saturating_mul(2).min(MAX_BACKOFF);
+                    tokio::time::sleep(jittered(delay)).await;
+                    // R13.8: double, up to the cap.
+                    delay = delay
+                        .checked_mul(2)
+                        .filter(|d| *d <= MAX_BACKOFF)
+                        .unwrap_or(MAX_BACKOFF);
                     attempt += 1;
                 }
                 Err(e) => return Err(e),
@@ -504,7 +538,8 @@ impl<R: Release> ReleaseClient<R> {
         resource: &T,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
-        let resp = self.send(self.http.post(url).json(resource)).await?;
+        let body = typed_body(resource_type, resource)?;
+        let resp = self.send(self.http.post(url).json(&body)).await?;
         self.json(resp).await
     }
 
@@ -521,12 +556,13 @@ impl<R: Release> ReleaseClient<R> {
         if_none_exist: &str,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
+        let body = typed_body(resource_type, resource)?;
         let resp = self
             .send(
                 self.http
                     .post(url)
                     .header("If-None-Exist", if_none_exist)
-                    .json(resource),
+                    .json(&body),
             )
             .await?;
         self.json(resp).await
@@ -562,7 +598,8 @@ impl<R: Release> ReleaseClient<R> {
         etag: Option<&str>,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type, id])?;
-        let mut req = self.http.put(url).json(resource);
+        let body = typed_body(resource_type, resource)?;
+        let mut req = self.http.put(url).json(&body);
         if let Some(etag) = etag {
             req = req.header(reqwest::header::IF_MATCH, etag);
         }
@@ -695,6 +732,33 @@ impl<R: Release> ReleaseClient<R> {
     }
 }
 
+/// The JSON to send for a write of `resource` as a `resource_type`.
+///
+/// The model's resource structs do not carry `resourceType` (the `Resource`
+/// enum does), so it is added here when absent (spec R13.7a). A different one,
+/// or a body that is not an object, is refused before anything is sent. The
+/// message names the types only, never the content (R13.10).
+fn typed_body<T: Serialize, R: Release>(
+    resource_type: &str,
+    resource: &T,
+) -> Result<::serde_json::Value, ReleaseClientError<R>> {
+    let refuse =
+        |why: &str| ReleaseClientError::Url(format!("cannot write a {resource_type}: {why}"));
+    let mut body =
+        ::serde_json::to_value(resource).map_err(|_| refuse("the resource does not serialize"))?;
+    let Some(object) = body.as_object_mut() else {
+        return Err(refuse("the body is not a JSON object"));
+    };
+    match object.get("resourceType") {
+        None => {
+            object.insert("resourceType".into(), resource_type.into());
+        }
+        Some(found) if found.as_str() == Some(resource_type) => {}
+        Some(_) => return Err(refuse("the body has a different resourceType")),
+    }
+    Ok(body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,6 +779,35 @@ mod tests {
         fn next_link(_bundle: &Self::Bundle) -> Option<String> {
             None
         }
+    }
+
+    /// R13.8: clients that failed together must not retry together.
+    #[test]
+    fn retry_waits_are_jittered_within_the_upper_half_of_the_delay() {
+        let delay = std::time::Duration::from_secs(8);
+        let waits: std::collections::BTreeSet<_> = (0..200).map(|_| jittered(delay)).collect();
+        assert!(waits.len() > 100, "only {} distinct waits", waits.len());
+        let (low, high) = (waits.first().unwrap(), waits.last().unwrap());
+        assert!(*low >= delay / 2 && *high <= delay, "{low:?}..{high:?}");
+        // Spread over the range, not clustered at one end of it.
+        assert!(
+            *low < delay * 6 / 10 && *high > delay * 9 / 10,
+            "{low:?}..{high:?}"
+        );
+        assert_eq!(
+            jittered(std::time::Duration::ZERO),
+            std::time::Duration::ZERO
+        );
+    }
+
+    #[test]
+    fn the_installed_tls_provider_prefers_the_post_quantum_hybrid() {
+        install_tls_provider();
+        let provider = rustls::crypto::CryptoProvider::get_default().expect("installed");
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
     }
 
     #[test]

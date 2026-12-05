@@ -12,7 +12,7 @@
 //!
 //! let patient: Patient = serde_json::from_value(serde_json::json!({
 //!     "resourceType": "Patient", "id": "pat-1", "active": true,
-//!     "name": [{ "family": "Chalmers", "given": ["Peter"] }]
+//!     "name": [{ "family": ["Chalmers"], "given": ["Peter"] }]
 //! })).unwrap();
 //!
 //! let xml = to_xml(&patient, "Patient");
@@ -60,7 +60,7 @@ mod tests {
             "active": true,
             "gender": "male",
             "birthDate": "1970-03-25",
-            "name": [{ "family": "Chalmers", "given": ["Peter", "James"] }],
+            "name": [{ "family": ["Chalmers"], "given": ["Peter", "James"] }],
             "telecom": [{ "system": "phone", "value": "555" }]
         }));
     }

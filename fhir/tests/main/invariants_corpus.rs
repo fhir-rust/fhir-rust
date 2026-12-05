@@ -22,9 +22,18 @@ use std::path::Path;
 use fhir::r5::resources::Resource;
 use fhir::r5::validate::Validate;
 
-/// The invariant keys `invariant_stmts` in `fhir-derive-macros` enforces.
+/// The invariant keys `invariant_stmts` in `fhir-derive-macros` enforces, and
+/// the message of the mandatory-choice check (R7.12).
 const ENFORCED: &[&str] = &[
-    "ele-1", "ext-1", "dom-2", "dom-4", "qty-3", "inv-1", "att-1", "drq-1",
+    "ele-1",
+    "ext-1",
+    "dom-2",
+    "dom-4",
+    "qty-3",
+    "inv-1",
+    "att-1",
+    "drq-1",
+    "1..1 choice",
 ];
 
 #[test]

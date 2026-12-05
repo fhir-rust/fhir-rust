@@ -407,6 +407,17 @@ fn is_bare_vec(ty: &syn::Type) -> bool {
     matches!(ty, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Vec"))
 }
 
+/// An `Option` field under `#[serde(flatten)]`: how a choice element is typed.
+fn is_flattened_option(field: &syn::Field) -> bool {
+    let option = matches!(&field.ty, syn::Type::Path(p)
+        if p.path.segments.last().is_some_and(|s| s.ident == "Option"));
+    option
+        && field.attrs.iter().any(|a| {
+            a.path().is_ident("serde")
+                && matches!(&a.meta, syn::Meta::List(l) if l.tokens.to_string() == "flatten")
+        })
+}
+
 /// A repeating primitive's value array (`::fhir_core::PrimVec<T>`, F-86):
 /// like a `Vec` for builder and emptiness purposes — defaults to empty.
 fn is_prim_vec(ty: &syn::Type) -> bool {
@@ -451,6 +462,32 @@ fn struct_field_stmts(
                 } else {
                     quote! {}
                 };
+                // A flattened `Option` is a `value[x]` choice, `Option` even
+                // where FHIR makes it mandatory (R11.2); `meta` says whether
+                // it is.
+                let choice = if is_flattened_option(field) {
+                    let fhir_field = to_camel(&fname);
+                    let path_name = fname.trim_start_matches("r#");
+                    quote! {
+                        if self.#ident.is_none() {
+                            if let ::core::option::Option::Some(__prefix) =
+                                #version::meta::struct_prefix(#struct_name)
+                            {
+                                let __path = format!("{}.{}[x]", __prefix, #fhir_field);
+                                if #version::meta::element(&__path)
+                                    .is_some_and(|__e| __e.min >= 1)
+                                {
+                                    issues.push(crate::validate::ValidationIssue::new(
+                                        #path_name,
+                                        "cardinality: a 1..1 choice element must be present",
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    quote! {}
+                };
                 quote! {
                     for mut __issue in crate::validate::Validate::validate(&self.#ident) {
                         __issue.path = if __issue.path.is_empty() {
@@ -461,6 +498,7 @@ fn struct_field_stmts(
                         issues.push(__issue);
                     }
                     #cardinality
+                    #choice
                 }
             })
             .collect(),

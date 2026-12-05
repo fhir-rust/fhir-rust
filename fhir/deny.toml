@@ -36,6 +36,10 @@ confidence-threshold = 0.9
 # vulnerable transitive copy survives an upgrade of its sibling.
 multiple-versions = "warn"
 wildcards = "deny"
+# rustls's `ring` provider has no post-quantum key exchange, and a dependency
+# that selects it removes the hybrid without an error
+# (doc/post-quantum-cryptography.md).
+deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs" }]
 # Each release crate dev-depends on the facade by path with no version, so
 # its doctests can be written `use fhir::r4::…` — the path a user actually
 # types — rather than `use fhir_r4::…`, which would document an internal crate

@@ -92,6 +92,11 @@ cannot express on their own, using the release's `meta` table (spec 08):
   `Coded<Enum>` (spec 05); a value that fell back to `Coded::Unknown` is by
   definition outside the value set, and MUST be reported at `<field>.code`.
 
+- **R7.12 Absent `1..1` choices.** A `value[x]` field is `Option` even where
+  the specification makes it mandatory (R11.2), so its absence MUST be
+  reported, at the field's path, wherever `meta` gives the element a minimum of
+  1. `Deserialize` does not refuse such a document.
+
 ### Invariants
 
 - **R7.11** The structurally checkable FHIR invariants MUST be enforced by the
@@ -119,6 +124,9 @@ cannot express on their own, using the release's `meta` table (spec 08):
    release.
 7. `fhir-derive-macros` builds and the whole model derives `Validate` without
    clippy warnings.
+
+8. An absent mandatory choice yields a pathed issue, in a resource and in a
+   backbone element; an absent optional one does not.
 
 ## Trademarks
 

@@ -5,6 +5,43 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
+rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
+[inventory](../doc/post-quantum-cryptography.md)). Classical groups stay on
+offer. **Building now needs a C compiler.** An application that also links
+`ring`, and installs no rustls provider, may have to call
+`CryptoProvider::install_default`.
+
+Affects `fhir-core`, feature `client`.
+
+Fixed (**F-127**): `create`, `create_conditional`, `update` and
+`update_if_match` now send `resourceType`, which the typed structs do not
+carry. A value with a different `resourceType`, or that is not a JSON object, is
+refused with `ReleaseClientError::Url` before anything is sent (`R13.7a`).
+
+Fixed (**F-135**): retry waits are jittered, between half the backoff and all of
+it (`R13.8`). `ReleaseClient::new` now panics if it cannot build its client,
+instead of falling back to one with no timeouts that follows redirects.
+
+Fixed (**F-136**): cross-release conversion no longer treats an element called
+`resourceType` as marking a resource, which dropped data from
+`ExampleScenario.instance` even converting R4 to itself, and it refuses a
+datatype named as a `resourceType` (`R14.7a`).
+
+Fixed (**F-137**): `to_xml` dropped elements named `resourceType` (R3
+`Claim.payee`, R5 `Consent.provision` among them) and wrote R4
+`ExampleScenario.instance` as an embedded resource (`R6.14`).
+
+Affects `fhir-derive-macros`, and so every release's model.
+
+Fixed (**F-134**): `validate()` now reports an absent mandatory `value[x]`
+element, such as an R4 `MedicationRequest` with no `medication[x]` (`R7.12`).
+**A value that validated before may not now.** Parsing is unchanged.
+
+Fixed: the `xml` and `client` features of `fhir` now reach the release crates. Before, `fhir::r4::xml`, `fhir::r5::client` and the rest did not exist for a program depending on `fhir` alone.
+
 ## 4.2.7 / 3.3.7 (fhir-core) — 2026-12-03
 
 `fhir-core`: `num-bigint` 0.4 to 0.5. `fhir` itself changes only by this entry. The other crates in the model family are unchanged.
