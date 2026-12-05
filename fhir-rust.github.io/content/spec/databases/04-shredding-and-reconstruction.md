@@ -33,6 +33,11 @@
   in its annex, and MUST NOT settle for an engine default that provides less —
   `READ COMMITTED` re-reads on every statement and is exactly the failure this
   requirement describes.
+- **R4.5a** *(added 2026-12-05, audit **F-143**)* A search that returns a
+  total MUST count and page in one snapshot, by `R4.5`'s mechanism: a total of
+  one state beside a page of another describes no state of the store. This does
+  not make separate pages one snapshot, and the resources a caller then reads
+  by id are read afresh.
 
 - **R4.6** Resource ids MUST satisfy the FHIR® `id` production
   (`[A-Za-z0-9\-\.]{1,64}`) wherever they enter the system. An id that does not

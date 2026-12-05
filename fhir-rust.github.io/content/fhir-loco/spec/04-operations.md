@@ -28,7 +28,8 @@
   **Partly unmet.** Production sets a `32mb` body limit and a `30s` timeout.
   **Loco 1.0.1 exposes neither a concurrency limit nor an in-flight cap**, so
   those two are not configured — a framework limit, not an oversight, and it is
-  recorded here rather than assumed covered.
+  recorded here rather than assumed covered. Running `$export` jobs are the
+  one exception, bounded by this crate (`SV2.15c`).
 
 - **SV4.3** Metrics and health endpoints MUST be servable on a **separate bind
   address** from the FHIR® API, so operational endpoints are not exposed to the

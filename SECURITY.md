@@ -76,8 +76,8 @@ as deliberate boundaries, not oversights. Reports of them are welcome as
 Honesty here is part of the policy: this section is updated, not decorative.
 The [audit register](spec/databases/audit.md) is the live list of known
 divergences between specification, documentation, and code — check it before
-deploying (alongside [doc/audits/antigravity.md](doc/audits/antigravity.md)
-for the 2026-11-30 cross-family audit and remediation status). For historical
+deploying (alongside [tasks.md](tasks.md) for what remains open from outside
+audits, not all of it filed in the register). For historical
 reference, **F-67** (TLS advisories in `fhir-mssql-store`'s driver stack) was
 closed on 2026-08-29 by switching from `tiberius` to `mssql` (`M14.34`).
 

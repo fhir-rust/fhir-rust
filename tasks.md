@@ -10,6 +10,255 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Outside review of 2026-12-03 (Codex): assessment, 2026-12-04
+
+The review covered commit `b93c568`. Its file is deleted; this section and the
+[audit register](spec/databases/audit.md#f-120-to-f-131) are the record.
+
+**Assessment.** The findings that could be checked hold. Its six High findings
+were fixed in `e924fff` (F-120 to F-125). Its five Medium findings are all still
+present: F-127, F-129 and F-130 were reproduced on 2026-12-04, F-126 and F-128
+confirmed by reading the code. The Period equality item it re-confirmed is still
+open.
+
+**Advice, in order.** F-130 first: it is small, and a release gate that passes on
+a typing error undermines every release after it. Then F-127 and F-128, which
+break a client doing what the documentation shows. Then F-126. F-129 last: it
+is the largest, because element order has to come from the generator, in every
+release. Decide the Period question in the spec before changing results.
+
+- [x] **F-120 to F-125** (High): fixed 2026-12-04. The `fhir-loco` suite passed
+      again that day; the six ports' live suites were not re-run.
+- [x] **F-130: `check-published-match.sh` passed on an unknown name.** Fixed
+      2026-12-04: an undeclared name and an unresolvable version fail; a version
+      confirmed absent still passes. `scripts/test-check-published-match.sh`
+      (stubbed `cargo` and `curl`, seven cases) failed three of them before the
+      fix, and now runs in `gates.yml`. The hosted job has not run.
+- [x] **F-127: typed client create omitted `resourceType`.** Fixed 2026-12-04:
+      `create`, `create_conditional`, `update` and `update_if_match` add it and
+      refuse a different one (model `R13.7a`). Two tests in
+      `fhir/tests/main/client_r5.rs` failed before and pass. The example needed
+      only a comment; it was not run (it writes to a public server).
+- [x] **F-128: history `lastModified` was not a valid `_since`.** Fixed
+      2026-12-04 in `fhir-loco` (`SV2.17`). The in-process suite failed before and
+      passes after, feeding the value back as `_since`.
+      - [ ] Run `pg_backend` against a live PostgreSQL; only the timestamp
+            conversion is unit-tested for that backend.
+- [x] **F-126: `/metadata` did not deserialize.** Fixed 2026-12-04: `date`,
+      the R3 shape, and no empty `searchInclude`. Tested against the R3, R4 and
+      R5 models (the `fhir` facade is now a `fhir-loco` dev-dependency), plus the
+      live R5 response; three mutations each fail the test.
+      - [ ] Validate the statements with the official FHIR® validator, which
+            also checks invariants.
+- [ ] **F-129: XML element order** does not follow the schema. Reproduced:
+      `<active/>` is written before `<id/>`.
+      - [ ] Specify the order source (StructureDefinition snapshot), then
+            generate it for inherited and choice elements.
+      - [ ] Check order without using this repository's XML reader.
+- [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.
+      Decide and specify; keep a month-spanning fixture.
+- [ ] **Not covered by the review:** live suites of the five server engines, the
+      full release matrix, and an injected filesystem fault for export cleanup.
+
+## Outside audit of 2026-11-30 (Antigravity): assessment, 2026-12-04
+
+The audit covered commit `b882c8e` and listed A-01 to A-29, with sub-items. Its
+file (`doc/audits/antigravity.md`) is deleted; git history has it, with its
+seven remediation logs, up to the commit that removed it. This section is the
+record of what remains.
+
+**Assessment.** It was a substantial review, and its logs say most findings were
+fixed the same week. Those fixes were verified offline only, with no live server
+engine; the live runs of 2026-12-03 came later, but nothing here maps them to
+each fix. On 2026-12-04 a sample of the fixes was checked in the code and found
+present (among them A-01, A-02, A-04, A-06, A-07, A-11, A-19, A-21, A-26, A-27
+and the bundled maps for A-12); the rest were not re-checked. The items below are still open.
+Each was **confirmed by reading the code; none was reproduced**. No new F-ids
+were filed: file one in the [audit register](spec/databases/audit.md) when an
+item is reproduced.
+
+**Advice, in order.** First the silent wrong answers: a failed database read
+reported as "not found", and a `system|code` search that drops the restriction.
+Both are small. Next, decide the chain format (A-03): the history MAC does not
+cover who or why, and fixing it later costs a longer migration. Then mandatory
+choices (A-23), which let the model call a prescription with no medication valid.
+The server, port, model and supply-chain items follow.
+
+### 1. Silent wrong answers
+
+- [x] **Database errors read as absence (A-18):** filed and fixed as
+      [F-132](spec/databases/audit.md#f-132), 2026-12-04.
+      - [ ] Give the Oracle sites without their own test one (re-shred lock,
+            `drop_schema`, chunked metadata, `put`).
+- [x] **Quantity search drops `system`/`code` (A-18b):** filed and fixed as
+      [F-133](spec/databases/audit.md#f-133), 2026-12-04 (`P6.2f`).
+      - [x] Run `a_money_search_honours_its_system_and_code` live on the five
+            server engines (2026-12-05, all pass).
+
+### 2. Audit chain (A-03)
+
+- [ ] **Specify a versioned preimage before changing code** (a `L12` migration).
+      `chain::preimage` joins fields with an unescaped `|`, and leaves out the
+      resource type, `actor_source`, `client`, `request_id` and `reason`, so
+      those columns can be edited without breaking the chain.
+      - [ ] Length-prefix every field; tell a null resource from an empty one.
+      - [ ] Keep verifying existing rows under the old format.
+      - [ ] Decide on a second HMAC (SHA3-256). The post-quantum inventory does
+            not require one.
+
+### 3. FHIR® model and client
+
+- [x] **Mandatory `1..1` choices pass validation (A-23):** filed and fixed as
+      [F-134](spec/databases/audit.md#f-134), 2026-12-05.
+      - [ ] Decide whether `Deserialize` also refuses (a breaking change).
+      - [ ] Release `fhir-derive-macros` and the crates that use it.
+- [x] **R2 XML does not round-trip a `Patient`:** a wrong report, closed
+      2026-12-05. The reader is right; the test and the doc example gave R5's
+      single-string `family` to R2, where it is a list, and failed before any
+      XML. Both are corrected and CI now tests `fhir-r2` with `xml`.
+- [x] **Client retry jitter and fallback (A-20):** filed and fixed as
+      [F-135](spec/databases/audit.md#f-135), 2026-12-05.
+- [ ] **XML (A-22):** namespace prefixes are not resolved; `to_xml` turns a
+      serialization error into an empty document. Take with F-129.
+- [x] **`convert` and `resourceType` (A-24):** filed and fixed as
+      [F-136](spec/databases/audit.md#f-136), 2026-12-05.
+      - [x] The XML writer did too, and dropped data:
+            [F-137](spec/databases/audit.md#f-137), 2026-12-05.
+      - [ ] Check the ports' shredder and reconstructor for the same
+            inference; not checked.
+- [x] **`fhir`'s `xml` and `client` features did not reach the release crates:**
+      forwarded 2026-12-05; `tests/main/facade_features.rs` fails to compile
+      without it, and CI checks every release.
+      - [ ] Release `fhir` so that users get it.
+
+### 4. `fhir-loco`
+
+- [x] **Errors echo submitted values (A-08c, `SV2.7`):** filed and fixed as
+      [F-138](spec/databases/audit.md#f-138), 2026-12-05.
+      - [ ] Review the messages the stores and the shredder build, which pass
+            through to the response; not reviewed.
+- [x] **Instance `_history` ignores query parameters (A-08c):** filed and fixed
+      as [F-139](spec/databases/audit.md#f-139), 2026-12-05.
+      - [ ] Decide on a page limit without `_count`. It needs a continuation
+            link, and a store read that does not load every version.
+- [x] **`meta.versionId` is not stamped** on search, history or `$export`
+      results (A-08c): filed and fixed as
+      [F-140](spec/databases/audit.md#f-140), 2026-12-05.
+- [x] **`$export` reads each whole file into memory, and nothing bounds
+      concurrent jobs (A-07):** filed and fixed as
+      [F-141](spec/databases/audit.md#f-141), 2026-12-05.
+- [ ] **Nothing bounds concurrent requests (A-07, `SV4.2`).** Loco exposes no
+      limit; it would take a middleware of our own.
+- [ ] **No rate limit on refused requests (A-08b):** each `401` writes an
+      access-log row.
+- [ ] Smaller, each a decision:
+      - [ ] `405` and `413` have no `OperationOutcome` (no handler found; not
+            tried against a running server).
+      - [ ] `If-Match` accepts unbalanced quotes.
+      - [ ] `$export` kick-off and status write no access record (file fetches
+            do).
+      - [ ] Token `iat`/`nbf` clock-skew leeway (library behaviour not checked).
+      - [ ] Unauthenticated `/api` still returns the application name (A-05).
+
+### 5. Database ports
+
+- [x] **SQL Server has no guard on the 2,100-parameter limit (A-16):** filed and
+      fixed as [F-142](spec/databases/audit.md#f-142), 2026-12-05.
+      - [x] Probe the other five ports' bind limits the same way: fixed as
+            [F-147](spec/databases/audit.md#f-147), 2026-12-05.
+      - [ ] **Oracle is slow on long value lists** (observed, not profiled):
+            time single searches, then decide whether to cap below 65,535.
+- [ ] **SQL Server transport policy (A-16, `O10.7`):** the port does not refuse
+      `Encrypt=false` or `TrustServerCertificate=true` without an override.
+      Decide whether the library or the service owns that refusal.
+- [x] **`search_page` counts and pages in separate snapshots (A-18):** also on
+      Oracle and SQLite. Filed and fixed as
+      [F-143](spec/databases/audit.md#f-143), 2026-12-05.
+      - [x] SQL Server: an abandoned read left `SNAPSHOT` isolation on the
+            pooled connection ([F-146](spec/databases/audit.md#f-146),
+            2026-12-05).
+- [ ] **MySQL and MariaDB `ColTy::Text` is `TEXT`, limited to 64 KiB (A-10).**
+      Moving to `LONGTEXT` is a migration.
+- [x] **Read-before-lock in `reshred_moved` (A-18):** confirmed, filed and fixed
+      as [F-144](spec/databases/audit.md#f-144), 2026-12-05.
+- [x] **High: a write during a re-shred can be lost:** fixed, all six ports,
+      [F-145](spec/databases/audit.md#f-145), 2026-12-05.
+      - [ ] **By reading, not reproduced:** a writer still on the old map can
+            write a moved column between the empty-source check and the drop.
+
+### 6. CI, supply chain and documents
+
+- [x] **Pin GitHub Actions to commit SHAs (A-28)** and verify the Oracle
+      Instant Client download against a checksum: done 2026-12-05. 227 `uses:`
+      pinned; Instant Client 23.26.4 by versioned URL and Oracle's published
+      SHA-256. Not run on a hosted runner.
+      - [x] Add a gate that refuses an unpinned `uses:`:
+            `scripts/check-actions-pinned.sh`, in `gates.yml`, 2026-12-05.
+- [ ] **Delete or move `fhir/.github/workflows/release.yml`**, which GitHub never
+      runs (A-28). **Owner's decision:** F-49 kept it on purpose, and
+      `fhir/Cargo.toml` still configures cargo-dist
+      (`[workspace.metadata.dist]`, `[profile.dist]`, `wix/`). Moved to the
+      root it would publish GitHub releases on version tags.
+- [ ] **Configure the lints and CI searches of `RCA-ENF-1`, `-5` and `-7`
+      (A-28);** no workspace has `[workspace.lints]`. Measured 2026-12-05:
+      - `RCA-ENF-4` is met: all nine workspaces set `overflow-checks`.
+      - The `RCA-ENF-1` lints give 87 warnings in `fhir-store`, 177 in
+        `fhir-sqlite` and 82 in `fhir-loco` (others not measured), so they
+        cannot be set to `deny` yet; adopt by module (`RCA-ENF-3`).
+      - [x] `RCA-ENF-5`: the three saturating calls are rewritten with
+        `checked_*`, and `scripts/check-no-saturation.sh` runs in
+        `gates.yml` (2026-12-05). Its optional second search, for unwrapped
+        checked results, is not gated: its two hits are test code and a false
+        match.
+      - `RCA-ENF-7`: the real defect it found is fixed
+        ([F-148](spec/databases/audit.md#f-148)); the other hits need the
+        `// RCA-IN-3` note or a rewrite before the search can gate CI.
+- [x] **`fhir-loco` declares `tracing-subscriber` and never names it** (A-28):
+      kept, and now commented, 2026-12-05. Removing it drops `tracing-log`,
+      so dependencies' `log` records would no longer reach the server's logs.
+- [x] **Refresh the conformance matrix (A-29):** done 2026-12-05 from the
+      hosted logs at `e924fff`: `O10.12` is met on all six, current counts are
+      under "Hosted CI", and `M14.31` records the SQL Server 2022 run.
+- [ ] **Ratify or revise the six dialect annexes (A-29, `X15.9`);** all say
+      *proposed*. Owner's decision.
+
+Already listed elsewhere in this file: escaped `\|` (A-18b), the publish-match
+gate (F-130), release tags and the website's divergence (A-29).
+
+## Post-quantum cryptography — 2026-12-04
+
+Inventory and status:
+[`doc/post-quantum-cryptography.md`](doc/post-quantum-cryptography.md).
+
+- [x] **TLS clients prefer `X25519MLKEM768`** (`O10.7a`): REST client and
+      PostgreSQL, MySQL, MariaDB stores on aws-lc-rs; unit test in each.
+      PostgreSQL measured against a server offering only the hybrid.
+- [x] **`ring` banned** by `deny.toml` everywhere but `fhir-mssql`; inventory
+      gate `scripts/check-crypto-inventory.sh` in `gates.yml`.
+- [ ] **Run the new CI steps once** (hybrid-only PostgreSQL, inventory gate):
+      rehearsed locally, never run on a hosted runner.
+- [ ] **Release the changed crates, bumping versions before pushing.** The tree
+      still carries published numbers over changed source (`O10.11`), so
+      `check-published-match.sh` should fail; it could not be run on 2026-12-04
+      (fetch failed, probably the publish-age setting). Say in the notes that a C compiler is now
+      needed, and that an application also linking `ring` may have to call
+      `CryptoProvider::install_default`.
+- [ ] **Check the other platforms build `aws-lc-sys`:** Windows, musl and
+      cross builds were not tried.
+- [ ] **`mssql`: fall back to aws-lc-rs and stop enabling `ring`** (a change in
+      the driver), then drop the `fhir-mssql` exception (`M14.40`). Measure an
+      `Encrypt=strict` handshake.
+- [ ] **MySQL 8.4 and MariaDB 11.4 links stay classical** as measured; say so to
+      deployers and re-check with each server image.
+- [ ] **Document `ssl_groups`** in the PostgreSQL port's production guidance.
+- [ ] **`fhir-loco` deployment guide:** the TLS proxy must offer the hybrid.
+- [ ] **Measure the REST client** against a FHIR server.
+- [ ] **Row MAC does not name its algorithm** (spec rule 6); decide the format
+      before any second algorithm.
+- [ ] **PASETO v4.public stays Ed25519** until there is a post-quantum token
+      standard; review yearly.
+- [ ] **Owner:** name who reviews this, and which dates apply.
+
 ## Coverage and search correctness — 2026-12-03
 
 - [x] **Every workspace at or above 95 % lines** (cargo-llvm-cov, live
@@ -26,29 +275,17 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       force-push: a merge commit on that repository whose tree is the
       `git subtree split` of `fhir-rust.github.io/`, with both histories as
       parents. Check the live site afterwards.
-- [ ] **`docs/audits/codex-2026-12-03.md`** is untracked. Its findings are
-      recorded (F-120 to F-130); owner to say whether to delete it.
 - [ ] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
       `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
       and write-safety fixes.
 - [ ] **Run tests, not only checks, on Rust 1.98 and 1.99**
       (`make ci-minimum-supported-rust-version`).
 
-- [x] **F-120 to F-125** (High, outside review of 2026-12-03): fixed
-      2026-12-04. See the [audit register](spec/databases/audit.md#f-120-to-f-131).
-- [ ] **F-126: `/metadata` does not deserialize** into the release models.
-- [ ] **F-127: typed client create omits `resourceType`.**
-- [ ] **F-128: SQLite history timestamps are not valid `_since` values.**
-- [ ] **F-129: XML element order** does not follow the schema.
-- [ ] **F-130: `check-published-match.sh` passes on an unknown name** or
-      unresolvable version.
 - [ ] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`).
 - [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
       id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
 - [ ] **F-119: partial-precision point dates** are compared as their first
       instant (all six ports).
-- [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.
-      Decide and specify before changing results.
 - [ ] **Escaped pipe `\|`** is not honoured in token and quantity values.
 - [ ] **SQL Server `=` ignores trailing spaces** (`A1 ` matches `A1`);
       untested.

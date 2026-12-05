@@ -221,12 +221,29 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-123](#f-120-to-f-131) | High | Search Bundles had no `next` link, so a client stopped after one page and saw a partial result as complete | **fixed** 2026-12-04 (`SV2.12a`) |
 | [F-124](#f-120-to-f-131) | High | A fractional-second date search also matched times up to a second later | **fixed** 2026-12-04 (`P6.2e`) |
 | [F-125](#f-120-to-f-131) | High | A failed `$export` cleanup was logged as done and not retried until restart, leaving patient data on disk | **fixed** 2026-12-04 (`SV2.15a`) |
-| [F-126](#f-120-to-f-131) | Medium | `/metadata` does not deserialize into the repository's own release models | **open** (reported, not yet verified) |
-| [F-127](#f-120-to-f-131) | Medium | The client's documented typed create sends a resource without `resourceType` | **open** (reported, not yet verified) |
-| [F-128](#f-120-to-f-131) | Medium | A history `lastModified` from the SQLite server cannot be passed back as `_since` | **open** (reported, not yet verified) |
-| [F-129](#f-120-to-f-131) | Medium | The XML writer emits elements out of schema order | **open** (reported, not yet verified) |
-| [F-130](#f-120-to-f-131) | Medium | `check-published-match.sh` succeeds for an unknown crate name or an unresolvable version | **open** (reported, not yet verified) |
+| [F-126](#f-120-to-f-131) | Medium | `/metadata` does not deserialize into the repository's own release models | **fixed** 2026-12-04 — valid in the R3, R4 and R5 models (`SV2.9`); R3 operations moved to `rest.operation` |
+| [F-127](#f-120-to-f-131) | Medium | The client's documented typed create sends a resource without `resourceType` | **fixed** 2026-12-04 — `create`, `create_conditional` and `update` add it, and refuse a different one (model `R13.7a`) |
+| [F-128](#f-120-to-f-131) | Medium | A history `lastModified` from the SQLite server cannot be passed back as `_since` | **fixed** 2026-12-04 — history entries carry RFC 3339 UTC instants (`SV2.17`); PostgreSQL's form is unit-tested, not run live |
+| [F-129](#f-120-to-f-131) | Medium | The XML writer emits elements out of schema order | **open** (reproduced 2026-12-04) |
+| [F-130](#f-120-to-f-131) | Medium | `check-published-match.sh` succeeds for an unknown crate name or an unresolvable version | **fixed** 2026-12-04 — both now fail; `scripts/test-check-published-match.sh` failed on the old script and passes |
 | [F-131](#f-120-to-f-131) | Medium | SQLite attached per-version databases, which hold the data, are not in WAL mode (contradicts `M14.20`) | **open** |
+| [F-132](#f-132) | Medium | SQLite, SQL Server and Oracle reported failed reads as absence; Oracle also ignored a failed row lock, and skipped a resource whose read failed during re-shred | **fixed** 2026-12-04 — reproduced and re-run live on all three |
+| [F-133](#f-133) | Medium | A quantity search dropped its `system` where the element has no system column (`Money`), so another system's query matched | **fixed** in all six 2026-12-04; live-tested on all six 2026-12-05 |
+| [F-134](#f-134) | **High** | The model's `validate()` accepted a resource with a mandatory `value[x]` element absent, such as a prescription with no medication | **fixed** 2026-12-05 (`model:R7.12`); not released |
+| [F-135](#f-135) | Medium | The model's REST client retried without jitter, and `new` could fall back to a client with no timeouts that follows redirects | **fixed** 2026-12-05 (`model:R13.5`, `model:R13.8`); not released |
+| [F-136](#f-136) | **High** | Cross-release conversion dropped data from a backbone with an element called `resourceType`, even converting a release to itself, and accepted a datatype as a resource | **fixed** 2026-12-05 (`model:R14.7a`); not released |
+| [F-137](#f-137) | **High** | The model's XML writer silently dropped elements named `resourceType`, and wrote one backbone as an embedded resource | **fixed** 2026-12-05 (`model:R6.14`); not released |
+| [F-138](#f-138) | Medium | `fhir-loco` error responses repeated submitted values, including resource ids, against `SV2.7` | **fixed** 2026-12-05; store-generated messages not reviewed |
+| [F-139](#f-139) | Medium | `fhir-loco` instance `_history` ignored its query parameters, so a filtered request returned every version | **fixed** 2026-12-05 (`SV2.17a`); no default page limit, by choice |
+| [F-140](#f-140) | Medium | `fhir-loco` search, history and `$export` returned resources without `meta.versionId` | **fixed** 2026-12-05 (`SV2.21`); SQLite backend tested |
+| [F-141](#f-141) | Medium | `fhir-loco` read each export file whole into memory and ran any number of export jobs at once | **fixed** 2026-12-05 (`SV2.15b`, `SV2.15c`); general request limits still open (`SV4.2`) |
+| [F-142](#f-142) | Low | `fhir-mssql` search over 2,098 bound values failed as a database error | **fixed** 2026-12-05 (`M14.42`); the other ports’ limits not checked |
+| [F-143](#f-143) | Medium | Search counted and paged in separate snapshots (SQLite, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-05 (`R4.5a`) |
+| [F-144](#f-144) | High | The upgrade re-shred read a resource before locking it, so a concurrent write was lost (MySQL, MariaDB, Oracle, SQL Server) | **fixed** 2026-12-05 (`O10.4d`); not reproduced on SQL Server |
+| [F-145](#f-145) | High | A resource saved in the new shape while a re-shred is running loses the relocated element | **fixed** 2026-12-05 (`O10.4e`); writers on the old map must still be stopped |
+| [F-146](#f-146) | Medium | `fhir-mssql` could hand the next caller a pooled connection still in `SNAPSHOT` isolation | **fixed** 2026-12-05 (`M14.25a`) |
+| [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
+| [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
 ## What remains, and why
@@ -238,7 +255,7 @@ own closures — every one of them contradicted the summary table above.*
 | Finding | Why it is not fixed here |
 | --- | --- |
 | [F-119](#f-112-to-f-119) | Needs the stored precision of every point date at query time, in all six ports. |
-| [F-126](#f-120-to-f-131)–[F-130](#f-120-to-f-131) | Reported 2026-12-03; each needs a reproducing test before a fix. |
+| [F-129](#f-120-to-f-131) | Reported 2026-12-03, still present 2026-12-04; needs a failing test before a fix ([tasks](../../tasks.md)). |
 | [F-131](#f-120-to-f-131) | Needs `journal_mode` set per attached database, and a check that existing files convert safely. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
@@ -6405,8 +6422,28 @@ F-120 to F-130 come from an outside review of commit `b93c568` on 2026-12-03
 (OpenAI Codex), numbered in the order it gave them. It observed most High ones
 running and F-125 by reading the code. None was introduced by the 2026-12-03
 changes. The High ones were fixed on 2026-12-04, before the versions that
-carried those changes were published. The Medium ones are recorded as
-reported and have not been verified here. F-131 was found while fixing F-121.
+carried those changes were published. The Medium ones were checked later that
+day: F-127, F-129 and F-130 reproduced, F-126 and F-128 confirmed by reading. F-131 was found while fixing F-121.
+
+F-130 was fixed on 2026-12-04: a requested name that no manifest declares, and
+a version `cargo metadata` cannot resolve, are now failures. The test stubs
+`cargo` and `curl`; the fixed script was not run against the real registry
+beyond the unknown-name case.
+
+F-127 was fixed on 2026-12-04 (model `R13.7a`). Two mock-server tests, of the
+bodies sent by all four write methods and of refusing a contradicting body,
+failed before the fix and pass.
+
+F-128 was fixed on 2026-12-04 (`SV2.17`), after the in-process HTTP suite
+reproduced it on SQLite. The PostgreSQL backend's `pg_backend` test was not
+run; its timestamp forms are covered by a unit test only.
+
+F-126 was fixed on 2026-12-04. A test builds the statement from each bundled
+map, with and without terminology, reads it into that release's model and
+writes it back; removing the `date`, the R3 reshaping or the empty-array guard
+makes it fail. Only R5 is also checked on a live response. Reading it also
+found empty `searchInclude` arrays, which FHIR® JSON does not allow. The test
+does not check FHIRPath invariants or terminology bindings.
 
 F-121 reopens [F-22](#f-22): its "fixed" disposition held only for tasks that
 shared one store handle.
@@ -6416,6 +6453,264 @@ not tested (independent handles in one process were); the other four ports'
 write concurrency was not examined; the Oracle locale half of F-122 is
 exercised only when the tests run with a non-binary `NLS_LANG`; search
 `next` links page by offset, so concurrent writes can repeat or skip a match.
+
+## F-132
+
+Several reads turned any error into "nothing there": SQLite `vread`,
+`history_canon` and `installed_checksum`; SQL Server `installed_checksum`; and,
+on Oracle, `installed_checksum`, the chunked metadata reader, the existence
+tests in `put` and `delete`, their `FOR UPDATE` row lock (whose failure was
+ignored), the per-resource lock of an `upgrade` re-shred (a failure skipped the
+resource), and the object listing in `drop_schema`. A failed `delete` on Oracle
+answered "nothing to delete".
+
+Reported by the outside audit of 2026-11-30 (its A-18), which named only some of
+these. Reproduced 2026-12-04 by a failing test on each engine (SQLite: denied
+reads; SQL Server and Oracle: a renamed column on a live server), fixed, and
+re-run: SQLite's store suite, 58 of 58 live tests on Azure SQL Edge, and 58 of 58
+on Oracle 23ai Free. Not each site has its own test: the re-shred lock,
+`drop_schema`, the chunked reader and `put` are fixed by reading. PostgreSQL,
+MySQL and MariaDB check for the meta table first; their other reads were not
+re-examined.
+
+## F-133
+
+`Invoice?totalgross=100|http://unitsofmeasure.org|USD` returned the invoice in
+USD: where a target had no `system` or `code` column, that part of the query was
+left out of the predicate. In the bundled maps the targets without a `system`
+column are the `Money` ones (`Invoice` totals, `ChargeItem` price override),
+R4 and R5; none lacks a `code` column, so that half of the fix is by reading.
+
+Reported by the outside audit of 2026-11-30 (its A-18b). Reproduced 2026-12-04
+by one test, added to all six ports, on SQLite, PostgreSQL, MariaDB and Azure
+SQL Edge. Fixed in all six (`P6.2f`). The test passed at once on SQLite; the
+container host had run out of disk space, so the other five waited until
+2026-12-05. The test then passed on PostgreSQL, MySQL, MariaDB, Azure SQL Edge
+and Oracle 23ai Free, as did each port's search tests; with the fix taken out
+again it failed on MySQL and Oracle, where it had not been seen to fail.
+
+## F-134
+
+Every `value[x]` field is an `Option` (`R11.2`) and `#[derive(Validate)]` did not
+consult the element metadata, so an R4 `MedicationRequest` with no
+`medication[x]` was valid. The databases were not affected: their write-time
+minimum-cardinality check requires a choice ([F-111](#f-108-to-f-111)).
+
+Reported by the outside audit of 2026-11-30 (its A-23). Reproduced 2026-12-05 by
+tests on R2, R4 and R5, fixed in the derive macro, and re-run. A temporary probe
+over the generated structs found the check reaching every mandatory choice that
+`meta` lists in R2 to R6 (one, wrapped over two lines, was confirmed by a test
+instead). No issue is raised on the committed R3, R4, R4B or R5 examples.
+`Deserialize` still accepts such a document: refusing it is an open decision.
+
+## F-135
+
+`ReleaseClient` slept exactly the backoff before each retry, though `R13.8`
+requires jitter. `ReleaseClient::new` ended in `unwrap_or_default()`: had the
+configured build failed, the substitute would have had none of its timeouts and
+would have followed redirects and sent `Referer`, which `R13.9a` and `R13.10`
+turn off to keep patient data on one origin.
+
+Reported by the outside audit of 2026-11-30 (its A-20). The jitter was
+reproduced 2026-12-05 by a unit test, fixed, and re-run. The fallback was
+confirmed by reading and never triggered; no test forces that build to fail.
+
+## F-136
+
+The converter read any object carrying a `resourceType` key as a resource.
+Several backbones have an element of that name, among them R4's
+`ExampleScenario.instance`: an instance saying `"resourceType": "Patient"` was
+converted as a `Patient`, so `resourceId` was dropped and `name` rewritten, even
+R4 to R4 (`R14.10` promises that is lossless). The loss was named in the report,
+so strict mode refused it. Separately, any name with child elements passed as a
+resource type, `HumanName` included.
+
+The second is the outside audit's A-24; the first was found while fixing it.
+Both reproduced 2026-12-05 by tests, fixed, and re-run with the conversion
+tests over the committed corpora. Whether the XML reader or the ports make the
+same inference from a key was not checked.
+
+## F-137
+
+`to_xml` skipped every key called `resourceType`, at any depth, and wrapped any
+object holding a string one as an embedded resource. So R3 `Claim.payee` and R5
+`Consent.provision` lost their `resourceType` element with no error, and R4
+`ExampleScenario.instance` was written as `<instance><Patient>`.
+
+Found while following up [F-136](#f-136); the outside audit did not report it.
+Reproduced 2026-12-05 by round-trip tests on R3, R4 and R5, fixed, and re-run
+with the other XML tests.
+
+## F-138
+
+`SV2.7` says an `OperationOutcome` MUST NOT echo a submitted value. `fhir-loco`
+did in not-found, gone and conflict answers (ids and the `If-Match` version), in
+body and header refusals, in `_count`, `_offset`, `_total`, `_since`, `_type`,
+`_include` and Bundle-type refusals, and in the unknown-version answer. A
+misconfigured export lifetime was also described to the client.
+
+Reported by the outside audit of 2026-11-30 (its A-08c). Reproduced 2026-12-05
+by one test over 23 refusals, fixed, and re-run with the crate's tests. One
+existing test required `$export` to name an unknown `_type` value; it now
+requires the opposite. The export-lifetime message was changed by reading.
+
+Not done: messages the stores build (`Unsupported`, and the shredder's `path:
+message`) pass through unchanged and were not reviewed; they name parameters,
+types and object keys. The PostgreSQL backend test was not run.
+
+## F-139
+
+`GET /{version}/{type}/{id}/_history` did not read its query string: `_count`,
+`_since`, `_at` and anything else were accepted and had no effect, where type
+and system history refuse what they do not serve.
+
+Reported by the outside audit of 2026-11-30 (its A-08c). Reproduced 2026-12-05
+by the in-process test, fixed, and re-run with the crate's tests. `_count` and
+`_since` are now served and the rest refused.
+
+The audit also noted there is no page limit. That is unchanged without
+`_count`: history has no continuation link, so a default would put older
+versions out of reach. The store still reads every version before filtering.
+
+## F-140
+
+Read and vread stamped the stored version into `meta.versionId`; search matches,
+`_include`/`_revinclude` targets, history entries and `$export` lines were the
+store's body as it stood. A client could not take a resource from a search and
+send a version-checked update.
+
+Reported by the outside audit of 2026-11-30 (its A-08c). Reproduced 2026-12-05
+on each of history, search and export by the in-process test (SQLite), then
+fixed. The PostgreSQL backend takes the same path. Its test (`pg_backend`) passed after
+the change, but asserts nothing about `meta.versionId` on these three paths.
+
+## F-141
+
+`GET $export-file` read the whole NDJSON file into memory before sending it, so
+memory grew with the size of the export and with each concurrent download. Every
+kick-off started a worker, with no limit.
+
+Reported by the outside audit of 2026-11-30 (its A-07). Reproduced 2026-12-05 for
+the download by the in-process test (the response body's exact size was known
+before it was read); the missing job limit was found by reading the code. Fixed,
+with a unit test of the limit and an in-process test of the refusal at limit 0.
+Memory use itself was not measured.
+
+## F-142
+
+`fhir-mssql` bound one parameter per searched value with no ceiling. Past SQL
+Server's limit the caller got `StoreError::Other` carrying the server's
+`Msg 8003`, which reads as a database fault rather than a request to narrow.
+
+Reported by the outside audit of 2026-11-30 (its A-16). Reproduced 2026-12-05 on
+Azure SQL Edge: 2,098 values were served and 2,099 refused by the server. Fixed,
+and the port's store tests re-run live (60 pass). SQL Server 2022 itself was not
+run. The other five engines have their own, higher, limits, which were not
+probed.
+
+## F-143
+
+`search_page` ran its count and its page as two statements with no transaction on
+five ports, so a write between them returned a `_total` that disagreed with the
+page. PostgreSQL already took a snapshot.
+
+Reported by the outside audit of 2026-11-30 (its A-18) for MySQL, MariaDB and SQL
+Server. It also held on Oracle, which the audit left unverified, and on SQLite
+through a second connection, which it did not name. Reproduced 2026-12-05 on all
+five by one test (a writer adding and deleting a patient while another searches),
+fixed with each port's `get` mechanism, and re-run live: SQLite's whole store
+suite, and the concurrency and search tests on MySQL, MariaDB, Azure SQL Edge and
+Oracle 23ai Free. No such test was added to PostgreSQL.
+
+## F-144
+
+With `reshred_moved`, MySQL, MariaDB and Oracle reconstructed each resource and
+only then took its row lock; SQL Server read it and took no lock before deleting.
+A write committing in between was replaced by the content read before it, keeping
+the newer `version_id`, and the byte-identical check passed because it compares
+with what was read. PostgreSQL locked first; SQLite holds the write lock for the
+whole upgrade.
+
+The outside audit of 2026-11-30 (its A-18) listed this as not checked. Reproduced
+2026-12-05 on MySQL, MariaDB and Oracle 23ai Free by one test (a second
+connection holds the last resource's lock while earlier ones are carried, changes
+it, commits), fixed, and each port's upgrade tests re-run live.
+
+SQL Server was **not reproduced**: its upgrade is one transaction, and creating
+the new table appears to lock the base table against writers until commit. It now
+takes `UPDLOCK, HOLDLOCK` before reading, and its upgrade tests pass.
+
+## F-145
+
+During a re-shred, a writer using the new map can save a resource the upgrade has
+not reached. The upgrade then reads it with the **old** map, which does not look
+where the relocated element now is, and rewrites it without that element. The
+save succeeds, reads back correctly, and is lost when the upgrade reaches it; the
+upgrade reports success.
+
+Found 2026-12-05 while fixing F-144, and reproduced on MySQL with a temporary
+probe: `multipleBirthBoolean` read `false` after the save and was absent after
+the upgrade. By reading the code it also applies to PostgreSQL, MariaDB and
+Oracle. **Not verified there.** SQLite excludes writers; SQL Server probably does.
+
+The resource's history still holds the saved version.
+
+Fixed the same day (`O10.4e`): under the row lock, a resource with nothing in a
+moved source column is left alone. Reproduced by test on PostgreSQL, MySQL,
+MariaDB and Oracle 23ai Free before the fix; SQLite and Azure SQL Edge, where a
+writer could not be slipped in, failed the companion test that counts the
+resources rewritten. All six ports' upgrade tests then passed.
+
+**Remaining, by reading only:** a writer still using the **old** map can write a
+moved column between the empty-source check and the drop.
+
+## F-146
+
+`get` (and, since F-143, `search_page`) set `SNAPSHOT` isolation on a pooled
+connection and reset it as their last step. A caller that drops the future
+part-way, a request timeout for instance, skips that step. The pool rolled back
+the open transaction on the next checkout and left the isolation level.
+
+Found 2026-12-05 by reading the pool. Reproduced on Azure SQL Edge by leaving a
+connection as an abandoned read would, not by cancelling a real read: the next
+borrower was in `SNAPSHOT`. Fixed in the pool's checkout reset; the port's store
+tests pass (63).
+
+## F-147
+
+Searching by a long `_id` list, found 2026-12-05 by probing the five ports
+that F-142 did not cover:
+
+| Port | Largest served | Failure past it |
+| --- | --- | --- |
+| SQLite | 998 values | `Expression tree is too large`, with the whole statement in the message |
+| PostgreSQL | between 32,767 and 65,535 | protocol `invalid message length` |
+| MySQL, MariaDB | between 32,767 and 65,535 | error 1390, too many placeholders |
+| Oracle | 65,535 | `ORA-01745`; at 70,000 the driver panicked |
+
+SQLite's was its limit of 1,000 on expression depth, reached by a flat
+`OR` chain long before its limit on bound values. Predicates are now joined as
+a balanced tree. All five refuse what exceeds the limit before sending it.
+
+Test `a_search_too_big_for_the_engine_is_refused`, in each of the five: seen
+failing on SQLite before the fix; on the other four the probe above is the
+evidence of the failure. After it, the SQLite, PostgreSQL, MySQL and MariaDB
+store tests pass, and Oracle's search tests (23).
+
+**Not addressed:** Oracle was far slower on large lists. The probe took over 21
+minutes there against under 10 seconds elsewhere, so a search well inside the
+limit may still be expensive.
+
+## F-148
+
+`pg_config` read `PGPORT` and `FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS`, and the
+pool read `FHIR_POSTGRESQL_POOL_SIZE`, with `parse().ok()` and a default behind
+it. `PGPORT=54e2` connected to port 5432, which may be a different server's
+database. A timeout of `0` was passed through and switched the timeout off.
+
+Found 2026-12-05 by running the `RCA-ENF-7` search. The new test saw
+`PGPORT=54e2` yield port 5432 before the fix; after it the port's store tests
+pass against PostgreSQL (75). `fhir-loco` does not call `pg_config`.
 
 ---
 

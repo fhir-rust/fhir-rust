@@ -22,6 +22,20 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## Unreleased
+
+`scripts/check-published-match.sh` now fails on a crate name that no manifest
+declares, and on a version it cannot resolve; both used to pass (**F-130**).
+
+TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
+rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
+[inventory](doc/post-quantum-cryptography.md)). Classical groups stay on
+offer. **Building now needs a C compiler.** An application that also links
+`ring`, and installs no rustls provider, may have to call
+`CryptoProvider::install_default`.
+
+See [`tasks.md`](tasks.md) for what is not done.
+
 ## 2026-12-03 — search correctness, and coverage above 95 % everywhere
 
 Tests written to raise line coverage found search defects that returned wrong

@@ -87,6 +87,10 @@
 
 - **SV2.7** An `OperationOutcome` MUST NOT echo a submitted value, and MUST NOT
   disclose stored data or internal structure. It describes **the request**.
+  It MAY name a parameter, header or element, including one the server does not
+  support (`SV2.13`), but MUST NOT repeat what was supplied as a value: not an
+  id, a version, a header's text or an element's content (**F-138**,
+  2026-12-05). A version number the server itself assigned MAY be given.
 
   Restates `A7.11`, retired with §7 and registered in `C0.16`. The store follows
   the same rule for its `Unsupported` error, and the reason is identical: an
@@ -107,6 +111,9 @@
   - Declaring more than is served makes a client attempt what will fail.
   - Declaring less makes a conformance-driven client never attempt what would
     have worked.
+
+  The statement MUST also be a valid CapabilityStatement of the release it is
+  served under (audit **F-126**).
 
   The second is what happened: this crate advertised `read`, `vread` and
   `search-type` while the router had carried `POST`, `PUT` and `DELETE` since it
@@ -217,6 +224,18 @@
   way. The record is held in memory: after a restart, the boot-time removal of
   orphaned job directories takes over, and a boot that cannot remove one fails.
 
+- **SV2.15b** *(added 2026-12-05, audit **F-141**)* An output file MUST be
+  streamed from disk, not read into memory, with its `Content-Length`, so that
+  a download cut short is seen to be short. A download already under way when
+  its job is cancelled or expires runs to the end.
+
+- **SV2.15c** *(added 2026-12-05, audit **F-141**)* The number of exports
+  running at once MUST be bounded (`FHIR_LOCO_EXPORT_MAX_JOBS`, default 4; `0`
+  refuses every kick-off; an invalid value stops startup). A kick-off over the
+  limit is `503` with `Retry-After` and an `OperationOutcome`, never queued
+  (`SV4.2`). A cancelled job counts until its worker has stopped. **Not
+  bounded:** completed jobs awaiting expiry, and so the disk they use.
+
 ## Search includes
 
 - **SV2.16** `_include` and `_revinclude` MUST be served on type-level
@@ -277,6 +296,9 @@
     and says nothing about older ones. An honest bounded slice beats an
     approximate pager; a real cursor is future work, not an implied
     promise.
+  - Each entry's `response.lastModified`, here and in instance history, is an
+    RFC 3339 instant in UTC, which a client can pass back as `_since`
+    (audit **F-128**).
   - `_since` keeps versions written **at or after** the given instant
     (FHIR's definition). It MUST parse as RFC 3339; anything else is
     refused — a malformed instant silently compared as text would return
@@ -290,11 +312,25 @@
     `history-system` on the REST endpoint (`SV2.9`).
 
   The store half is `fhir-sqlite`'s `history_page`, which merges the
-  per-type history tables newest-first; instance-level `_history` is
-  unchanged (`SV2.4`'s neighbours).
+  per-type history tables newest-first.
 
   *Served since 2026-08-10; until then only instance-level history
   existed (a gap `tasks.md` tracked from F-58's account).*
+
+- **SV2.17a** *(added 2026-12-05, audit **F-139**)* Instance history,
+  `GET /{version}/{type}/{id}/_history`, MUST serve `_count` and `_since` as
+  `SV2.17` defines them and refuse every other parameter by name.
+  `Bundle.total` is the number of versions matching `_since`, whatever
+  `_count` returns. A resource with history but none since the instant answers
+  `200` with an empty Bundle. **Without `_count` every version is returned:**
+  there is no continuation link, so a default limit would hide versions.
+
+- **SV2.21** *(added 2026-12-05, audit **F-140**)* Every resource the server
+  returns from its store MUST carry the stored version in `meta.versionId`,
+  whichever interaction returned it: read and vread, a write's response,
+  search matches and included resources, history entries and each line of an
+  `$export` file. The rest of `meta` is kept. A body and its version MUST come
+  from one store read.
 
 ## Transaction and batch Bundles
 

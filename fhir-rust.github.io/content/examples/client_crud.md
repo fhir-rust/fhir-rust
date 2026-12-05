@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let client = Client::new("https://hapi.fhir.org/baseR5");
 
-    // Create a Patient.
+    // Create a Patient. The client adds `resourceType` to the body.
     let patient = Patient::builder()
         .active(fhir::r5::types::Boolean(true))
         .name(vec![fhir::r5::types::HumanName {
