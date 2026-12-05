@@ -201,3 +201,32 @@ async fn a_resource_mixing_every_column_type_survives() {
     )
     .await;
 }
+
+/// An element that is only *named* `resourceType` is an ordinary element
+/// (L4): the schema, not the key, says which slots hold resources.
+#[tokio::test]
+async fn an_element_named_resource_type_survives_a_round_trip() {
+    let scenario = json!({
+        "resourceType": "ExampleScenario", "id": "es", "status": "draft",
+        "instance": [
+            {"resourceId": "a", "resourceType": "Patient"},
+            {"resourceId": "b", "resourceType": "Observation", "name": "n"}
+        ]
+    });
+    let claim = json!({
+        "resourceType": "Claim", "id": "cl",
+        "payee": {
+            "type": {"coding": [{"code": "provider"}]},
+            "resourceType": {"system": "http://example.org", "code": "organization"}
+        }
+    });
+    for (version, resource) in [("r4", &scenario), ("r3", &claim)] {
+        let map = relmap(version).expect("bundled relmap");
+        let dir = scratch(&format!("rtype-{version}"));
+        let store = SqliteStore::open(dir.join("fhir.sqlite"), map)
+            .await
+            .expect("open");
+        store.init("resource-type-element").await.expect("init");
+        assert_round_trips(&store, resource).await;
+    }
+}
