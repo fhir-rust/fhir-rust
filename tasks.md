@@ -237,10 +237,11 @@ Inventory and status:
       gate `scripts/check-crypto-inventory.sh` in `gates.yml`.
 - [ ] **Run the new CI steps once** (hybrid-only PostgreSQL, inventory gate):
       rehearsed locally, never run on a hosted runner.
-- [ ] **Release the changed crates, bumping versions before pushing.** The tree
-      still carries published numbers over changed source (`O10.11`), so
-      `check-published-match.sh` should fail; it could not be run on 2026-12-04
-      (fetch failed, probably the publish-age setting). Say in the notes that a C compiler is now
+- [ ] **Release the changed crates.** Versions were bumped on 2026-12-05,
+      before pushing (`O10.11`): ports sqlite 0.6.8, postgresql 0.6.7, mysql and
+      mariadb 0.6.6, mssql 0.6.7, oracle 0.6.5; `fhir-store` 0.3.8; `fhir-loco`
+      0.3.13; `fhir` 4.2.8, `fhir-core` 3.3.8, `fhir-derive-macros` 1.6.4,
+      `fhir-r2` 4.2.5. None is published; changelogs still say Unreleased. Say in the notes that a C compiler is now
       needed, and that an application also linking `ring` may have to call
       `CryptoProvider::install_default`.
 - [ ] **Check the other platforms build `aws-lc-sys`:** Windows, musl and

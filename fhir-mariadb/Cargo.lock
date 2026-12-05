@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-gen"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "fhir-mariadb-map",
  "flate2",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-map"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "flate2",
  "fnv",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-store"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "fhir-mariadb-gen",
  "fhir-mariadb-map",
@@ -336,7 +336,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-store"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",
