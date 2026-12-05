@@ -27,6 +27,8 @@
 
 ## Unreleased
 
+Fixed (**F-149**, `M14.19a`): a request that finds no idle pooled session now waits up to 30 seconds. It failed at once with `ORA-24459`.
+
 Fixed: A failed read or row lock is now an error: `installed_checksum`, `put`, `delete` and the `upgrade` re-shred treated it as nothing found (**F-132**).
 
 Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).

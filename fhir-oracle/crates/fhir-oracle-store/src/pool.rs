@@ -20,8 +20,12 @@
 //! driver among the six ports.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use oracle::pool::{Pool, PoolBuilder};
+use oracle::pool::{GetMode, Pool, PoolBuilder};
+
+/// How long a request waits for a session before failing (M14.19a).
+const SESSION_WAIT: Duration = Duration::from_secs(30);
 
 pub type OraclePool = Arc<Pool>;
 
@@ -57,6 +61,9 @@ pub fn connect_pool(
     // question, not a correctness one — unlike the query and DDL text, which
     // is why those get the annex's full attention and this does not.
     builder.min_connections(1).max_connections(10);
+    // M14.19a: the driver's default, `NoWait`, fails a request the moment no
+    // session is idle, so a burst larger than the pool errored.
+    builder.get_mode(GetMode::TimedWait(SESSION_WAIT));
     let pool = builder.build().map_err(pool_err)?;
     Ok(Arc::new(pool))
 }

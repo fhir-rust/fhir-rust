@@ -244,6 +244,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-146](#f-146) | Medium | `fhir-mssql` could hand the next caller a pooled connection still in `SNAPSHOT` isolation | **fixed** 2026-12-05 (`M14.25a`) |
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
+| [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
 ## What remains, and why
@@ -6711,6 +6712,20 @@ database. A timeout of `0` was passed through and switched the timeout off.
 Found 2026-12-05 by running the `RCA-ENF-7` search. The new test saw
 `PGPORT=54e2` yield port 5432 before the fix; after it the port's store tests
 pass against PostgreSQL (75). `fhir-loco` does not call `pg_config`.
+
+## F-149
+
+The Oracle pool was built without a get mode, and the driver's default is
+`NoWait`. A request that found no idle session failed with `ORA-24459` instead
+of waiting, so a burst larger than the pool, or one arriving while the pool was
+still growing, returned errors.
+
+Found 2026-12-05 when hosted CI failed on it in a test with only two callers,
+after the same test had passed in another job of the same run. A test with 40
+callers reproduced the error on Oracle 26ai Free, failed without the fix and
+passes with it; the port's 65 store tests pass. The wait is bounded at 30
+seconds (`M14.19a`). The other five ports' pool behaviour under the same load
+was not tested.
 
 ---
 

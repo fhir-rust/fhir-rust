@@ -276,6 +276,9 @@ RFC 2119 keywords.
   Oracle 26ai Free returned `ORA-01466` when `SET TRANSACTION READ ONLY`
   immediately followed table creation on the same session. A first read
   using serializable isolation succeeded in the same post-DDL probe.
+- **M14.19a** A request for a pooled session that finds none idle MUST wait for
+  one, for at most 30 seconds, and then fail. The driver's default is to fail at
+  once.
 - **M14.20** Write serialization for `version_id` and the chain append
   (`H5.4`). **Implemented, 2026-08-04: `SELECT … FOR UPDATE`** on the base
   row, held until commit/rollback, mirroring the pattern in `put`/`delete`

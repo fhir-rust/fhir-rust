@@ -222,3 +222,29 @@ async fn a_total_agrees_with_its_page_under_concurrent_writes() {
         torn.first()
     );
 }
+
+/// M14.19a: a request that finds no idle session waits for one. With more
+/// callers than the pool holds, all of them are served.
+#[tokio::test]
+async fn callers_beyond_the_pool_wait_for_a_session() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let store = Arc::new(store);
+    let callers: Vec<_> = (0..40)
+        .map(|_| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                for _ in 0..3 {
+                    store
+                        .search_page("Patient", &[], 10, 0, &[], true, None)
+                        .await?;
+                }
+                Ok::<_, fhir_oracle_store::StoreError>(())
+            })
+        })
+        .collect();
+    for caller in callers {
+        caller.await.expect("join").expect("served");
+    }
+}
