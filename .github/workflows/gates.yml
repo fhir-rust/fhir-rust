@@ -39,7 +39,7 @@ jobs:
     name: X15.1 — shared core identical across six ports
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # bash, python3, and diff only. Deliberately no Rust toolchain: this
       # compares text and must stay fast enough that nobody is tempted to skip
@@ -51,7 +51,7 @@ jobs:
     name: PQC — every cryptographic crate is in the inventory
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check
         run: ./scripts/check-crypto-inventory.sh
 
@@ -59,7 +59,7 @@ jobs:
     name: O10.11 — the publish-match gate fails what it cannot identify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Stubbed cargo and curl: no toolchain and no network (audit F-130).
       - name: Check
         run: ./scripts/test-check-published-match.sh
@@ -70,7 +70,7 @@ jobs:
     steps:
       # Tags are the point of this job, and actions/checkout fetches none by
       # default.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -81,7 +81,7 @@ jobs:
     name: R13.14 — every crate root forbids unsafe code
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Text only, no toolchain: this asserts that the attribute is present,
       # which is a property of the source. That the attribute also *compiles*
@@ -93,7 +93,7 @@ jobs:
     name: RCA-ENF-5 — no saturating, wrapping or overflowing arithmetic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check
         run: ./scripts/check-no-saturation.sh
 
@@ -101,7 +101,7 @@ jobs:
     name: every action is pinned to a commit SHA
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check
         run: ./scripts/check-actions-pinned.sh
 
@@ -109,7 +109,7 @@ jobs:
     name: HL7® fair use — registration mark and disclaimer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # spec/hl7-trademarks-fair-use/ ends with "Assurance: create automatic
       # tests to verify this works." A trademark obligation is exactly the kind
@@ -122,7 +122,7 @@ jobs:
     name: F-60 — every documented example compiles
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -144,7 +144,7 @@ jobs:
     name: fhir-rust.github.io content matches the monorepo root
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Reads the version from package.json's `packageManager`.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
