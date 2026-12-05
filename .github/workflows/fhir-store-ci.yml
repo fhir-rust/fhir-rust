@@ -39,17 +39,18 @@ jobs:
     name: Build, lint, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-store
       - run: cargo fmt --all --check
@@ -60,7 +61,7 @@ jobs:
     name: Minimum supported Rust version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # `rust-version` in Cargo.toml is a promise to downstream users. Without
       # a job that builds on exactly that toolchain it is only a claim, and it
       # breaks silently the first time anyone uses a newer language feature.
@@ -73,10 +74,10 @@ jobs:
           v=$(grep -m1 '^rust-version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "MSRV is $v"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-store
           key: msrv-${{ steps.msrv.outputs.version }}
@@ -86,14 +87,16 @@ jobs:
     name: No version diverges from crates.io
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
       # O10.11: a published version must match the source that claims it.
       # This crate had no such check at all until F-102 — like fhir-loco, it
       # never had one, unlike the six database ports.
@@ -104,15 +107,17 @@ jobs:
     name: cargo-deny (O10.10)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-store
       - run: cargo install cargo-deny --locked

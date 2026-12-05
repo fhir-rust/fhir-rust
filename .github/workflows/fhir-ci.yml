@@ -68,15 +68,17 @@ jobs:
           - { name: r3, flags: "--no-default-features --features r3" }
           - { name: r2, flags: "--no-default-features --features r2" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: build-${{ matrix.name }}
@@ -98,15 +100,17 @@ jobs:
           - { name: r3, flags: "--no-default-features --features r3", scope: "--lib" }
           - { name: r2, flags: "--no-default-features --features r2", scope: "--lib" }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: test-${{ matrix.name }}
@@ -150,15 +154,17 @@ jobs:
         # 220 of them had never run in CI.
         release: [2, 3, 4, 4b, 5, 6]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: doctests-${{ matrix.release }}
@@ -185,17 +191,18 @@ jobs:
     name: All releases together
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: all-releases
@@ -215,17 +222,18 @@ jobs:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       - run: cargo clippy --all-targets --features "xml client" -- -D warnings
@@ -236,15 +244,17 @@ jobs:
     name: MSRV (1.98)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@1.98.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: "1.98.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       - run: cargo build --all-targets
@@ -254,22 +264,24 @@ jobs:
     name: llms.txt sync
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: bin/check-llms
 
   features:
     name: Feature builds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       # The `client` feature (reqwest/tokio); HAPI integration tests are #[ignore].
@@ -279,12 +291,16 @@ jobs:
       # The release features are independent: each must stand on its own.
       - run: cargo test --no-default-features --features "r4 xml client" --lib
       - run: cargo test --no-default-features --features "r3 xml client" --lib
+      # R2's XML round trip, which no row above compiles.
+      - run: cargo test -p fhir-r2 --features xml
+      # `xml` and `client` reach every release (tests/main/facade_features.rs).
+      - run: cargo check --test main --features "r2 r3 r4 r4b r6 xml client"
 
   book:
     name: mdBook
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install mdBook
         run: |
           mkdir -p "$HOME/.local/bin"
@@ -299,15 +315,17 @@ jobs:
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       - run: cargo doc --no-deps
@@ -317,15 +335,17 @@ jobs:
     name: Publish dry-run
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       # O10.11: a published version must match the source that claims it.
@@ -377,15 +397,17 @@ jobs:
     name: SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       # A FHIR data model is a component in someone's IEC 62304 file
@@ -396,7 +418,7 @@ jobs:
         run: |
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json --all
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sbom
           path: "fhir/**/*.cdx.json"
@@ -405,14 +427,16 @@ jobs:
     name: Published package stays small
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
       # R13.15: a consumer compiles `src/`, not a 22 MB LLM transcript.
       # Every downstream `cargo vendor` and CI cache pays for whatever ships.
       - name: Measure every published .crate
@@ -475,15 +499,17 @@ jobs:
           - { target: parse_xml_r5, release: r5 }
           - { target: roundtrip_json_r5, release: r5 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: fuzz-${{ matrix.target }}
@@ -496,7 +522,7 @@ jobs:
             --features ${{ matrix.release }} -- -max_total_time=120 -rss_limit_mb=4096
       - name: Upload any crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fhir/fuzz/artifacts/
@@ -520,15 +546,17 @@ jobs:
         release: [r2, r3, r4, r5, r6]
         kind: [parse_xml, roundtrip_json]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
           key: fuzz-${{ matrix.kind }}-${{ matrix.release }}
@@ -542,7 +570,7 @@ jobs:
             --features ${{ matrix.release }} -- -max_total_time=300 -rss_limit_mb=4096
       - name: Upload any crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-artifacts-${{ matrix.kind }}-${{ matrix.release }}
           path: fhir/fuzz/artifacts/
@@ -551,15 +579,17 @@ jobs:
     name: Full official example corpus
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir
       # R13.1: the curated subset is chosen to pass, so it cannot detect a

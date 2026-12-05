@@ -78,18 +78,20 @@ jobs:
           - fhir-mssql
           - fhir-oracle
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
       # `cache-bin` (on by default) restores ~/.cargo/bin, so the install
       # below is a no-op after the first run rather than a 2-4 minute build.
       # A distinct key keeps this job off the caches the build matrix writes.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: cargo-deny
       - name: Install cargo-deny

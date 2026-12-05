@@ -48,7 +48,9 @@
 # such: there is nothing immutable to contradict yet. A skip is printed, never
 # silent (T11.12).
 #
-# Exits non-zero on any mismatch.
+# Exits non-zero on any mismatch, on a requested name that no manifest declares,
+# and on a version that cannot be resolved (F-130). Tested by
+# scripts/test-check-published-match.sh.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -108,6 +110,8 @@ fail=0
 matched=0
 mismatched=0
 skipped=0
+unresolved=0
+SEEN=" "
 
 echo "Published-vs-source check (O10.11)"
 echo
@@ -130,11 +134,13 @@ PY
 )
   [ -n "$name" ] || continue
   name_matches "$name" || continue
+  SEEN="$SEEN$name "
 
   dir=$(dirname "$m")
   ver=$(cd "$dir" && cargo metadata --no-deps --format-version 1 2>/dev/null \
         | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(p["version"] for p in d["packages"] if p["name"]=="'"$name"'"))' 2>/dev/null || true)
-  [ -n "$ver" ] || { printf '  %-24s %-10s SKIP  (cannot resolve version)\n' "$name" "?"; skipped=$((skipped+1)); continue; }
+  # A version that cannot be read cannot be shown to be unpublished (F-130).
+  [ -n "$ver" ] || { printf '  %-24s %-10s FAIL  (cannot resolve version)\n' "$name" "?"; unresolved=$((unresolved+1)); fail=1; continue; }
 
   # Is this exact version on the registry? Ask the sparse index, not the API:
   # the index is what cargo itself reads, and the API rejects unattended
@@ -253,7 +259,19 @@ PY
   fi
 done
 
+# A requested name that no manifest declares is a typing error or a renamed
+# crate, not an unpublished one: nothing was checked on its behalf (F-130).
+if [ "${#NAMES[@]}" -gt 0 ]; then
+  for n in "${NAMES[@]}"; do
+    case "$SEEN" in
+      *" $n "*) ;;
+      *) printf '  %-24s %-10s FAIL  (no such crate in this tree)\n' "$n" "?"; unresolved=$((unresolved+1)); fail=1 ;;
+    esac
+  done
+fi
+
 echo
+[ "$unresolved" -eq 0 ] || echo "  $unresolved could not be identified (see FAIL above)."
 echo "  $matched matched, $mismatched mismatched, $skipped skipped (not yet published)."
 
 if [ "$fail" -eq 0 ]; then
@@ -274,6 +292,12 @@ MSG
     echo "OK: every published version matches its source ($matched compared)."
   fi
   exit 0
+fi
+
+if [ "$mismatched" -eq 0 ]; then
+  echo
+  echo "FAILED: not every requested crate could be identified, so it was not checked."
+  exit 1
 fi
 
 cat <<'MSG'

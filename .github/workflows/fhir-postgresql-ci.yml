@@ -39,17 +39,18 @@ jobs:
     name: Build, lint, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
+          toolchain: stable
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
       - run: cargo fmt --all --check
@@ -104,15 +105,17 @@ jobs:
       # refuses the plaintext link, exactly as the default promises.
       PGSSLMODE: disable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
       # The live tests need the FHIR definitions and an example corpus.
@@ -189,15 +192,17 @@ jobs:
     name: TLS-only PostgreSQL
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
       # fhir-postgresql refuses a networked bind over a plaintext database link, and
@@ -288,12 +293,43 @@ jobs:
           FHIR_POSTGRESQL_REQUIRE_DB: "1"
           FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
         run: 'cargo test -p fhir-postgresql-store --test main -- live:: --nocapture'
+      # PostgreSQL 18 does not offer the hybrid post-quantum group until
+      # `ssl_groups` names it. Offering *only* that group makes a successful
+      # connection proof that the store negotiated it
+      # (doc/post-quantum-cryptography.md). Set after the steps above so that
+      # the runner's own psql, which may link an older OpenSSL, is not needed.
+      - name: Offer only the post-quantum hybrid
+        run: |
+          set -euo pipefail
+          sql() { sudo podman exec pgtls psql -U fhir-postgresql -d fhir-postgresql -v ON_ERROR_STOP=1 -Atc "$1"; }
+          sql "ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768'"
+          sql "SELECT pg_reload_conf()"
+          sleep 2
+          test "$(sql 'SHOW ssl_groups')" = X25519MLKEM768
+          # The restriction must bite, or the next step proves nothing.
+          if sudo podman exec pgtls sh -c 'openssl s_client -starttls postgres -connect 127.0.0.1:5432 -tls1_3 -groups X25519 </dev/null >/dev/null 2>&1'; then
+            echo "::error::server accepted a classical-only key exchange"
+            exit 1
+          fi
+      - name: The store negotiates the post-quantum hybrid
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: fhir-postgresql
+          PGPASSWORD: fhir-postgresql
+          PGSSLMODE: require
+          PGSSLROOTCERT: ${{ github.workspace }}/fhir-postgresql/pgtls/server.crt
+          FHIR_POSTGRESQL_TEST_DB: fhir-postgresql
+          FHIR_POSTGRESQL_REQUIRE_DB: "1"
+          FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
+          FHIR_POSTGRESQL_TEST_CORPUS_LIMIT: "5"
+        run: 'cargo test -p fhir-postgresql-store --test main -- live:: --nocapture'
 
   msrv:
     name: Minimum supported Rust version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # `rust-version` in Cargo.toml is a promise to downstream users. Without
       # a job that builds on exactly that toolchain it is only a claim, and it
       # breaks silently the first time anyone uses a newer language feature.
@@ -303,10 +339,10 @@ jobs:
           v=$(grep -m1 '^rust-version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "MSRV is $v"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
           key: msrv-${{ steps.msrv.outputs.version }}
@@ -320,15 +356,17 @@ jobs:
       matrix:
         target: [search_sql, shred]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
           key: fuzz-${{ matrix.target }}
@@ -351,7 +389,7 @@ jobs:
             -max_total_time=120 -rss_limit_mb=4096
       - name: Upload any crash artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fhir-postgresql/fuzz/artifacts/
@@ -360,14 +398,16 @@ jobs:
     name: No version diverges from crates.io
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
       # O10.11: a published version must match the source that claims it.
       # scripts/check-published-match.sh is the thorough check: every
       # packaged file (not just src/), plus the *normalized* Cargo.toml
@@ -385,22 +425,24 @@ jobs:
     name: Advisories, licenses, SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
             /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
             /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
           df -h /
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
       # A component handling clinical data is part of someone's IEC 62304
       # file (spec O10.10). This evidence is cheap to keep green continuously
       # and expensive to reconstruct after the fact.
       - name: cargo-deny (advisories, licenses, sources, bans)
-        uses: EmbarkStudios/cargo-deny-action@v2
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         # `uses:` steps ignore defaults.run.working-directory, so the
         # manifest must be named explicitly (found by the first hosted run:
         # the action ran at the repo root, where there is no Cargo.toml).
@@ -411,7 +453,7 @@ jobs:
         run: |
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json --all
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sbom
           path: "fhir-postgresql/**/*.cdx.json"
