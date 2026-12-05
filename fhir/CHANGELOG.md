@@ -16,6 +16,12 @@ offer. **Building now needs a C compiler.** An application that also links
 
 Affects `fhir-core`, feature `client`.
 
+Fixed (**F-129**, `R6.15`): XML elements are written in the specification's
+order; they were sorted by name. Use a release's `to_xml`
+(`fhir::r5::xml::to_xml`): `fhir::xml::to_xml` cannot order a resource inside
+`Bundle.entry`. Affects `fhir-core` (adds `xml::to_xml_with`) and `fhir-r2`
+to `fhir-r6`.
+
 Fixed (**F-127**): `create`, `create_conditional`, `update` and
 `update_if_match` now send `resourceType`, which the typed structs do not
 carry. A value with a different `resourceType`, or that is not a JSON object, is

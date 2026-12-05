@@ -126,6 +126,13 @@ elements exist, never in how an element is mapped.
   typed `Resource` (`contained`, `issues`, `outcome`, `resource`); an element
   *named* `resourceType` MUST be written like any other. *Added 2026-12-05
   (audit **F-137**).*
+- **R6.15** The XML writer MUST write an element's children in the order its
+  definition lists them. The order is that in which the typed model serializes
+  its fields, which the generator takes from the StructureDefinition snapshot. A
+  release's `xml::to_xml` MUST give the same order to a resource held as JSON,
+  including `Bundle.entry.resource`, by typing it; one that does not type keeps
+  the order it serializes. The release-independent `fhir::xml::to_xml` cannot
+  type an embedded resource. *Added 2026-12-05 (audit **F-129**).*
 
 ## Acceptance criteria
 

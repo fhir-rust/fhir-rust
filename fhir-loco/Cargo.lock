@@ -1091,7 +1091,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1103,7 +1103,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "convert_case",
  "fhir-core",

@@ -22,12 +22,28 @@
 //! assert_eq!(back, patient);
 //! ```
 
+use ::serde::Serialize;
 use ::serde::de::DeserializeOwned;
 use ::serde_json::Value;
 
 use crate::r4::meta;
 
-pub use ::fhir_core::xml::{XmlError, to_xml};
+pub use ::fhir_core::xml::XmlError;
+
+/// Serialize a resource to a FHIR XML string, its elements and those of every
+/// embedded resource in the order the specification lists them (R6.15).
+#[must_use]
+pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
+    ::fhir_core::xml::to_xml_with(resource, resource_type, declared_order)
+}
+
+/// The element order of a resource held as JSON, from its typed form.
+fn declared_order(value: &Value) -> Option<::fhir_core::xml::ElementOrder> {
+    let resource = <crate::r4::resources::Resource as ::serde::Deserialize>::deserialize(value);
+    resource
+        .ok()
+        .map(|r| ::fhir_core::xml::ElementOrder::of(&r))
+}
 
 /// Parse a FHIR R4 XML string into a resource.
 pub fn from_xml<T: DeserializeOwned>(xml: &str) -> Result<T, XmlError> {

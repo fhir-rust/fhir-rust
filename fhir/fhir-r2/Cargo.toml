@@ -19,7 +19,7 @@ client = ["fhir-core/client"]
 xml = ["fhir-core/xml"]
 
 [dependencies]
-fhir-core = { path = "../fhir-core", version = "3.0.0" }
+fhir-core = { path = "../fhir-core", version = "3.3.8" }
 fhir-derive-macros = { path = "../fhir-derive-macros", version = "1.2.0" }
 serde = { version = "~1.0.229", features = ["derive"] }
 serde_json = { version = "~1.0.154", features = ["arbitrary_precision", "float_roundtrip"] }

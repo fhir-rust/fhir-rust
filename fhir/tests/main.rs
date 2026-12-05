@@ -50,6 +50,9 @@ mod spec_synth;
 mod xml_choices;
 #[path = "main/xml_depth.rs"]
 mod xml_depth;
+#[cfg(feature = "xml")]
+#[path = "main/xml_element_order.rs"]
+mod xml_element_order;
 #[path = "main/xml_elements.rs"]
 mod xml_elements;
 #[path = "main/xml_resource_type.rs"]

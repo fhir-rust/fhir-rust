@@ -104,7 +104,8 @@ impl Spec {
         }
     }
 
-    fn elements(&self, type_name: &str) -> &[ElementDefinition] {
+    /// The snapshot elements of a type, in the specification's order.
+    pub fn elements(&self, type_name: &str) -> &[ElementDefinition] {
         &self.definitions[type_name]
             .snapshot
             .as_ref()

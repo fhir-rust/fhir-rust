@@ -398,6 +398,7 @@ dependencies = [
  "fhir-r6",
  "indoc",
  "proptest",
+ "quick-xml",
  "reqwest",
  "serde",
  "serde_json",
@@ -455,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -468,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -481,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4b"
-version = "4.2.4"
+version = "4.2.5"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -494,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "convert_case",
  "fhir",
@@ -508,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r6"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "convert_case",
  "fhir",

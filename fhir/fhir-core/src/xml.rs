@@ -24,6 +24,9 @@ use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
 use std::collections::HashMap;
 
+mod order;
+use order::Order;
+
 use crate::meta::{ElementMeta, is_datatype, resolve as element_meta, resolve_content_reference};
 
 const FHIR_NS: &str = "http://hl7.org/fhir";
@@ -42,15 +45,89 @@ fn is_primitive_type(code: &str) -> bool {
 
 // ---- Writing -----------------------------------------------------------------
 
+/// The order in which a typed resource declares its elements.
+pub struct ElementOrder(Order);
+
+impl ElementOrder {
+    /// The order `resource` serializes its members in.
+    #[must_use]
+    pub fn of<T: Serialize>(resource: &T) -> Self {
+        ElementOrder(Order::of(resource))
+    }
+}
+
 /// Serialize a resource to a FHIR XML string.
+///
+/// Elements are written in the order `resource` serializes its members. The
+/// models declare their fields in the order FHIR® XML requires (R6.15). A
+/// `serde_json::Value` does not keep that order, and the models hold some
+/// embedded resources (`Bundle.entry.resource`) as one, so call a release's
+/// own `to_xml` (`fhir::r5::xml::to_xml`), which restores it.
 #[must_use]
 pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
+    to_xml_with(resource, resource_type, |_| None)
+}
+
+/// As [`to_xml`], asking `typed` for the element order of the resource and of
+/// every resource embedded in it. `typed` is given one as JSON and returns
+/// `None` if it cannot tell, which leaves the order as serialized.
+#[must_use]
+pub fn to_xml_with<T: Serialize>(
+    resource: &T,
+    resource_type: &str,
+    typed: fn(&Value) -> Option<ElementOrder>,
+) -> String {
     let value = ::serde_json::to_value(resource).unwrap_or(Value::Null);
     let empty = Map::new();
     let obj = value.as_object().unwrap_or(&empty);
     let mut out = String::new();
-    write_complex(&mut out, resource_type, obj, true, true);
+    let mut order = Order::of(resource);
+    if let Some(ElementOrder(declared)) = typed(&value) {
+        order = declared;
+    }
+    order_embedded(&value, &mut order, typed);
+    write_complex(&mut out, resource_type, obj, &order, true, true);
     out
+}
+
+/// Give every resource embedded below `value` the order its type declares.
+fn order_embedded(value: &Value, order: &mut Order, typed: fn(&Value) -> Option<ElementOrder>) {
+    match value {
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                if let Some(order) = order.item_mut(i) {
+                    order_embedded(item, order, typed);
+                }
+            }
+        }
+        Value::Object(members) => {
+            for (key, child) in members {
+                let Some(order) = order.member_mut(key) else {
+                    continue;
+                };
+                if RESOURCE_SLOTS.contains(&key.as_str()) {
+                    match child {
+                        Value::Array(items) => {
+                            for (i, item) in items.iter().enumerate() {
+                                if let (Some(order), Some(ElementOrder(declared))) =
+                                    (order.item_mut(i), typed(item))
+                                {
+                                    *order = declared;
+                                }
+                            }
+                        }
+                        _ => {
+                            if let Some(ElementOrder(declared)) = typed(child) {
+                                *order = declared;
+                            }
+                        }
+                    }
+                }
+                order_embedded(child, order, typed);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn write_attribute(out: &mut String, name: &str, value: &str) {
@@ -76,6 +153,7 @@ fn write_complex(
     out: &mut String,
     name: &str,
     obj: &Map<String, Value>,
+    order: &Order,
     write_xmlns: bool,
     is_resource: bool,
 ) {
@@ -106,8 +184,7 @@ fn write_complex(
             opened = true;
         }
     };
-    for (key, value) in obj {
-        let k = key.as_str();
+    for (k, value) in members(obj, order) {
         // On a resource `resourceType` is the element name; elsewhere it is an
         // element like any other.
         if (is_resource && k == "resourceType")
@@ -122,15 +199,15 @@ fn write_complex(
                 continue;
             }
             open(out);
-            write_primitive_pair(out, base, None, Some(value));
+            write_primitive_pair(out, base, None, Some(value), order.member(k));
             continue;
         }
         open(out);
         let ext_key = format!("_{k}");
         if let Some(ext) = obj.get(&ext_key) {
-            write_primitive_pair(out, k, Some(value), Some(ext));
+            write_primitive_pair(out, k, Some(value), Some(ext), order.member(&ext_key));
         } else {
-            write_child(out, k, value);
+            write_child(out, k, value, order.member(k));
         }
     }
     if !opened {
@@ -142,29 +219,54 @@ fn write_complex(
     out.push('>');
 }
 
-fn write_primitive_pair(out: &mut String, key: &str, val: Option<&Value>, ext: Option<&Value>) {
+/// An object's members in serialization order, then any `order` does not name.
+fn members<'a>(obj: &'a Map<String, Value>, order: &Order) -> Vec<(&'a str, &'a Value)> {
+    let mut listed: Vec<(&str, &Value)> = order
+        .names()
+        .filter_map(|name| obj.get_key_value(name))
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    if listed.len() < obj.len() {
+        let named: std::collections::HashSet<&str> = order.names().collect();
+        listed.extend(
+            obj.iter()
+                .filter(|(k, _)| !named.contains(k.as_str()))
+                .map(|(k, v)| (k.as_str(), v)),
+        );
+    }
+    listed
+}
+
+/// Write a primitive and its `_field` sibling, whose order is `ext_order`.
+fn write_primitive_pair(
+    out: &mut String,
+    key: &str,
+    val: Option<&Value>,
+    ext: Option<&Value>,
+    ext_order: &Order,
+) {
     match (val, ext) {
         (Some(Value::Array(vals)), Some(Value::Array(exts))) => {
             for i in 0..vals.len().max(exts.len()) {
                 let v = vals.get(i).filter(|v| !v.is_null());
                 let e = exts.get(i).and_then(Value::as_object);
-                write_one_primitive(out, key, v, e);
+                write_one_primitive(out, key, v, e, ext_order.item(i));
             }
         }
         (Some(Value::Array(vals)), None) => {
             for v in vals {
-                write_one_primitive(out, key, (!v.is_null()).then_some(v), None);
+                write_one_primitive(out, key, (!v.is_null()).then_some(v), None, &Order::Leaf);
             }
         }
         (None, Some(Value::Array(exts))) => {
-            for e in exts {
-                write_one_primitive(out, key, None, e.as_object());
+            for (i, e) in exts.iter().enumerate() {
+                write_one_primitive(out, key, None, e.as_object(), ext_order.item(i));
             }
         }
         _ => {
             let v = val.filter(|v| !v.is_null());
             let e = ext.and_then(Value::as_object);
-            write_one_primitive(out, key, v, e);
+            write_one_primitive(out, key, v, e, ext_order);
         }
     }
 }
@@ -174,6 +276,7 @@ fn write_one_primitive(
     key: &str,
     val: Option<&Value>,
     ext: Option<&Map<String, Value>>,
+    order: &Order,
 ) {
     let val_str = val.and_then(scalar_str);
     if val_str.is_none() && ext.is_none() {
@@ -189,7 +292,7 @@ fn write_one_primitive(
     }
     let mut opened = false;
     if let Some(e) = ext {
-        for (ck, cv) in e {
+        for (ck, cv) in members(e, order) {
             if ck == "id" {
                 continue;
             }
@@ -197,7 +300,7 @@ fn write_one_primitive(
                 out.push('>');
                 opened = true;
             }
-            write_child(out, ck, cv);
+            write_child(out, ck, cv, order.member(ck));
         }
     }
     if opened {
@@ -212,12 +315,12 @@ fn write_one_primitive(
 /// The names of the elements typed `Resource`, in every release.
 const RESOURCE_SLOTS: [&str; 4] = ["contained", "issues", "outcome", "resource"];
 
-fn write_child(out: &mut String, key: &str, value: &Value) {
+fn write_child(out: &mut String, key: &str, value: &Value, order: &Order) {
     match value {
         Value::Null => {}
         Value::Array(items) => {
-            for item in items {
-                write_child(out, key, item);
+            for (i, item) in items.iter().enumerate() {
+                write_child(out, key, item, order.item(i));
             }
         }
         Value::Object(o) => {
@@ -232,12 +335,12 @@ fn write_child(out: &mut String, key: &str, value: &Value) {
                 out.push('<');
                 out.push_str(key);
                 out.push('>');
-                write_complex(out, rt, o, false, true);
+                write_complex(out, rt, o, order, false, true);
                 out.push_str("</");
                 out.push_str(key);
                 out.push('>');
             } else {
-                write_complex(out, key, o, false, false);
+                write_complex(out, key, o, order, false, false);
             }
         }
         scalar => {
@@ -818,6 +921,7 @@ mod tests {
             "given",
             Some(&::serde_json::json!(["A", null, "B"])),
             None,
+            &Order::Leaf,
         );
         assert!(buf.contains("<given value=\"A\"/>"));
         let multi_ext = ::serde_json::json!({
