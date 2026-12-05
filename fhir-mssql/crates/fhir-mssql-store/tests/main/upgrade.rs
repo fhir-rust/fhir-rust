@@ -801,3 +801,50 @@ async fn a_second_reshred_upgrade_carries_nothing() {
     assert_eq!(second.reshredded, 0, "nothing left to carry");
     assert_eq!(second.additive, 0, "and nothing left to add");
 }
+
+/// O10.4e: only a resource holding data in a moved column is rewritten.
+#[tokio::test]
+async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
+    let Some(full) = sampled("fhir_mssql_up_rsidle", &["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(d) = dsn() else {
+        eprintln!("skipping: no dsn");
+        return;
+    };
+    let store = MsSqlStore::connect(&d, Arc::new(full.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for doc in [
+        json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true}),
+        json!({"resourceType": "Patient", "id": "nb", "name": [{"family": "Quiet"}]}),
+    ] {
+        store
+            .put(&doc, &fhir_mssql_store::Audit::default())
+            .await
+            .expect("seed");
+    }
+    let store = MsSqlStore::connect(&d, Arc::new(with_multiple_birth_moved(&full)))
+        .await
+        .expect("connect moved");
+    let report = store
+        .upgrade_with(
+            "moved-sum",
+            fhir_mssql_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect("upgrade");
+    assert_eq!(report.reshredded, 1);
+    for id in ["mb", "nb"] {
+        assert!(
+            store.get("Patient", id).await.expect("get").is_some(),
+            "{id}"
+        );
+    }
+}

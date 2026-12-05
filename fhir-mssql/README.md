@@ -55,7 +55,8 @@ constraints — not JSON blobs.
 > arbitrary order failed with SQL Server error 3726 (`DROP TABLE` blocked by
 > a `FOREIGN KEY` still referencing it) — fixed by dropping child tables
 > before their base table (`M14.36`).
-> Verified against `azure-sql-edge` only, not full SQL Server (`M14.31`).
+> Verified locally against `azure-sql-edge`; hosted CI runs SQL Server 2022
+> (`M14.31`).
 >
 > **What was wrong until 2026-07-31**, worth knowing if you have read an older
 > copy of this file: it claimed 7,399 FHIR example resources round-tripped
@@ -143,7 +144,8 @@ In rough order, from the [conformance matrix](../spec/databases/conformance-matr
 and the annex:
 
 1. **The unindexable-column decision**, above (`M14.16`).
-2. **Verification against full SQL Server**, not only `azure-sql-edge`
+2. **A conformance claim over full SQL Server.** Hosted CI runs the store
+   suite against SQL Server 2022; local work is on `azure-sql-edge`
    (`M14.31`).
 
 `upgrade` and `backfill_norm` are done — every Store-level port now has them

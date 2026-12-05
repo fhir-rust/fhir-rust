@@ -60,6 +60,21 @@ lacking them.
   domain, so a miss aborts rather than drops. Each dialect states its
   failure story the way `O10.4` already demands: one transaction where
   the engine allows it, resumable or reported-partial where it does not.
+- **O10.4d** *(added 2026-12-05, audit **F-144**)* The re-shred MUST lock a
+  resource against writers **before** reading it, and hold the lock until the
+  rewrite commits. Read first, and a write landing in between is overwritten
+  with the older content under the newer version, which `O10.4c`'s comparison
+  cannot see.
+
+- **O10.4e** *(added 2026-12-05, audit **F-145**)* The re-shred MUST rewrite only
+  a resource that, under that lock, holds data in at least one moved source
+  column; the count it reports is of those. A resource with none has nothing to
+  carry, and may already be in the new shape, saved by a writer using the new
+  map: read with the old map and rewritten, it would lose what was relocated.
+  **Writers still using the old map MUST be stopped:** a write into a moved
+  column after the empty-source check and before the drop is lost with the
+  column.
+
 - **O10.5** **[service]** TLS: production deployments terminate TLS at a
   fronting proxy, or in-process behind a `tls` feature (rustls). A service binds
   localhost by default; binding non-loopback requires explicit acknowledgement.
@@ -77,6 +92,14 @@ lacking them.
   Starting a networked service over an unencrypted database connection MUST
   refuse without an explicit override: the two halves of the trust boundary are
   decided together or not at all.
+- **O10.7a** Where a port's own code configures TLS, the connection MUST offer
+  the hybrid post-quantum key exchange `X25519MLKEM768` and prefer it, and MUST
+  keep classical groups on offer: refusing a peer for being old is the
+  deployment's decision. A provider the application installed is left in place.
+  A port that cannot do this declares an `M14.x` departure. What the *server*
+  negotiates is the server's configuration, and no port may claim a link is
+  post-quantum on the client's account
+  ([inventory](../../doc/post-quantum-cryptography.md)).
 
   An embedded engine (SQLite) has no connection to encrypt, and its annex MUST
   say so rather than leave a TLS requirement standing unmet. Its equivalent

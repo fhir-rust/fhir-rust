@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::common;
 
 const TYPES: &[&str] = &[
+    "Invoice",
     "Observation",
     "Organization",
     "Patient",
@@ -901,5 +902,66 @@ async fn equality_lookups_are_binary() {
         ],
     )
     .await;
+    store.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn a_money_search_honours_its_system_and_code() {
+    let Some(store) = install(
+        "money",
+        &["usd", "eur"].map(|id| {
+            json!({"resourceType": "Invoice", "id": id, "status": "issued",
+               "totalGross": {"value": 100, "currency": id.to_uppercase()}})
+        }),
+    )
+    .await
+    else {
+        return;
+    };
+    // A Money element has no system column: its currency is a code in ISO 4217,
+    // so that system is implied and any other matches nothing (P6.2f).
+    for (query, want) in [
+        ("100", &["eur", "usd"][..]),
+        ("100|urn:iso:std:iso:4217|USD", &["usd"]),
+        ("100|urn:iso:std:iso:4217|EUR", &["eur"]),
+        ("100|urn:iso:std:iso:4217|", &["eur", "usd"]),
+        ("100||USD", &["usd"]),
+        ("100|http://unitsofmeasure.org|USD", &[]),
+        ("100|http://unitsofmeasure.org|", &[]),
+    ] {
+        let got = find(&store, "Invoice", &[("totalgross", query)]).await;
+        assert_eq!(got, want, "totalgross={query}");
+    }
+}
+
+/// SQL Server takes at most 2,098 bound values in one statement (M14.42). A
+/// search needing more is the caller's to narrow, and says so, rather than
+/// surfacing as a database fault.
+#[tokio::test]
+async fn a_search_over_the_parameter_limit_is_refused() {
+    let Some(store) = install("binds", &[json!({"resourceType": "Patient", "id": "a"})]).await
+    else {
+        return;
+    };
+    let ids = |n: usize| pairs(&[("_id", &vec!["a"; n].join(","))]);
+
+    let most = store
+        .search_page("Patient", &ids(2098), 10, 0, &[], true, None)
+        .await
+        .expect("2098 values");
+    assert_eq!(most.ids, ["a"]);
+    // The keyset cursor is a bound value too.
+    for (params, cursor) in [(ids(2099), None), (ids(2098), Some(""))] {
+        match store
+            .search_page("Patient", &params, 10, 0, &[], true, cursor)
+            .await
+        {
+            Err(StoreError::Unsupported(msg)) => {
+                assert!(msg.contains("2098"), "{msg}");
+                assert!(!msg.contains("SELECT"), "{msg}");
+            }
+            other => panic!("should be refused, got {other:?}"),
+        }
+    }
     store.drop_schema().await.expect("drop");
 }

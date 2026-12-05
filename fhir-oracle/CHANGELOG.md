@@ -25,6 +25,20 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased
+
+Fixed: A failed read or row lock is now an error: `installed_checksum`, `put`, `delete` and the `upgrade` re-shred treated it as nothing found (**F-132**).
+
+Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).
+
+Fixed (**F-143**, `R4.5a`): search counts and pages in one snapshot, so `_total` can no longer disagree with the page because of a concurrent write.
+
+Fixed (**F-144**, `O10.4d`): the `reshred_moved` upgrade locks each resource before reading it; a concurrent write could be overwritten with older content.
+
+Fixed (**F-145**, `O10.4e`): the `reshred_moved` upgrade rewrites only resources holding data in a moved column; one saved in the new layout during the upgrade could lose the relocated element. `reshredded` now counts just those. **Stop writers still on the old layout during the upgrade.**
+
+Fixed (**F-147**, `P6.3b`): a search needing more bound values than Oracle takes (65,535) is refused as `Unsupported` instead of failing with an engine error.
+
 ## 0.6.4 — 2026-12-03
 
 Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.

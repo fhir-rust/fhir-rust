@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use fhir_postgresql_store::Store;
+use fhir_postgresql_store::StoreError;
 use serde_json::json;
 
 use crate::common;
@@ -326,4 +327,67 @@ async fn string_prefix_search_uses_its_index() {
         plan.contains(">=") && plan.contains('<'),
         "expected a range index condition, got:\n{plan}"
     );
+}
+
+#[tokio::test]
+async fn a_money_search_honours_its_system_and_code() {
+    let Some(store) = test_store_in("moneytest").await else {
+        eprintln!("skipping: FHIR_POSTGRESQL_TEST_DB not set or spec missing");
+        return;
+    };
+    for invoice in ["usd", "eur"].map(|id| {
+        json!({"resourceType": "Invoice", "id": id, "status": "issued",
+               "totalGross": {"value": 100, "currency": id.to_uppercase()}})
+    }) {
+        store.put(&invoice).await.expect("seed");
+    }
+    // A Money element has no system column: its currency is a code in ISO 4217,
+    // so that system is implied and any other matches nothing (P6.2f).
+    for (query, want) in [
+        ("100", &["eur", "usd"][..]),
+        ("100|urn:iso:std:iso:4217|USD", &["usd"]),
+        ("100|urn:iso:std:iso:4217|EUR", &["eur"]),
+        ("100|urn:iso:std:iso:4217|", &["eur", "usd"]),
+        ("100||USD", &["usd"]),
+        ("100|http://unitsofmeasure.org|USD", &[]),
+        ("100|http://unitsofmeasure.org|", &[]),
+    ] {
+        let mut got = ids(&store, "Invoice", &[("totalgross", query)]).await;
+        got.sort();
+        assert_eq!(got, want, "totalgross={query}");
+    }
+}
+
+/// P6.3b: a search needing more bound values than the engine takes is refused,
+/// naming the limit; one within it is served.
+#[tokio::test]
+async fn a_search_too_big_for_the_engine_is_refused() {
+    let Some(store) = test_store_in("bindlimit").await else {
+        return;
+    };
+    store
+        .put(&json!({"resourceType": "Patient", "id": "a"}))
+        .await
+        .expect("seed");
+    let ids = |n: usize| vec![("_id".to_string(), vec!["a"; n].join(","))];
+    let page = store
+        .search_page("Patient", &ids(2000), 10, 0, &[], true, None)
+        .await
+        .expect("2000 values");
+    assert_eq!((page.ids.len(), page.total), (1, Some(1)), "2000 values");
+    let page = store
+        .search_page("Patient", &ids(65533), 10, 0, &[], true, None)
+        .await
+        .expect("65533 values");
+    assert_eq!((page.ids.len(), page.total), (1, Some(1)), "65533 values");
+    match store
+        .search_page("Patient", &ids(65534), 10, 0, &[], true, None)
+        .await
+    {
+        Err(StoreError::Unsupported(msg)) => {
+            assert!(msg.contains("65535"), "{msg}");
+            assert!(!msg.contains("SELECT"), "{msg}");
+        }
+        other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
+    }
 }

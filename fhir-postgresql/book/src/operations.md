@@ -17,7 +17,9 @@ to the caller to remember:
   statement_timeout=…` at connect time. An unbounded statement is an
   unbounded hold on both the `REPEATABLE READ` snapshot a read takes
   (`M14.15`) and the row lock a write takes (`M14.16`), so this is not
-  optional hardening — it bounds two other guarantees.
+  optional hardening — it bounds two other guarantees. A timeout that is not a
+  positive number, 0 included, is refused, as are an unusable `PGPORT` and
+  pool size (`M14.18a`).
 - **TLS** — `PGSSLMODE` defaults to `require`, which verifies the server
   certificate *and* hostname (`M14.27`, **F-17**, fixed 2026-08-03). That is
   stricter than libpq's own `require`, which encrypts without verifying

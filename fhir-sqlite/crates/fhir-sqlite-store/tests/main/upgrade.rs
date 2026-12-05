@@ -641,3 +641,47 @@ async fn reshred_carries_data_across_the_real_g26a_shape_change() {
         .expect("idempotent rerun");
     assert_eq!(again.reshredded, 0, "nothing moves twice");
 }
+
+/// O10.4e: only a resource holding data in a moved column is rewritten.
+#[tokio::test]
+async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
+    let (Some(old), Some(new)) = (pre_g26a_parameters(), current_parameters()) else {
+        eprintln!("skipping: fixture or bundled map missing");
+        return;
+    };
+    let db = scratch("reshred-idle").join("fhir.sqlite");
+    let store = SqliteStore::open(&db, Arc::new(old))
+        .await
+        .expect("open old");
+    store.init("pre-g26a-sum").await.expect("init old");
+    for doc in [
+        json!({"resourceType": "Parameters", "id": "moves", "parameter": [
+            {"name": "ref", "valueReference": {"reference": "Patient/p1"}}]}),
+        json!({"resourceType": "Parameters", "id": "stays", "parameter": [
+            {"name": "plain", "valueString": "x"}]}),
+    ] {
+        store.put(&doc, &Audit::cli()).await.expect("seed");
+    }
+    drop(store);
+
+    let store = SqliteStore::open(&db, Arc::new(new))
+        .await
+        .expect("open new");
+    let report = store
+        .upgrade_with(
+            "g26a-sum",
+            fhir_sqlite_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect("upgrade");
+    assert_eq!(report.reshredded, 1);
+    for id in ["moves", "stays"] {
+        assert!(
+            store.get("Parameters", id).await.expect("get").is_some(),
+            "{id}"
+        );
+    }
+}

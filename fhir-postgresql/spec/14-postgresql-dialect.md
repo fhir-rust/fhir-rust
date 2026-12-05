@@ -183,6 +183,12 @@ were invisible while this port defined the spec.
 - **M14.18** Every connection MUST carry a `statement_timeout`, set through
   `options` at connect time. An unbounded statement is an unbounded hold on both
   the snapshot of `M14.15` and the row lock of `M14.16`.
+- **M14.18a** *(added 2026-12-05, audit **F-148**)* A connection setting that is
+  present and unusable MUST be refused, naming it, and MUST NOT be replaced by
+  the default: `PGPORT` (a port from 1), `FHIR_POSTGRESQL_POOL_SIZE` and the
+  caller's pool size (from 1), and `FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS` (from
+  1; PostgreSQL reads 0 as no timeout, which `M14.18` forbids). Unset or empty
+  means the default.
 
 ## Append-only history
 

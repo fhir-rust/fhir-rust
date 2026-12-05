@@ -37,6 +37,10 @@ confidence-threshold = 0.9
 # vulnerable transitive copy survives an upgrade of its sibling.
 multiple-versions = "warn"
 wildcards = "deny"
+# rustls's `ring` provider has no post-quantum key exchange, and a dependency
+# that selects it removes the hybrid without an error
+# (doc/post-quantum-cryptography.md).
+deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs" }]
 
 [sources]
 unknown-registry = "deny"

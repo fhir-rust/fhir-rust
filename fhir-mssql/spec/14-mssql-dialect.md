@@ -305,6 +305,13 @@ schema per FHIR® version.
 - **M14.23** `NULLS LAST` does not exist in T-SQL and MUST NOT be emitted;
   ordering that needs it MUST express it another way.
 
+- **M14.42** *(added 2026-12-05, audit **F-142**)* A search needing more than
+  **2,098** bound values MUST be refused as unsupported, naming the limit, before
+  it reaches the server. SQL Server allows 2,100 parameters and
+  `sp_executesql` uses two; measured on Azure SQL Edge, 2,098 values are served
+  and 2,099 are `Msg 8003`. Each value of a comma list is one or more, and a
+  paging cursor is one.
+
 ## Driver and transport
 
 - **M14.24** The driver is `mssql` (a fork of `tiberius`, since 2026-08-29 —
@@ -533,6 +540,11 @@ schema per FHIR® version.
   discipline `purge`'s `SESSION_CONTEXT` erasure flag already needed, for the
   same reason: a later, unrelated caller must not silently inherit it.
 
+- **M14.25a** *(added 2026-12-05, audit **F-146**)* The pool MUST reset a
+  connection to `READ COMMITTED` before handing it out, as well as rolling back
+  an open transaction. `get` and `search_page` reset it only when they run to
+  the end, and a caller can abandon either part-way.
+
 - **M14.26** **Write serialization (`H5.4`) is decided and live-verified:**
   `SELECT … FROM base WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1` before reading
   the chain tip in both `put` and `delete`, holding the lock until
@@ -541,6 +553,16 @@ schema per FHIR® version.
   `racing_writers_get_distinct_versions_and_a_verifiable_chain` confirms 8 of
   8 racing writers get distinct, consecutive versions and a chain that still
   verifies afterward.
+
+## Post-quantum key exchange
+
+- **M14.40** *Departs from `O10.7a`.* The hybrid is offered only with
+  `Encrypt=strict` (TDS 8.0). The driver limits every other encryption level to
+  TLS 1.2, which has no post-quantum key exchange, because TLS 1.3 inside the
+  older PRELOGIN framing breaks the connection. The store installs the
+  aws-lc-rs provider at connect so that the strict path has the hybrid; `mssql`
+  still links `ring`, which it enables unconditionally. No handshake with a
+  hybrid group was measured against a SQL Server.
 
 ## What this port has not decided
 
@@ -576,6 +598,10 @@ Stated explicitly, because `X15.6` treats silence as a defect rather than as
   which is a **subset** of the product. A pass there is good evidence and not a
   conformance claim. Verification against full SQL Server is required before
   this port claims Schema level.
+
+  *Recorded 2026-12-05:* the store suite ran green against SQL Server 2022 in
+  hosted CI (commit `e924fff`, 57 tests). Work since then has been verified on
+  `azure-sql-edge` only.
 
 - **M14.37** **`path` binds to `NVARCHAR(path_bound)`; the conversion is one
   transactional upgrade.** Decided 2026-08-09 (`U12a`, **F-47** step 2);

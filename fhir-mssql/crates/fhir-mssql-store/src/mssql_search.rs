@@ -70,6 +70,10 @@ fn quote_ident(s: &str) -> String {
     format!("[{}]", s.replace(']', "]]"))
 }
 
+/// The most values one statement may bind (`M14.42`): 2,100 parameters, less the
+/// two `sp_executesql` takes for itself.
+const MAX_BINDS: usize = 2098;
+
 /// Push a value and return the `@Pn` placeholder for its position.
 fn bind(binds: &mut Vec<String>, v: &str) -> String {
     binds.push(v.to_string());
@@ -223,6 +227,16 @@ pub fn build_search_sql(
         sql.push_str(&format!(
             " OFFSET {offset} ROWS FETCH NEXT {count} ROWS ONLY"
         ));
+    }
+    // M14.42: the server refuses a longer list, with an error that reads as a
+    // database fault. Checked here, where the count query's binds are a prefix
+    // of these, so one check covers both statements.
+    if binds.len() > MAX_BINDS {
+        return Err(StoreError::Unsupported(format!(
+            "search needs {} bound values; SQL Server takes at most {MAX_BINDS}: \
+             ask for fewer values at a time",
+            binds.len()
+        )));
     }
     Ok(CompiledQuery {
         sql,
@@ -554,6 +568,17 @@ fn target_pred(
             }
             if let (Some(u), Some(cc)) = (unit.filter(|s| !s.is_empty()), code) {
                 pred = format!("({pred} AND «c».{} = {})", quote_ident(cc), bind(binds, u));
+            }
+            // P6.2f: a part of the query with no column to test it against
+            // matches nothing; dropping it would answer a wider question. A
+            // Money element has no system column, but its code is an ISO 4217
+            // currency, so that system is implied.
+            if system.is_none() && sys.is_some_and(|s| !s.is_empty() && s != "urn:iso:std:iso:4217")
+            {
+                pred = format!("({pred} AND 1 = 0)");
+            }
+            if code.is_none() && unit.is_some_and(|u| !u.is_empty()) {
+                pred = format!("({pred} AND 1 = 0)");
             }
             Ok(pred)
         }

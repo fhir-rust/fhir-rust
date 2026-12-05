@@ -475,3 +475,116 @@ async fn a_second_reshred_upgrade_carries_nothing() {
     assert_eq!(second.reshredded, 0, "nothing left to carry");
     assert_eq!(second.additive, 0, "and nothing left to add");
 }
+
+/// O10.4e: only a resource holding data in a moved column is rewritten.
+#[tokio::test]
+async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
+    let Some(_db) = common::test_db() else {
+        return;
+    };
+    let Some(defs) = spec_defs() else {
+        eprintln!("skipping: no spec dir");
+        return;
+    };
+    let full = fhir_postgresql_gen::generate(&defs, "reshredidle").expect("generate");
+    let cfg = || fhir_postgresql_store::pg_config(None).expect("cfg");
+    let store = Store::connect(cfg(), Arc::new(full.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for doc in [
+        json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true}),
+        json!({"resourceType": "Patient", "id": "nb", "name": [{"family": "Quiet"}]}),
+    ] {
+        store.put(&doc).await.expect("seed");
+    }
+    let store = Store::connect(cfg(), Arc::new(with_multiple_birth_moved(&full)))
+        .await
+        .expect("connect moved");
+    let report = store
+        .upgrade_with(
+            "moved-sum",
+            fhir_postgresql_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect("upgrade");
+    assert_eq!(report.reshredded, 1);
+    for id in ["mb", "nb"] {
+        assert!(
+            store.get("Patient", id).await.expect("get").is_some(),
+            "{id}"
+        );
+    }
+}
+
+/// O10.4e: a resource saved in the new shape while the re-shred runs has nothing
+/// in the old location. Reading it with the old map and rewriting it would drop
+/// the relocated element (F-145).
+#[tokio::test]
+async fn a_write_during_a_reshred_is_not_undone() {
+    let Some(_db) = common::test_db() else {
+        return;
+    };
+    let Some(defs) = spec_defs() else {
+        eprintln!("skipping: no spec dir");
+        return;
+    };
+    let full = fhir_postgresql_gen::generate(&defs, "reshredrace").expect("generate");
+    let cfg = || fhir_postgresql_store::pg_config(None).expect("cfg");
+    let store = Store::connect(cfg(), Arc::new(full.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for id in (0..40)
+        .map(|i| format!("a{i:02}"))
+        .chain(["zz".to_string()])
+    {
+        let doc = json!({"resourceType": "Patient", "id": id, "multipleBirthBoolean": true});
+        store.put(&doc).await.expect("seed");
+    }
+    let moved = Arc::new(with_multiple_birth_moved(&full));
+    let store = Store::connect(cfg(), moved.clone())
+        .await
+        .expect("connect moved");
+    let probe = Store::connect(cfg(), moved).await.expect("connect probe");
+    let upgrade = tokio::spawn(async move {
+        store
+            .upgrade_with(
+                "moved-sum",
+                fhir_postgresql_store::UpgradeOpts {
+                    allow_destructive: true,
+                    reshred_moved: true,
+                },
+            )
+            .await
+    });
+    // The first resource carried means every statement before the re-shred loop
+    // has run.
+    while !probe
+        .get("Patient", "a00")
+        .await
+        .is_ok_and(|got| got.is_some_and(|p| p.resource["multipleBirthBoolean"] == true))
+    {
+        assert!(
+            !upgrade.is_finished(),
+            "the upgrade ended before the writer acted"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let newer = json!({"resourceType": "Patient", "id": "zz", "multipleBirthBoolean": false});
+    probe.put(&newer).await.expect("write");
+
+    let report = upgrade.await.expect("join").expect("upgrade");
+    // 41 would mean the write came after the upgrade had passed, or was rewritten.
+    assert_eq!(report.reshredded, 40);
+    let got = probe.get("Patient", "zz").await.expect("get").expect("zz");
+    assert_eq!(
+        got.resource["multipleBirthBoolean"], false,
+        "the write was undone"
+    );
+}

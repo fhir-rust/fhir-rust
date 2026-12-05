@@ -308,19 +308,32 @@ impl MsSqlStore {
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreError> {
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let meta = qualified(&self.map.schema, "fhir_mssql_meta");
+        // Ask whether the table is there, rather than reading any failure of
+        // the query below as "it is not".
+        let present = conn
+            .query("SELECT OBJECT_ID(@P1, N'U')", &[&meta.as_str()])
+            .await
+            .map_err(db_err)?
+            .into_row()
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| StoreError::Other("OBJECT_ID returned no row".into()))?;
+        if col_opt::<i32>(&present, 0, "object_id")?.is_none() {
+            return Ok(None);
+        }
         let row = conn
             .query(
                 format!("SELECT [value] FROM {meta} WHERE [key] = @P1"),
                 &[&"checksum"],
             )
-            .await;
-        let row = match row {
-            Ok(stream) => stream.into_row().await,
-            Err(_) => return Ok(None),
-        };
+            .await
+            .map_err(db_err)?
+            .into_row()
+            .await
+            .map_err(db_err)?;
         match row {
-            Ok(Some(r)) => Ok(r.get::<&str, _>(0).map(str::to_string)),
-            Ok(None) | Err(_) => Ok(None),
+            Some(r) => Ok(col_opt::<&str>(&r, 0, "value")?.map(str::to_string)),
+            None => Ok(None),
         }
     }
 
@@ -667,15 +680,30 @@ impl MsSqlStore {
                     .iter()
                     .filter_map(|r| r.get::<&str, _>(0).map(str::to_string))
                     .collect();
+                // O10.4e: this resource's moved sources, as one question each.
+                let sources: Vec<String> = moved
+                    .iter()
+                    .filter(|(t, _, _)| old_rm.tables.iter().any(|tt| &tt.name == t))
+                    .map(|(t, c, _)| {
+                        let key = if t == &old_rm.base_table().name {
+                            "id"
+                        } else {
+                            "rid"
+                        };
+                        format!(
+                            "SELECT COUNT(*) FROM {s_q}.{} WHERE {} = @P1 AND {} IS NOT NULL",
+                            quote_ident(t),
+                            quote_ident(key),
+                            quote_ident(c)
+                        )
+                    })
+                    .collect();
                 for id in ids {
-                    let input = read_resource_rows(conn, &s_q, old_rm, &id).await?;
-                    let value =
-                        fhir_mssql_map::reconstruct::reconstruct(old_rm, &input, Some(&id))?;
                     let row = conn
                         .query(
                             format!(
                                 "SELECT [version_id], CONVERT(varchar(27), [last_updated], 126) \
-                                 FROM {s_q}.{base_q} WHERE [id] = @P1"
+                                 FROM {s_q}.{base_q} WITH (UPDLOCK, HOLDLOCK) WHERE [id] = @P1"
                             ),
                             &[&id.as_str()],
                         )
@@ -687,6 +715,31 @@ impl MsSqlStore {
                     let Some(row) = row else { continue };
                     let version_id: i64 = col(&row, 0, "version_id")?;
                     let ts: String = col::<&str>(&row, 1, "last_updated")?.to_string();
+                    // O10.4e: nothing in a moved source, nothing to carry. This resource may
+                    // already be in the new shape, and rewriting it from the old shape would
+                    // drop what was relocated.
+                    let mut holds = false;
+                    for sql in &sources {
+                        let row = conn
+                            .query(sql, &[&id.as_str()])
+                            .await
+                            .map_err(db_err)?
+                            .into_row()
+                            .await
+                            .map_err(db_err)?
+                            .ok_or_else(|| StoreError::Other("COUNT(*) returned no row".into()))?;
+                        if col::<i32>(&row, 0, "count")? > 0 {
+                            holds = true;
+                            break;
+                        }
+                    }
+                    if !holds {
+                        continue;
+                    }
+                    // Read only now that the row is locked (O10.4d).
+                    let input = read_resource_rows(conn, &s_q, old_rm, &id).await?;
+                    let value =
+                        fhir_mssql_map::reconstruct::reconstruct(old_rm, &input, Some(&id))?;
                     conn.execute(
                         format!("DELETE FROM {s_q}.{base_q} WHERE [id] = @P1"),
                         &[&id.as_str()],
@@ -2285,50 +2338,67 @@ impl MsSqlStore {
         )?;
         let mut conn = self.pool.get().await.map_err(pool_err)?;
 
-        let total = if want_total {
+        // R4.5a: one snapshot for the count and the page, as in `get`.
+        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            .await
+            .map_err(db_err)?;
+        conn.simple_query("BEGIN TRANSACTION")
+            .await
+            .map_err(db_err)?;
+        // Wrapped, so that a failure still reaches the rollback and the reset:
+        // the connection is pooled.
+        let result: Result<crate::SearchOutcome, StoreError> = async {
+            let total = if want_total {
+                let binds: Vec<Bound> = q
+                    .binds
+                    .iter()
+                    .take(q.count_binds)
+                    .map(|b| Bound::Str(Some(b.clone())))
+                    .collect();
+                let params: Vec<&dyn mssql_driver::ToSql> = binds
+                    .iter()
+                    .map(|b| b as &dyn mssql_driver::ToSql)
+                    .collect();
+                let row = conn
+                    .query(&q.count_sql, &params)
+                    .await
+                    .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?
+                    .into_row()
+                    .await
+                    .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?;
+                row.and_then(|r| r.get::<i32, _>(0)).map(i64::from)
+            } else {
+                None
+            };
+
             let binds: Vec<Bound> = q
                 .binds
                 .iter()
-                .take(q.count_binds)
                 .map(|b| Bound::Str(Some(b.clone())))
                 .collect();
             let params: Vec<&dyn mssql_driver::ToSql> = binds
                 .iter()
                 .map(|b| b as &dyn mssql_driver::ToSql)
                 .collect();
-            let row = conn
-                .query(&q.count_sql, &params)
+            let rows = conn
+                .query(&q.sql, &params)
                 .await
-                .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?
-                .into_row()
+                .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?
+                .into_first_result()
                 .await
-                .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?;
-            row.and_then(|r| r.get::<i32, _>(0)).map(i64::from)
-        } else {
-            None
-        };
-
-        let binds: Vec<Bound> = q
-            .binds
-            .iter()
-            .map(|b| Bound::Str(Some(b.clone())))
-            .collect();
-        let params: Vec<&dyn mssql_driver::ToSql> = binds
-            .iter()
-            .map(|b| b as &dyn mssql_driver::ToSql)
-            .collect();
-        let rows = conn
-            .query(&q.sql, &params)
-            .await
-            .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?
-            .into_first_result()
-            .await
-            .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
-        let ids: Vec<String> = rows
-            .iter()
-            .map(|r| col::<&str>(r, 0, "id").map(str::to_string))
-            .collect::<Result<_, _>>()?;
-        Ok(crate::SearchOutcome { ids, total })
+                .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
+            let ids: Vec<String> = rows
+                .iter()
+                .map(|r| col::<&str>(r, 0, "id").map(str::to_string))
+                .collect::<Result<_, _>>()?;
+            Ok(crate::SearchOutcome { ids, total })
+        }
+        .await;
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+        let _ = conn
+            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await;
+        result
     }
 }
 

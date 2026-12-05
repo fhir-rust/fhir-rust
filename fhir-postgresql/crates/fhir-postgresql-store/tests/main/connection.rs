@@ -232,6 +232,25 @@ async fn child() {
             let err = failure(connect(SslPolicy::Require, None).await);
             assert!(err.contains("no platform trust anchors"), "{err}");
         }
+        // O10.8a: the variable in FHIR_POSTGRESQL_COV_NAMES is unusable.
+        "refused-config" => {
+            let name = std::env::var("FHIR_POSTGRESQL_COV_NAMES").expect("names");
+            let err = pg_config(None).expect_err("should be refused").to_string();
+            assert!(err.contains(&name), "{err}");
+        }
+        "refused-pool" => {
+            let err = failure(connect(SslPolicy::Disable, None).await);
+            assert!(err.contains("FHIR_POSTGRESQL_POOL_SIZE"), "{err}");
+        }
+        "refused-explicit-pool" => {
+            let err = failure(connect(SslPolicy::Disable, Some(0)).await);
+            assert!(err.contains("pool size"), "{err}");
+        }
+        "empty-is-unset" => {
+            let cfg = pg_config(None).expect("cfg");
+            assert_eq!(cfg.get_ports(), [5432]);
+            assert_eq!(cfg.get_options(), Some("-c statement_timeout=30000"));
+        }
         other => panic!("unknown child case {other}"),
     }
     println!("ran child case {case}");
@@ -253,6 +272,35 @@ fn environment_defaults() {
     in_child("no-user", &[], &unset);
     // A malformed mode is an error, never a silent downgrade.
     in_child("bad-sslmode", &[("PGSSLMODE", "sometimes")], &[]);
+}
+
+/// O10.8a: a setting that is present and unusable is an error, never the
+/// default. A mistyped `PGPORT` would otherwise reach another server.
+#[test]
+fn an_unusable_setting_is_refused_not_replaced() {
+    for (name, value) in [
+        ("PGPORT", "54e2"),
+        ("PGPORT", "0"),
+        ("PGPORT", "70000"),
+        ("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS", "30s"),
+        // PostgreSQL reads 0 as no timeout at all.
+        ("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS", "0"),
+    ] {
+        in_child(
+            "refused-config",
+            &[(name, value), ("FHIR_POSTGRESQL_COV_NAMES", name)],
+            &[],
+        );
+    }
+    for value in ["many", "0"] {
+        in_child("refused-pool", &[("FHIR_POSTGRESQL_POOL_SIZE", value)], &[]);
+    }
+    in_child("refused-explicit-pool", &[], &[]);
+    in_child(
+        "empty-is-unset",
+        &[("PGPORT", ""), ("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS", "")],
+        &[],
+    );
 }
 
 #[test]

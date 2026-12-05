@@ -24,6 +24,31 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased
+
+TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
+rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
+[inventory](../doc/post-quantum-cryptography.md)). Classical groups stay on
+offer. **Building now needs a C compiler.** An application that also links
+`ring`, and installs no rustls provider, may have to call
+`CryptoProvider::install_default`.
+
+Only `Encrypt=strict` gains the hybrid; `mssql` still links `ring` (`M14.40`).
+
+Fixed: `installed_checksum` reports a failed read as an error, not as "not installed" (**F-132**).
+
+Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).
+
+Fixed (**F-142**, `M14.42`): a search needing more than 2,098 bound values is refused with `StoreError::Unsupported`, naming the limit. It used to fail with a server error.
+
+Fixed (**F-143**, `R4.5a`): search counts and pages in one snapshot, so `_total` can no longer disagree with the page because of a concurrent write.
+
+Fixed (**F-144**, `O10.4d`): the `reshred_moved` upgrade locks each resource before reading it; a concurrent write could be overwritten with older content.
+
+Fixed (**F-145**, `O10.4e`): the `reshred_moved` upgrade rewrites only resources holding data in a moved column; one saved in the new layout during the upgrade could lose the relocated element. `reshredded` now counts just those. **Stop writers still on the old layout during the upgrade.**
+
+Fixed (**F-146**, `M14.25a`): a pooled connection is reset to `READ COMMITTED` on checkout; an abandoned `get` or search could leave it in `SNAPSHOT` isolation for the next caller.
+
 ## 0.6.6 — 2026-12-03
 
 Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.

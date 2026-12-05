@@ -90,6 +90,25 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
     })
 }
 
+/// `parts` joined by `op`, nested as a balanced tree. SQLite limits the depth of
+/// an expression to 1,000, and a flat chain is as deep as it is long, so 999
+/// values of one parameter were too many (`P6.3b`).
+fn balanced(parts: &[String], op: &str) -> String {
+    match parts {
+        // Nothing to match. Without this arm the split below never ends.
+        [] => "1 = 0".to_string(),
+        [one] => format!("({one})"),
+        [left, right] => format!("({left}{op}{right})"),
+        _ => {
+            let (left, right) = parts.split_at(parts.len() / 2);
+            format!("({}{op}{})", balanced(left, op), balanced(right, op))
+        }
+    }
+}
+
+/// The most values one search may bind (`P6.3b`).
+const MAX_BINDS: usize = 32766;
+
 /// Build `SELECT id FROM base WHERE …` for raw query parameters
 /// (`name` or `name:modifier` → comma-separated values).
 pub fn build_search_sql(
@@ -123,7 +142,7 @@ pub fn build_search_sql(
                     format!("p.\"id\" = ?{}", binds.len())
                 })
                 .collect();
-            wheres.push(format!("({})", ors.join(" OR ")));
+            wheres.push(balanced(&ors, " OR "));
             continue;
         }
         if name == "_lastUpdated" {
@@ -137,7 +156,7 @@ pub fn build_search_sql(
                     &mut binds,
                 )?);
             }
-            wheres.push(format!("({})", ors.join(" OR ")));
+            wheres.push(balanced(&ors, " OR "));
             continue;
         }
         wheres.push(param_predicate(
@@ -148,7 +167,7 @@ pub fn build_search_sql(
     // query, so it is appended after the count SQL is fixed.
     let mut where_clause = String::new();
     if !wheres.is_empty() {
-        where_clause = format!(" WHERE {}", wheres.join(" AND "));
+        where_clause = format!(" WHERE {}", balanced(&wheres, " AND "));
     }
     let count_sql = format!("SELECT count(*) {from}{where_clause}");
     let count_binds = binds.len();
@@ -177,6 +196,15 @@ pub fn build_search_sql(
     sql.push_str(&format!(" LIMIT ?{}", binds.len()));
     binds.push(offset.to_string());
     sql.push_str(&format!(" OFFSET ?{}", binds.len()));
+    // P6.3b: past this the engine fails with an error that reads as a database
+    // fault. The count query's binds are a prefix of these.
+    if binds.len() > MAX_BINDS {
+        return Err(StoreError::Unsupported(format!(
+            "search needs {} bound values; SQLite takes at most {MAX_BINDS}: \
+             ask for fewer values at a time",
+            binds.len()
+        )));
+    }
     Ok(CompiledQuery {
         sql,
         count_sql,
@@ -273,7 +301,7 @@ fn param_predicate(
         if ors.is_empty() {
             return Ok("1 = 0".to_string());
         }
-        return Ok(format!("({})", ors.join(" OR ")));
+        return Ok(balanced(&ors, " OR "));
     }
 
     let (name, modifier) = match rawname.split_once(':') {
@@ -308,7 +336,7 @@ fn param_predicate(
             }
         }
     }
-    Ok(format!("({})", ors.join(" OR ")))
+    Ok(balanced(&ors, " OR "))
 }
 
 /// Is this column declared `ColTy::Bool`? A bare boolean token
@@ -504,6 +532,17 @@ fn target_pred(
                 && let Some(cc) = code
             {
                 pred = format!("({pred} AND «c».\"{cc}\" = {})", b(binds, u));
+            }
+            // P6.2f: a part of the query with no column to test it against
+            // matches nothing; dropping it would answer a wider question. A
+            // Money element has no system column, but its code is an ISO 4217
+            // currency, so that system is implied.
+            if system.is_none() && sys.is_some_and(|s| !s.is_empty() && s != "urn:iso:std:iso:4217")
+            {
+                pred = format!("({pred} AND 1 = 0)");
+            }
+            if code.is_none() && unit.is_some_and(|u| !u.is_empty()) {
+                pred = format!("({pred} AND 1 = 0)");
             }
             Ok(pred)
         }

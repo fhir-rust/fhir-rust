@@ -12,6 +12,27 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased
+
+TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
+rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
+[inventory](../doc/post-quantum-cryptography.md)). Classical groups stay on
+offer. **Building now needs a C compiler.** An application that also links
+`ring`, and installs no rustls provider, may have to call
+`CryptoProvider::install_default`.
+
+`mysql:8.4` as tested accepts only classical groups, so that link is unchanged.
+
+Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).
+
+Fixed (**F-143**, `R4.5a`): search counts and pages in one snapshot, so `_total` can no longer disagree with the page because of a concurrent write.
+
+Fixed (**F-144**, `O10.4d`): the `reshred_moved` upgrade locks each resource before reading it; a concurrent write could be overwritten with older content.
+
+Fixed (**F-145**, `O10.4e`): the `reshred_moved` upgrade rewrites only resources holding data in a moved column; one saved in the new layout during the upgrade could lose the relocated element. `reshredded` now counts just those. **Stop writers still on the old layout during the upgrade.**
+
+Fixed (**F-147**, `P6.3b`): a search needing more bound values than MySQL takes (65,535) is refused as `Unsupported` instead of failing with an engine error.
+
 ## 0.6.5 — 2026-12-03
 
 Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.

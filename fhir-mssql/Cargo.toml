@@ -53,6 +53,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 # with it at the crate root. See deny.toml for the advisories this removed
 # and CHANGELOG.md for the account of what was tried before this existed.
 mssql-driver = { package = "mssql", version = "3.0", default-features = false, features = ["rustls", "tds73", "jiff"] }
+# Named to give the driver a provider with the hybrid post-quantum group
+# X25519MLKEM768: `mssql` falls back to `ring` unless one is installed
+# (doc/post-quantum-cryptography.md).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 # mssql ships no connection pool of its own (unlike mysql_async's Pool or
 # tokio-postgres's deadpool). bb8 is driver-agnostic -- the store implements a

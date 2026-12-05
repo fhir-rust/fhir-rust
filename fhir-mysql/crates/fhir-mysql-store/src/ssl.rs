@@ -148,6 +148,20 @@ pub fn root_ca_from_env() -> Option<String> {
 mod tests {
     use super::*;
 
+    /// `mysql_async` builds its TLS configuration with
+    /// `rustls::ClientConfig::builder()`; so does this. The first group is the
+    /// one whose key share the client sends.
+    #[test]
+    fn the_driver_tls_prefers_the_post_quantum_hybrid() {
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        assert_eq!(
+            config.crypto_provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
+
     /// `O10.7`. Mutation-verified: moving `#[default]` to any other variant
     /// fails this.
     #[test]

@@ -763,3 +763,56 @@ fn the_builder_refuses_missing_digests_and_compares_bounded_columns_directly() {
     );
     assert!(!sql.contains("DBMS_LOB"), "{sql}");
 }
+
+#[tokio::test]
+async fn a_money_search_honours_its_system_and_code() {
+    let Some(store) = installed(&["Invoice"]).await else {
+        return;
+    };
+    for invoice in ["usd", "eur"].map(|id| {
+        json!({"resourceType": "Invoice", "id": id, "status": "issued",
+               "totalGross": {"value": 100, "currency": id.to_uppercase()}})
+    }) {
+        put(&store, &invoice).await;
+    }
+    // A Money element has no system column: its currency is a code in ISO 4217,
+    // so that system is implied and any other matches nothing (P6.2f).
+    for (query, want) in [
+        ("100", &["eur", "usd"][..]),
+        ("100|urn:iso:std:iso:4217|USD", &["usd"]),
+        ("100|urn:iso:std:iso:4217|EUR", &["eur"]),
+        ("100|urn:iso:std:iso:4217|", &["eur", "usd"]),
+        ("100||USD", &["usd"]),
+        ("100|http://unitsofmeasure.org|USD", &[]),
+        ("100|http://unitsofmeasure.org|", &[]),
+    ] {
+        let got = ids(&store, "Invoice", &[("totalgross", query)]).await;
+        assert_eq!(got, want, "totalgross={query}");
+    }
+}
+
+/// P6.3b: a search needing more bound values than the engine takes is refused,
+/// naming the limit; one within it is served.
+#[tokio::test]
+async fn a_search_too_big_for_the_engine_is_refused() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(&store, &json!({"resourceType": "Patient", "id": "a"})).await;
+    let ids = |n: usize| vec![("_id".to_string(), vec!["a"; n].join(","))];
+    let page = store
+        .search_page("Patient", &ids(2000), 10, 0, &[], true, None)
+        .await
+        .expect("2000 values");
+    assert_eq!((page.ids.len(), page.total), (1, Some(1)), "2000 values");
+    match store
+        .search_page("Patient", &ids(65536), 10, 0, &[], true, None)
+        .await
+    {
+        Err(StoreError::Unsupported(msg)) => {
+            assert!(msg.contains("65535"), "{msg}");
+            assert!(!msg.contains("SELECT"), "{msg}");
+        }
+        other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
+    }
+}

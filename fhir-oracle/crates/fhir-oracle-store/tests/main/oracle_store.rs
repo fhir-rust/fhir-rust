@@ -437,3 +437,47 @@ async fn disclosures_are_recorded() {
 
     store.drop_schema().await.expect("drop");
 }
+
+/// A read that fails must not be reported as finding nothing: that turns a
+/// fault into "not installed" or "nothing to delete".
+#[tokio::test]
+async fn a_failed_read_is_an_error_not_an_absence() {
+    let Some(store) = fresh(&["Observation"]).await else {
+        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
+        return;
+    };
+    assert_eq!(
+        store.installed_checksum().await.expect("nothing installed"),
+        None
+    );
+    store.init("failed-reads").await.expect("init");
+    let audit = fhir_oracle_store::Audit::default();
+    store
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("put");
+    assert_eq!(
+        store
+            .delete("Observation", "nobody", &audit)
+            .await
+            .expect("absent"),
+        None
+    );
+
+    // Break the column each read depends on.
+    store
+        .exec_raw("ALTER TABLE \"R5\".\"observation\" RENAME COLUMN \"id\" TO \"moved\"")
+        .await
+        .expect("rename id");
+    let deleted = store.delete("Observation", "obs-1", &audit).await;
+    assert!(deleted.is_err(), "delete: {deleted:?}");
+
+    store
+        .exec_raw("ALTER TABLE \"R5\".\"fhir_oracle_meta\" RENAME COLUMN \"value\" TO \"moved\"")
+        .await
+        .expect("rename value");
+    let checksum = store.installed_checksum().await;
+    assert!(checksum.is_err(), "installed_checksum: {checksum:?}");
+
+    store.drop_schema().await.expect("drop");
+}

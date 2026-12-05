@@ -199,6 +199,9 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
     })
 }
 
+/// The most values one search may bind (`P6.3b`).
+const MAX_BINDS: usize = 65535;
+
 /// Build `SELECT id FROM base WHERE …` for raw query parameters
 /// (`name` or `name:modifier` → comma-separated values).
 pub fn build_search_sql(
@@ -275,6 +278,15 @@ pub fn build_search_sql(
     sql.push_str(&format!(
         " OFFSET {offset} ROWS FETCH NEXT {count} ROWS ONLY"
     ));
+    // P6.3b: past this the engine fails with an error that reads as a database
+    // fault. The count query's binds are a prefix of these.
+    if binds.len() > MAX_BINDS {
+        return Err(StoreError::Unsupported(format!(
+            "search needs {} bound values; Oracle takes at most {MAX_BINDS}: \
+             ask for fewer values at a time",
+            binds.len()
+        )));
+    }
     Ok(CompiledQuery {
         sql,
         count_sql,
@@ -769,6 +781,17 @@ fn target_pred(
             if let (Some(u), Some(cc)) = (unit.filter(|s| !s.is_empty()), code) {
                 let cp = eq_text_col("«c»", cc, adjuncts, cols, u, binds);
                 pred = format!("({pred} AND {cp})");
+            }
+            // P6.2f: a part of the query with no column to test it against
+            // matches nothing; dropping it would answer a wider question. A
+            // Money element has no system column, but its code is an ISO 4217
+            // currency, so that system is implied.
+            if system.is_none() && sys.is_some_and(|s| !s.is_empty() && s != "urn:iso:std:iso:4217")
+            {
+                pred = format!("({pred} AND 1 = 0)");
+            }
+            if code.is_none() && unit.is_some_and(|u| !u.is_empty()) {
+                pred = format!("({pred} AND 1 = 0)");
             }
             Ok(pred)
         }

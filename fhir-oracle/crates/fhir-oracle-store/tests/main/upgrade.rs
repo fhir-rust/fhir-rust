@@ -776,3 +776,203 @@ async fn a_second_reshred_upgrade_carries_nothing() {
         .expect("second upgrade");
     assert_eq!(second.reshredded, 0, "nothing left to carry");
 }
+
+/// O10.4d: the re-shred must lock a resource before reading it. Read first, and a
+/// write that lands in between is overwritten with the older content under the
+/// newer version, which the byte-identical check cannot see.
+///
+/// A second connection locks the last resource while the re-shred works through
+/// the earlier ones, changes it, holds the lock, then commits.
+#[tokio::test]
+async fn a_reshred_reads_a_resource_only_after_locking_it() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(store) = connect(full.clone()).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for id in (0..40)
+        .map(|i| format!("a{i:02}"))
+        .chain(["zz".to_string()])
+    {
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": id, "multipleBirthBoolean": true}),
+                &fhir_oracle_store::Audit::default(),
+            )
+            .await
+            .expect("seed");
+    }
+    drop(store);
+
+    let moved = with_multiple_birth_moved(&full);
+    let store = connect(moved.clone()).await.expect("credentials");
+    let probe = connect(moved.clone()).await.expect("credentials");
+    let writer = connect(moved).await.expect("credentials");
+    let upgrade = tokio::spawn(async move {
+        store
+            .upgrade_with(
+                "moved-sum",
+                fhir_oracle_store::UpgradeOpts {
+                    allow_destructive: true,
+                    reshred_moved: true,
+                },
+            )
+            .await
+    });
+    // The first resource carried means every statement before the re-shred loop
+    // has run.
+    while !probe
+        .get("Patient", "a00")
+        .await
+        .is_ok_and(|got| got.is_some_and(|p| p["multipleBirthBoolean"] == true))
+    {
+        assert!(
+            !upgrade.is_finished(),
+            "the upgrade ended before the writer acted"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    // One block, so one session holds the row lock until it commits.
+    writer
+        .exec_raw(
+            "DECLARE carried NUMBER; \
+             BEGIN \
+               UPDATE \"R5\".\"patient\" SET \"multiple_birth_boolean\" = 0 WHERE \"id\" = 'zz'; \
+               IF SQL%ROWCOUNT <> 1 THEN RAISE_APPLICATION_ERROR(-20001, 'too late'); END IF; \
+               LOOP \
+                 SELECT COUNT(*) INTO carried FROM \"R5\".\"patient_multiple_birth_moved\"; \
+                 EXIT WHEN carried >= 40; \
+                 DBMS_SESSION.SLEEP(0.1); \
+               END LOOP; \
+               DBMS_SESSION.SLEEP(3); \
+               COMMIT; \
+             END;",
+        )
+        .await
+        .expect("write");
+
+    let report = upgrade.await.expect("join").expect("upgrade");
+    assert_eq!(report.reshredded, 41);
+    let got = probe.get("Patient", "zz").await.expect("get").expect("zz");
+    assert_eq!(
+        got["multipleBirthBoolean"], false,
+        "the re-shred wrote back what it had read before the write"
+    );
+}
+
+/// O10.4e: only a resource holding data in a moved column is rewritten.
+#[tokio::test]
+async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(store) = connect(full.clone()).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for doc in [
+        json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true}),
+        json!({"resourceType": "Patient", "id": "nb", "name": [{"family": "Quiet"}]}),
+    ] {
+        store
+            .put(&doc, &fhir_oracle_store::Audit::default())
+            .await
+            .expect("seed");
+    }
+    drop(store);
+    let store = connect(with_multiple_birth_moved(&full))
+        .await
+        .expect("credentials");
+    let report = store
+        .upgrade_with(
+            "moved-sum",
+            fhir_oracle_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await
+        .expect("upgrade");
+    assert_eq!(report.reshredded, 1);
+    for id in ["mb", "nb"] {
+        assert!(
+            store.get("Patient", id).await.expect("get").is_some(),
+            "{id}"
+        );
+    }
+}
+
+/// O10.4e: a resource saved in the new shape while the re-shred runs has nothing
+/// in the old location. Reading it with the old map and rewriting it would drop
+/// the relocated element (F-145).
+#[tokio::test]
+async fn a_write_during_a_reshred_is_not_undone() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(store) = connect(full.clone()).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    for id in (0..40)
+        .map(|i| format!("a{i:02}"))
+        .chain(["zz".to_string()])
+    {
+        let doc = json!({"resourceType": "Patient", "id": id, "multipleBirthBoolean": true});
+        store
+            .put(&doc, &fhir_oracle_store::Audit::default())
+            .await
+            .expect("seed");
+    }
+    drop(store);
+    let moved = with_multiple_birth_moved(&full);
+    let store = connect(moved.clone()).await.expect("credentials");
+    let probe = connect(moved).await.expect("credentials");
+    let upgrade = tokio::spawn(async move {
+        store
+            .upgrade_with(
+                "moved-sum",
+                fhir_oracle_store::UpgradeOpts {
+                    allow_destructive: true,
+                    reshred_moved: true,
+                },
+            )
+            .await
+    });
+    // The first resource carried means every statement before the re-shred loop
+    // has run.
+    while !probe
+        .get("Patient", "a00")
+        .await
+        .is_ok_and(|got| got.is_some_and(|p| p["multipleBirthBoolean"] == true))
+    {
+        assert!(
+            !upgrade.is_finished(),
+            "the upgrade ended before the writer acted"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    let newer = json!({"resourceType": "Patient", "id": "zz", "multipleBirthBoolean": false});
+    probe
+        .put(&newer, &fhir_oracle_store::Audit::default())
+        .await
+        .expect("write");
+
+    let report = upgrade.await.expect("join").expect("upgrade");
+    // 41 would mean the write came after the upgrade had passed, or was rewritten.
+    assert_eq!(report.reshredded, 40);
+    let got = probe.get("Patient", "zz").await.expect("get").expect("zz");
+    assert_eq!(got["multipleBirthBoolean"], false, "the write was undone");
+}

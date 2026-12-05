@@ -770,3 +770,26 @@ async fn disclosures_are_recorded() {
 
     store.drop_schema().await.expect("drop");
 }
+
+/// A read that fails must not be reported as "not installed".
+#[tokio::test]
+async fn a_failed_checksum_read_is_an_error_not_an_absence() {
+    let Some(store) = fresh("failed_reads").await else {
+        eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
+        return;
+    };
+    assert_eq!(
+        store.installed_checksum().await.expect("nothing installed"),
+        None
+    );
+    store.init("failed-reads").await.expect("init");
+
+    store
+        .exec_raw("EXEC sp_rename 'failed_reads.fhir_mssql_meta.value', 'moved', 'COLUMN'")
+        .await
+        .expect("rename");
+    let checksum = store.installed_checksum().await;
+    assert!(checksum.is_err(), "installed_checksum: {checksum:?}");
+
+    store.drop_schema().await.expect("drop");
+}

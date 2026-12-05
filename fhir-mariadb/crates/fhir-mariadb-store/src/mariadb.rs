@@ -517,20 +517,33 @@ impl MariaDbStore {
                     .exec(format!("SELECT `id` FROM {esc}.{base_q} ORDER BY `id`"), ())
                     .await
                     .map_err(db_err)?;
+                let mut reader = self.pool.get_conn().await.map_err(db_err)?;
+                // O10.4e: this resource's moved sources, as one question each.
+                let sources: Vec<String> = moved
+                    .iter()
+                    .filter(|(t, _, _)| old_rm.tables.iter().any(|tt| &tt.name == t))
+                    .map(|(t, c, _)| {
+                        let key = if t == &old_rm.base_table().name {
+                            "id"
+                        } else {
+                            "rid"
+                        };
+                        format!(
+                            "SELECT COUNT(*) FROM {esc}.{} WHERE {} = ? AND {} IS NOT NULL",
+                            quote_ident(t),
+                            quote_ident(key),
+                            quote_ident(c)
+                        )
+                    })
+                    .collect();
                 for id in ids {
-                    let value = match recon_with_map(&mut conn, &esc, old_rm, &id).await? {
-                        Some(v) => v,
-                        // Deleted between the id list and here; nothing to carry.
-                        None => continue,
-                    };
                     let mut tx = conn
                         .start_transaction(mysql_async::TxOpts::default())
                         .await
                         .map_err(db_err)?;
-                    // Lock the row for the move: a concurrent writer would
-                    // otherwise land a new version through the new map between
-                    // the read above and the delete below, and the re-shred
-                    // would write the old one back over it.
+                    // Lock the row **before** reading the resource (O10.4d). A writer
+                    // landing between the read and the delete would have its change
+                    // overwritten by what was read before it.
                     let row: Option<(i64, String)> = tx
                         .exec_first(
                             format!(
@@ -548,6 +561,28 @@ impl MariaDbStore {
                         .await
                         .map_err(db_err)?;
                     let Some((version_id, ts)) = row else {
+                        tx.rollback().await.map_err(db_err)?;
+                        continue;
+                    };
+                    // O10.4e: nothing in a moved source, nothing to carry. This resource may
+                    // already be in the new shape, and rewriting it from the old shape would
+                    // drop what was relocated.
+                    let mut holds = false;
+                    for sql in &sources {
+                        let n: Option<i64> = tx.exec_first(sql, (&id,)).await.map_err(db_err)?;
+                        if count_of(n, "moved source count")? > 0 {
+                            holds = true;
+                            break;
+                        }
+                    }
+                    if !holds {
+                        tx.rollback().await.map_err(db_err)?;
+                        continue;
+                    }
+                    // A second connection, as the read opens its own transaction.
+                    // It does not wait for the lock, and nobody can change the
+                    // row while it is held.
+                    let Some(value) = recon_with_map(&mut reader, &esc, old_rm, &id).await? else {
                         tx.rollback().await.map_err(db_err)?;
                         continue;
                     };
@@ -1733,6 +1768,12 @@ impl MariaDbStore {
         )?;
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
 
+        // R4.5a: one snapshot for the count and the page. The level is named, not
+        // left to the server's default. Read-only, so rolled back.
+        let mut options = mysql_async::TxOpts::default();
+        options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
+        let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
+
         let total = if want_total {
             let binds: Vec<mysql_async::Value> = q
                 .binds
@@ -1740,7 +1781,7 @@ impl MariaDbStore {
                 .take(q.count_binds)
                 .map(|b| mysql_async::Value::Bytes(b.clone().into()))
                 .collect();
-            let n: Option<i64> = conn
+            let n: Option<i64> = tx
                 .exec_first(&q.count_sql, mysql_async::Params::Positional(binds))
                 .await
                 .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?;
@@ -1754,10 +1795,11 @@ impl MariaDbStore {
             .iter()
             .map(|b| mysql_async::Value::Bytes(b.clone().into()))
             .collect();
-        let ids: Vec<String> = conn
+        let ids: Vec<String> = tx
             .exec(&q.sql, mysql_async::Params::Positional(binds))
             .await
             .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
+        tx.rollback().await.map_err(db_err)?;
         Ok(crate::SearchOutcome { ids, total })
     }
 }
@@ -2163,11 +2205,12 @@ async fn recon_with_map(
     // *transaction*, and this code had none — a reader observed `name` from
     // one version beside `telecom` from the next (audit F-21).
     //
-    // Read-only, so it is rolled back rather than committed at each exit.
-    let mut tx = conn
-        .start_transaction(mysql_async::TxOpts::default())
-        .await
-        .map_err(db_err)?;
+    // Read-only, so it is rolled back rather than committed at each exit. The
+    // level is named: under a SERIALIZABLE server default these reads would
+    // lock, and the re-shred holds this row on another connection.
+    let mut options = mysql_async::TxOpts::default();
+    options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
+    let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
 
     let present: Option<i64> = tx
         .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (id,))

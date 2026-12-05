@@ -329,7 +329,8 @@ impl SqliteStore {
                     [],
                     |r| r.get::<_, String>(0),
                 )
-                .ok();
+                .optional()
+                .store()?;
             Ok(v)
         })
         .await
@@ -596,7 +597,34 @@ impl SqliteStore {
                         let rows = st.query_map([], |r| r.get::<_, String>(0)).store()?;
                         rows.collect::<Result<_, _>>().store()?
                     };
+                    // O10.4e: this resource's moved sources, as one question each.
+                    let sources: Vec<String> = moved
+                        .iter()
+                        .filter(|(t, _, _)| old_rm.tables.iter().any(|tt| &tt.name == t))
+                        .map(|(t, c, _)| {
+                            let key = if t == &old_rm.base_table().name {
+                                "id"
+                            } else {
+                                "rid"
+                            };
+                            format!("SELECT COUNT(*) FROM \"{esc2}\".\"{t}\" WHERE \"{key}\" = ?1 AND \"{c}\" IS NOT NULL")
+                        })
+                        .collect();
                     for id in ids {
+                        // O10.4e: nothing in a moved source, nothing to carry. This resource may
+                        // already be in the new shape, and rewriting it from the old shape would
+                        // drop what was relocated.
+                        let mut holds = false;
+                        for sql in &sources {
+                            let n: i64 = tx.query_row(sql, [&id], |r| r.get(0)).store()?;
+                            if n > 0 {
+                                holds = true;
+                                break;
+                            }
+                        }
+                        if !holds {
+                            continue;
+                        }
                         let input = fetch_recon_input(&tx, &esc2, old_rm, &id)?;
                         let value =
                             fhir_sqlite_map::reconstruct::reconstruct(old_rm, &input, Some(&id))?;
@@ -1789,6 +1817,41 @@ mod tests {
         }
     }
 
+    // A read that fails is not a read that found nothing: reporting one as the
+    // other turns a fault into "no such version" or "not installed".
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_read_is_an_error_not_an_absence() {
+        let dir = scratch("failed-reads");
+        let store = SqliteStore::open(dir.join("fhir.sqlite"), bundled_map("r5"))
+            .await
+            .unwrap();
+        store.init("failed-reads").await.unwrap();
+        assert!(matches!(
+            store.vread("Patient", "nobody", 1).await,
+            Ok(None)
+        ));
+        assert!(matches!(
+            store.history_canon("Patient", "nobody", 1).await,
+            Ok(None)
+        ));
+
+        {
+            let mut c = store.conn.lock().await;
+            deny_reads_from(&mut c, "patient_history");
+        }
+        let version = store.vread("Patient", "nobody", 1).await;
+        assert!(version.is_err(), "vread: {version:?}");
+        let canon = store.history_canon("Patient", "nobody", 1).await;
+        assert!(canon.is_err(), "history_canon: {canon:?}");
+        {
+            let mut c = store.conn.lock().await;
+            allow_all(&mut c);
+            deny_reads_from(&mut c, "fhir_sqlite_meta");
+        }
+        let checksum = store.installed_checksum().await;
+        assert!(checksum.is_err(), "installed_checksum: {checksum:?}");
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn corrupted_schema_objects_surface_specific_read_and_audit_errors() {
         let dir = scratch("fault-injection");
@@ -2684,7 +2747,8 @@ impl SqliteStore {
                 rusqlite::params![&id, version_id],
                 |r| r.get::<_, Option<String>>(0),
             )
-            .ok()
+            .optional()
+            .store()?
             .flatten())
         })
         .await
@@ -3633,7 +3697,8 @@ impl SqliteStore {
                         ))
                     },
                 )
-                .ok();
+                .optional()
+                .store()?;
             let Some((version_id, last_updated, op, raw)) = row else {
                 return Ok(None);
             };
@@ -3921,7 +3986,11 @@ impl SqliteStore {
         let conn = self.conn.clone();
 
         tokio::task::spawn_blocking(move || -> Result<Page, StoreError> {
-            let c = conn.blocking_lock();
+            let guard = conn.blocking_lock();
+            // R4.5a: one snapshot for the count and the page. The mutex hides a
+            // write through this handle, not through a second connection.
+            // Dropped, so rolled back: this only reads.
+            let c = guard.unchecked_transaction().store()?;
 
             let total = if want_total {
                 // The count query uses only the leading binds; the paging binds

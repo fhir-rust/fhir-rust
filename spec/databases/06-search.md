@@ -30,6 +30,11 @@
   stored value. Where the end would fall after year 9999, it is the last
   microsecond of 9999, excluded. Every port takes the unit from
   `fhir_store::search` (`date_bounds_utc`, `date_step_micros`).
+- **P6.2f** A quantity query's `system` or `code` that has no column to be
+  tested against MUST NOT be dropped. A `Money` element has no `system`
+  column and its code is an ISO 4217 currency, so the system
+  `urn:iso:std:iso:4217` is implied there; any other system matches nothing
+  (**F-133**).
 - **P6.3** Result parameters: `_count` (default 50, max 1000), paging via opaque
   cursor, `_sort` on searchable params, `_id`, `_lastUpdated`,
   `_total=accurate|estimate`, `_include`/`_revinclude` (single hop).
@@ -40,6 +45,12 @@
   MUST be refused as unsupported, naming the reason; such a sort is paged by
   offset. The cursor comparison MUST use the collation the `ORDER BY` uses.
   The cursor never narrows `_total`.
+- **P6.3b** *(added 2026-12-05, audit **F-147**)* A search within the engine's
+  limit on bound values MUST run, however its values are distributed among
+  parameters, and one beyond it MUST be refused as unsupported, naming the
+  limit. The limits applied are 32,766 on SQLite, 65,535 on PostgreSQL, MySQL,
+  MariaDB and Oracle, and 2,098 on SQL Server (`M14.42`); each counts the
+  values for paging where those are bound.
 - **P6.4** The generator MUST emit indexes for: every base-table search column,
   every child-table foreign key + `ords`, reference `(ref_type, ref_id)` pairs,
   and token `(system, code)` pairs.

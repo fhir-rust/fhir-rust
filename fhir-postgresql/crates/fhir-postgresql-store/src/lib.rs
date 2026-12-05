@@ -411,21 +411,39 @@ impl SslPolicy {
     }
 }
 
+/// A numeric setting from the environment. Unset or empty is `None`; anything
+/// else must parse, so a typing mistake is not replaced by a default (M14.18a).
+fn env_setting<T: std::str::FromStr>(name: &str) -> Result<Option<T>, StoreError> {
+    let Some(raw) = std::env::var_os(name).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    raw.to_str()
+        .and_then(|v| v.parse().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            StoreError::Other(format!(
+                "{name}={} is not a usable value: expected a positive whole number in range",
+                raw.display()
+            ))
+        })
+}
+
 /// Connection pool size, configurable rather than compiled in (spec O10.8).
 ///
 /// An explicit value wins over `FHIR_POSTGRESQL_POOL_SIZE`, which wins over the
 /// default: a flag the operator typed should not be silently overridden by an
 /// environment variable they inherited.
-fn pool_size(explicit: Option<usize>) -> usize {
-    explicit
-        .filter(|n| *n > 0)
-        .or_else(|| {
-            std::env::var("FHIR_POSTGRESQL_POOL_SIZE")
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|n| *n > 0)
-        })
-        .unwrap_or(16)
+fn pool_size(explicit: Option<usize>) -> Result<usize, StoreError> {
+    if let Some(n) = explicit {
+        return match n {
+            0 => Err(StoreError::Other("a pool size of 0 serves nothing".into())),
+            n => Ok(n),
+        };
+    }
+    Ok(
+        env_setting::<std::num::NonZeroUsize>("FHIR_POSTGRESQL_POOL_SIZE")?
+            .map_or(16, std::num::NonZeroUsize::get),
+    )
 }
 
 /// Trust anchors for the database connection: `PGSSLROOTCERT` when set,
@@ -470,6 +488,17 @@ fn root_store() -> Result<rustls::RootCertStore, StoreError> {
     Ok(roots)
 }
 
+/// The TLS provider for the database connection: the one the application
+/// installed process-wide, if any, and otherwise aws-lc-rs with its default
+/// groups, whose first is the hybrid post-quantum `X25519MLKEM768`. No group
+/// list is pinned here, and classical groups stay on offer, so an older server
+/// still connects.
+fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+}
+
 /// Build a tokio-postgres config from the standard PG* environment
 /// variables, or parse an explicit DSN.
 pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError> {
@@ -485,10 +514,7 @@ pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError
         .unwrap_or_else(|| "postgres".into());
     cfg.host(std::env::var("PGHOST").as_deref().unwrap_or("localhost"));
     cfg.port(
-        std::env::var("PGPORT")
-            .ok()
-            .and_then(|p| p.parse().ok())
-            .unwrap_or(5432),
+        env_setting::<std::num::NonZeroU16>("PGPORT")?.map_or(5432, std::num::NonZeroU16::get),
     );
     cfg.dbname(std::env::var("PGDATABASE").as_deref().unwrap_or(&user));
     if let Ok(pw) = std::env::var("PGPASSWORD") {
@@ -496,10 +522,9 @@ pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError
     }
     cfg.user(&user);
     // Runaway statements must die server-side; overridable, never unset.
-    let stmt_ms: u64 = std::env::var("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(30_000);
+    // Zero is refused with the rest: to PostgreSQL it means no timeout.
+    let stmt_ms = env_setting::<std::num::NonZeroU64>("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS")?
+        .map_or(30_000, std::num::NonZeroU64::get);
     cfg.options(format!("-c statement_timeout={stmt_ms}"));
     Ok(cfg)
 }
@@ -543,7 +568,9 @@ impl Store {
                 } else {
                     tokio_postgres::config::SslMode::Prefer
                 });
-                let tls_cfg = rustls::ClientConfig::builder()
+                let tls_cfg = rustls::ClientConfig::builder_with_provider(tls_provider())
+                    .with_safe_default_protocol_versions()
+                    .map_err(|e| StoreError::Other(format!("TLS provider: {e}")))?
                     .with_root_certificates(root_store()?)
                     .with_no_client_auth();
                 let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls_cfg);
@@ -553,7 +580,7 @@ impl Store {
         // A bounded wait: exhaustion surfaces as 503 + Retry-After at the
         // API layer instead of queueing unboundedly (spec O10.3).
         let pool = Pool::builder(mgr)
-            .max_size(pool_size(pool))
+            .max_size(pool_size(pool)?)
             .wait_timeout(Some(std::time::Duration::from_secs(2)))
             .runtime(deadpool_postgres::Runtime::Tokio1)
             .build()
@@ -898,6 +925,19 @@ impl Store {
                     .iter()
                     .map(|r| r.get(0))
                     .collect();
+                // O10.4e: this resource's moved sources, as one question each.
+                let sources: Vec<String> = moved
+                    .iter()
+                    .filter(|(t, _, _)| old_rm.tables.iter().any(|tt| &tt.name == t))
+                    .map(|(t, c, _)| {
+                        let key = if t == &old_rm.base_table().name {
+                            "id"
+                        } else {
+                            "rid"
+                        };
+                        format!("SELECT COUNT(*) FROM \"{s}\".\"{t}\" WHERE \"{key}\" = $1 AND \"{c}\" IS NOT NULL")
+                    })
+                    .collect();
                 for id in ids {
                     let tx = client.transaction().await?;
                     // Lock the row for the duration: a concurrent writer
@@ -921,6 +961,21 @@ impl Store {
                     };
                     let version_id: i64 = row.get(0);
                     let ts: String = row.get(1);
+                    // O10.4e: nothing in a moved source, nothing to carry. This resource may
+                    // already be in the new shape, and rewriting it from the old shape would
+                    // drop what was relocated.
+                    let mut holds = false;
+                    for sql in &sources {
+                        let n: i64 = tx.query_one(sql, &[&id]).await?.get(0);
+                        if n > 0 {
+                            holds = true;
+                            break;
+                        }
+                    }
+                    if !holds {
+                        tx.commit().await?;
+                        continue;
+                    }
                     let Some(got) = self.get_in_map(&tx, old_rm, &id).await? else {
                         tx.commit().await?;
                         continue;
@@ -3014,3 +3069,14 @@ fn parse_ords(s: &str) -> Result<Vec<i16>, StoreError> {
 }
 
 use futures_util::future::join_all as futures_join_all;
+
+#[cfg(test)]
+mod tls_tests {
+    #[test]
+    fn the_database_tls_prefers_the_post_quantum_hybrid() {
+        assert_eq!(
+            super::tls_provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
+}

@@ -19,6 +19,25 @@ Where this file and a README disagreed, this file was right — that was
 [`audit.md`](audit.md) **F-01**, now fixed, so the six READMEs should agree with
 this table. If one does not, the README is the defect.
 
+## Hosted CI
+
+Read from the workflow logs on 2026-12-05. Every workflow's latest run on `main`
+succeeded. Counts are each port's **store crate** integration suite
+(`tests/main`) against a live engine at commit `e924fff`, 2026-12-04. Where a
+count elsewhere in this file differs, it is as of the date beside it.
+
+| Port | Engine in CI | Store tests passed | Run |
+| --- | --- | --- | --- |
+| `fhir-postgresql` | PostgreSQL 18 | 70 | 47320716130 |
+| `fhir-sqlite` | bundled SQLite | 80 | 47320716109 |
+| `fhir-mysql` | MySQL 8.4 | 75 | 47320716019 |
+| `fhir-mariadb` | MariaDB 11.4 | 73 | 47320716051 |
+| `fhir-mssql` | SQL Server 2022 | 57 | 47320716124 |
+| `fhir-oracle` | Oracle 26ai Free 23.26.4.0.0 | 57 | 47320716056 |
+
+None failed or was ignored. This says nothing about changes made after that
+commit.
+
 ## Conformance level
 
 Per `C0.8`. The level is a claim about what has been **verified for that port**,
@@ -26,7 +45,7 @@ not about what its code contains.
 
 | Port | Level | Basis |
 | --- | --- | --- |
-| `fhir-postgresql` | **Reference** | full store, 11 test files (`audit`, `bench`, `chain_portability`, `concurrency`, `history_page`, `live`, `m2_semantics`, `redaction`, `search_semantics`, `ssl_default`, `upgrade`), 24 test functions. Live PostgreSQL 18 gate **re-run 2026-08-03**: 1,200 live corpus round-trips (400 per release), 0 failures. Until **F-55** that gate could not resolve its inputs at all — `db.sh` pointed at the ancestor project's path — so the live half of this level had no evidence in this repository |
+| `fhir-postgresql` | **Reference** | full store. Live PostgreSQL 18 gate **re-run 2026-08-03**: 1,200 live corpus round-trips (400 per release), 0 failures. Until **F-55** that gate could not resolve its inputs at all — `db.sh` pointed at the ancestor project's path — so the live half of this level had no evidence in this repository |
 | `fhir-sqlite` | **Store**, nearing Reference | native store; tests incl. concurrency, redaction, round-trip-by-type, and upgrade+backfill, none needing a server; some operations return `Unsupported`. A boolean-token search defect (`active=true` silently matching nothing — SQLite's TEXT/INTEGER affinity rule never converts the word `"true"`) was found and fixed 2026-08-04, **F-71**, adding one test |
 | `fhir-mysql` | **Store** | native store + search; **102** tests incl. round-trip-by-type, concurrency, redaction, upgrade+backfill and the new live TLS suite, green against live MySQL 8.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
 | `fhir-mariadb` | **Store** | native store + search; same suites, **102** tests, green against live MariaDB 11.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
@@ -223,9 +242,9 @@ live-confirmed.
 | `O10.4a` backfill on fold change | • | • | • | • | • | • | **F-15** fixed on all six ports, live-verified by a `tests/upgrade.rs` on each; oracle last, 2026-08-09 (**F-47** step 1) |
 | `O10.7` encrypted transport | • | — | • | • | • | ? | all four networked ports **default to verifying**. pg since **F-17** (`tests/ssl_default.rs`); mysql/mariadb since **F-54**, which also had to enable the `rustls-tls` Cargo feature — `minimal` excluded TLS entirely. Live-verified on MySQL 8.4 and MariaDB 11.4 by asserting `VERIFY_IDENTITY` **rejects** a self-signed certificate; mutation-verified both ways. `—` for SQLite (embedded file, no connection); oracle `?` — the store exists now (**F-68**) but transport security is undecided (`M14.22`). mssql `•` since 2026-08-29 (**F-67** closed): `tests/ssl_live.rs` proves the trust/no-trust *mechanism* works (`TrustServerCertificate=false` reproducibly rejects `azure-sql-edge`'s self-signed certificate; `=true` accepts it), and the certificate-parsing code in that dependency chain — which used to carry three unpatched CVEs reaching the shipping `fhir-mssql-store` crate — is current: the driver switched from `tiberius` to `mssql`, a fork maintained to carry the fixes forward, resolving `rustls-webpki 0.103.15` |
 | `O10.10` supply-chain evidence | • | • | • | • | • | • | `deny.toml` + CI in all six |
-| `O10.12` CI runs target engine | ~ | ~ | ~ | ~ | ~ | — | each port's CI now lives at the repository root (`<port>-ci.yml`, F-49 closed 2026-08-06) and provisions the right engine (mssql SQL Server 2022; oracle's gate stays removed rather than faked, F-06). Still `~`, not `•`: no hosted run has executed yet — the cells turn `•` when the first push runs them green |
+| `O10.12` CI runs target engine | • | • | • | • | • | • | each port's workflow ran green on a hosted runner at `e924fff` (2026-12-04) against its own engine, with `REQUIRE_DB` set so a missing server fails: PostgreSQL 18, bundled SQLite, MySQL 8.4, MariaDB 11.4, SQL Server 2022, Oracle 26ai Free 23.26.4.0.0. `scripts/db.sh` defaults to the same images; on arm64, SQL Server needs the documented `azure-sql-edge` override. See [Hosted CI](#hosted-ci) |
 | `T11.1` corpus round-trip | • | • | • | • | ? | ? | |
-| `T11.2` live gate | • | • | • | • | • | • | mssql: 36 of 36 store-crate tests green against live `azure-sql-edge`, 0 `#[ignore]`d, plus the DDL test (earlier revisions said 23, then 33 — counts from before `upgrade.rs` grew, F-74; the last three are F-47 step 4's conversion tests). oracle: 20 of 20 store-crate tests (7 `oracle_store.rs`: `init`/`put`-`get`/rewrite/`history`-`vread`-`delete`-`verify_audit`/`purge`/`search`/`log_access`; 12 `upgrade.rs`; 1 `root_extension.rs`) green against live `gvenzl/oracle-free:23-slim-faststart`, 0 ignored, run `--test-threads=1` (**F-68**, **F-15**, **F-85**) |
+| `T11.2` live gate | • | • | • | • | • | • | green on all six in hosted CI; counts under [Hosted CI](#hosted-ci). Oracle runs `--test-threads=1`: its tests share one schema (`M14.5`) |
 | `T11.6` concurrency adversarial | • | • | ~ | ~ | • | ~ | MySQL, MariaDB, and SQL Server cover torn reads and version assignment. Oracle covers torn reads in `tests/oracle_store.rs` on 26ai Free 23.26.2.0.0. Oracle racing writers (`H5.4`) remain unverified. |
 | `T11.7` redaction | • | • | • | • | • | — | `redaction.rs` on all five; found **F-23** on three of them. mssql: run at `DEBUG`, not `TRACE` — `tiberius`'s own packet tracing logs raw row content at `TRACE`, outside this store's control, so that ceiling cannot be promised (see `redaction.rs`'s module doc). oracle has no `redaction.rs` yet |
 | `T11.8` audit assertions | • | ~ | ~ | ~ | • | ~ | corrected: all assert chain verification, disclosure logging, append-only, and erasure. Missing on sqlite/mysql/mariadb/oracle: per-algorithm independent tamper detection, and truncated-chain-vs-checkpoint. mssql now asserts per-algorithm detection across all **three** signals (sha256, sha3-256, hmac-sha256) — the hmac check did not exist before this pass (**F-65**) — but still has no checkpoint |
@@ -311,8 +330,8 @@ way mssql did, by connecting a store and running it (**F-68**).
   share of **F-15** — live-verified by `tests/upgrade.rs` (16 tests), and
   genuinely atomic (`M14.35`) unlike `fhir-mysql`/`fhir-mariadb`'s equivalent,
   since T-SQL DDL is transactional. What remains, in rough order:
-  verification against full SQL Server rather than `azure-sql-edge`
-  (`M14.31`); and the unindexable-column decision (`M14.16`).
+  the Schema-level claim over full SQL Server, which hosted CI now exercises
+  (`M14.31`, [Hosted CI](#hosted-ci)); and the unindexable-column decision (`M14.16`).
 - **`fhir-oracle` → Reference.** Reached Store this pass (**F-68**): Oracle
   Instant Client installed on the host, a real `scripts/db.sh` and
   `tests/oracle_store.rs` built, and four real defects found and fixed by

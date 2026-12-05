@@ -254,3 +254,64 @@ async fn racing_writers_get_distinct_versions_and_a_verifiable_chain() {
         "the chain does not verify after concurrent appends: {breaks:?}"
     );
 }
+
+/// R4.5a: `_total` and the page it describes come from one snapshot, whatever is
+/// being written meanwhile.
+#[tokio::test]
+async fn a_total_agrees_with_its_page_under_concurrent_writes() {
+    let Some(store) = fresh("fhir_mysql_conc_total").await else {
+        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+        return;
+    };
+    for id in ["a", "b"] {
+        store
+            .put(&patient(id, 0), &fhir_mysql_store::Audit::default())
+            .await
+            .expect("seed");
+    }
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer = tokio::spawn({
+        let (store, done) = (store.clone(), done.clone());
+        async move {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                store
+                    .put(
+                        &json!({"resourceType": "Patient", "id": "flicker"}),
+                        &fhir_mysql_store::Audit::default(),
+                    )
+                    .await
+                    .expect("put");
+                store
+                    .delete("Patient", "flicker", &fhir_mysql_store::Audit::default())
+                    .await
+                    .expect("delete");
+            }
+        }
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    let mut torn = Vec::new();
+    // Until both sizes have been seen, so the writer is known to have overlapped.
+    for i in 0..5000 {
+        let page = store
+            .search_page("Patient", &[], 100, 0, &[], true, None)
+            .await
+            .expect("search");
+        seen.insert(page.ids.len());
+        if page.total != i64::try_from(page.ids.len()).ok() {
+            torn.push((page.total, page.ids.len()));
+        }
+        if i >= 300 && seen.len() > 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    writer.await.expect("writer");
+    assert!(seen.len() > 1, "the writer never overlapped: {seen:?}");
+    assert!(
+        torn.is_empty(),
+        "(_total, page length) disagreed {} times: {:?}",
+        torn.len(),
+        torn.first()
+    );
+}

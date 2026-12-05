@@ -252,6 +252,25 @@ fn write_meta_chunked(
 }
 
 /// Read a value `write_meta_chunked` wrote, reassembling chunks.
+/// The row a single-row query found. Only "no data" is absence; every other
+/// failure is an error, never "not there".
+fn found(row: oracle::Result<oracle::Row>) -> Result<Option<oracle::Row>, StoreError> {
+    match row {
+        Ok(r) => Ok(Some(r)),
+        Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => Ok(None),
+        Err(e) => Err(db_err(e)),
+    }
+}
+
+/// As [`found`], for the meta table, which does not exist before the first
+/// install (ORA-00942).
+fn found_meta(row: oracle::Result<oracle::Row>) -> Result<Option<oracle::Row>, StoreError> {
+    match row {
+        Err(e) if e.db_error().is_some_and(|d| d.code() == 942) => Ok(None),
+        other => found(other),
+    }
+}
+
 fn read_meta_chunked(
     conn: &Connection,
     meta: &str,
@@ -261,9 +280,9 @@ fn read_meta_chunked(
         &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
         &[&key],
     );
-    let base: Option<String> = match row {
-        Ok(r) => col_opt(&r, 0, "value")?,
-        Err(_) => None,
+    let base: Option<String> = match found_meta(row)? {
+        Some(r) => col_opt(&r, 0, "value")?,
+        None => None,
     };
     let Some(base) = base else { return Ok(None) };
     let Some(n) = base.strip_prefix("chunks:") else {
@@ -275,12 +294,12 @@ fn read_meta_chunked(
     let mut out = String::new();
     for i in 0..n {
         let k = format!("{key}.{i}");
-        let chunk: Option<String> = match conn.query_row(
+        let chunk: Option<String> = match found(conn.query_row(
             &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
             &[&k.as_str()],
-        ) {
-            Ok(r) => r.get::<usize, Option<String>>(0).unwrap_or(None),
-            Err(_) => None,
+        ))? {
+            Some(r) => col_opt(&r, 0, "value")?,
+            None => None,
         };
         let chunk = chunk.ok_or_else(|| {
             StoreError::Other(format!("meta value {key:?} is missing chunk {i} of {n}"))
@@ -440,9 +459,9 @@ impl OracleStore {
                 &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
                 &[&"checksum"],
             );
-            match row {
-                Ok(r) => col_opt(&r, 0, "value"),
-                Err(_) => Ok(None),
+            match found_meta(row)? {
+                Some(r) => col_opt(&r, 0, "value"),
+                None => Ok(None),
             }
         })
         .await
@@ -664,10 +683,25 @@ impl OracleStore {
                             }
                             out
                         };
+                        // O10.4e: this resource's moved sources, as one question each.
+                        let sources: Vec<String> = moved
+                            .iter()
+                            .filter(|(t, _, _)| old_rm.tables.iter().any(|tt| &tt.name == t))
+                            .map(|(t, c, _)| {
+                                let key = if t == &old_rm.base_table().name {
+                                    "id"
+                                } else {
+                                    "rid"
+                                };
+                                format!(
+                                    "SELECT COUNT(*) FROM {s_q}.{} WHERE {} = :1 AND {} IS NOT NULL",
+                                    quote_ident(t),
+                                    quote_ident(key),
+                                    quote_ident(c)
+                                )
+                            })
+                            .collect();
                         for id in ids {
-                            let Some(value) = recon_with_map(&conn, &s_q, old_rm, &id)? else {
-                                continue;
-                            };
                             let row = conn.query_row(
                                 &format!(
                                     "SELECT \"version_id\", \
@@ -677,7 +711,31 @@ impl OracleStore {
                                 ),
                                 &[&id],
                             );
-                            let Ok(row) = row else { continue };
+                            // Gone since the id was listed: nothing to carry.
+                            // A failed read must stop the upgrade.
+                            let Some(row) = found(row)? else { continue };
+                            // O10.4e: nothing in a moved source, nothing to carry. This resource may
+                            // already be in the new shape, and rewriting it from the old shape would
+                            // drop what was relocated.
+                            let mut holds = false;
+                            for sql in &sources {
+                                let n: i64 = conn
+                                    .query_row_as::<i64>(sql, &[&id])
+                                    .map_err(db_err)?;
+                                if n > 0 {
+                                    holds = true;
+                                    break;
+                                }
+                            }
+                            if !holds {
+                                conn.rollback().map_err(db_err)?;
+                                continue;
+                            }
+                            // Read only now that the row is locked (O10.4d).
+                            let Some(value) = recon_with_map(&conn, &s_q, old_rm, &id)? else {
+                                conn.rollback().map_err(db_err)?;
+                                continue;
+                            };
                             let version_id: i64 = row.get(0).map_err(db_err)?;
                             let ts: String = row.get(1).map_err(db_err)?;
                             conn.execute(
@@ -902,8 +960,9 @@ impl OracleStore {
                  WHERE constraint_type = 'R'",
                 &[],
             );
-            if let Ok(rows) = fks {
-                for row in rows {
+            {
+                // A listing that fails must not read as "nothing to drop".
+                for row in fks.map_err(db_err)? {
                     let row = row.map_err(db_err)?;
                     let cname: String = col(&row, 0, "constraint_name")?;
                     let tname: String = col(&row, 1, "table_name")?;
@@ -925,8 +984,8 @@ impl OracleStore {
             // say — standing with their rows but without their FKs, and a
             // later re-shred collided with that residue (ORA-00001).
             let tables = conn.query("SELECT table_name FROM user_tables", &[]);
-            if let Ok(rows) = tables {
-                for row in rows {
+            {
+                for row in tables.map_err(db_err)? {
                     let row = row.map_err(db_err)?;
                     let tname: String = col(&row, 0, "table_name")?;
                     let _ = conn.execute(
@@ -1023,10 +1082,10 @@ fn put_in_tx(
     // writer for the same id blocks here rather than racing the tip read
     // below. A create has no base row to lock; racing creates of the same id
     // still resolve on the history table's primary key.
-    let _lock = conn.query_row(
+    found(conn.query_row(
         &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
         &[&id],
-    );
+    ))?;
 
     let prev_row = conn.query_row(
         &format!(
@@ -1038,12 +1097,11 @@ fn put_in_tx(
     );
     let (version_id, prev_256, prev_3): ChainTip = chain_tip(prev_row)?;
 
-    let existed = conn
-        .query_row(
-            &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-            &[&id],
-        )
-        .is_ok();
+    let existed = found(conn.query_row(
+        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
+        &[&id],
+    ))?
+    .is_some();
     if existed {
         conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
             .map_err(db_err)?;
@@ -1289,16 +1347,15 @@ fn delete_in_tx(
     id: &str,
     audit: &crate::Audit,
 ) -> Result<Option<i64>, StoreError> {
-    let _lock = conn.query_row(
+    found(conn.query_row(
         &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
         &[&id],
-    );
-    let existed = conn
-        .query_row(
-            &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-            &[&id],
-        )
-        .is_ok();
+    ))?;
+    let existed = found(conn.query_row(
+        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
+        &[&id],
+    ))?
+    .is_some();
     if !existed {
         return Ok(None);
     }
@@ -1846,30 +1903,42 @@ impl OracleStore {
             conn.execute("ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY", &[])
                 .map_err(db_err)?;
 
-            let total = if want_total {
-                let binds: Vec<crate::oracle_search::Bind> =
-                    q.binds.iter().take(q.count_binds).cloned().collect();
-                let params: Vec<Bound> = binds.into_iter().map(bind_to_bound).collect();
-                let refs: Vec<&dyn ToSql> = params.iter().map(|b| b as &dyn ToSql).collect();
-                let row = conn
-                    .query_row(&q.count_sql, &refs)
-                    .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?;
-                Some(count_of(&row, "search count")?)
-            } else {
-                None
-            };
+            // R4.5a: one snapshot for the count and the page, as in `get`
+            // (`M14.19`). Read-only, so it cannot fail to serialize.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
+                .map_err(db_err)?;
+            let result = (|| -> Result<crate::SearchOutcome, StoreError> {
+                let total = if want_total {
+                    let binds: Vec<crate::oracle_search::Bind> =
+                        q.binds.iter().take(q.count_binds).cloned().collect();
+                    let params: Vec<Bound> = binds.into_iter().map(bind_to_bound).collect();
+                    let refs: Vec<&dyn ToSql> = params.iter().map(|b| b as &dyn ToSql).collect();
+                    let row = conn
+                        .query_row(&q.count_sql, &refs)
+                        .map_err(|e| StoreError::Other(format!("count: {e}\n{}", q.count_sql)))?;
+                    Some(count_of(&row, "search count")?)
+                } else {
+                    None
+                };
 
-            let params: Vec<Bound> = q.binds.iter().cloned().map(bind_to_bound).collect();
-            let refs: Vec<&dyn ToSql> = params.iter().map(|b| b as &dyn ToSql).collect();
-            let rows = conn
-                .query(&q.sql, &refs)
-                .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
-            let mut ids = Vec::new();
-            for row in rows {
-                let row = row.map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
-                ids.push(col(&row, 0, "id")?);
+                let params: Vec<Bound> = q.binds.iter().cloned().map(bind_to_bound).collect();
+                let refs: Vec<&dyn ToSql> = params.iter().map(|b| b as &dyn ToSql).collect();
+                let rows = conn
+                    .query(&q.sql, &refs)
+                    .map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
+                let mut ids = Vec::new();
+                for row in rows {
+                    let row =
+                        row.map_err(|e| StoreError::Other(format!("search: {e}\n{}", q.sql)))?;
+                    ids.push(col(&row, 0, "id")?);
+                }
+                Ok(crate::SearchOutcome { ids, total })
+            })();
+            if let Err(err) = conn.rollback() {
+                let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
+                return Err(db_err(err));
             }
-            Ok(crate::SearchOutcome { ids, total })
+            result
         })
         .await
         .map_err(join_err)?

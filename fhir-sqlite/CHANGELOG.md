@@ -12,6 +12,18 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased
+
+Fixed: `vread`, `history_canon` and `installed_checksum` report a failed read as an error, not as nothing found (**F-132**).
+
+Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).
+
+Fixed (**F-143**, `R4.5a`): search counts and pages in one snapshot, so `_total` can no longer disagree with the page because of a concurrent write.
+
+Fixed (**F-145**, `O10.4e`): the `reshred_moved` upgrade rewrites only resources holding data in a moved column; one saved in the new layout during the upgrade could lose the relocated element. `reshredded` now counts just those. **Stop writers still on the old layout during the upgrade.**
+
+Fixed (**F-147**, `P6.3b`): a search needing more bound values than SQLite takes (32,766) is refused as `Unsupported` instead of failing with an engine error, and up to that limit it now runs; before, 999 values of one parameter failed.
+
 ## 0.6.7 — 2026-12-03
 
 Requires `fhir-store` 0.3.7. Release gates (`agents/release.md` §§1–4) were run before publishing.
