@@ -37,6 +37,21 @@ pub fn export_ttl_secs() -> Result<u64, String> {
     ttl_secs(env_opt("FHIR_LOCO_EXPORT_TTL_SECS")?.as_deref())
 }
 
+/// `FHIR_LOCO_EXPORT_MAX_JOBS`: how many exports may run at once, default 4 when
+/// unset. `0` is valid and refuses every kick-off (`SV2.15c`).
+pub fn export_max_jobs() -> Result<usize, String> {
+    max_jobs(env_opt("FHIR_LOCO_EXPORT_MAX_JOBS")?.as_deref())
+}
+
+fn max_jobs(raw: Option<&str>) -> Result<usize, String> {
+    match raw {
+        None => Ok(4), // RCA-IN-3: absent only (exports running at once)
+        Some(v) => v.trim().parse::<usize>().map_err(|_| {
+            format!("FHIR_LOCO_EXPORT_MAX_JOBS must be a whole number of jobs, got {v:?}")
+        }),
+    }
+}
+
 fn text(name: &str, raw: Option<OsString>) -> Result<Option<String>, String> {
     match raw {
         None => Ok(None),
@@ -82,6 +97,20 @@ mod tests {
             let err = ttl_secs(Some(bad)).expect_err(bad);
             assert!(
                 err.starts_with("FHIR_LOCO_EXPORT_TTL_SECS must be"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_job_limit_is_used_or_rejected_never_defaulted() {
+        assert_eq!(max_jobs(None), Ok(4));
+        assert_eq!(max_jobs(Some("0")), Ok(0));
+        assert_eq!(max_jobs(Some(" 2 ")), Ok(2));
+        for bad in ["", "abc", "-1", "1.5"] {
+            let err = max_jobs(Some(bad)).expect_err(bad);
+            assert!(
+                err.starts_with("FHIR_LOCO_EXPORT_MAX_JOBS must be"),
                 "{err}"
             );
         }

@@ -37,7 +37,8 @@ that posture: a non-loopback bind refuses to boot unless
 since 2026-08-07, `SV2.15` since 2026-08-09. Set `FHIR_LOCO_ADMIN_BIND`
 for `/health`, `/ready`, and `/metrics` on their own listener;
 `FHIR_LOCO_EXPORT_DIR`/`FHIR_LOCO_EXPORT_TTL_SECS` govern where export
-files live and how long.)
+files live and how long, and `FHIR_LOCO_EXPORT_MAX_JOBS` how many exports run
+at once, default 4.)
 
 ## What belongs where
 

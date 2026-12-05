@@ -9,6 +9,27 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## Unreleased
+
+### Fixed
+
+- History entries' `response.lastModified` is now an RFC 3339 instant in UTC,
+  usable as `_since` (`SV2.17`, **F-128**). It was the backend's stored text.
+- `/metadata` is now valid in each release's model (**F-126**): it has a
+  `date`; under R3 it has `acceptUnknown`, and its operations are on `rest`
+  with Reference definitions; an empty `searchInclude` is omitted. **R3 clients
+  that read operations from `rest.resource` must now read `rest.operation`.**
+
+Fixed (**F-138**, `SV2.7`): error responses no longer repeat submitted values, such as ids, `If-Match` text or parameter values. **The `diagnostics` text changed**; a client that matched on it must not.
+
+Fixed (**F-139**, `SV2.17a`): instance `_history` serves `_count` and `_since`. **Any other parameter, `_format` included, is now refused with `400`** where it was ignored.
+
+Fixed (**F-140**, `SV2.21`): search results, included resources, history entries and `$export` lines now carry `meta.versionId`. **Their bytes differ from before** for the same stored data.
+
+Fixed (**F-141**, `SV2.15b`): export files are streamed instead of read into memory.
+
+Changed (**F-141**, `SV2.15c`): at most `FHIR_LOCO_EXPORT_MAX_JOBS` exports run at once (default 4). **A kick-off over the limit is now `503` with `Retry-After`.** New direct dependency: `tokio-util`.
+
 ## 0.3.12 — 2026-12-03
 
 Mounts `fhir-sqlite` 0.6.7 and `fhir-postgresql` 0.6.6, whose search fixes (**F-112**–**F-118**) can change what a search returns from the same data. Dependency updates.

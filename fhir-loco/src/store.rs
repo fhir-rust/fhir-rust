@@ -141,27 +141,12 @@ impl AnyStore {
         forward!(self, status(rtype, id))
     }
 
-    pub async fn get(&self, rtype: &str, id: &str) -> Result<Option<Value>, StoreFailure> {
-        match self {
-            // sqlite returns the bare resource; postgres returns `Got`
-            // (resource + version). This layer re-reads versions through
-            // `status`, so the bare resource is the common shape.
-            Self::Sqlite(s) => s.get(rtype, id).await.map_err(StoreFailure::from),
-            Self::Postgres(s, _) => s
-                .get(rtype, id)
-                .await
-                .map(|o| o.map(|g| g.resource))
-                .map_err(StoreFailure::from),
-        }
-    }
-
     /// The current resource and the version it was read at, from one store
     /// call — so a caller never pairs a body with a version fetched
     /// separately, which a concurrent update between the two would make
     /// disagree (an older body under a newer ETag).
     ///
-    /// PostgreSQL reads both in one snapshot. SQLite's `get_versioned` still
-    /// reads the body and the status in two statements; see `tasks.md`.
+    /// Both backends read the two in one snapshot.
     pub async fn get_versioned(
         &self,
         rtype: &str,

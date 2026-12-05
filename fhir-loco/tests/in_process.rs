@@ -277,6 +277,9 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     assert_eq!(hdrs.get(header::CONTENT_TYPE).unwrap(), FHIR_JSON);
     let cap = json_body(&body);
     assert_eq!(cap["resourceType"], "CapabilityStatement");
+    // F-126: the live response, in the release's own model.
+    serde_json::from_str::<fhir::r5::resources::CapabilityStatement>(&body)
+        .expect("a valid R5 CapabilityStatement");
     let (st, _, _) = call(&app, Method::GET, "/r9/metadata", &auth, None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
@@ -516,7 +519,61 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(json_body(&body)["entry"].as_array().unwrap().len(), 3);
+    let history = json_body(&body);
+    assert_eq!(history["entry"].as_array().unwrap().len(), 3);
+    // F-128 (SV2.17): `lastModified` is an instant with an offset, and a client
+    // can hand it straight back as `_since`, boundary version included.
+    let newest = &history["entry"][0]["response"];
+    // SV2.21: every returned version says which one it is.
+    assert_versions_stamped(&history);
+    let stamp = newest["lastModified"].as_str().unwrap();
+    assert!(
+        stamp.contains('T') && stamp.parse::<jiff::Timestamp>().is_ok(),
+        "lastModified {stamp:?} is not an RFC 3339 instant"
+    );
+    let (st, _, since) = call(
+        &app,
+        Method::GET,
+        &format!("/r5/Patient/_history?_since={stamp}"),
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{since}");
+    assert!(
+        json_body(&since)["entry"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|e| e["response"] == *newest)),
+        "the version at {stamp} is missing: {since}"
+    );
+    // SV2.17a: instance history serves `_count` and `_since`, and refuses the
+    // rest, rather than ignoring a filter and returning more than was asked.
+    let get = async |query: &str| {
+        let path = format!("/r5/Patient/p-upsert/_history?{query}");
+        let (st, _, body) = call(&app, Method::GET, &path, &auth, None).await;
+        (st, json_body(&body))
+    };
+    let (st, page) = get("_count=2").await;
+    assert_eq!(st, StatusCode::OK, "{page}");
+    assert_eq!(page["entry"].as_array().unwrap().len(), 2, "{page}");
+    assert_eq!(page["entry"][0], history["entry"][0], "newest first");
+    assert_eq!(page["total"], 3, "every matching version, not the page");
+    let (st, all) = get("_since=2000-01-01T00:00:00Z").await;
+    assert_eq!((st, &all["total"]), (StatusCode::OK, &3.into()), "{all}");
+    let (st, none) = get("_since=2999-01-01T00:00:00Z").await;
+    assert_eq!((st, &none["total"]), (StatusCode::OK, &0.into()), "{none}");
+    assert!(none["entry"].as_array().is_none_or(Vec::is_empty), "{none}");
+    let (st, from_newest) = get(&format!("_since={stamp}")).await;
+    assert_eq!(st, StatusCode::OK, "{from_newest}");
+    assert_eq!(
+        from_newest["entry"][0]["response"], *newest,
+        "{from_newest}"
+    );
+    for query in ["_count=0", "_since=bad", "_at=2020-01-01", "_bogus=1"] {
+        let (st, refusal) = get(query).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{query}: {refusal}");
+    }
+
     let (st, _, _) = call(&app, Method::GET, "/r5/Patient/never/_history", &auth, None).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
 
@@ -606,6 +663,16 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     assert_eq!(st, StatusCode::OK);
     let b = json_body(&body);
     assert!(b["total"].as_i64().unwrap() >= 2);
+    for entry in b["entry"].as_array().unwrap() {
+        let url = entry["fullUrl"].as_str().unwrap();
+        let (_, hdrs, _) = call(&app, Method::GET, url, &auth, None).await;
+        let version = entry["resource"]["meta"]["versionId"].as_str();
+        assert_eq!(
+            Some(format!("W/\"{}\"", version.unwrap_or("?")).as_str()),
+            hdrs.get(header::ETAG).and_then(|v| v.to_str().ok()),
+            "SV2.21: {entry}"
+        );
+    }
     assert!(b["entry"]
         .as_array()
         .unwrap()
@@ -757,6 +824,41 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
         "application/fhir+ndjson"
     );
     assert!(ndjson.contains("Lovelace"));
+    for line in ndjson.lines() {
+        let resource: Value = serde_json::from_str(line).unwrap();
+        assert!(resource["meta"]["versionId"].is_string(), "SV2.21: {line}");
+    }
+
+    // SV2.15b: a download is streamed from disk. A body of known exact size
+    // before it is read is one that was loaded whole.
+    let request = Request::builder()
+        .uri(&pat_url)
+        .header(header::AUTHORIZATION, auth_hdr.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(header::CONTENT_LENGTH).unwrap(),
+        ndjson.len().to_string().as_str()
+    );
+    assert!(
+        axum::body::HttpBody::size_hint(response.body())
+            .exact()
+            .is_none(),
+        "SV2.15b: the export file was read into memory"
+    );
+    let streamed = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(streamed, ndjson.as_bytes());
+
+    // SV2.15c: a kick-off over the limit is shed, not queued.
+    std::env::set_var("FHIR_LOCO_EXPORT_MAX_JOBS", "0");
+    let (st, hdrs, body) = call(&app, Method::GET, "/r5/$export", &async_hdr, None).await;
+    std::env::remove_var("FHIR_LOCO_EXPORT_MAX_JOBS");
+    assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE, "SV2.15c: {body}");
+    assert!(hdrs.contains_key(header::RETRY_AFTER), "SV2.15c: {hdrs:?}");
 
     // Missing output type & missing job & cancel.
     let missing_file = pat_url.replace("/Patient", "/AllergyIntolerance");
@@ -1364,4 +1466,20 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     // Clean up and test `disclosure_fail_open(true)` at the very end (OnceLock).
     fhir_loco::controllers::fhir::set_disclosure_fail_open(true);
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Every history entry that carries a resource carries its version in it,
+/// matching the entry's `etag` (`SV2.21`).
+fn assert_versions_stamped(bundle: &Value) {
+    for entry in bundle["entry"].as_array().unwrap() {
+        if entry["resource"].is_null() {
+            continue; // a deletion
+        }
+        let version = entry["resource"]["meta"]["versionId"].as_str();
+        assert_eq!(
+            Some(format!("W/\"{}\"", version.unwrap_or("?")).as_str()),
+            entry["response"]["etag"].as_str(),
+            "SV2.21: {entry}"
+        );
+    }
 }

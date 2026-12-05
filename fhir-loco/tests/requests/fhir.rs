@@ -1684,14 +1684,16 @@ async fn export_kickoff_refuses_rather_than_ignores() {
         assert_eq!(res.status_code(), 400);
         assert!(res.text().contains("_since"), "{}", res.text());
 
-        // An unknown `_type` value is refused, naming it.
+        // An unknown `_type` value is refused, naming the parameter and not
+        // repeating the value (SV2.7).
         let res = request
             .get("/r5/$export?_type=NotAResource")
             .add_header("authorization", &bearer("dr-who"))
             .add_header("prefer", "respond-async")
             .await;
         assert_eq!(res.status_code(), 400);
-        assert!(res.text().contains("NotAResource"), "{}", res.text());
+        assert!(res.text().contains("_type"), "{}", res.text());
+        assert!(!res.text().contains("NotAResource"), "{}", res.text());
 
         for query in [
             "_type=",
@@ -1735,6 +1737,135 @@ async fn metadata_declares_the_export_operation() {
             ops.iter().any(|o| o["name"] == "export"),
             "the $export operation must be declared: {ops:?}"
         );
+    })
+    .await;
+}
+
+/// SV2.7: a refusal names what was wrong and never repeats the value sent.
+#[tokio::test]
+#[serial]
+async fn refusals_never_repeat_a_submitted_value() {
+    const MARK: &str = "zzmarkzz";
+    store_ready().await;
+    request::<App, _, _>(|request, _ctx| async move {
+        let auth = bearer("dr-who");
+        let mut echoed = Vec::new();
+        let mut check = |what: String, status: u16, body: String| {
+            assert!(status >= 400, "{what} must refuse, got {status}: {body}");
+            if body.contains(MARK) || body.contains("987654") {
+                echoed.push(format!("{what}: {body}"));
+            }
+        };
+        for path in [
+            "/zzmarkzz/Patient/x",
+            "/r5/Patient/zzmarkzz",
+            "/r5/Patient/zzmarkzz/_history/1",
+            "/r5/Patient/zzmarkzz/_history",
+            "/r5/Patient?_count=zzmarkzz",
+            "/r5/Patient?_offset=zzmarkzz",
+            "/r5/Patient?_total=zzmarkzz",
+            "/r5/Patient?_include=zzmarkzz",
+            "/r5/Patient?_include=zzmarkzz:link",
+            "/r5/Patient?_include=Patient:zzmarkzz",
+            "/r5/Patient?_include=Patient:link:iterate:zzmarkzz",
+            "/r5/Patient?_revinclude=zzmarkzz:subject",
+            "/r5/Patient?_revinclude=Observation:subject:zzmarkzz",
+            "/r5/_history?_since=zzmarkzz",
+            "/r5/_history?_count=zzmarkzz",
+        ] {
+            let res = request.get(path).add_header("authorization", &auth).await;
+            check(
+                format!("GET {path}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
+        let res = request
+            .get("/r5/$export?_type=zzmarkzz")
+            .add_header("authorization", &auth)
+            .add_header("prefer", "respond-async")
+            .await;
+        check(
+            "$export _type".into(),
+            res.status_code().as_u16(),
+            res.text(),
+        );
+
+        for (path, body) in [
+            ("/r5/Patient", r#"{"resourceType":"zzmarkzz"}"#),
+            ("/r5", r#"{"resourceType":"Bundle","type":"zzmarkzz"}"#),
+        ] {
+            let res = request
+                .post(path)
+                .add_header("authorization", &auth)
+                .add_header("content-type", FHIR_JSON)
+                .text(body)
+                .await;
+            check(
+                format!("POST {path} {body}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
+        for (what, if_match, body) in [
+            (
+                "body id",
+                None,
+                r#"{"resourceType":"Patient","id":"zzmarkzz"}"#,
+            ),
+            (
+                "If-Match",
+                Some("zzmarkzz"),
+                r#"{"resourceType":"Patient","id":"echo"}"#,
+            ),
+            (
+                "stale",
+                Some("W/\"987654\""),
+                r#"{"resourceType":"Patient","id":"echo"}"#,
+            ),
+        ] {
+            let mut req = request
+                .put("/r5/Patient/echo")
+                .add_header("authorization", &auth)
+                .add_header("content-type", FHIR_JSON)
+                .text(body);
+            if let Some(v) = if_match {
+                req = req.add_header("if-match", v);
+            }
+            let res = req.await;
+            check(
+                format!("PUT {what}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
+
+        // A deleted resource: gone, without repeating its id.
+        let put = request
+            .put("/r5/Patient/zzmarkzz-gone")
+            .add_header("authorization", &auth)
+            .add_header("content-type", FHIR_JSON)
+            .text(r#"{"resourceType":"Patient","id":"zzmarkzz-gone"}"#)
+            .await;
+        assert!(put.status_code().is_success(), "{}", put.text());
+        let del = request
+            .delete("/r5/Patient/zzmarkzz-gone")
+            .add_header("authorization", &auth)
+            .await;
+        assert!(del.status_code().is_success(), "{}", del.text());
+        for path in [
+            "/r5/Patient/zzmarkzz-gone",
+            "/r5/Patient/zzmarkzz-gone/_history/2",
+        ] {
+            let res = request.get(path).add_header("authorization", &auth).await;
+            check(
+                format!("GET {path}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
+
+        assert!(echoed.is_empty(), "echoed:\n{}", echoed.join("\n"));
     })
     .await;
 }

@@ -16,16 +16,18 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use axum::body::Body;
 use axum::extract::{OriginalUri, Path, Query};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use loco_rs::prelude::*;
+use tokio_util::io::ReaderStream;
 
-use super::fhir::{disclose, outcome, version_of};
+use super::fhir::{disclose, outcome, stamp_version, version_of};
 
 const NDJSON: &str = "application/fhir+ndjson";
 
@@ -58,6 +60,33 @@ fn jobs() -> &'static Mutex<HashMap<String, Job>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// One running export's place under the limit (`SV2.15c`). The worker owns it,
+/// so it is freed when the work ends, however it ends: a cancelled job counts
+/// until its worker has stopped.
+struct Slot(&'static AtomicUsize);
+
+impl Slot {
+    fn take(running: &'static AtomicUsize, limit: usize) -> Option<Self> {
+        running
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < limit).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Self(running))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+static RUNNING_EXPORTS: AtomicUsize = AtomicUsize::new(0);
+
+/// How long a shed kick-off is told to wait.
+const EXPORT_RETRY_AFTER_SECS: &str = "30";
+
 /// Where export files live: `FHIR_LOCO_EXPORT_DIR`, defaulting to a sibling
 /// of the database file so tests and deployments stay self-contained.
 fn export_root() -> PathBuf {
@@ -74,6 +103,18 @@ fn export_root() -> PathBuf {
 /// (RCA-IN-4); an invalid value found here is an error, never the default.
 fn ttl() -> Result<std::time::Duration, String> {
     crate::config::export_ttl_secs().map(std::time::Duration::from_secs)
+}
+
+/// A server fault whose detail names configuration: for the operator's log, not
+/// the response (`SV2.7`).
+fn misconfigured(why: &str) -> AxumResponse {
+    tracing::error!(error = %why, "export is misconfigured");
+    outcome(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "error",
+        "exception",
+        "internal error",
+    )
 }
 
 fn lock_jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
@@ -273,7 +314,7 @@ async fn kickoff(
                             StatusCode::BAD_REQUEST,
                             "error",
                             "not-supported",
-                            &format!("_type names {t:?}, which this version does not serve"),
+                            "_type names a resource type this version does not serve",
                         );
                     }
                     types.push(t.to_string());
@@ -307,6 +348,24 @@ async fn kickoff(
             "the export service is misconfigured",
         );
     }
+
+    let limit = match crate::config::export_max_jobs() {
+        Ok(n) => n,
+        Err(e) => return misconfigured(&e),
+    };
+    let Some(slot) = Slot::take(&RUNNING_EXPORTS, limit) else {
+        let mut shed = outcome(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "error",
+            "throttled",
+            "too many exports are running; retry later (SV2.15c)",
+        );
+        shed.headers_mut().insert(
+            header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static(EXPORT_RETRY_AFTER_SECS),
+        );
+        return shed;
+    };
 
     let id = uuid::Uuid::new_v4().to_string();
     let dir = export_root().join(&id);
@@ -342,6 +401,7 @@ async fn kickoff(
     let store = store.clone();
     let worker_id = id.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         run_export(&store, &worker_id, &types, &dir, &cancelled).await;
     });
 
@@ -387,8 +447,9 @@ async fn run_export(
                 if cancelled.load(Ordering::Relaxed) {
                     return;
                 }
-                match store.get(rtype, rid).await {
-                    Ok(Some(resource)) => {
+                match store.get_versioned(rtype, rid).await {
+                    Ok(Some((mut resource, version_id))) => {
+                        stamp_version(&mut resource, version_id);
                         let f = match &mut file {
                             Some(f) => f,
                             None => match create_private_file(&dir.join(format!("{rtype}.ndjson")))
@@ -490,7 +551,7 @@ async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
     // disguised as "no such job".
     let max_age = match ttl() {
         Ok(t) => t,
-        Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "error", "exception", &e),
+        Err(e) => return misconfigured(&e),
     };
     let jobs = lock_jobs();
     let Some(job) = jobs
@@ -591,7 +652,7 @@ async fn file(
     };
     let max_age = match ttl() {
         Ok(t) => t,
-        Err(e) => return outcome(StatusCode::INTERNAL_SERVER_ERROR, "error", "exception", &e),
+        Err(e) => return misconfigured(&e),
     };
     let (path, count) = {
         let jobs = lock_jobs();
@@ -617,33 +678,49 @@ async fn file(
         };
         (job.dir.join(format!("{rtype}.ndjson")), output.count)
     };
-    match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
-        Ok(Ok(bytes)) => {
-            // The whole file is a disclosure — count says how large a one.
-            // `None` (unknown) when the count has no `i64`, never a wrong number.
-            if let Err(r) = disclose(
-                store,
-                &audit,
-                "export",
-                Some(&rtype),
-                None,
-                None,
-                "ok",
-                i64::try_from(count).ok(),
-            )
-            .await
-            {
-                return r;
-            }
-            (StatusCode::OK, [(header::CONTENT_TYPE, NDJSON)], bytes).into_response()
-        }
-        Ok(Err(_)) | Err(_) => outcome(
+    // Opened, not read: the file goes out in chunks (`SV2.15b`). A file that is
+    // open stays readable if the job is cancelled or expires mid-download.
+    let opened = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(&path)?;
+        let length = file.metadata()?.len();
+        Ok::<_, std::io::Error>((file, length))
+    })
+    .await;
+    let Ok(Ok((opened, length))) = opened else {
+        return outcome(
             StatusCode::NOT_FOUND,
             "error",
             "not-found",
             "no such export output",
-        ),
+        );
+    };
+    // The whole file is a disclosure — count says how large a one. `None`
+    // (unknown) when the count has no `i64`, never a wrong number.
+    if let Err(r) = disclose(
+        store,
+        &audit,
+        "export",
+        Some(&rtype),
+        None,
+        None,
+        "ok",
+        i64::try_from(count).ok(),
+    )
+    .await
+    {
+        return r;
     }
+    let body = Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened)));
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, NDJSON.to_string()),
+            // A download cut short is then seen to be short.
+            (header::CONTENT_LENGTH, length.to_string()),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 pub fn routes() -> Routes {
@@ -656,7 +733,21 @@ pub fn routes() -> Routes {
 
 #[cfg(test)]
 mod tests {
-    use super::remove_orphans;
+    use super::{remove_orphans, Slot};
+    use std::sync::atomic::AtomicUsize;
+
+    /// `SV2.15c`: the limit is held while a job runs and freed when it ends.
+    #[test]
+    fn export_slots_are_bounded_and_freed() {
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        let first = Slot::take(&RUNNING, 2);
+        let second = Slot::take(&RUNNING, 2);
+        assert!(first.is_some() && second.is_some());
+        assert!(Slot::take(&RUNNING, 2).is_none(), "a third job over two");
+        drop(first);
+        assert!(Slot::take(&RUNNING, 2).is_some(), "the slot was not freed");
+        assert!(Slot::take(&RUNNING, 0).is_none());
+    }
 
     /// Orphaned job directories go; live jobs, non-UUID names and plain
     /// files stay. Mutation-verified: dropping the UUID check removes
