@@ -224,9 +224,9 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-126](#f-120-to-f-131) | Medium | `/metadata` does not deserialize into the repository's own release models | **fixed** 2026-12-04 — valid in the R3, R4 and R5 models (`SV2.9`); R3 operations moved to `rest.operation` |
 | [F-127](#f-120-to-f-131) | Medium | The client's documented typed create sends a resource without `resourceType` | **fixed** 2026-12-04 — `create`, `create_conditional` and `update` add it, and refuse a different one (model `R13.7a`) |
 | [F-128](#f-120-to-f-131) | Medium | A history `lastModified` from the SQLite server cannot be passed back as `_since` | **fixed** 2026-12-04 — history entries carry RFC 3339 UTC instants (`SV2.17`); PostgreSQL's form is unit-tested, not run live |
-| [F-129](#f-120-to-f-131) | Medium | The XML writer emits elements out of schema order | **open** (reproduced 2026-12-04) |
+| [F-129](#f-120-to-f-131) | Medium | The XML writer emits elements out of schema order | **fixed** 2026-12-05 (model `R6.15`); `fhir::xml::to_xml` still cannot order an embedded resource |
 | [F-130](#f-120-to-f-131) | Medium | `check-published-match.sh` succeeds for an unknown crate name or an unresolvable version | **fixed** 2026-12-04 — both now fail; `scripts/test-check-published-match.sh` failed on the old script and passes |
-| [F-131](#f-120-to-f-131) | Medium | SQLite attached per-version databases, which hold the data, are not in WAL mode (contradicts `M14.20`) | **open** |
+| [F-131](#f-120-to-f-131) | Medium | SQLite attached per-version databases, which hold the data, are not in WAL mode (contradicts `M14.20`) | **fixed** 2026-12-05 (`M14.20`) |
 | [F-132](#f-132) | Medium | SQLite, SQL Server and Oracle reported failed reads as absence; Oracle also ignored a failed row lock, and skipped a resource whose read failed during re-shred | **fixed** 2026-12-04 — reproduced and re-run live on all three |
 | [F-133](#f-133) | Medium | A quantity search dropped its `system` where the element has no system column (`Money`), so another system's query matched | **fixed** in all six 2026-12-04; live-tested on all six 2026-12-05 |
 | [F-134](#f-134) | **High** | The model's `validate()` accepted a resource with a mandatory `value[x]` element absent, such as a prescription with no medication | **fixed** 2026-12-05 (`model:R7.12`); not released |
@@ -245,6 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-150](#f-150) | Medium | A search value holding `|` or `$` could not be found: the escapes `\|` and `\$` were not honoured | **fixed** 2026-12-05 (`P6.2g`) |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
 ## What remains, and why
@@ -256,8 +257,6 @@ own closures — every one of them contradicted the summary table above.*
 | Finding | Why it is not fixed here |
 | --- | --- |
 | [F-119](#f-112-to-f-119) | Needs the stored precision of every point date at query time, in all six ports. |
-| [F-129](#f-120-to-f-131) | Reported 2026-12-03, still present 2026-12-04; needs a failing test before a fix ([tasks](../../tasks.md)). |
-| [F-131](#f-120-to-f-131) | Needs `journal_mode` set per attached database, and a check that existing files convert safely. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6414,8 +6413,8 @@ Found 2026-12-03 by tests written to raise each port's line coverage above
 item has a regression test in the port that was seen to fail first; the
 per-port `CHANGELOG.md` lists the behaviour changes. Also open and not yet
 numbered: date `eq` against a Period is implemented as overlap, where FHIR
-asks for containment; the escaped pipe `\|` is not honoured; SQL Server's
-`=` ignores trailing spaces.
+asks for containment; the escaped pipe `\|` is not honoured (since fixed,
+[F-150](#f-150)); SQL Server's `=` ignores trailing spaces.
 
 ## F-120 to F-131
 
@@ -6445,6 +6444,24 @@ writes it back; removing the `date`, the R3 reshaping or the empty-array guard
 makes it fail. Only R5 is also checked on a live response. Reading it also
 found empty `searchInclude` arrays, which FHIR® JSON does not allow. The test
 does not check FHIRPath invariants or terminology bindings.
+
+F-129 was fixed on 2026-12-05 (model `R6.15`). The writer worked from a
+`serde_json::Value`, whose keys are sorted. A test builds a fully populated
+instance of every resource of the six releases from the specification
+definitions, writes it, and compares element order with the snapshot using
+`quick_xml` directly; it failed with thousands of elements out of order in each
+release and passes now. `Bundle.entry.resource` is held as JSON, so a release's
+`to_xml` types it again; the release-independent `fhir::xml::to_xml` cannot.
+The output was not checked with the official FHIR® validator or against the XML
+schema.
+
+F-131 was fixed on 2026-12-05. `open` set WAL and `synchronous` on `main`,
+which holds no tables; the attached file kept a rollback journal. A test found
+it in `delete` mode and passes now, including for a file put back into that
+mode. Without a retry, concurrent converters failed with "database is locked"
+despite the 30-second busy timeout; a test of 200 rounds of eight fails without
+the retry. Conversion was not tried on a network or read-only filesystem, or
+while an older release had the file open.
 
 F-121 reopens [F-22](#f-22): its "fixed" disposition held only for tasks that
 shared one store handle.
@@ -6726,6 +6743,20 @@ callers reproduced the error on Oracle 26ai Free, failed without the fix and
 passes with it; the port's 65 store tests pass. The wait is bounded at 30
 seconds (`M14.19a`). The other five ports' pool behaviour under the same load
 was not tested.
+
+## F-150
+
+Search split a token or quantity at every `|` and compared string values with
+their backslashes, so a code, identifier or unit containing `|` could not be
+named, and `\$` searched for a backslash. It returned fewer matches, not an
+error. A second fault hid behind it: commas were split first, which turned
+`\\` into `\` before the pipe split could tell an escaped backslash from an
+escaped separator.
+
+Noted as open on 2026-12-03 and fixed 2026-12-05 in all six ports. A SQLite
+test failed first; the five server ports have a test of what is bound, and the
+six store suites pass against their engines (SQL Server on azure-sql-edge).
+Composite parameters, which also use `$`, were not examined.
 
 ---
 

@@ -16,6 +16,12 @@
 - **P6.2b** A comma separates OR alternatives; `\,` is a literal comma and
   `\\` a literal backslash. Every port splits with
   `fhir_store::search::split_or`.
+- **P6.2g** `\|`, `\$`, `\,` and `\\` stand for the second character in every
+  value, and an escaped `|` does not separate `system|code` or the parts of a
+  quantity. A value MUST be split while still escaped, and each part unescaped
+  afterwards, so that `\\|` is a backslash followed by a separator. Every port
+  uses `fhir_store::search` (`split_or_escaped`, `split_pipes`, `unescape`).
+  *Added 2026-12-05 (audit **F-150**).*
 - **P6.2c** Token, `:exact`, `uri` and reference matching is exact: case,
   accents and composition distinguish values, whatever the engine's collation
   does by default. `Patient/A` never matches `Patient/a`.

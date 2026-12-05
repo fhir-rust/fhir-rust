@@ -14,6 +14,15 @@
 
 ## Unreleased
 
+Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
+value containing them can be found. A client that relied on a literal backslash
+before one of these must now double it.
+
+Fixed (**F-131**, `M14.20`): the file holding the data now runs in WAL mode.
+An existing file is converted on first use, which waits up to 30 seconds for
+other handles. It then has `-wal` and `-shm` files beside it, and needs a
+directory it can write to.
+
 Fixed: `vread`, `history_canon` and `installed_checksum` report a failed read as an error, not as nothing found (**F-132**).
 
 Fixed: a quantity search no longer drops a `system` or `code` it has no column for; on a `Money` element only `urn:iso:std:iso:4217` is accepted as the system (`P6.2f`, **F-133**).

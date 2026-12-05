@@ -50,11 +50,14 @@ release. Decide the Period question in the spec before changing results.
       live R5 response; three mutations each fail the test.
       - [ ] Validate the statements with the official FHIR® validator, which
             also checks invariants.
-- [ ] **F-129: XML element order** does not follow the schema. Reproduced:
-      `<active/>` is written before `<id/>`.
-      - [ ] Specify the order source (StructureDefinition snapshot), then
-            generate it for inherited and choice elements.
-      - [ ] Check order without using this repository's XML reader.
+- [x] **F-129: XML element order:** fixed 2026-12-05 (model `R6.15`). The
+      writer follows the order the typed model serializes. Order is compared with
+      the definitions for every resource of the six releases.
+      - [ ] Validate the XML with the official FHIR® validator or schema.
+      - [ ] `fhir::xml::to_xml` (release-independent) leaves a resource inside
+            `Bundle.entry` sorted by name. Decide whether to deprecate it.
+      - [ ] Bump done for this fix, not committed: `fhir-r3`, `r4`, `r4b` 4.2.5,
+            `r5`, `r6` 4.2.6.
 - [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.
       Decide and specify; keep a month-spanning fixture.
 - [ ] **Not covered by the review:** live suites of the five server engines, the
@@ -119,13 +122,16 @@ The server, port, model and supply-chain items follow.
 - [x] **Client retry jitter and fallback (A-20):** filed and fixed as
       [F-135](spec/databases/audit.md#f-135), 2026-12-05.
 - [ ] **XML (A-22):** namespace prefixes are not resolved; `to_xml` turns a
-      serialization error into an empty document. Take with F-129.
+      serialization error into an empty document. Not taken with F-129; making
+      `to_xml` fallible changes its signature.
 - [x] **`convert` and `resourceType` (A-24):** filed and fixed as
       [F-136](spec/databases/audit.md#f-136), 2026-12-05.
       - [x] The XML writer did too, and dropped data:
             [F-137](spec/databases/audit.md#f-137), 2026-12-05.
-      - [ ] Check the ports' shredder and reconstructor for the same
-            inference; not checked.
+      - [x] Ports' shredder and reconstructor: no such inference (2026-12-05).
+            Resource slots come from the schema and `resourceType` is special
+            only at the root; R4 `ExampleScenario.instance` and R3
+            `Claim.payee` round-trip on SQLite (new test).
 - [x] **`fhir`'s `xml` and `client` features did not reach the release crates:**
       forwarded 2026-12-05; `tests/main/facade_features.rs` fails to compile
       without it, and CI checks every release.
@@ -241,7 +247,8 @@ Inventory and status:
       before pushing (`O10.11`): ports sqlite 0.6.8, postgresql 0.6.7, mysql and
       mariadb 0.6.6, mssql 0.6.7, oracle 0.6.5; `fhir-store` 0.3.8; `fhir-loco`
       0.3.13; `fhir` 4.2.8, `fhir-core` 3.3.8, `fhir-derive-macros` 1.6.4,
-      `fhir-r2` 4.2.5. None is published; changelogs still say Unreleased. Say in the notes that a C compiler is now
+      `fhir-r2` 4.2.5 (and for F-129: `fhir-r3`, `r4`, `r4b` 4.2.5, `r5`, `r6`
+      4.2.6). None is published; changelogs still say Unreleased. Say in the notes that a C compiler is now
       needed, and that an application also linking `ring` may have to call
       `CryptoProvider::install_default`.
 - [ ] **Check the other platforms build `aws-lc-sys`:** Windows, musl and
@@ -282,12 +289,16 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [ ] **Run tests, not only checks, on Rust 1.98 and 1.99**
       (`make ci-minimum-supported-rust-version`).
 
-- [ ] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`).
+- [x] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`):
+      fixed 2026-12-05; existing files convert on first use.
+      - [ ] Try the conversion while a published release holds the file open.
 - [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
       id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
 - [ ] **F-119: partial-precision point dates** are compared as their first
       instant (all six ports).
-- [ ] **Escaped pipe `\|`** is not honoured in token and quantity values.
+- [x] **Escaped pipe `\|`** and the other search escapes: fixed 2026-12-05
+      ([F-150](spec/databases/audit.md#f-150), `P6.2g`). Release `fhir-store`
+      0.3.8 before the ports, which now require it.
 - [ ] **SQL Server `=` ignores trailing spaces** (`A1 ` matches `A1`);
       untested.
 - [ ] **PostgreSQL `date` columns compared with `timestamptz` bounds** may

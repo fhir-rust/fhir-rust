@@ -11,6 +11,11 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## Unreleased
 
+Search now honours the escapes `\|`, `\$` and `\\` (**F-150**, `P6.2g`).
+
+With the SQLite backend, the data files now run in WAL mode (**F-131**), so
+each has `-wal` and `-shm` files beside it.
+
 ### Fixed
 
 - History entries' `response.lastModified` is now an RFC 3339 instant in UTC,
