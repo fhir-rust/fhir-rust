@@ -1,6 +1,8 @@
 //! A `value[x]` element the specification makes mandatory is `Option` in the
 //! model (R11.2), so `Validate` has to report its absence (R7.12).
 
+#![cfg(any(feature = "r2", feature = "r4", feature = "r5"))]
+
 use fhir::validate::Validate;
 use serde_json::json;
 
@@ -10,6 +12,7 @@ fn missing(issues: &[fhir::validate::ValidationIssue], path: &str) -> bool {
         .any(|i| i.path == path && i.message.starts_with("cardinality: "))
 }
 
+#[cfg(feature = "r5")]
 #[test]
 fn r5_reports_an_absent_mandatory_choice_at_its_path() {
     use fhir::r5::types::UsageContext;
@@ -32,6 +35,7 @@ fn r5_reports_an_absent_mandatory_choice_at_its_path() {
 }
 
 /// `Observation.value[x]` is `0..1`.
+#[cfg(feature = "r5")]
 #[test]
 fn an_optional_choice_may_be_absent() {
     let observation = fhir::r5::resources::observation::Observation::default();
