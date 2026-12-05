@@ -9,7 +9,8 @@ use fhir_postgresql_map::fold::{fold, prefix_upper};
 use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, SearchDef, Table, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, classify_reference, cursor_comparison, date_bounds, date_prefix,
-    date_step_micros, like_escape, num_prefix, numeric_pred, split_or,
+    date_step_micros, like_escape, num_prefix, numeric_pred, split_or, split_or_escaped,
+    split_pipes, unescape,
 };
 
 pub use fhir_store::search::SortKey;
@@ -268,10 +269,11 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in split_or(value) {
+    // P6.2g: left escaped, because a token or quantity splits it further.
+    for v in split_or_escaped(value) {
         for t in &def.targets {
             let table = &rm.tables[fhir_postgresql_map::model::index(t.table)];
-            let pred = target_pred(def, table, t, &v, modifier, binds)?;
+            let pred = target_pred(def, table, t, v, modifier, binds)?;
             let tname = &table.name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -297,6 +299,10 @@ fn target_pred(
     modifier: Option<&str>,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
+    // P6.2g: `raw` for splitting at `|`, `value` with its escapes resolved.
+    let raw = value;
+    let unescaped = unescape(raw);
+    let value = unescaped.as_str();
     let b = |binds: &mut Vec<String>, v: &str| {
         binds.push(v.to_string());
         format!("${}", binds.len())
@@ -370,7 +376,8 @@ fn target_pred(
         }
         TargetKind::Token { system, code } => {
             let code_c = format!("(«c».\"{code}\")::text");
-            match value.split_once('|') {
+            let parts = split_pipes(raw, 2);
+            match parts.get(1).map(|cv| (parts[0].as_str(), cv.as_str())) {
                 None => Ok(format!("{code_c} = {}", b(binds, value))),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
@@ -413,7 +420,8 @@ fn target_pred(
             system,
             code,
         } => {
-            let mut parts = value.splitn(3, '|');
+            let pieces = split_pipes(raw, 3);
+            let mut parts = pieces.iter().map(String::as_str);
             let num = parts.next().unwrap_or("");
             let sys = parts.next();
             let unit = parts.next();
@@ -630,5 +638,56 @@ mod tests {
             }
         }
         assert!(periods > 0, "no Period target checked");
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+
+    /// P6.2g: what is bound has its escapes resolved, and an escaped
+    /// separator does not split.
+    #[test]
+    fn escaped_separators_are_bound_literally() {
+        let map = fhir_postgresql_map::model::RelMap::bundled("r5").expect("bundled map");
+        let binds = |rtype: &str, name: &str, value: &str| {
+            let params = [(name.to_string(), value.to_string())];
+            let query = build_search_sql(&map, &map.resources[rtype], &params, 10, 0, &[], None)
+                .expect("search");
+            format!("{:?}", query.binds)
+        };
+        for (rtype, name, value, parts) in [
+            (
+                "Patient",
+                "identifier",
+                r"http://s|a\|b",
+                &["http://s", "a|b"][..],
+            ),
+            (
+                "Patient",
+                "identifier",
+                r"http://s\\|b",
+                &[r"http://s\", "b"],
+            ),
+            ("Patient", "family", r"c\$d", &["c$d"]),
+            (
+                "Observation",
+                "value-quantity",
+                r"5|http://u|m\|g",
+                &["http://u", "m|g"],
+            ),
+        ] {
+            let bound = binds(rtype, name, value);
+            for part in parts {
+                // As `Debug` writes it inside the list.
+                let quoted = format!("{part:?}");
+                let inner = &quoted[1..quoted.len() - 1];
+                assert!(
+                    bound.contains(inner),
+                    "{name}={value}: {part:?} not in {bound}"
+                );
+            }
+            assert!(!bound.contains(r"\\|"), "{name}={value}: {bound}");
+        }
     }
 }

@@ -27,6 +27,10 @@
 
 ## Unreleased
 
+Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
+value containing them can be found. A client that relied on a literal backslash
+before one of these must now double it.
+
 Fixed (**F-149**, `M14.19a`): a request that finds no idle pooled session now waits up to 30 seconds. It failed at once with `ORA-24459`.
 
 Fixed: A failed read or row lock is now an error: `installed_checksum`, `put`, `delete` and the `upgrade` re-shred treated it as nothing found (**F-132**).

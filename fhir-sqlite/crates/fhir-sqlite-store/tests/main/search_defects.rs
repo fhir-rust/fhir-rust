@@ -418,3 +418,50 @@ async fn a_search_too_big_for_the_engine_is_refused() {
         other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
     }
 }
+
+/// P6.2g: `\|`, `\$` and `\\` stand for the character itself, so a value holding
+/// the separator can be searched for.
+#[tokio::test]
+async fn escaped_separators_are_literal() {
+    let patient = |id: &str, system: &str, value: &str, family: &str| {
+        json!({"resourceType": "Patient", "id": id,
+               "identifier": [{"system": system, "value": value}],
+               "name": [{"family": family}]})
+    };
+    let weighed = json!({
+        "resourceType": "Observation", "id": "o", "status": "final",
+        "code": {"text": "x"},
+        "valueQuantity": {"value": 5, "system": "http://u", "code": "m|g"}
+    });
+    let store = seeded(
+        "escapes",
+        &["Patient", "Observation"],
+        &[
+            patient("pipe", "http://s", "a|b", "A|B"),
+            patient("slash", "http://s\\", "b", "C$D"),
+            patient("plain", "http://s", "a", "E"),
+            weighed,
+        ],
+    )
+    .await;
+    for (name, value, want) in [
+        ("identifier", r"http://s|a\|b", &["pipe"][..]),
+        ("identifier", r"a\|b", &["pipe"]),
+        // An escaped backslash does not escape the separator after it.
+        ("identifier", r"http://s\\|b", &["slash"]),
+        ("identifier", r"http://s|a", &["plain"]),
+        ("identifier", r"a\|b,a", &["pipe", "plain"]),
+        ("family", r"A\|B", &["pipe"]),
+        ("family", r"C\$D", &["slash"]),
+    ] {
+        assert_eq!(
+            ids(&store, "Patient", name, value).await,
+            want,
+            "{name}={value}"
+        );
+    }
+    assert_eq!(
+        ids(&store, "Observation", "value-quantity", r"5|http://u|m\|g").await,
+        ["o"]
+    );
+}

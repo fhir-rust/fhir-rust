@@ -33,6 +33,7 @@ use fhir_sqlite_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, UtcFormat, classify_reference, cursor_comparison, date_bounds_utc,
     date_bounds_ymd, date_prefix, like_escape, num_prefix, numeric_pred, split_or,
+    split_or_escaped, split_pipes, unescape,
 };
 
 pub use fhir_store::search::SortKey;
@@ -320,10 +321,11 @@ fn param_predicate(
         )));
     }
     let mut ors: Vec<String> = Vec::new();
-    for v in split_or(value) {
+    // P6.2g: left escaped, because a token or quantity splits it further.
+    for v in split_or_escaped(value) {
         for t in &def.targets {
             let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
-            let pred = target_pred(def, t, &v, modifier, cols, binds)?;
+            let pred = target_pred(def, t, v, modifier, cols, binds)?;
             let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -369,6 +371,10 @@ fn target_pred(
     cols: &[fhir_sqlite_map::model::Column],
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
+    // P6.2g: `raw` for splitting at `|`, `value` with its escapes resolved.
+    let raw = value;
+    let unescaped = unescape(raw);
+    let value = unescaped.as_str();
     let b = |binds: &mut Vec<String>, v: &str| {
         binds.push(v.to_string());
         format!("?{}", binds.len())
@@ -446,7 +452,8 @@ fn target_pred(
         TargetKind::Token { system, code } => {
             let code_c = format!("«c».\"{code}\"");
             let code_is_bool = col_is_bool(cols, code);
-            match value.split_once('|') {
+            let parts = split_pipes(raw, 2);
+            match parts.get(1).map(|cv| (parts[0].as_str(), cv.as_str())) {
                 None => {
                     let v = if code_is_bool {
                         bool_token_as_bind(value)
@@ -517,7 +524,8 @@ fn target_pred(
             system,
             code,
         } => {
-            let mut parts = value.splitn(3, '|');
+            let pieces = split_pipes(raw, 3);
+            let mut parts = pieces.iter().map(String::as_str);
             let num = parts.next().unwrap_or("");
             let sys = parts.next();
             let unit = parts.next();

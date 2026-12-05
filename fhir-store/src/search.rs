@@ -80,6 +80,86 @@ pub fn split_or(value: &str) -> Vec<String> {
     alternatives
 }
 
+/// As [`split_or`], but each alternative is left as written, escapes and all,
+/// for a caller that goes on to split it (`system|code`). Follow with
+/// [`unescape`] or [`split_pipes`].
+///
+/// ```
+/// use fhir_store::search::split_or_escaped;
+/// assert_eq!(split_or_escaped(r"a\,b,c\\"), [r"a\,b", r"c\\"]);
+/// ```
+#[must_use]
+pub fn split_or_escaped(value: &str) -> Vec<&str> {
+    split_unescaped(value, ',', usize::MAX)
+}
+
+/// Resolve FHIR® search escapes: `\,`, `\|`, `\$` and `\\` stand for the second
+/// character. A backslash before anything else is literal.
+///
+/// ```
+/// use fhir_store::search::unescape;
+/// assert_eq!(unescape(r"a\|b\$c\\d\e"), r"a|b$c\d\e");
+/// ```
+#[must_use]
+pub fn unescape(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some(escaped @ (',' | '|' | '$' | '\\')) => out.push(escaped),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// Split one alternative at its unescaped `|` separators into at most `limit`
+/// parts, each unescaped. The last part keeps any further separators.
+///
+/// ```
+/// use fhir_store::search::split_pipes;
+/// assert_eq!(split_pipes(r"http://s|a\|b", 2), ["http://s", "a|b"]);
+/// assert_eq!(split_pipes(r"a\|b", 2), ["a|b"]);
+/// assert_eq!(split_pipes(r"s\\|b|c", 2), [r"s\", "b|c"]);
+/// ```
+#[must_use]
+pub fn split_pipes(value: &str, limit: usize) -> Vec<String> {
+    split_unescaped(value, '|', limit)
+        .into_iter()
+        .map(unescape)
+        .collect()
+}
+
+/// Split at each `separator` not preceded by an escaping backslash, into at
+/// most `limit` parts.
+fn split_unescaped(value: &str, separator: char, limit: usize) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut rest = value;
+    let mut escaped = false;
+    let mut from = 0;
+    for (at, c) in value.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == separator && limit > parts.len() && limit - parts.len() > 1 {
+            parts.push(&value[from..at]);
+            from = at + c.len_utf8();
+            rest = &value[from..];
+        }
+    }
+    parts.push(rest);
+    parts
+}
+
 /// Split a date/dateTime search value into its FHIR comparison prefix and body.
 #[must_use]
 pub fn date_prefix(v: &str) -> (&str, &str) {

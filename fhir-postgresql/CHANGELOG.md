@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
+value containing them can be found. A client that relied on a literal backslash
+before one of these must now double it.
+
 TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
 rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
 [inventory](../doc/post-quantum-cryptography.md)). Classical groups stay on
