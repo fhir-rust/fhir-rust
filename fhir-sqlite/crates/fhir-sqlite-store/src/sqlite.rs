@@ -235,6 +235,13 @@ impl SqliteStore {
                 [file.to_string_lossy().as_ref()],
             )
             .store()?;
+            // Detach on failure, or the next call would find the schema
+            // attached and use it without WAL.
+            if let Err(err) = configure_attached(&c, &schema) {
+                c.execute_batch(&format!("DETACH DATABASE \"{}\"", escape_ident(&schema)))
+                    .store()?;
+                return Err(err);
+            }
             Ok(())
         })
         .await
@@ -1788,6 +1795,102 @@ mod tests {
         assert!(!reused.join("old").exists());
     }
 
+    /// The attached database's journal mode and `synchronous` level.
+    async fn attached_modes(store: &SqliteStore) -> (String, i64) {
+        let c = store.conn.lock().await;
+        let mode = c
+            .query_row("PRAGMA \"r5\".journal_mode", [], |r| r.get(0))
+            .unwrap();
+        let sync = c
+            .query_row("PRAGMA \"r5\".synchronous", [], |r| r.get(0))
+            .unwrap();
+        (mode, sync)
+    }
+
+    /// M14.20: the file that holds the data is in WAL mode with
+    /// `synchronous=FULL`, whether it is new or was written without WAL.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_attached_database_is_in_wal_mode() {
+        let dir = scratch("attached-wal");
+        let main = dir.join("fhir.sqlite");
+        let patient = serde_json::json!({"resourceType": "Patient", "id": "p", "active": true});
+        {
+            let store = SqliteStore::open(&main, bundled_map("r5")).await.unwrap();
+            store.init("wal").await.unwrap();
+            store.put(&patient, &crate::Audit::cli()).await.unwrap();
+            assert_eq!(attached_modes(&store).await, ("wal".to_string(), 2));
+        }
+        // As an earlier release left it.
+        let file = dir.join("fhir-r5.sqlite");
+        let old = Connection::open(&file).unwrap();
+        let mode: String = old
+            .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "delete");
+        drop(old);
+
+        let store = SqliteStore::open(&main, bundled_map("r5")).await.unwrap();
+        assert_eq!(store.get("Patient", "p").await.unwrap(), Some(patient));
+        assert_eq!(attached_modes(&store).await, ("wal".to_string(), 2));
+    }
+
+    /// Converting needs the file to itself. Handles converting at once can be
+    /// refused without the busy handler running, so the conversion has to try
+    /// again; and it waits for a reader.
+    #[test]
+    fn conversion_to_wal_survives_other_converters_and_a_reader() {
+        let dir = scratch("attached-wal-busy");
+        let file = dir.join("data.sqlite");
+        let attach = |main: usize| {
+            let c = Connection::open(dir.join(format!("main-{main}.sqlite"))).unwrap();
+            c.busy_timeout(std::time::Duration::from_secs(30)).unwrap();
+            c.execute("ATTACH DATABASE ?1 AS \"r5\"", [file.to_string_lossy()])
+                .unwrap();
+            c
+        };
+        let reset = || {
+            let c = Connection::open(&file).unwrap();
+            let mode: String = c
+                .query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(mode, "delete");
+            c.execute_batch("CREATE TABLE IF NOT EXISTS t (a)").unwrap();
+        };
+
+        for round in 0..200 {
+            reset();
+            let gate = std::sync::Barrier::new(8);
+            std::thread::scope(|s| {
+                let converters: Vec<_> = (0..8)
+                    .map(|n| {
+                        let (attach, gate) = (&attach, &gate);
+                        s.spawn(move || {
+                            let c = attach(n);
+                            gate.wait();
+                            configure_attached(&c, "r5")
+                        })
+                    })
+                    .collect();
+                for converter in converters {
+                    let done = converter.join().unwrap();
+                    assert!(done.is_ok(), "round {round}: {done:?}");
+                }
+            });
+        }
+
+        reset();
+        let reader = Connection::open(&file).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM t;")
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            reader.execute_batch("COMMIT").unwrap();
+        });
+        configure_attached(&attach(0), "r5").unwrap();
+        release.join().unwrap();
+    }
+
     /// A read the engine refuses is an error, never `Unknown`: `status` used
     /// `.ok()`, which turned any failure into "never existed" (HTTP 404).
     /// Mutation-verified: restoring `.ok()` on either query makes the
@@ -2200,6 +2303,38 @@ fn configure_connection(c: Connection) -> Result<Connection, StoreError> {
     c.pragma_update(None, "busy_timeout", 30_000).store()?;
     c.pragma_update(None, "synchronous", "FULL").store()?;
     Ok(c)
+}
+
+/// How long converting a database to WAL waits for it to be free.
+const WAL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// M14.20 for an attached database. The pragmas in [`configure_connection`]
+/// reach only `main`, and the data is here (F-131).
+fn configure_attached(c: &Connection, schema: &str) -> Result<(), StoreError> {
+    let q = escape_ident(schema);
+    let started = std::time::Instant::now();
+    // Changing the mode needs the file to itself, and SQLite does not always
+    // call the busy handler for it, so wait here. A file already in WAL mode
+    // answers at once.
+    loop {
+        let answer = c.query_row(&format!("PRAGMA \"{q}\".journal_mode=WAL"), [], |r| {
+            r.get::<_, String>(0)
+        });
+        let refused = match answer {
+            Ok(mode) if mode == "wal" => break,
+            Ok(mode) => StoreError::Other(format!("{schema}: journal mode stayed {mode}, not wal")),
+            Err(err) if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) => {
+                sqlite_err(err)
+            }
+            Err(err) => return Err(sqlite_err(err)),
+        };
+        if started.elapsed() >= WAL_WAIT {
+            return Err(refused);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    c.execute_batch(&format!("PRAGMA \"{q}\".synchronous=FULL"))
+        .store()
 }
 
 /// Convert a driver result without repeating an error-only closure at every

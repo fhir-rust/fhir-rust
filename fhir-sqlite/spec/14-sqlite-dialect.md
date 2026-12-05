@@ -238,7 +238,11 @@ preserve the invariants that are not about SQL at all: round-trip fidelity
 - **M14.20** The database MUST run in WAL mode with a configured
   `busy_timeout`. `snapshot()`'s `REPEATABLE READ READ ONLY` MUST become a
   deferred read transaction, which in WAL mode observes a stable snapshot for
-  its duration.
+  its duration. This holds for every database file, including the attached one
+  that holds the data: the journal mode and `synchronous=FULL` MUST be set on
+  it, converting a file written without WAL, and a conversion refused because
+  another handle holds the file MUST be retried, for at most 30 seconds.
+  *Extended 2026-12-05 (audit **F-131**).*
 - **M14.21** Session GUCs have no SQLite equivalent. `SET LOCAL
   fhir_sqlite.erasure = 'on'` MUST be replaced by a one-row temporary table
   that the append-only trigger consults. `SET LOCAL search_path` and

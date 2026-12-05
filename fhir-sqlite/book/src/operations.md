@@ -139,7 +139,9 @@ A `fhir-sqlite` store is one file per FHIR version (plus the main file
 `open` was given). Back it up the way you would back up any SQLite database —
 this crate implements no backup mechanism of its own:
 
-- **Simplest:** copy the file(s) while the database is closed.
+- **Simplest:** copy the file(s) while the database is closed. The databases
+  run in WAL mode: if a `-wal` file is present beside one, for example after a
+  crash, it holds committed data and must be copied with its database.
 - SQLite's online backup API and `VACUUM INTO 'backup.sqlite'` each produce a
   consistent snapshot of one file. Pause writes across the store while
   snapshotting the main file and every installed version file to give the
