@@ -280,6 +280,9 @@ Inventory and status:
 Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 34 crates matching, `main` pushed. Left to do:
 
+- [ ] **Push to Codeberg:** it refused the SSH key on 2026-12-06 ("Permission
+      denied (publickey)"), so it lacks `main` past `a1c5509` and this
+      release's tags. After fixing the key: `git push origin main --tags`.
 - [x] **Publish the website:** done 2026-12-06 by a merge commit on
       `fhir-rust.github.io` (`70e4701`), no force-push. The Pages run passed.
 - [ ] **`make github-pages` will be rejected next time,** because `70e4701` is
