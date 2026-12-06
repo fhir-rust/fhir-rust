@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.7 — 2026-12-06
 
 **Fixed** (**F-119**, `P6.2i`): a point date written as `2018`, `2018-06` or `2018-06-15`
 covers that whole span. `eq` means contained in the searched range, so

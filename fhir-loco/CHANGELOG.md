@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## Unreleased
+## 0.3.13 — 2026-12-06
 
 **Changed** (**F-156**): a conditional create or delete with an empty search value,
 such as `?family=`, is now refused instead of acting on a lone resource.

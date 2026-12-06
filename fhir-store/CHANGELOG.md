@@ -11,7 +11,7 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
-## Unreleased
+## 0.3.8 — 2026-12-06
 
 Adds `search::split_or_escaped`, `search::split_pipes` and `search::unescape`
 (`P6.2g`, **F-150**). `split_or` is unchanged.

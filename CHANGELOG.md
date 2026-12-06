@@ -22,7 +22,7 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
-## Unreleased
+## 2026-12-06 — F-119 and F-151 to F-156, hybrid TLS, released
 
 `scripts/check-published-match.sh` now fails on a crate name that no manifest
 declares, and on a version it cannot resolve; both used to pass (**F-130**).

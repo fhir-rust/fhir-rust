@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 4.2.8 / 3.3.8 (fhir-core) / 1.6.4 (fhir-derive-macros) / 4.2.5 (fhir-r2, r3, r4, r4b) / 4.2.6 (fhir-r5, fhir-r6) — 2026-12-06
 
 Fixed: `r5::parse::meta::generate` no longer overwrites the R5 element table
 with one that lacks `content_reference`.
