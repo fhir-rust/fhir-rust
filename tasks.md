@@ -10,6 +10,20 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Urgent: the ports do not build with `serde_json` 1.0.155 or later — found 2026-12-06
+
+- [ ] **Stop calling `serde_json::Number::from_string_unchecked`.** It is hidden,
+      test-only API that 1.0.155 (2026-12-06) moved into a trait. All six `-map`
+      crates call it (`value.rs`, `reconstruct.rs`), published versions included,
+      and require `serde_json = "1"`, so a fresh resolution of any port or of
+      `fhir-loco` should fail to compile. Seen in CI: the `fhir-mssql` shred fuzz
+      job. Workaround for users:
+      `cargo update -p serde_json --precise 1.0.154`.
+      The fix is shared core (six ports), must keep a decimal's text exactly
+      (`R4`), and needs new releases. Also check the failed
+      `repository gates` documentation-example job, which passes locally and is
+      probably the same cause.
+
 ## Outside review of 2026-12-03 (Codex): assessment, 2026-12-04
 
 The review covered commit `b93c568`. Its file is deleted; this section and the
@@ -280,9 +294,6 @@ Inventory and status:
 Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 34 crates matching, `main` pushed. Left to do:
 
-- [ ] **Push to Codeberg:** it refused the SSH key on 2026-12-06 ("Permission
-      denied (publickey)"), so it lacks `main` past `a1c5509` and this
-      release's tags. After fixing the key: `git push origin main --tags`.
 - [x] **Publish the website:** done 2026-12-06 by a merge commit on
       `fhir-rust.github.io` (`70e4701`), no force-push. The Pages run passed.
 - [ ] **`make github-pages` will be rejected next time,** because `70e4701` is
