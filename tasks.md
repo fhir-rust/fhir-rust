@@ -297,7 +297,12 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [ ] **F-119: partial-precision point dates** are compared as their first
       instant (all six ports). **Owner decision, 2026-12-06: containment.** A
       stored `2018` does not match `birthdate=2018-06`; implement in all six
-      ports, then the Period item above follows the same rule. Read from the
+      ports, then the Period item above follows the same rule. **Scoped
+      2026-12-06, not started: it needs a schema change.** Point dates keep
+      only the first instant in a sort column; only Period ends keep their text
+      (`PeriodEnd.text`). Containment needs the stored precision of every point
+      date, so each port gets a new column, DDL, shredding change and `backfill_norm`
+      step (`L12`, `O10.4a`), identical in the shared core. Needs a go-ahead. Read from the
       code and the FHIR® prefix rules, 2026-12-05, not run:
       - Under containment (FHIR®), `birthdate=2018-06` rightly misses a stored
         `2018`, and the fault is that `2018-01-01` matches it. Under overlap,
