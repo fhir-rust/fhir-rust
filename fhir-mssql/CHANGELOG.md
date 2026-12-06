@@ -26,6 +26,19 @@
 
 ## Unreleased
 
+**Fixed** (**F-155**, `M3.18a`): purging an id a second time no longer deletes the
+earlier erasure's tombstone. With nothing else to erase, `purge` now changes
+nothing and reports `existed: false`.
+
+**Fixed, critical** (**F-151**, `M14.43`): an id ending in a space named another
+resource, because SQL Server pads strings to compare them. Writing `p1 `
+replaced `p1`, and deleting `p1 ` deleted it. Such ids are now refused or find
+nothing. A resource already stored under one is reached by the id without the
+spaces.
+
+Fixed (**F-152**, `M14.43`): exact search no longer matches values that differ
+only by trailing spaces.
+
 Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
 value containing them can be found. A client that relied on a literal backslash
 before one of these must now double it.

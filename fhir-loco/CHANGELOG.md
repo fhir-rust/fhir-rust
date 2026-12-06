@@ -11,6 +11,9 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## Unreleased
 
+**Changed** (**F-156**): a conditional create or delete with an empty search value,
+such as `?family=`, is now refused instead of acting on a lone resource.
+
 Search now honours the escapes `\|`, `\$` and `\\` (**F-150**, `P6.2g`).
 
 With the SQLite backend, the data files now run in WAL mode (**F-131**), so

@@ -295,22 +295,45 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
       id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
 - [ ] **F-119: partial-precision point dates** are compared as their first
-      instant (all six ports).
+      instant (all six ports). **Needs an owner decision on `eq`**, the same one
+      as the Period item above. Read from the code and the FHIR® prefix rules,
+      2026-12-05, not run:
+      - Under containment (FHIR®), `birthdate=2018-06` rightly misses a stored
+        `2018`, and the fault is that `2018-01-01` matches it. Under overlap,
+        both should match.
+      - Independent of that choice: `gt`, `ge` and `eb` should use the end of
+        the stored value's precision, as Period ends already do. `gt2018-06`
+        misses a stored `2018`, and `eb2018-06` matches it.
 - [x] **Escaped pipe `\|`** and the other search escapes: fixed 2026-12-05
       ([F-150](spec/databases/audit.md#f-150), `P6.2g`). Release `fhir-store`
       0.3.8 before the ports, which now require it.
-- [ ] **SQL Server `=` ignores trailing spaces** (`A1 ` matches `A1`);
-      untested.
-- [ ] **PostgreSQL `date` columns compared with `timestamptz` bounds** may
-      depend on the session time zone; untested.
-- [ ] **Possible, read from the code, untested:** a second `purge` of one id
-      replaces the first tombstone; `conditional_delete` with empty criteria
-      deletes a lone resource (library; `fhir-loco` refuses it); the
-      `fhir-store` verifier does not report a `row_mac` with no `key:`
-      prefix.
-- [ ] **`fhir/src/r5/parse/meta.rs` `render_generated_rs`** omits
-      `content_reference` (pinned by an ignored test; the shipped model does
-      not use it).
+- [x] **SQL Server `=` ignores trailing spaces:** confirmed and fixed
+      2026-12-05, in search ([F-152](spec/databases/audit.md#f-152)) and in id
+      lookup, where it let `p1 ` overwrite and delete `p1`
+      ([F-151](spec/databases/audit.md#f-151)).
+- [ ] **No port checks the FHIR® id syntax on write** (found with F-151).
+      Refusing other ids would reject data accepted today.
+- [x] **PostgreSQL `date` columns compared with `timestamptz` bounds:**
+      confirmed and fixed 2026-12-05
+      ([F-153](spec/databases/audit.md#f-153), `P6.2h`).
+- [x] **PostgreSQL `history` `since`** and merge order: fixed 2026-12-05
+      ([F-154](spec/databases/audit.md#f-154)).
+- [ ] **Run the other ports' date searches** under a non-UTC zone.
+- [x] **A second `purge` of one id replaced the first tombstone:** confirmed
+      and fixed 2026-12-05 ([F-155](spec/databases/audit.md#f-155), `M3.18a`).
+- [x] **Conditional delete and create acted on criteria matching everything:**
+      fixed 2026-12-06 ([F-156](spec/databases/audit.md#f-156), `H5.4d`).
+- [ ] **A search with an empty value matches everything;** FHIR® says to ignore
+      an empty parameter. Decide: ignore, refuse or keep.
+- [ ] **Owner decision: should `verify-audit` report a `row_mac` that is not
+      `<key-id>:<hex>`?** It logs a warning today, by design. Removing a tag
+      altogether is not reported either, so this alone would not stop forgery.
+- [x] **`parse::meta::generate` would have overwritten the R5 element table**
+      with one lacking its 78 `content_reference` entries (and not compiling).
+      Fixed 2026-12-06: it writes through `codegen::meta_gen`.
+- [ ] **Owner decision: remove or deprecate the legacy
+      `r5::parse::meta::render_generated_rs`,** a public function that still
+      omits `content_reference`.
 - [x] **`pin-project-lite` 0.2.19** taken in every lockfile (2026-12-03).
 - [ ] **Release tags for `fhir-r1`, `fhir-r7`–`fhir-r10` 0.0.5** are missing
       (`check-tags.sh`, `TG1.1`).

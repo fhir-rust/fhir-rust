@@ -245,6 +245,12 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-156](#f-156) | **High** | Conditional delete and create accepted criteria that match everything (none, `family=`, `family=x,`), and acted on the lone resource | **fixed** 2026-12-06 (`H5.4d`) |
+| [F-155](#f-155) | **High** | A second purge of one id deleted the first erasure's tombstone, with its actor, time and reason | **fixed** 2026-12-05 (`M3.18a`) |
+| [F-154](#f-154) | Low | PostgreSQL: type and system history ordered by local-time text, and accepted a `since` naming no fixed instant | **fixed** 2026-12-05 (`P6.2h`) |
+| [F-153](#f-153) | **High** | PostgreSQL: date searches depended on the session `TimeZone`; east of UTC, `birthdate=` missed the exact date | **fixed** 2026-12-05 (`P6.2h`) |
+| [F-151](#f-151) | **Critical** | SQL Server: an id ending in a space named another resource, so a write replaced it and a delete removed it | **fixed** 2026-12-05 (`M14.43`) |
+| [F-152](#f-152) | Medium | SQL Server: exact search matched values differing only by trailing spaces | **fixed** 2026-12-05 (`M14.43`) |
 | [F-150](#f-150) | Medium | A search value holding `|` or `$` could not be found: the escapes `\|` and `\$` were not honoured | **fixed** 2026-12-05 (`P6.2g`) |
 | [F-107](#f-107) | Medium | `fhir-sqlite` `status` turned any SQL error into `Unknown` (`.ok()`) and ran outside the transaction its comment claimed | **fixed** 2026-11-26 — one deferred transaction, `.optional()`; fault-injection test mutation-verified |
 
@@ -6757,6 +6763,96 @@ Noted as open on 2026-12-03 and fixed 2026-12-05 in all six ports. A SQLite
 test failed first; the five server ports have a test of what is bound, and the
 six store suites pass against their engines (SQL Server on azure-sql-edge).
 Composite parameters, which also use `$`, were not examined.
+
+## F-151
+
+SQL Server compares strings as if padded with spaces, primary keys included.
+`put` of a resource with id `p1 ` therefore updated the stored resource `p1`,
+reporting a new version of `p1 `, and `delete("p1 ")` deleted `p1`. Nothing in the
+store checks the id's characters. FHIR® forbids a space in an id, so the trigger
+is invalid input, but the effect was on a valid record. `purge` shares the
+lookup and is taken to have been affected; it was not run before the fix.
+
+Found 2026-12-05 by a probe on azure-sql-edge while fixing
+[F-152](#f-152); full SQL Server was not run. The guard refuses or finds nothing
+(`M14.43`); a test failed before it and passes with it.
+
+MySQL, MariaDB, Oracle and PostgreSQL were probed the same day: each treats
+`p1 ` as a resource distinct from `p1`, and writing or deleting it left `p1`
+unchanged. SQLite was not probed; its default `BINARY` collation does not pad.
+The wider matter, that no port enforces the
+FHIR® id syntax on write, is open.
+
+## F-152
+
+`identifier=A1` returned a resource whose identifier was `A1 `, and likewise for
+`:exact`, `system|code`, `_id` and references: the `BIN2` collation keeps case
+and accents apart but not trailing spaces (`P6.2c`). A prefix search for a term
+ending in a space also matched the term without it. Fixed with `DATALENGTH`
+(`M14.43`); a test failed first, and the port's store suite passes on
+azure-sql-edge. Index use under the added condition was not measured.
+
+## F-153
+
+PostgreSQL's port compared `date` columns, `birthDate` among them, with
+`timestamptz` bounds, which converts the stored date in the session's
+`TimeZone`. Under `Pacific/Kiritimati`, `birthdate=2018-06-15` did not find
+that birth date, `ne2018-06-15` did, and `lt` did too. Under
+`America/New_York`, bounds written as instants were off the same way. A search
+value without an offset was likewise read in the session zone. The library does
+not set the zone, so the server's setting applied. Stored values were not
+affected: they are written as UTC.
+
+Found 2026-12-05 by a probe on PostgreSQL. A date column is now compared with
+the bound's UTC wall clock and a value without an offset is read as UTC
+(`P6.2h`); a test across three zones failed first. Query plans were not
+measured. `history`'s `since` still reads a value without an offset in the
+session zone ([F-154](#f-154)). The other five ports store into types without a
+time zone and are unaffected on reading; they were not run under another zone.
+
+## F-154
+
+`history_page` merges the per-type histories by comparing each stamp's text,
+which PostgreSQL renders in the session's zone. Across the end of daylight
+saving, local time repeats, so two entries of different types came back oldest
+first, and a bounded page could keep the wrong one. Its `since` accepted a value
+without an offset, or a word such as `yesterday`, read in that zone, though
+`SV2.17` requires RFC 3339 and its own documentation promised SQLite's
+behaviour, which refuses them. Found 2026-12-05 from the code while following
+[F-153](#f-153); a test under `America/New_York` failed first. Entries are now
+ordered by their UTC form and a `since` without an offset is refused.
+`lastModified` text is unchanged. The check requires an offset, not full RFC
+3339 syntax.
+
+## F-155
+
+`purge` deleted every history row of the id, tombstones among them, then wrote
+one new tombstone. Purging an id a second time, whether or not it had been used
+again, therefore removed the record of who had erased it first, when and why,
+and `verify_audit` reported nothing. An idempotent retry of an erasure request
+was enough, and replaced the original reason and actor with the retry's.
+
+Filed as possible from reading on 2026-11-26; shown by a failing test on SQLite
+2026-12-05, the other five ports having the same statement. Tombstones are now
+kept, and a purge with nothing else to erase changes nothing (`M3.18a`). The
+verifier already accepted several tombstones in one chain. A test passes on all
+six ports (SQL Server on azure-sql-edge). Tombstones already overwritten cannot
+be recovered from the database.
+
+## F-156
+
+With one Patient stored, `conditional_delete` removed it for empty criteria, for
+`family=`, for `family:contains=` and for `family=Okafor,`: an empty value, or an
+empty alternative, matches every value of a string parameter. Conditional create
+with the same criteria reported that Patient as already existing and did not
+write the new resource. `fhir-loco` refused a delete with no parameters
+(`SV2.19`) but passed empty values through.
+
+The empty-criteria case was filed as possible from reading on 2026-11-26; the
+rest was found testing it, 2026-12-06. `fhir-sqlite` and `fhir-postgresql`, the
+two ports with conditional operations, now refuse (`H5.4d`); a test failed first
+on SQLite. Ordinary search still treats an empty value as matching everything,
+where FHIR® says an empty parameter is ignored; unchanged.
 
 ---
 

@@ -188,6 +188,18 @@ pub struct MsSqlStore {
     keys: crate::chain::KeyRing,
 }
 
+/// M14.43: SQL Server compares strings as if padded with spaces, keys
+/// included, so an id ending in one would name another resource. It is not a
+/// FHIR® id and is never stored.
+fn names_nothing(id: &str) -> bool {
+    id.ends_with(' ')
+}
+
+/// The refusal for a write naming such an id. It does not repeat the id.
+fn unusable_id() -> StoreError {
+    StoreError::Unsupported("a resource id may not end in a space".into())
+}
+
 impl MsSqlStore {
     /// Connect using an ADO connection string, e.g.
     /// `server=tcp:127.0.0.1,1433;user=sa;password=…;TrustServerCertificate=true`.
@@ -1201,6 +1213,9 @@ impl MsSqlStore {
             .id
             .clone()
             .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
+        if names_nothing(&id) {
+            return Err(unusable_id());
+        }
 
         // Computed here, not by the database (`M14.19`/`M14.20`-equivalent): no
         // two engines render JSON alike, so a chain written by one could never
@@ -1377,6 +1392,9 @@ impl MsSqlStore {
         rtype: &str,
         id: &str,
     ) -> Result<Option<serde_json::Value>, StoreError> {
+        if names_nothing(id) {
+            return Ok(None);
+        }
         let rm = self
             .map
             .resources
@@ -1628,6 +1646,9 @@ impl MsSqlStore {
         rtype: &str,
         id: &str,
     ) -> Result<Vec<crate::HistEntry>, StoreError> {
+        if names_nothing(id) {
+            return Ok(Vec::new());
+        }
         let (s, hist) = self.hist_target(rtype)?;
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let rows = conn
@@ -1665,6 +1686,9 @@ impl MsSqlStore {
         id: &str,
         version_id: i64,
     ) -> Result<Option<crate::HistEntry>, StoreError> {
+        if names_nothing(id) {
+            return Ok(None);
+        }
         let (s, hist) = self.hist_target(rtype)?;
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let row = conn
@@ -1698,6 +1722,9 @@ impl MsSqlStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
+        if names_nothing(id) {
+            return Ok(None);
+        }
         let rm = self
             .map
             .resources
@@ -1949,6 +1976,9 @@ impl MsSqlStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<crate::PurgeReport, StoreError> {
+        if names_nothing(id) {
+            return Err(unusable_id());
+        }
         let rm = self
             .map
             .resources
@@ -1983,7 +2013,7 @@ impl MsSqlStore {
             // own trigger design makes ambiguous.
             let erased_row = conn
                 .query(
-                    format!("SELECT COUNT(*) FROM {s}.{hist} WHERE [id] = @P1"),
+                    format!("SELECT COUNT(*) FROM {s}.{hist} WHERE [id] = @P1 AND [op] <> 'P'"),
                     &[&id],
                 )
                 .await
@@ -2037,9 +2067,13 @@ impl MsSqlStore {
             .await
             .map_err(db_err)?;
 
-            conn.execute(format!("DELETE FROM {s}.{hist} WHERE [id] = @P1"), &[&id])
-                .await
-                .map_err(db_err)?;
+            // M3.18a: earlier tombstones stay.
+            conn.execute(
+                format!("DELETE FROM {s}.{hist} WHERE [id] = @P1 AND [op] <> 'P'"),
+                &[&id],
+            )
+            .await
+            .map_err(db_err)?;
 
             conn.simple_query(
                 "EXEC sp_set_session_context @key = N'fhir_mssql_erasure', @value = NULL",

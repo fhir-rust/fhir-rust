@@ -103,7 +103,13 @@ pub fn build_search_sql(
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
             for v in split_or(value) {
-                ors.push(date_pred("p.\"last_updated\"", None, &v, &mut binds)?);
+                ors.push(date_pred(
+                    "p.\"last_updated\"",
+                    None,
+                    &v,
+                    false,
+                    &mut binds,
+                )?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -407,7 +413,11 @@ fn target_pred(
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».\"{lo}\"");
             let hi_c = hi.as_ref().map(|h| period_end(table, h)).transpose()?;
-            date_pred(&lo_c, hi_c.as_deref(), value, binds)
+            let is_date = table
+                .cols
+                .iter()
+                .any(|c| c.name == *lo && c.ty == ColTy::Date);
+            date_pred(&lo_c, hi_c.as_deref(), value, is_date, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -525,6 +535,7 @@ fn date_pred(
     lo_col: &str,
     hi_col: Option<&str>,
     value: &str,
+    date_column: bool,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
     let (prefix, v) = date_prefix(value);
@@ -533,9 +544,20 @@ fn date_pred(
     };
     // Bind lazily: a parameter PostgreSQL never sees referenced is an error,
     // so each comparison binds only the bound(s) it actually uses.
+    // P6.2h: nothing here may depend on the session's `TimeZone`. A value
+    // written without an offset is UTC, and a `date` column is compared with
+    // the bound's UTC wall clock, which is still index-usable.
     let bind = |binds: &mut Vec<String>, v: &str| {
-        binds.push(v.to_string());
-        format!("(${}::text)::timestamptz", binds.len())
+        let has_offset =
+            v.ends_with(['Z', 'z']) || v.get(11..).is_some_and(|t| t.contains(['+', '-']));
+        let utc = if has_offset { "" } else { "Z" };
+        binds.push(format!("{v}{utc}"));
+        let instant = format!("(${}::text)::timestamptz", binds.len());
+        if date_column {
+            format!("({instant} AT TIME ZONE 'UTC')")
+        } else {
+            instant
+        }
     };
     let lo_val = lo;
     // Full timestamps: the exclusive upper bound is one unit of the precision

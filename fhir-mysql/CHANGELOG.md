@@ -14,6 +14,10 @@
 
 ## Unreleased
 
+**Fixed** (**F-155**, `M3.18a`): purging an id a second time no longer deletes the
+earlier erasure's tombstone. With nothing else to erase, `purge` now changes
+nothing and reports `existed: false`.
+
 Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
 value containing them can be found. A client that relied on a literal backslash
 before one of these must now double it.

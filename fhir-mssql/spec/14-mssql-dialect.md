@@ -312,6 +312,16 @@ schema per FHIR® version.
   and 2,099 are `Msg 8003`. Each value of a comma list is one or more, and a
   paging cursor is one.
 
+- **M14.43** *(added 2026-12-05, audits **F-151** and **F-152**)* SQL Server's
+  `=` compares strings as if the shorter were padded with spaces, whatever the
+  collation. Every comparison that matching requires to be exact (`P6.2c`,
+  `_id`, the chained-reference join) MUST also compare `DATALENGTH`, except on a
+  `BIT` column, and a prefix match on a term ending in a space MUST use `LIKE`.
+  An id ending in a space MUST NOT be written: `put` and `purge` refuse it, and
+  `get`, `vread`, `history` and `delete` find nothing. A resource written with
+  such an id before this requirement remains reachable by the id without the
+  spaces, because the primary key does not distinguish them.
+
 ## Driver and transport
 
 - **M14.24** The driver is `mssql` (a fork of `tiberius`, since 2026-08-29 —

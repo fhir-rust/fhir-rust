@@ -391,3 +391,63 @@ async fn a_search_too_big_for_the_engine_is_refused() {
         other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
     }
 }
+
+/// P6.2h: what a date search matches does not depend on the session's
+/// `TimeZone`. A `date` column compared with a `timestamptz` bound is converted
+/// in that zone, so east of UTC `birthdate=2018-06-15` missed that birth date.
+#[tokio::test]
+async fn date_search_does_not_depend_on_the_session_time_zone() {
+    let types = &["Patient"];
+    if crate::support::fresh("search_zones", types).await.is_none() {
+        return;
+    }
+    let birth: &[(&str, usize)] = &[
+        ("2018-06-15", 1),
+        ("2018-06", 1),
+        ("2018-06-15T00:00:00Z", 1),
+        ("2018-06-15T00:00:00", 1),
+        ("ne2018-06-15", 0),
+        ("lt2018-06-15", 0),
+        ("le2018-06-15", 1),
+        ("gt2018-06-15", 0),
+        ("ge2018-06-15", 1),
+        ("sa2018-06-14", 1),
+        ("eb2018-06-16", 1),
+        ("lt2018-06-15T00:00:00Z", 0),
+        ("gt2018-06-15T00:00:00Z", 0),
+    ];
+    // A value written without an offset is UTC, as a stored one is.
+    let death: &[(&str, usize)] = &[
+        ("2018-07-01T10:00:00", 1),
+        ("ge2018-07-01T10:00:00", 1),
+        ("lt2018-07-01T10:00:00", 0),
+        ("2018-07-01T12:00:00+02:00", 1),
+    ];
+    let mut wrong = Vec::new();
+    for zone in ["UTC", "America/New_York", "Pacific/Kiritimati"] {
+        let mut cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+        cfg.options(format!("-c timezone={zone}"));
+        let map = crate::support::reduced_map("search_zones", types).expect("map");
+        let store = Store::connect(cfg, Arc::new(map)).await.expect("connect");
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": "p", "birthDate": "2018-06-15",
+                         "deceasedDateTime": "2018-07-01T10:00:00Z"}),
+            )
+            .await
+            .expect("put");
+        for (name, cases) in [("birthdate", birth), ("death-date", death)] {
+            for &(value, expected) in cases {
+                let found = store
+                    .search("Patient", &[(name.into(), value.into())], 10, 0)
+                    .await
+                    .expect("search")
+                    .len();
+                if found != expected {
+                    wrong.push(format!("{zone} {name}={value}: {found}, not {expected}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -1596,7 +1596,9 @@ impl OracleStore {
                 let versions_erased: i64 = count_of(
                     &conn
                         .query_row(
-                            &format!("SELECT COUNT(*) FROM {hist} WHERE \"id\" = :1"),
+                            &format!(
+                                "SELECT COUNT(*) FROM {hist} WHERE \"id\" = :1 AND \"op\" <> 'P'"
+                            ),
                             &[&id],
                         )
                         .map_err(db_err)?,
@@ -1645,8 +1647,12 @@ impl OracleStore {
                 )
                 .map_err(db_err)?;
 
-                conn.execute(&format!("DELETE FROM {hist} WHERE \"id\" = :1"), &[&id])
-                    .map_err(db_err)?;
+                // M3.18a: earlier tombstones stay.
+                conn.execute(
+                    &format!("DELETE FROM {hist} WHERE \"id\" = :1 AND \"op\" <> 'P'"),
+                    &[&id],
+                )
+                .map_err(db_err)?;
 
                 conn.execute(
                     "BEGIN DBMS_APPLICATION_INFO.SET_CLIENT_INFO(:1); END;",

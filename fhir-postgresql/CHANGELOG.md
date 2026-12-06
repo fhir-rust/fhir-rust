@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Fixed** (**F-156**, `H5.4d`): conditional create and delete refuse criteria that
+are empty or hold an empty value, which matched every resource.
+
+**Fixed** (**F-155**, `M3.18a`): purging an id a second time no longer deletes the
+earlier erasure's tombstone. With nothing else to erase, `purge` now changes
+nothing and reports `existed: false`.
+
+**Fixed** (**F-153**, `P6.2h`): date searches no longer depend on the session's
+`TimeZone`. East of UTC, `birthdate=` missed the exact date. A search value
+written without an offset is now read as UTC.
+
+Fixed (**F-154**): type and system history are ordered correctly across a
+daylight-saving change. `since` without an offset is now refused.
+
 Fixed (**F-150**, `P6.2g`): search honours the escapes `\|`, `\$` and `\\`, so a
 value containing them can be found. A client that relied on a literal backslash
 before one of these must now double it.

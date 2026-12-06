@@ -1943,10 +1943,22 @@ impl MariaDbStore {
             tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
                 .await
                 .map_err(db_err)?;
-            tx.exec_drop(format!("DELETE FROM {s}.{hist} WHERE `id` = ?"), (id,))
-                .await
-                .map_err(db_err)?;
+            tx.exec_drop(
+                format!("DELETE FROM {s}.{hist} WHERE `id` = ? AND `op` <> 'X'"),
+                (id,),
+            )
+            .await
+            .map_err(db_err)?;
             let erased = tx.affected_rows();
+            // M3.18a: earlier tombstones stay. Nothing else left means nothing
+            // to erase, so nothing is written.
+            if erased == 0 {
+                tx.rollback().await.map_err(db_err)?;
+                return Ok(crate::PurgeReport {
+                    versions_erased: 0,
+                    existed: false,
+                });
+            }
 
             let tomb_version = last_version
                 .checked_add(1)

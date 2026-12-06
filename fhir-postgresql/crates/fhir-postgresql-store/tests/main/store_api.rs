@@ -658,3 +658,88 @@ async fn irregular_content_round_trips_exactly() {
         .expect("rich");
     assert_eq!(got.resource, patient("rich", "Plain"));
 }
+
+/// M3.18a: a tombstone records who erased what and why, so a later purge of
+/// the same id must not erase it.
+#[tokio::test]
+async fn a_second_purge_keeps_the_first_tombstone() {
+    let Some(store) = fresh("cov_purge_twice", TYPES).await else {
+        return;
+    };
+    let store = store.with_chain_keys(KeyRing::new(vec![key("k1", "11")]));
+    let read = || async {
+        store
+            .history("Patient", "gone")
+            .await
+            .expect("history")
+            .into_iter()
+            .map(|h| (h.version_id, h.op, h.last_updated))
+            .collect::<Vec<_>>()
+    };
+    store.put(&patient("gone", "Secret")).await.expect("put");
+    store
+        .purge("Patient", "gone", &clerk())
+        .await
+        .expect("purge");
+    let first = read().await;
+    assert_eq!(first.len(), 1);
+
+    // Nothing left to erase: nothing is written or removed.
+    let again = store
+        .purge("Patient", "gone", &clerk())
+        .await
+        .expect("again");
+    assert_eq!((again.existed, again.versions_erased), (false, 0));
+    assert_eq!(read().await, first);
+
+    // The id used again, then erased again: both erasures stay on record.
+    store.put(&patient("gone", "Reused")).await.expect("reused");
+    let third = store
+        .purge("Patient", "gone", &clerk())
+        .await
+        .expect("third");
+    assert_eq!((third.existed, third.versions_erased), (true, 1));
+    let after = read().await;
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert!(after.contains(&first[0]), "{after:?}");
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}
+
+/// H5.4d: criteria that narrow nothing must not pick the one resource there is.
+#[tokio::test]
+async fn conditional_operations_refuse_criteria_that_narrow_nothing() {
+    let Some(store) = fresh("cov_cond_empty", TYPES).await else {
+        return;
+    };
+    store.put(&patient("only", "Okafor")).await.expect("seed");
+    for criteria in [
+        &[][..],
+        &[("family", "")],
+        &[("family", "Okafor,")],
+        &[("family", "Okafor"), ("_id", "")],
+    ] {
+        let criteria: Vec<(String, String)> = criteria
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        let deleted = store.conditional_delete("Patient", &criteria).await;
+        assert!(
+            matches!(
+                deleted,
+                Err(fhir_postgresql_store::StoreError::Unsupported(_))
+            ),
+            "{criteria:?}: {deleted:?}"
+        );
+        let created = store
+            .conditional_create("Patient", &criteria, &patient("other", "New"))
+            .await;
+        assert!(
+            matches!(
+                created,
+                Err(fhir_postgresql_store::StoreError::Unsupported(_))
+            ),
+            "{criteria:?}: {created:?}"
+        );
+    }
+    assert!(store.get("Patient", "only").await.expect("get").is_some());
+}

@@ -80,6 +80,12 @@ fn bind(binds: &mut Vec<String>, v: &str) -> String {
     format!("@P{}", binds.len())
 }
 
+/// Equality of two strings, trailing spaces included (P6.2c): SQL Server's `=`
+/// pads the shorter side whatever the collation.
+fn exact(col: &str, placeholder: &str) -> String {
+    format!("({col} = {placeholder} AND DATALENGTH({col}) = DATALENGTH({placeholder}))")
+}
+
 /// [`like_escape`] plus `[`, which T-SQL `LIKE` (alone among the six engines)
 /// reads as the start of a character class.
 fn like_literal(v: &str) -> String {
@@ -151,7 +157,7 @@ pub fn build_search_sql(
         if name == "_id" {
             let ors: Vec<String> = split_or(value)
                 .iter()
-                .map(|v| format!("p.[id] = {}", bind(&mut binds, v)))
+                .map(|v| exact("p.[id]", &bind(&mut binds, v)))
                 .collect();
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -318,12 +324,12 @@ fn param_predicate(
             let ty_p = bind(binds, target_type);
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
+            let target_id = format!("{ref_alias}.{}", quote_ident(c_id));
+            let joined = exact(&format!("{t_alias}.[id]"), &target_id);
             let core = format!(
                 "({ref_alias}.{} = {ty_p} AND EXISTS (SELECT 1 FROM \
-                 {schema}.{tbase} {t_alias} WHERE {t_alias}.[id] = \
-                 {ref_alias}.{} AND {inner}))",
+                 {schema}.{tbase} {t_alias} WHERE {joined} AND {inner}))",
                 quote_ident(c_type),
-                quote_ident(c_id),
             );
             match wrap {
                 Some(w) => ors.push(format!("{w}{core})")),
@@ -361,7 +367,8 @@ fn param_predicate(
     for v in split_or_escaped(value) {
         for t in &def.targets {
             let end_text = period_end_text(rm, t);
-            let pred = target_pred(def, t, end_text, v, modifier, binds)?;
+            let cols = &rm.tables[fhir_mssql_map::model::index(t.table)].cols;
+            let pred = target_pred(def, t, end_text, cols, v, modifier, binds)?;
             let tname = quote_ident(&rm.tables[fhir_mssql_map::model::index(t.table)].name);
             if t.table == 0 {
                 ors.push(pred.replace("«c»", alias));
@@ -419,6 +426,7 @@ fn target_pred(
     def: &SearchDef,
     t: &fhir_mssql_map::model::SearchTarget,
     end_text: Option<&str>,
+    cols: &[fhir_mssql_map::model::Column],
     value: &str,
     modifier: Option<&str>,
     binds: &mut Vec<String>,
@@ -456,7 +464,7 @@ fn target_pred(
             // papering over it here.
             let Some(n) = norm else {
                 return match modifier {
-                    Some("exact") => Ok(format!("{c} = {}", bind(binds, value))),
+                    Some("exact") => Ok(exact(&c, &bind(binds, value))),
                     Some("contains") => Ok(format!(
                         "{c} LIKE {} ESCAPE '\\'",
                         bind(binds, &format!("%{}%", like_literal(value)))
@@ -473,7 +481,7 @@ fn target_pred(
             let nc = format!("«c».{}", quote_ident(n));
             let folded = fold(value);
             match modifier {
-                Some("exact") => Ok(format!("{c} = {}", bind(binds, value))),
+                Some("exact") => Ok(exact(&c, &bind(binds, value))),
                 Some("contains") => Ok(format!(
                     "{nc} LIKE {} ESCAPE '\\'",
                     bind(binds, &format!("%{}%", like_literal(&folded)))
@@ -484,12 +492,20 @@ fn target_pred(
                     // generic plan, so `>=`/`<` against the binary-collation
                     // column is what actually seeks the index.
                     let lo = bind(binds, &folded);
-                    match prefix_upper(&folded) {
-                        Some(hi) => Ok(format!("({nc} >= {lo} AND {nc} < {})", bind(binds, &hi))),
+                    let range = match prefix_upper(&folded) {
+                        Some(hi) => format!("({nc} >= {lo} AND {nc} < {})", bind(binds, &hi)),
                         // Empty term, or a term at the top of the codepoint
                         // range: only the lower bound constrains anything.
-                        None => Ok(format!("{nc} >= {lo}")),
-                    }
+                        None => format!("{nc} >= {lo}"),
+                    };
+                    // The range compares with padding, so a term ending in a
+                    // space needs `LIKE`, which does not pad (P6.2c).
+                    Ok(if folded.ends_with(' ') {
+                        let like = bind(binds, &format!("{}%", like_literal(&folded)));
+                        format!("({range} AND {nc} LIKE {like} ESCAPE '\\')")
+                    } else {
+                        range
+                    })
                 }
                 Some(m) => Err(StoreError::Unsupported(format!(
                     "unsupported modifier :{m}"
@@ -498,33 +514,39 @@ fn target_pred(
         }
         TargetKind::Token { system, code } => {
             let code_c = format!("«c».{}", quote_ident(code));
+            // A boolean token is a `BIT` column, which has no length to compare.
+            let is_bit = cols
+                .iter()
+                .any(|c| c.name == *code && c.ty == fhir_mssql_map::model::ColTy::Bool);
+            let code_is = |v: &str, binds: &mut Vec<String>| {
+                let p = bind(binds, v);
+                if is_bit {
+                    format!("{code_c} = {p}")
+                } else {
+                    exact(&code_c, &p)
+                }
+            };
             let parts = split_pipes(raw, 2);
             match parts.get(1).map(|cv| (parts[0].as_str(), cv.as_str())) {
-                None => Ok(format!("{code_c} = {}", bind(binds, value))),
+                None => Ok(code_is(value, binds)),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
                         // Bare-code element cannot match a system-qualified
                         // token unless the system part is empty.
                         return if sys.is_empty() {
-                            Ok(format!("{code_c} = {}", bind(binds, cv)))
+                            Ok(code_is(cv, binds))
                         } else {
                             Ok("1 = 0".to_string())
                         };
                     };
                     let sys_c = format!("«c».{}", quote_ident(sys_col));
                     if sys.is_empty() {
-                        Ok(format!(
-                            "({sys_c} IS NULL AND {code_c} = {})",
-                            bind(binds, cv)
-                        ))
+                        Ok(format!("({sys_c} IS NULL AND {})", code_is(cv, binds)))
                     } else if cv.is_empty() {
-                        Ok(format!("{sys_c} = {}", bind(binds, sys)))
+                        Ok(exact(&sys_c, &bind(binds, sys)))
                     } else {
-                        Ok(format!(
-                            "({sys_c} = {} AND {code_c} = {})",
-                            bind(binds, sys),
-                            bind(binds, cv)
-                        ))
+                        let system_is = exact(&sys_c, &bind(binds, sys));
+                        Ok(format!("({system_is} AND {})", code_is(cv, binds)))
                     }
                 }
             }
@@ -567,14 +589,12 @@ fn target_pred(
                 |v| format!("CAST({} AS FLOAT)", bind(binds, v)),
             );
             if let (Some(sys), Some(sc)) = (sys.filter(|s| !s.is_empty()), system) {
-                pred = format!(
-                    "({pred} AND «c».{} = {})",
-                    quote_ident(sc),
-                    bind(binds, sys)
-                );
+                let column = format!("«c».{}", quote_ident(sc));
+                pred = format!("({pred} AND {})", exact(&column, &bind(binds, sys)));
             }
             if let (Some(u), Some(cc)) = (unit.filter(|s| !s.is_empty()), code) {
-                pred = format!("({pred} AND «c».{} = {})", quote_ident(cc), bind(binds, u));
+                let column = format!("«c».{}", quote_ident(cc));
+                pred = format!("({pred} AND {})", exact(&column, &bind(binds, u)));
             }
             // P6.2f: a part of the query with no column to test it against
             // matches nothing; dropping it would answer a wider question. A
@@ -600,26 +620,26 @@ fn target_pred(
             let url_c = format!("«c».{}", quote_ident(c_url));
             match classify_reference(modifier, value, types).map_err(StoreError::Unsupported)? {
                 ReferenceMatch::Never => Ok("1 = 0".to_string()),
-                ReferenceMatch::Url(url) => Ok(format!("{url_c} = {}", bind(binds, url))),
-                ReferenceMatch::Typed { ty, id } => Ok(format!(
-                    "({ty_c} = {} AND {id_c} = {})",
-                    bind(binds, ty),
-                    bind(binds, id)
-                )),
-                ReferenceMatch::IdInTypes { id } => {
-                    let ins: Vec<String> = types.iter().map(|t| bind(binds, t)).collect();
+                ReferenceMatch::Url(url) => Ok(exact(&url_c, &bind(binds, url))),
+                ReferenceMatch::Typed { ty, id } => {
+                    let type_is = exact(&ty_c, &bind(binds, ty));
                     Ok(format!(
-                        "({ty_c} IN ({}) AND {id_c} = {})",
-                        ins.join(", "),
-                        bind(binds, id)
+                        "({type_is} AND {})",
+                        exact(&id_c, &bind(binds, id))
                     ))
                 }
-                ReferenceMatch::BareId(id) => Ok(format!("{id_c} = {}", bind(binds, id))),
+                ReferenceMatch::IdInTypes { id } => {
+                    let ins: Vec<String> = types.iter().map(|t| bind(binds, t)).collect();
+                    let id_is = exact(&id_c, &bind(binds, id));
+                    Ok(format!("({ty_c} IN ({}) AND {id_is})", ins.join(", ")))
+                }
+                ReferenceMatch::BareId(id) => Ok(exact(&id_c, &bind(binds, id))),
             }
         }
         TargetKind::Uri { col } => {
             let _ = def;
-            Ok(format!("«c».{} = {}", quote_ident(col), bind(binds, value)))
+            let column = format!("«c».{}", quote_ident(col));
+            Ok(exact(&column, &bind(binds, value)))
         }
     }
 }

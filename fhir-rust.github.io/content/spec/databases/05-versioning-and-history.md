@@ -36,6 +36,10 @@
   with no current row. A conditional create or delete MUST match its criteria
   and act in that same transaction, and a conditional delete MUST NOT delete a
   resource that has stopped matching by the time it is locked.
+- **H5.4d** A conditional create or delete MUST refuse criteria that are empty,
+  or that hold a value, or one alternative of a value, that is empty once folded.
+  Such criteria match every resource, so the operation would act on whichever
+  one happened to be alone. *Added 2026-12-06 (audit **F-156**).*
 - **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
   guarded delete (`delete_expected_audited`) on the same terms: the expected
   version is checked inside the deleting transaction, a mismatch is the same

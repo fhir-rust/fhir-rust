@@ -357,6 +357,11 @@ is engine-independent by construction.
   verifiable hole rather than a silent one. Purge requires an explicit erasure
   acknowledgement and is logged at warn level.
 
+- **M3.18a** *(added 2026-12-05, audit **F-155**)* A tombstone is the record of
+  an erasure, not part of what a later one erases. A purge MUST leave earlier
+  tombstones in place, and when nothing else remains for the id it MUST write and
+  remove nothing, reporting that there was nothing to erase.
+
 ## Engine bindings for `ColTy`
 
 Non-normative summary of each port's `ddl::col_sql`; the annexes govern.

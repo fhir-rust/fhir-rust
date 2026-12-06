@@ -965,3 +965,95 @@ async fn a_search_over_the_parameter_limit_is_refused() {
     }
     store.drop_schema().await.expect("drop");
 }
+
+/// P6.2c: matching is exact. SQL Server's `=` pads the shorter side, so `A1`
+/// matched `A1 ` whatever the column's collation.
+#[tokio::test]
+async fn a_trailing_space_distinguishes_values() {
+    let patient = |id: &str, value: &str, family: &str| {
+        json!({"resourceType": "Patient", "id": id, "active": true,
+               "identifier": [{"system": "http://s", "value": value}],
+               "name": [{"family": family}],
+               "managingOrganization": {"reference": "Organization/o"}})
+    };
+    let Some(store) = install(
+        "trailing_space",
+        &[patient("bare", "A1", "Li"), patient("padded", "A1 ", "Li ")],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("identifier", "A1", &["bare"]),
+            ("identifier", "A1 ", &["padded"]),
+            ("identifier", "http://s|A1", &["bare"]),
+            ("identifier", "http://s |A1", &[]),
+            ("family:exact", "Li", &["bare"]),
+            ("family:exact", "Li ", &["padded"]),
+            // A prefix match: only the padded name starts with "li ".
+            ("family", "Li ", &["padded"]),
+            ("family", "Li", &["bare", "padded"]),
+            ("_id", "bare ", &[]),
+            ("organization", "Organization/o", &["bare", "padded"]),
+            ("organization", "Organization/o ", &[]),
+            // A BIT column, which a length comparison must not touch.
+            ("active", "true", &["bare", "padded"]),
+        ],
+    )
+    .await;
+}
+
+/// M14.43: SQL Server compares keys with padding, so `p1 ` named the resource
+/// `p1`: writing it replaced `p1` and deleting it deleted `p1`.
+#[tokio::test]
+async fn an_id_ending_in_a_space_names_nothing() {
+    let patient = json!({"resourceType": "Patient", "id": "p1", "active": true});
+    let Some(store) = install("padded_id", std::slice::from_ref(&patient)).await else {
+        return;
+    };
+    let audit = Audit::default();
+    let padded = json!({"resourceType": "Patient", "id": "p1 ", "active": false});
+    assert!(matches!(
+        store.put(&padded, &audit).await,
+        Err(StoreError::Unsupported(_))
+    ));
+    assert!(matches!(
+        store.purge("Patient", "p1 ", &audit).await,
+        Err(StoreError::Unsupported(_))
+    ));
+    assert_eq!(store.get("Patient", "p1 ").await.expect("get"), None);
+    assert!(
+        store
+            .history("Patient", "p1 ")
+            .await
+            .expect("history")
+            .is_empty()
+    );
+    assert!(
+        store
+            .vread("Patient", "p1 ", 1)
+            .await
+            .expect("vread")
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .delete("Patient", "p1 ", &audit)
+            .await
+            .expect("delete"),
+        None
+    );
+    // `p1` is as it was written, with its one version.
+    assert_eq!(
+        store.get("Patient", "p1").await.expect("get"),
+        Some(patient)
+    );
+    assert_eq!(
+        store.history("Patient", "p1").await.expect("history").len(),
+        1
+    );
+}

@@ -22,6 +22,11 @@
   afterwards, so that `\\|` is a backslash followed by a separator. Every port
   uses `fhir_store::search` (`split_or_escaped`, `split_pipes`, `unescape`).
   *Added 2026-12-05 (audit **F-150**).*
+- **P6.2h** What a date search matches MUST NOT depend on a session or server
+  time-zone setting. A value written without an offset is UTC, as a stored one
+  is. Nor may the order of a history page or what its `since` names; a `since`
+  without an offset MUST be refused. *Added 2026-12-05 (audits **F-153**,
+  **F-154**).*
 - **P6.2c** Token, `:exact`, `uri` and reference matching is exact: case,
   accents and composition distinguish values, whatever the engine's collation
   does by default. `Patient/A` never matches `Patient/a`.

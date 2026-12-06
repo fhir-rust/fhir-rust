@@ -802,3 +802,59 @@ async fn disclosures_are_recorded() {
     store.drop_schema().await.expect("drop");
     store.close().await.expect("close");
 }
+
+/// M3.18a: a tombstone records who erased what and why, so a later purge of
+/// the same id must not erase it.
+#[tokio::test]
+async fn a_second_purge_keeps_the_first_tombstone() {
+    let Some(store) = fresh_keyed("fhir_mysql_store_purge_twice", test_keys("ci")).await else {
+        return;
+    };
+    store.init("purge").await.expect("init");
+    let audit = fhir_mysql_store::Audit::default();
+    let read = || async {
+        store
+            .history("Observation", "obs-1")
+            .await
+            .expect("history")
+            .into_iter()
+            .map(|h| (h.version_id, h.op, h.last_updated))
+            .collect::<Vec<_>>()
+    };
+
+    store
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    store
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    let first = read().await;
+    assert_eq!(first.len(), 1);
+
+    // Nothing left to erase: nothing is written or removed.
+    let again = store
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("again");
+    assert!(!again.existed);
+    assert_eq!(again.versions_erased, 0);
+    assert_eq!(read().await, first);
+
+    // The id used again, then erased again: both erasures stay on record.
+    store
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("reused");
+    let third = store
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("third");
+    assert!(third.existed);
+    assert_eq!(third.versions_erased, 1);
+    let after = read().await;
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert!(after.contains(&first[0]), "{after:?}");
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+}

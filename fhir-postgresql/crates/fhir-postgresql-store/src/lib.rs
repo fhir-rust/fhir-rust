@@ -529,6 +529,23 @@ pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError
     Ok(cfg)
 }
 
+/// H5.4d: a conditional operation acts on "the one resource that matches", so
+/// criteria that narrow nothing would pick whatever resource happens to be
+/// alone. An empty value matches every value, as does one that folds to empty.
+fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
+    let vague = |value: &str| {
+        fhir_store::search::split_or(value)
+            .iter()
+            .any(|alternative| fhir_postgresql_map::fold::fold(alternative).is_empty())
+    };
+    if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
+        return Err(StoreError::Unsupported(
+            "a conditional operation needs criteria, each with a value".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
     /// Connect using the SSL policy from `PGSSLMODE` (default `prefer`).
     pub async fn connect(
@@ -1674,10 +1691,12 @@ impl Store {
     /// `last_updated` then `version_id`, both descending. `since` keeps
     /// versions written **at or after** that instant, cast by the engine
     /// (`$1::timestamptz`), so an unparseable instant errors rather than
-    /// comparing as text. Entries merge across per-type queries by the
-    /// text image of `last_updated` — one session, one time zone, one
-    /// format, so text order is time order. No cursor: the newest `count`
-    /// entries, an honest slice rather than an approximate page.
+    /// comparing as text. A `since` without an offset is refused: it would
+    /// be read in the session's time zone (`P6.2h`). Entries merge across
+    /// per-type queries by each stamp's UTC form, because the text of
+    /// `last_updated` is local time, which runs backwards where a zone's
+    /// offset changes. No cursor: the newest `count` entries, an honest
+    /// slice rather than an approximate page.
     pub async fn history_page(
         &self,
         rtype: Option<&str>,
@@ -1700,9 +1719,19 @@ impl Store {
                 "history count must be between 1 and {MAX_HISTORY_PAGE}, got {count}"
             )));
         }
+        if let Some(v) = since {
+            let has_offset =
+                v.ends_with(['Z', 'z']) || v.get(11..).is_some_and(|t| t.contains(['+', '-']));
+            if !has_offset {
+                return Err(StoreError::Unsupported(format!(
+                    "history since must be an instant with an offset, got {v:?}"
+                )));
+            }
+        }
         let s = &self.map.schema;
         let client = self.pool.get().await?;
-        let mut out: Vec<(String, String, HistEntry)> = Vec::new();
+        // Each entry with the UTC form of its stamp, which sorts as time does.
+        let mut out: Vec<(String, (String, String, HistEntry))> = Vec::new();
         for t in types {
             let rm = self.rm(t)?;
             let hist = &rm.find_table(TableKind::History).expect("history").1.name;
@@ -1713,7 +1742,9 @@ impl Store {
             };
             let sql = format!(
                 "SELECT \"id\", \"version_id\", \"last_updated\"::text, \"op\", \
-                 \"resource\"::text FROM \"{s}\".\"{hist}\"{filter} \
+                 \"resource\"::text, \
+                 to_char(\"last_updated\" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') \
+                 FROM \"{s}\".\"{hist}\"{filter} \
                  ORDER BY \"last_updated\" DESC, \"version_id\" DESC LIMIT {count}"
             );
             let rows = match since {
@@ -1732,7 +1763,8 @@ impl Store {
                     })?),
                     None => None,
                 };
-                out.push((
+                let instant: String = row.get(5);
+                let entry = (
                     t.to_string(),
                     id,
                     HistEntry {
@@ -1741,15 +1773,13 @@ impl Store {
                         op: op.chars().next().unwrap_or('?'),
                         resource,
                     },
-                ));
+                );
+                out.push((instant, entry));
             }
         }
-        out.sort_by(|a, b| {
-            (b.2.last_updated.as_str(), b.2.version_id)
-                .cmp(&(a.2.last_updated.as_str(), a.2.version_id))
-        });
+        out.sort_by(|a, b| (&b.0, b.1.2.version_id).cmp(&(&a.0, a.1.2.version_id)));
         out.truncate(usize::try_from(count).unwrap_or(usize::MAX));
-        Ok(out)
+        Ok(out.into_iter().map(|(_, entry)| entry).collect())
     }
 
     pub async fn history(&self, rtype: &str, id: &str) -> Result<Vec<HistEntry>, StoreError> {
@@ -1861,6 +1891,7 @@ impl Store {
         criteria: &[(String, String)],
     ) -> Result<Vec<String>, StoreError> {
         let rm = self.rm(rtype)?;
+        require_criteria(criteria)?;
         let q = search::build_search_sql(&self.map, rm, criteria, 2, 0, &[], None)?;
         tx.execute(
             "SELECT pg_advisory_xact_lock($1)",
@@ -2176,10 +2207,18 @@ impl Store {
         .await?;
         let erased = tx
             .execute(
-                &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = $1"),
+                &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = $1 AND \"op\" <> 'X'"),
                 &[&id],
             )
             .await?;
+        // M3.18a: earlier tombstones stay. Nothing else left means nothing to
+        // erase, so nothing is written.
+        if erased == 0 {
+            return Ok(PurgeReport {
+                versions_erased: 0,
+                existed: false,
+            });
+        }
 
         // The tombstone: op 'X', no resource, terminating both chains and
         // carrying its own keyed tag, so an erasure is itself attested.

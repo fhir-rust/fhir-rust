@@ -131,6 +131,23 @@ pub struct SqliteStore {
     keys: crate::chain::KeyRing,
 }
 
+/// H5.4d: a conditional operation acts on "the one resource that matches", so
+/// criteria that narrow nothing would pick whatever resource happens to be
+/// alone. An empty value matches every value, as does one that folds to empty.
+fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
+    let vague = |value: &str| {
+        fhir_store::search::split_or(value)
+            .iter()
+            .any(|alternative| fhir_sqlite_map::fold::fold(alternative).is_empty())
+    };
+    if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
+        return Err(StoreError::Unsupported(
+            "a conditional operation needs criteria, each with a value".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     /// Open (creating if absent) the database at `path`.
     ///
@@ -4300,10 +4317,18 @@ impl SqliteStore {
             .store()?;
             let erased = tx
                 .execute(
-                    &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = ?1"),
+                    &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = ?1 AND \"op\" <> 'X'"),
                     [&id],
                 )
                 .store()?;
+            // M3.18a: earlier tombstones stay. Nothing else left means nothing
+            // to erase, so nothing is written.
+            if erased == 0 {
+                return Ok(crate::PurgeReport {
+                    versions_erased: 0,
+                    existed: false,
+                });
+            }
             let erased = u64::try_from(erased)
                 .map_err(|_| StoreError::Other("erased row count exceeds u64".to_string()))?;
 
@@ -4766,6 +4791,7 @@ impl SqliteStore {
             .resources
             .get(rtype)
             .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+        require_criteria(criteria)?;
         crate::sqlite_search::build_search_sql(&self.map, rm, criteria, 2, 0, &[], None)
     }
 

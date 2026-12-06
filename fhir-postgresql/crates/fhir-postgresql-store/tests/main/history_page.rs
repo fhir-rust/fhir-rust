@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use fhir_postgresql_map::model::RelMap;
-use fhir_postgresql_store::Store;
+use fhir_postgresql_store::{Store, StoreError};
 use serde_json::json;
 
 use crate::common;
@@ -133,5 +133,60 @@ async fn history_page_refuses_a_count_outside_one_to_the_cap() {
     // The bounds themselves are accepted: there are four entries.
     for ok in [1_i64, 1000] {
         assert!(store.history_page(None, ok, None).await.is_ok(), "{ok}");
+    }
+}
+
+/// P6.2h: neither the merge order nor what `since` means depends on the
+/// session's `TimeZone`. The merge compared the text of each stamp, which
+/// runs backwards where a zone's offset changes.
+#[tokio::test]
+async fn history_page_does_not_depend_on_the_session_time_zone() {
+    let Some(_) = seeded("hp_zones").await else {
+        eprintln!("skipping: set FHIR_POSTGRESQL_TEST_DB to run");
+        return;
+    };
+    let mut cfg = fhir_postgresql_store::pg_config(None).expect("pg config");
+    cfg.options("-c timezone=America/New_York");
+    // Either side of the end of daylight saving in 2018: 01:30 at -04, then
+    // 01:10 at -05, forty minutes later.
+    let (client, connection) = cfg.connect(tokio_postgres::NoTls).await.expect("raw");
+    tokio::spawn(connection);
+    client
+        .batch_execute(
+            "INSERT INTO \"hp_zones\".\"patient_history\" \
+               (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\") \
+               VALUES ('earlier', 1, '2018-11-04T05:30:00Z', 'D', NULL); \
+             INSERT INTO \"hp_zones\".\"observation_history\" \
+               (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\") \
+               VALUES ('later', 1, '2018-11-04T06:10:00Z', 'D', NULL)",
+        )
+        .await
+        .expect("seed stamps");
+    let mut m = relmap().expect("relmap");
+    m.resources
+        .retain(|k, _| k == "Patient" || k == "Observation");
+    m.schema = "hp_zones".to_string();
+    let store = Store::connect(cfg, Arc::new(m)).await.expect("connect");
+
+    let all = store.history_page(None, 100, None).await.expect("system");
+    let ids: Vec<&str> = all.iter().map(|r| r.1.as_str()).collect();
+    assert_eq!(&ids[ids.len() - 2..], ["later", "earlier"], "newest first");
+
+    // An instant names the same moment in every zone.
+    let since = store
+        .history_page(None, 100, Some("2018-11-04T06:00:00Z"))
+        .await
+        .expect("since");
+    assert!(since.iter().all(|r| r.1 != "earlier"));
+    assert!(since.iter().any(|r| r.1 == "later"));
+    // Without an offset it names none, so it is refused, as `fhir-sqlite` does.
+    for bad in ["2018-11-04T06:00:00", "2018-11-04", "yesterday"] {
+        assert!(
+            matches!(
+                store.history_page(None, 100, Some(bad)).await,
+                Err(StoreError::Unsupported(_))
+            ),
+            "{bad:?} must be refused"
+        );
     }
 }
