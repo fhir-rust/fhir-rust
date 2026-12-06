@@ -243,7 +243,19 @@ Inventory and status:
       gate `scripts/check-crypto-inventory.sh` in `gates.yml`.
 - [ ] **Run the new CI steps once** (hybrid-only PostgreSQL, inventory gate):
       rehearsed locally, never run on a hosted runner.
-- [ ] **Release the changed crates.** Versions were bumped on 2026-12-05,
+- [ ] **Release the changed crates — half done 2026-12-06.** Published and
+      matching: `fhir-store` 0.3.8, `fhir-derive-macros` 1.6.4, `fhir-core`
+      3.3.8 and the six `-map` crates (sqlite 0.6.8, postgresql 0.6.7, mysql and
+      mariadb 0.6.6, mssql 0.6.7, oracle 0.6.5). Changelogs were dated and
+      pushed first (`e2bf1d8`). **Stopped at the publish-age gate** (the new
+      crates are "too new", minimum age 2 days). Left, in this order, each with
+      `--locked`: `fhir-r2`, `r3`, `r4`, `r4b`, `r5`, `r6`, then `fhir`; the six
+      `-gen` crates, then the six `-store` crates; `fhir-loco` last. Either wait
+      two days (until 2026-12-08), or get the owner's approval for
+      `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` (asked again each time).
+      Then tag and sign, run `scripts/check-published-match.sh` (it must say 34
+      matched), and run `cargo deny check` and `cargo audit` (not re-run for
+      this release; CI's last run was green). Original note: versions were bumped on 2026-12-05,
       before pushing (`O10.11`): ports sqlite 0.6.8, postgresql 0.6.7, mysql and
       mariadb 0.6.6, mssql 0.6.7, oracle 0.6.5; `fhir-store` 0.3.8; `fhir-loco`
       0.3.13; `fhir` 4.2.8, `fhir-core` 3.3.8, `fhir-derive-macros` 1.6.4,
@@ -253,9 +265,14 @@ Inventory and status:
       `CryptoProvider::install_default`.
 - [ ] **Check the other platforms build `aws-lc-sys`:** Windows, musl and
       cross builds were not tried.
-- [ ] **`mssql`: fall back to aws-lc-rs and stop enabling `ring`** (a change in
-      the driver), then drop the `fhir-mssql` exception (`M14.40`). Measure an
-      `Encrypt=strict` handshake.
+- [ ] **`mssql`: fall back to aws-lc-rs and stop enabling `ring`.** Done in the
+      driver 2026-12-06 (`a8a0647` on `release/4.0`, pushed to all four remotes,
+      tests and clippy green). Left: the owner releases the driver (3.0.1 or
+      4.0; the driver working tree also holds uncommitted changes of the
+      owner's to `Cargo.toml`, `rustls_tls_stream.rs`, `tls_local.rs` and its
+      changelog, not touched), then upgrade `fhir-mssql`, drop its `ring`
+      exception from `deny.toml` (`M14.40`), and measure an `Encrypt=strict`
+      handshake.
 - [ ] **MySQL 8.4 and MariaDB 11.4 links stay classical** as measured; say so to
       deployers and re-check with each server image.
 - [ ] **Document `ssl_groups`** in the PostgreSQL port's production guidance.
@@ -276,7 +293,12 @@ Inventory and status:
 Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 34 crates matching, `main` pushed. Left to do:
 
-- [ ] **Publish the website.** `make github-pages` is rejected:
+- [ ] **Publish the website.** Tried 2026-12-06 and **denied by the permission
+      classifier** (a push to `fhir-rust.github.io`, the live site), so nothing
+      was pushed. The plan, ready to run by the owner: `git subtree split
+      --prefix=fhir-rust.github.io` (done: `f80c21d`, local only), then a merge
+      commit with that tree and parents `github-pages/main` and the split, pushed
+      to `github-pages main` (a fast-forward, no force). `make github-pages` is rejected:
       `fhir-rust.github.io` has a commit made directly there (`c44a98a`,
       "Update dependencies", 2026-11-16; `package.json` and the lockfile only,
       and the monorepo's `package.json` is newer). Owner to decide. Without a
