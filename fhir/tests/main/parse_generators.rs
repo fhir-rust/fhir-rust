@@ -335,11 +335,11 @@ fn rendered_metadata_carries_each_extracted_fact() {
     assert!(line("Patient.name").contains("binding: None"));
 }
 
-/// DEFECT: `render_generated_rs` predates `ElementMeta::content_reference`,
-/// so the file `parse::meta::generate` would write over
-/// `fhir-r5/src/meta/generated.rs` does not compile.
+/// DEFECT: `render_generated_rs` predates `ElementMeta::content_reference`.
+/// Its output no longer reaches disk: `parse::meta::generate` writes the table
+/// through `codegen::meta_gen`.
 #[test]
-#[ignore = "known defect: parse::meta renders ElementMeta without content_reference"]
+#[ignore = "known defect: the legacy renderer omits content_reference"]
 fn rendered_metadata_names_every_element_meta_field() {
     let rendered = meta::render_generated_rs(&meta::extract());
     assert!(rendered.contains("content_reference:"));

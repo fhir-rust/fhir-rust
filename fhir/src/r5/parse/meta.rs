@@ -179,7 +179,10 @@ fn strength_variant(strength: &str) -> &'static str {
     }
 }
 
-/// Render the extracted table as the body of `src/r5/meta/generated.rs`.
+/// Render the extracted table as Rust source.
+///
+/// Legacy: the output lacks `content_reference`, and nothing writes it to disk.
+/// `crate::codegen::meta_gen` renders the committed table.
 #[must_use]
 pub fn render_generated_rs(table: &BTreeMap<String, ElementMetaOut>) -> String {
     use std::fmt::Write as _;
@@ -251,23 +254,15 @@ pub fn generate() {
         .write_all(json.as_bytes())
         .expect("write meta.json");
 
-    // Compiled lookup.
-    let rs = render_generated_rs(&table);
-    let rs_path = crate_root()
-        .join("fhir-r5")
-        .join("src")
-        .join("meta")
-        .join("generated.rs");
-    let mut rs_file = File::create(&rs_path).expect("create generated.rs");
-    rs_file
-        .write_all(rs.as_bytes())
-        .expect("write generated.rs");
+    // Compiled lookup: written by the generator `cargo run -- r5` uses, so
+    // that this entry point cannot replace the table with a different one.
+    let elements = crate::codegen::write_meta_table(
+        &crate_root().join("fhir-r5").join("src"),
+        crate::codegen::Version::R5,
+    )
+    .expect("write generated.rs");
 
-    eprintln!(
-        "meta: wrote {} elements to {}",
-        table.len(),
-        rs_path.display()
-    );
+    eprintln!("meta: {elements} elements in fhir-r5/src/meta/generated.rs");
 }
 
 #[cfg(test)]

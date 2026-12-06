@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+Fixed: `r5::parse::meta::generate` no longer overwrites the R5 element table
+with one that lacks `content_reference`.
+
 TLS now prefers the hybrid post-quantum key exchange `X25519MLKEM768`: the
 rustls provider is aws-lc-rs, not `ring` (`O10.7a`,
 [inventory](../doc/post-quantum-cryptography.md)). Classical groups stay on

@@ -173,12 +173,7 @@ pub fn generate_into(version: Version, out_root: &Path) -> std::io::Result<Summa
         &extension_ext_gen::render(&type_plans, &resource_plans, version),
     )?;
 
-    let meta_table = meta_gen::collect(version)?;
-    std::fs::create_dir_all(root.join("meta"))?;
-    write_if_changed(
-        &root.join("meta").join("generated.rs"),
-        &meta_gen::render(&meta_table, version),
-    )?;
+    let elements = write_meta_table(&root, version)?;
 
     Ok(Summary {
         version,
@@ -186,8 +181,20 @@ pub fn generate_into(version: Version, out_root: &Path) -> std::io::Result<Summa
         datatypes: type_plans.len(),
         resources: resource_plans.len(),
         code_enums: code_enums.len(),
-        elements: meta_table.len(),
+        elements,
     })
+}
+
+/// Write a release's `meta/generated.rs` under `root`, returning its element
+/// count. The one writer of that file.
+pub(crate) fn write_meta_table(root: &Path, version: Version) -> std::io::Result<usize> {
+    let table = meta_gen::collect(version)?;
+    std::fs::create_dir_all(root.join("meta"))?;
+    write_if_changed(
+        &root.join("meta").join("generated.rs"),
+        &meta_gen::render(&table, version),
+    )?;
+    Ok(table.len())
 }
 
 /// Plan every code enum for a release.
