@@ -295,9 +295,10 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
       id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
 - [ ] **F-119: partial-precision point dates** are compared as their first
-      instant (all six ports). **Needs an owner decision on `eq`**, the same one
-      as the Period item above. Read from the code and the FHIR® prefix rules,
-      2026-12-05, not run:
+      instant (all six ports). **Owner decision, 2026-12-06: containment.** A
+      stored `2018` does not match `birthdate=2018-06`; implement in all six
+      ports, then the Period item above follows the same rule. Read from the
+      code and the FHIR® prefix rules, 2026-12-05, not run:
       - Under containment (FHIR®), `birthdate=2018-06` rightly misses a stored
         `2018`, and the fault is that `2018-01-01` matches it. Under overlap,
         both should match.
