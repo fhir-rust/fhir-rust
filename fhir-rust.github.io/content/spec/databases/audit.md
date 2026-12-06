@@ -214,7 +214,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-116](#f-112-to-f-119) | Medium | SQL Server read `[` in a string search as a `LIKE` wildcard | **fixed** 2026-12-03 |
 | [F-117](#f-112-to-f-119) | Medium | A destructive upgrade removing a resource type could fail half applied (MySQL, MariaDB); version overflow panicked (MariaDB and MySQL `put`, SQLite `purge`) | **fixed** 2026-12-03 |
 | [F-118](#f-112-to-f-119) | Medium | Oracle `connect` with an unknown user could segfault inside the client library; `_sort` on a CLOB column returned an internal error | **fixed** 2026-12-03; a failure starting between the probe connection and the pool build is not covered |
-| [F-119](#f-112-to-f-119) | Medium | A partial-precision point value (`birthDate: "2018"`) is compared as its first instant, so `birthdate=2018-06` misses it | **open** (all six ports) |
+| [F-119](#f-112-to-f-119) | Medium | A partial-precision point value (`birthDate: "2018"`) is compared as its first instant, so `birthdate=2018-06` misses it; `birthdate=2018-01-01` matches it, and `gt`, `ge` and `eb` used its first instant | **fixed** 2026-12-06 in all six ports, live-tested (`P6.2i`) |
 | [F-120](#f-120-to-f-131) | High | `fhir-loco` instance `DELETE` ignored `If-Match`, so a stale client deleted a newer version | **fixed** 2026-12-04 (`SV2.5a`) |
 | [F-121](#f-120-to-f-131) | High | SQLite and PostgreSQL checked a write precondition apart from the write: independent SQLite handles all won one expected version; PostgreSQL losers got a key error, and a delete could miss a racing update | **fixed** 2026-12-04 (`H5.4a`–`H5.4c`) |
 | [F-122](#f-120-to-f-131) | High | A sorted search with a page cursor repeated and skipped rows (all six ports; also Oracle under a non-binary `NLS_LANG`) | **fixed** 2026-12-04 (`P6.3a`, `M14.41`) |
@@ -262,7 +262,6 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
-| [F-119](#f-112-to-f-119) | Needs the stored precision of every point date at query time, in all six ports. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6417,7 +6416,15 @@ The other five ports were not mutation-tested.
 Found 2026-12-03 by tests written to raise each port's line coverage above
 95%, and fixed the same day except where the table says open. Each fixed
 item has a regression test in the port that was seen to fail first; the
-per-port `CHANGELOG.md` lists the behaviour changes. Also open and not yet
+per-port `CHANGELOG.md` lists the behaviour changes. F-119 was decided and
+fixed on 2026-12-06 (`P6.2i`): a point value written as `2018`, `2018-06` or
+`2018-06-15` covers that span, `eq` means contained in the searched range, and
+`gt`, `ge` and `eb` use the end of the span. No schema change was needed: the
+submitted text sits beside every sort column and gives the precision, as it
+already did for a Period end. One test per port seeds four patients and checks
+twelve queries on a `date` column and a timestamp column (PostgreSQL under
+`Pacific/Kiritimati`); the SQLite one fails without the change. Period `eq`
+is still overlap. Also open and not yet
 numbered: date `eq` against a Period is implemented as overlap, where FHIR
 asks for containment; the escaped pipe `\|` is not honoured (since fixed,
 [F-150](#f-150)); SQL Server's `=` ignores trailing spaces.

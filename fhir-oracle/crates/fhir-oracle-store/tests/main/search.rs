@@ -816,3 +816,47 @@ async fn a_search_too_big_for_the_engine_is_refused() {
         other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
     }
 }
+
+/// F-119: a point value with year, month or day precision covers that whole
+/// span. `eq` means contained in the searched range; `gt`, `ge` and `eb`
+/// use the end of the stored span.
+#[tokio::test]
+async fn partial_precision_point_dates_cover_their_span() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    for (id, d) in [
+        ("y", "2018"),
+        ("m", "2018-06"),
+        ("d", "2018-06-15"),
+        ("n", "2019-01-01"),
+    ] {
+        put(
+            &store,
+            &json!({"resourceType": "Patient", "id": id, "birthDate": d, "deceasedDateTime": d}),
+        )
+        .await;
+    }
+    // The same answers from a `date` column and from a `timestamp` one.
+    for name in ["birthdate", "death-date"] {
+        expect(
+            &store,
+            "Patient",
+            &[
+                (name, "2018", &["d", "m", "y"]),
+                (name, "2018-06", &["d", "m"]),
+                (name, "2018-06-15", &["d"]),
+                (name, "2018-01-01", &[]),
+                (name, "ne2018-06", &["n", "y"]),
+                (name, "gt2018-06", &["n", "y"]),
+                (name, "gt2018-05", &["d", "m", "n", "y"]),
+                (name, "ge2018-07", &["n", "y"]),
+                (name, "eb2019", &["d", "m", "y"]),
+                (name, "eb2018-07", &["d", "m"]),
+                (name, "lt2018-06", &["y"]),
+                (name, "sa2018-06", &["n"]),
+            ],
+        )
+        .await;
+    }
+}

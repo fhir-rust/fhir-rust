@@ -165,7 +165,7 @@ pub fn build_search_sql(
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
             for v in split_or(value) {
-                ors.push(date_pred("p.[last_updated]", None, &v, &mut binds)?);
+                ors.push(date_pred("p.[last_updated]", None, None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -391,9 +391,11 @@ fn period_end_text<'a>(
     rm: &'a ResourceMap,
     t: &fhir_mssql_map::model::SearchTarget,
 ) -> Option<&'a str> {
-    let TargetKind::Date { hi: Some(hi), .. } = &t.kind else {
+    // A Period's end, or the value itself for a point date (F-119).
+    let TargetKind::Date { lo, hi } = &t.kind else {
         return None;
     };
+    let hi = hi.as_ref().unwrap_or(lo);
     let cols = &rm.tables[fhir_mssql_map::model::index(t.table)].cols;
     let sort = cols.iter().find(|c| &c.name == hi)?;
     cols.iter()
@@ -560,7 +562,17 @@ fn target_pred(
                     None => sort,
                 }
             });
-            date_pred(&lo_c, hi_c.as_deref(), value, binds)
+            // A point value covers the span of the precision it was written in
+            // (F-119), so it has a last instant, read from its lexical column.
+            let point_last = match (hi, end_text) {
+                (None, Some(text)) => Some(period_end_sql(
+                    // DATEADD by microseconds is not allowed on a DATE.
+                    &format!("CAST({lo_c} AS DATETIME2(6))"),
+                    &format!("«c».{}", quote_ident(text)),
+                )),
+                _ => None,
+            };
+            date_pred(&lo_c, hi_c.as_deref(), point_last.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -653,6 +665,7 @@ fn target_pred(
 fn date_pred(
     lo_col: &str,
     hi_col: Option<&str>,
+    point_last: Option<&str>,
     value: &str,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
@@ -682,7 +695,14 @@ fn date_pred(
                 None => {
                     let lo_b = bind(binds, &lo_val);
                     let hi_b = bind(binds, &hi_val);
-                    format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
+                    match point_last {
+                        // Contained: it starts in the range and nothing it
+                        // covers reaches the end of the range.
+                        Some(last) => format!(
+                            "({lo_col} >= {lo_b} AND {lo_col} < {hi_b} AND ({last}) < {hi_b})"
+                        ),
+                        None => format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})"),
+                    }
                 }
             };
             // An absent Period makes `inner` UNKNOWN (not false), so `NOT`
@@ -697,7 +717,10 @@ fn date_pred(
         "le" => starts_before(&bind(binds, &hi_val)),
         "eb" => {
             let lo_b = bind(binds, &lo_val);
-            format!("{} < {lo_b}", hi_col.unwrap_or(lo_col))
+            match (hi_col, point_last) {
+                (None, Some(last)) => format!("({last}) < {lo_b}"),
+                _ => format!("{} < {lo_b}", hi_col.unwrap_or(lo_col)),
+            }
         }
         "sa" => {
             let hi_b = bind(binds, &hi_val);
@@ -707,7 +730,10 @@ fn date_pred(
             let b = bind(binds, if prefix == "gt" { &hi_val } else { &lo_val });
             match hi_col {
                 Some(e) => ends_from(e, &b),
-                None => format!("{lo_col} >= {b}"),
+                None => match point_last {
+                    Some(last) => format!("({last}) >= {b}"),
+                    None => format!("{lo_col} >= {b}"),
+                },
             }
         }
         other => {

@@ -465,3 +465,45 @@ async fn escaped_separators_are_literal() {
         ["o"]
     );
 }
+
+/// F-119: a point value with year, month or day precision covers that whole
+/// span. `eq` means contained in the searched range; `gt`, `ge` and `eb`
+/// use the end of the stored span.
+#[tokio::test]
+async fn partial_precision_point_dates_cover_their_span() {
+    let born = |id: &str, d: &str| json!({"resourceType": "Patient", "id": id, "birthDate": d, "deceasedDateTime": d});
+    let store = seeded(
+        "partial-point",
+        &["Patient"],
+        &[
+            born("y", "2018"),
+            born("m", "2018-06"),
+            born("d", "2018-06-15"),
+            born("n", "2019-01-01"),
+        ],
+    )
+    .await;
+    for (value, want) in [
+        ("2018", &["d", "m", "y"][..]),
+        ("2018-06", &["d", "m"]),
+        ("2018-06-15", &["d"]),
+        ("2018-01-01", &[]),
+        ("ne2018-06", &["n", "y"]),
+        ("gt2018-06", &["n", "y"]),
+        ("gt2018-05", &["d", "m", "n", "y"]),
+        ("ge2018-07", &["n", "y"]),
+        ("eb2019", &["d", "m", "y"]),
+        ("eb2018-07", &["d", "m"]),
+        ("lt2018-06", &["y"]),
+        ("sa2018-06", &["n"]),
+    ] {
+        // The same answers from a `date` column and from a timestamp one.
+        for name in ["birthdate", "death-date"] {
+            assert_eq!(
+                ids(&store, "Patient", name, value).await,
+                want,
+                "{name}={value}"
+            );
+        }
+    }
+}

@@ -1057,3 +1057,46 @@ async fn an_id_ending_in_a_space_names_nothing() {
         1
     );
 }
+
+/// F-119: a point value with year, month or day precision covers that whole
+/// span. `eq` means contained in the searched range; `gt`, `ge` and `eb`
+/// use the end of the stored span.
+#[tokio::test]
+async fn partial_precision_point_dates_cover_their_span() {
+    let at = |id: &str, d: &str| json!({"resourceType": "Patient", "id": id, "birthDate": d, "deceasedDateTime": d});
+    let Some(store) = install(
+        "fhir_mssql_sem_partial_point",
+        &[
+            at("y", "2018"),
+            at("m", "2018-06"),
+            at("d", "2018-06-15"),
+            at("n", "2019-01-01"),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    // The same answers from a `date` column and from a `datetime2` one.
+    for name in ["birthdate", "death-date"] {
+        expect(
+            &store,
+            "Patient",
+            &[
+                (name, "2018", &["d", "m", "y"]),
+                (name, "2018-06", &["d", "m"]),
+                (name, "2018-06-15", &["d"]),
+                (name, "2018-01-01", &[]),
+                (name, "ne2018-06", &["n", "y"]),
+                (name, "gt2018-06", &["n", "y"]),
+                (name, "gt2018-05", &["d", "m", "n", "y"]),
+                (name, "ge2018-07", &["n", "y"]),
+                (name, "eb2019", &["d", "m", "y"]),
+                (name, "eb2018-07", &["d", "m"]),
+                (name, "lt2018-06", &["y"]),
+                (name, "sa2018-06", &["n"]),
+            ],
+        )
+        .await;
+    }
+}

@@ -404,8 +404,9 @@ async fn date_search_does_not_depend_on_the_session_time_zone() {
     let birth: &[(&str, usize)] = &[
         ("2018-06-15", 1),
         ("2018-06", 1),
-        ("2018-06-15T00:00:00Z", 1),
-        ("2018-06-15T00:00:00", 1),
+        // A day is not inside an instant (F-119), but part of it is after one.
+        ("2018-06-15T00:00:00Z", 0),
+        ("2018-06-15T00:00:00", 0),
         ("ne2018-06-15", 0),
         ("lt2018-06-15", 0),
         ("le2018-06-15", 1),
@@ -414,7 +415,7 @@ async fn date_search_does_not_depend_on_the_session_time_zone() {
         ("sa2018-06-14", 1),
         ("eb2018-06-16", 1),
         ("lt2018-06-15T00:00:00Z", 0),
-        ("gt2018-06-15T00:00:00Z", 0),
+        ("gt2018-06-15T00:00:00Z", 1),
     ];
     // A value written without an offset is UTC, as a stored one is.
     let death: &[(&str, usize)] = &[
@@ -450,4 +451,60 @@ async fn date_search_does_not_depend_on_the_session_time_zone() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// F-119: a point value with year, month or day precision covers that whole
+/// span. `eq` means contained in the searched range; `gt`, `ge` and `eb`
+/// use the end of the stored span. Run east of UTC, where a `date` column
+/// and a `timestamptz` bound disagree about the day.
+#[tokio::test]
+async fn partial_precision_point_dates_cover_their_span() {
+    let types = &["Patient"];
+    if crate::support::fresh("search_partial_point", types)
+        .await
+        .is_none()
+    {
+        return;
+    }
+    let mut cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+    cfg.options("-c timezone=Pacific/Kiritimati");
+    let map = crate::support::reduced_map("search_partial_point", types).expect("map");
+    let store = Store::connect(cfg, Arc::new(map)).await.expect("connect");
+    for (id, born) in [
+        ("y", "2018"),
+        ("m", "2018-06"),
+        ("d", "2018-06-15"),
+        ("n", "2019-01-01"),
+    ] {
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": id, "birthDate": born,
+                         "deceasedDateTime": born}),
+            )
+            .await
+            .expect("put");
+    }
+    for (value, want) in [
+        ("2018", &["d", "m", "y"][..]),
+        ("2018-06", &["d", "m"]),
+        ("2018-06-15", &["d"]),
+        ("2018-01-01", &[]),
+        ("ne2018-06", &["n", "y"]),
+        ("gt2018-06", &["n", "y"]),
+        ("gt2018-05", &["d", "m", "n", "y"]),
+        ("ge2018-07", &["n", "y"]),
+        ("eb2019", &["d", "m", "y"]),
+        ("eb2018-07", &["d", "m"]),
+        ("lt2018-06", &["y"]),
+        ("sa2018-06", &["n"]),
+    ] {
+        for name in ["birthdate", "death-date"] {
+            let mut found = store
+                .search("Patient", &[(name.into(), value.into())], 10, 0)
+                .await
+                .expect("search");
+            found.sort();
+            assert_eq!(found, want, "{name}={value}");
+        }
+    }
 }

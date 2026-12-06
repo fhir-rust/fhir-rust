@@ -238,7 +238,7 @@ pub fn build_search_sql(
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
             for v in split_or(value) {
-                ors.push(date_pred("p.\"last_updated\"", None, &v, &mut binds)?);
+                ors.push(date_pred("p.\"last_updated\"", None, None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -531,9 +531,11 @@ fn period_end_text<'a>(
     rm: &'a ResourceMap,
     t: &fhir_oracle_map::model::SearchTarget,
 ) -> Option<&'a str> {
-    let TargetKind::Date { hi: Some(hi), .. } = &t.kind else {
+    // A Period's end, or the value itself for a point date (F-119).
+    let TargetKind::Date { lo, hi } = &t.kind else {
         return None;
     };
+    let hi = hi.as_ref().unwrap_or(lo);
     // Walk the element tree tracking which table each element lands in:
     // column names are unique only within a table.
     let mut seen = std::collections::HashSet::new();
@@ -753,7 +755,16 @@ fn target_pred(
                     None => sort,
                 }
             });
-            date_pred(&lo_c, hi_c.as_deref(), value, binds)
+            // A point value covers the span of the precision it was written in
+            // (F-119), so it has a last instant, read from its lexical column.
+            let point_last = match (hi, end_text) {
+                (None, Some(t)) => Some(period_end_instant(
+                    &format!("CAST({lo_c} AS TIMESTAMP)"),
+                    &format!("«c».{}", quote_ident(t)),
+                )),
+                _ => None,
+            };
+            date_pred(&lo_c, hi_c.as_deref(), point_last.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -846,6 +857,7 @@ fn target_pred(
 fn date_pred(
     lo_col: &str,
     hi_col: Option<&str>,
+    point_last: Option<&str>,
     value: &str,
     binds: &mut Vec<Bind>,
 ) -> Result<String, StoreError> {
@@ -882,7 +894,17 @@ fn date_pred(
             let lo_b = ts(binds, &lo_val);
             let hi_b = ts(binds, &hi_val);
             let not = if prefix == "ne" { "NOT " } else { "" };
-            format!("{not}({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
+            match point_last {
+                // Contained: it starts in the range and nothing it covers
+                // reaches the end of the range.
+                Some(last) => {
+                    let hi_again = ts(binds, &hi_val);
+                    format!(
+                        "{not}({lo_col} >= {lo_b} AND {lo_col} < {hi_b} AND ({last}) < {hi_again})"
+                    )
+                }
+                None => format!("{not}({lo_col} >= {lo_b} AND {lo_col} < {hi_b})"),
+            }
         }
         ("lt" | "le", _) => {
             let bound = if prefix == "lt" { &lo_val } else { &hi_val };
@@ -899,11 +921,20 @@ fn date_pred(
             let b = ts(binds, bound);
             match hi_col {
                 Some(e) => format!("({e} >= {b} OR ({e} IS NULL AND {lo_col} IS NOT NULL))"),
-                None => format!("{lo_col} >= {b}"),
+                None => match point_last {
+                    Some(last) => format!("({last}) >= {b}"),
+                    None => format!("{lo_col} >= {b}"),
+                },
             }
         }
         ("sa", _) => format!("{lo_col} >= {}", ts(binds, &hi_val)),
-        ("eb", _) => format!("{} < {}", hi_col.unwrap_or(lo_col), ts(binds, &lo_val)),
+        ("eb", _) => {
+            let last = match (hi_col, point_last) {
+                (None, Some(last)) => format!("({last})"),
+                _ => hi_col.unwrap_or(lo_col).to_string(),
+            };
+            format!("{last} < {}", ts(binds, &lo_val))
+        }
         (other, _) => {
             return Err(StoreError::Unsupported(format!(
                 "unsupported date prefix {other:?}"

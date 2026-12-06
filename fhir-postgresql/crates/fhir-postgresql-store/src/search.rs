@@ -108,6 +108,7 @@ pub fn build_search_sql(
                     None,
                     &v,
                     false,
+                    None,
                     &mut binds,
                 )?);
             }
@@ -417,7 +418,20 @@ fn target_pred(
                 .cols
                 .iter()
                 .any(|c| c.name == *lo && c.ty == ColTy::Date);
-            date_pred(&lo_c, hi_c.as_deref(), value, is_date, binds)
+            // A point value covers the span of the precision it was written in
+            // (F-119), so it has an end, read from its lexical column.
+            let point_end = match hi {
+                None => point_end(table, lo, is_date).ok(),
+                Some(_) => None,
+            };
+            date_pred(
+                &lo_c,
+                hi_c.as_deref(),
+                value,
+                is_date,
+                point_end.as_deref(),
+                binds,
+            )
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -525,6 +539,34 @@ fn period_end(table: &Table, sort: &str) -> Result<String, StoreError> {
     ))
 }
 
+/// The last instant a stored point value covers: the end of its year, month or
+/// day when it was written with only that precision (F-119).
+///
+/// Read like [`period_end`], from the lexical column before the sort column;
+/// `None` when there is none. A `date` column is compared on the UTC wall
+/// clock, so its end is a timestamp without a zone.
+fn point_end(table: &Table, sort: &str, date_column: bool) -> Result<String, StoreError> {
+    if !date_column {
+        return period_end(table, sort);
+    }
+    let lexical = table
+        .cols
+        .iter()
+        .position(|c| c.name == sort)
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| table.cols.get(i))
+        .filter(|c| c.ty == ColTy::Text)
+        .ok_or_else(|| StoreError::Other(format!("no lexical column for {sort}")))?;
+    let (day, text) = (format!("«c».\"{sort}\""), &lexical.name);
+    let last = |unit: &str| format!("({day} + interval '1 {unit}' - interval '1 microsecond')");
+    Ok(format!(
+        "(CASE length(«c».\"{text}\") WHEN 4 THEN {} WHEN 7 THEN {} ELSE {} END)",
+        last("year"),
+        last("month"),
+        last("day")
+    ))
+}
+
 /// FHIR date comparison against a derived sort column (plus an end column
 /// for Periods, where equality means overlap).
 ///
@@ -536,6 +578,7 @@ fn date_pred(
     hi_col: Option<&str>,
     value: &str,
     date_column: bool,
+    point_end: Option<&str>,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
     let (prefix, v) = date_prefix(value);
@@ -580,7 +623,10 @@ fn date_pred(
     // "Reaches `bound`": an open end does, an absent Period does not.
     let reaches = |bound: &str| match hi_col {
         Some(e) => format!("({e} >= {bound} OR ({e} IS NULL AND {lo_col} IS NOT NULL))"),
-        None => format!("{lo_col} >= {bound}"),
+        None => match point_end {
+            Some(pe) => format!("{pe} >= {bound}"),
+            None => format!("{lo_col} >= {bound}"),
+        },
     };
     Ok(match prefix {
         "eq" | "ne" => match hi_col {
@@ -603,7 +649,14 @@ fn date_pred(
             None => {
                 let lo_b = bind(binds, &lo_val);
                 let hi_b = hi_of(binds);
-                let inner = format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})");
+                // A point value is contained when it starts in the range and
+                // nothing it covers reaches the end of the range.
+                let inner = match point_end {
+                    Some(pe) => {
+                        format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b} AND {pe} < {hi_b})")
+                    }
+                    None => format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})"),
+                };
                 if prefix == "eq" {
                     inner
                 } else {
@@ -616,7 +669,7 @@ fn date_pred(
             // Ends before: the period's end (or point value) is strictly before
             // the search range begins; open-ended periods (NULL end) never match.
             let lo_b = bind(binds, &lo_val);
-            format!("{} < {lo_b}", hi_col.unwrap_or(lo_col))
+            format!("{} < {lo_b}", hi_col.or(point_end).unwrap_or(lo_col))
         }
         "gt" => reaches(&hi_of(binds)),
         "sa" => {

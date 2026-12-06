@@ -154,6 +154,7 @@ pub fn build_search_sql(
                     None,
                     &v,
                     DateStorage::LastUpdated,
+                    None,
                     &mut binds,
                 )?);
             }
@@ -508,7 +509,17 @@ fn target_pred(
             } else {
                 DateStorage::Timestamptz
             };
-            date_pred_with(&lo_c, end.as_ref(), value, storage, binds)
+            // A point value (`birthDate`) keeps its submitted text in the column
+            // the sort column is named after; it says how much time the value
+            // covers, which a Period end already uses.
+            let point = if end.is_none() {
+                lo.strip_suffix("_sort")
+                    .filter(|raw| cols.iter().any(|c| c.name == *raw && c.ty == ColTy::Text))
+                    .map(|raw| format!("«c».\"{raw}\""))
+            } else {
+                None
+            };
+            date_pred_with(&lo_c, end.as_ref(), value, storage, point.as_deref(), binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -647,7 +658,14 @@ fn date_pred(
         sort: h.to_string(),
         text: None,
     });
-    date_pred_with(lo_col, end.as_ref(), value, DateStorage::Timestamptz, binds)
+    date_pred_with(
+        lo_col,
+        end.as_ref(),
+        value,
+        DateStorage::Timestamptz,
+        None,
+        binds,
+    )
 }
 
 /// For a Period, a missing start is -infinity and a missing end +infinity, but
@@ -658,8 +676,18 @@ fn date_pred_with(
     end: Option<&PeriodEnd>,
     value: &str,
     storage: DateStorage,
+    point_text: Option<&str>,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
+    // A point value with year, month or day precision covers all of that span,
+    // not only its first instant (F-119). `eq` means contained in the range.
+    let point = match (end, point_text) {
+        (None, Some(t)) => Some(PeriodEnd {
+            sort: lo_col.to_string(),
+            text: Some(t.to_string()),
+        }),
+        _ => None,
+    };
     let (prefix, v) = date_prefix(value);
     let Some((lo_val, hi_val)) = (match storage {
         DateStorage::Timestamptz => date_bounds_utc(v, UtcFormat::IsoZ),
@@ -688,7 +716,10 @@ fn date_pred_with(
             e.reaches(x),
             e.sort
         ),
-        None => format!("{lo_col} >= {x}"),
+        None => match &point {
+            Some(p) => p.reaches(x),
+            None => format!("{lo_col} >= {x}"),
+        },
     };
     Ok(match prefix {
         "eq" | "ne" => {
@@ -709,7 +740,15 @@ fn date_pred_with(
                 None => {
                     let lo_b = bind(binds, &lo_val);
                     let hi_b = bind(binds, &hi_val);
-                    format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
+                    match point.as_ref().and_then(|p| p.text.as_deref()) {
+                        // Contained: it starts in the range and nothing it
+                        // covers reaches the end of the range.
+                        Some(t) => format!(
+                            "({lo_col} >= {lo_b} AND {lo_col} < {hi_b} AND NOT {})",
+                            PeriodEnd::partial_reaches(t, &hi_b)
+                        ),
+                        None => format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})"),
+                    }
                 }
             };
             if prefix == "eq" {
@@ -726,7 +765,10 @@ fn date_pred_with(
             let lo_b = bind(binds, &lo_val);
             match end {
                 Some(e) => e.before(&lo_b),
-                None => format!("{lo_col} < {lo_b}"),
+                None => match &point {
+                    Some(p) => p.before(&lo_b),
+                    None => format!("{lo_col} < {lo_b}"),
+                },
             }
         }
         "sa" => {
@@ -868,7 +910,7 @@ mod tests {
         // ColTy::Date uses 10-char YYYY-MM-DD bounds so `birthdate=2024-06-15` matches.
         let mut binds = Vec::new();
         assert_eq!(
-            date_pred_with("b", None, "2024-06-15", DateStorage::Date, &mut binds).unwrap(),
+            date_pred_with("b", None, "2024-06-15", DateStorage::Date, None, &mut binds).unwrap(),
             "(b >= ?1 AND b < ?2)"
         );
         assert_eq!(binds, ["2024-06-15", "2024-06-16"]);
@@ -881,6 +923,7 @@ mod tests {
                 None,
                 "2024-06-15",
                 DateStorage::LastUpdated,
+                None,
                 &mut binds
             )
             .unwrap(),

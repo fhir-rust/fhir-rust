@@ -14,6 +14,11 @@
 
 ## Unreleased
 
+**Fixed** (**F-119**, `P6.2i`): a point date written as `2018`, `2018-06` or `2018-06-15`
+covers that whole span. `eq` means contained in the searched range, so
+`birthdate=2018-01-01` no longer matches a stored `2018`, and `gt`, `ge` and `eb`
+use the end of the span. No schema change or backfill.
+
 **Fixed** (**F-155**, `M3.18a`): purging an id a second time no longer deletes the
 earlier erasure's tombstone. With nothing else to erase, `purge` now changes
 nothing and reports `existed: false`.

@@ -126,7 +126,7 @@ pub fn build_search_sql(
         if name == "_lastUpdated" {
             let mut ors = Vec::new();
             for v in split_or(value) {
-                ors.push(date_pred("p.`last_updated`", None, &v, &mut binds)?);
+                ors.push(date_pred("p.`last_updated`", None, None, &v, &mut binds)?);
             }
             wheres.push(format!("({})", ors.join(" OR ")));
             continue;
@@ -475,7 +475,13 @@ fn target_pred(
         TargetKind::Date { lo, hi } => {
             let lo_c = format!("«c».`{lo}`");
             let end = hi.as_ref().map(|h| period_end(rm, t.table, h));
-            date_pred(&lo_c, end.as_ref(), value, binds)
+            // A point value covers the span of the precision it was written in
+            // (F-119), so it has a last instant, read from its lexical column.
+            let point_last = match hi {
+                None => Some(period_end(rm, t.table, lo).last),
+                Some(_) => None,
+            };
+            date_pred(&lo_c, end.as_ref(), point_last.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -606,6 +612,7 @@ fn period_end(rm: &ResourceMap, table: u32, hi: &str) -> PeriodEnd {
 fn date_pred(
     lo_col: &str,
     end: Option<&PeriodEnd>,
+    point_last: Option<&str>,
     value: &str,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
@@ -636,7 +643,10 @@ fn date_pred(
                 "({} >= {ph} OR ({} IS NULL AND {lo_col} IS NOT NULL))",
                 e.last, e.col
             ),
-            None => format!("{lo_col} >= {ph}"),
+            None => match point_last {
+                Some(last) => format!("({last}) >= {ph}"),
+                None => format!("{lo_col} >= {ph}"),
+            },
         }
     };
     Ok(match prefix {
@@ -652,7 +662,18 @@ fn date_pred(
                 None => {
                     let lo_b = bind(binds, &lo_val);
                     let hi_b = bind(binds, &hi_val);
-                    format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})")
+                    match point_last {
+                        // Contained: it starts in the range and nothing it
+                        // covers reaches the end of the range.
+                        Some(last) => {
+                            // Placeholders are positional: the bound is bound again.
+                            let hi_again = bind(binds, &hi_val);
+                            format!(
+                                "({lo_col} >= {lo_b} AND {lo_col} < {hi_b} AND ({last}) < {hi_again})"
+                            )
+                        }
+                        None => format!("({lo_col} >= {lo_b} AND {lo_col} < {hi_b})"),
+                    }
                 }
             };
             if prefix == "eq" {
@@ -671,7 +692,7 @@ fn date_pred(
         }
         "eb" => {
             let lo_b = bind(binds, &lo_val);
-            let last = end.map_or(lo_col, |e| e.last.as_str());
+            let last = end.map_or(point_last.unwrap_or(lo_col), |e| e.last.as_str());
             format!("{last} < {lo_b}")
         }
         other => {

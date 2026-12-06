@@ -900,3 +900,48 @@ async fn a_search_too_big_for_the_engine_is_refused() {
         other => panic!("should be refused, got {:?}", other.map(|o| o.ids)),
     }
 }
+
+/// F-119: a point value with year, month or day precision covers that whole
+/// span. `eq` means contained in the searched range; `gt`, `ge` and `eb`
+/// use the end of the stored span.
+#[tokio::test]
+async fn partial_precision_point_dates_cover_their_span() {
+    let map = sampled("fm_partial_point", &["Patient"]);
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    for (id, born) in [
+        ("y", "2018"),
+        ("m", "2018-06"),
+        ("d", "2018-06-15"),
+        ("n", "2019-01-01"),
+    ] {
+        put(
+            &s,
+            json!({"resourceType": "Patient", "id": id, "birthDate": born,
+                    "deceasedDateTime": born}),
+        )
+        .await;
+    }
+    for (q, want) in [
+        ("2018", &["d", "m", "y"][..]),
+        ("2018-06", &["d", "m"]),
+        ("2018-06-15", &["d"]),
+        ("2018-01-01", &[]),
+        ("ne2018-06", &["n", "y"]),
+        ("gt2018-06", &["n", "y"]),
+        ("gt2018-05", &["d", "m", "n", "y"]),
+        ("ge2018-07", &["n", "y"]),
+        ("eb2019", &["d", "m", "y"]),
+        ("eb2018-07", &["d", "m"]),
+        ("lt2018-06", &["y"]),
+        ("sa2018-06", &["n"]),
+    ] {
+        for name in ["birthdate", "death-date"] {
+            let mut found = ids(&s, "Patient", &[(name, q)]).await;
+            found.sort();
+            assert_eq!(found, want, "{name}={q}");
+        }
+    }
+    s.drop_schema().await.expect("drop");
+}
