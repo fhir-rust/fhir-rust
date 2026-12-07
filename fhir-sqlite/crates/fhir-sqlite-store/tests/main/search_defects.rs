@@ -506,4 +506,29 @@ async fn partial_precision_point_dates_cover_their_span() {
             );
         }
     }
+    // A search value with a time is narrower than a stored day: the day is
+    // not inside it, and starts before it (audit of 2026-12-07, finding 2).
+    for (value, want) in [
+        ("2018-06-15T12:00:00Z", &[][..]),
+        ("ne2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+        ("lt2018-06-15T12:00:00Z", &["d", "m", "y"]),
+        ("le2018-06-15T12:00:00Z", &["d", "m", "y"]),
+        ("gt2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+        ("ge2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+        ("sa2018-06-15T12:00:00Z", &["n"]),
+        ("eb2018-06-15T12:00:00Z", &[]),
+        ("lt2018-06-15T00:00:00Z", &["m", "y"]),
+        ("ge2018-06-16T00:00:00Z", &["m", "n", "y"]),
+        ("2018-06-16T00:30:00+02:00", &[]),
+        ("lt2018-06-16T00:30:00+02:00", &["d", "m", "y"]),
+        ("gt2018-06-16T00:30:00+02:00", &["d", "m", "n", "y"]),
+    ] {
+        for name in ["birthdate", "death-date"] {
+            assert_eq!(
+                ids(&store, "Patient", name, value).await,
+                want,
+                "{name}={value}"
+            );
+        }
+    }
 }

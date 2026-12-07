@@ -12,6 +12,14 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.10 — Unreleased
+
+**Fixed** (**F-157**, `P6.2i`): a date search with a time of day no longer cuts it
+to a day. `birthdate=2018-06-15T12:00:00Z` no longer matches a stored
+`2018-06-15`, and `lt` that instant now does. No schema change or backfill.
+
+**Added:** `SqliteStore::installed_map`.
+
 ## 0.6.9 — 2026-12-07
 
 **Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate

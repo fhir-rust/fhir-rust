@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-gen"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "fhir-mysql-map",
  "flate2",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-map"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-store"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "fhir-mysql-gen",
  "fhir-mysql-map",

@@ -22,6 +22,12 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## Unreleased — three defects from the audit of 2026-12-07
+
+The XML reader no longer drops a prefixed element (**F-158**). SQLite and SQL
+Server date searches with a time of day answer correctly (**F-157**). The server
+refuses a map that does not fit its name or its schema (**F-159**).
+
 ## 2026-12-07 — the server is `fhir-axum`; the `serde_json` fix
 
 `fhir-loco` is renamed [`fhir-axum`](fhir-axum/) and moved from Loco to Axum

@@ -554,7 +554,13 @@ fn target_pred(
             }
         }
         TargetKind::Date { lo, hi } => {
-            let lo_c = format!("«c».{}", quote_ident(lo));
+            let mut lo_c = format!("«c».{}", quote_ident(lo));
+            // Compared with a `DATE`, a value with a time is cut to a day,
+            // which widens it. Compare the instant the day starts (`P6.2i`).
+            // A date-only search compares the column itself, keeping its index.
+            if hi.is_none() && date_prefix(value).1.contains('T') {
+                lo_c = format!("CAST({lo_c} AS DATETIME2(6))");
+            }
             let hi_c = hi.as_ref().map(|h| {
                 let sort = format!("«c».{}", quote_ident(h));
                 match end_text {

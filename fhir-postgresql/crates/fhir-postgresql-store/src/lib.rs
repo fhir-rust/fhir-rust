@@ -1683,6 +1683,33 @@ impl Store {
         Ok(row.map(|r| r.get(0)))
     }
 
+    /// The map the installed schema was generated from, or `None` when the
+    /// schema is not installed or records none. `init` and `upgrade` write
+    /// it. A caller compares it with the map it is about to serve.
+    pub async fn installed_map(&self) -> Result<Option<RelMap>, StoreError> {
+        if self.installed_checksum().await?.is_none() {
+            return Ok(None);
+        }
+        let s = &self.map.schema;
+        let client = self.pool.get().await?;
+        let row = client
+            .query_opt(
+                &format!(
+                    "SELECT \"value\" FROM \"{s}\".\"fhir_postgresql_meta\" \
+                     WHERE \"key\" = 'map_asset'"
+                ),
+                &[],
+            )
+            .await?;
+        let Some(row) = row else { return Ok(None) };
+        let hex: String = row.get(0);
+        let bytes = crate::chain::hex_decode(&hex)
+            .map_err(|_| StoreError::Other("bad hex asset".into()))?;
+        RelMap::from_gz_bytes(&bytes)
+            .map(Some)
+            .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))
+    }
+
     /// History across one type, or every mapped type (`rtype` `None`),
     /// newest first — the store half of type-/system-level `_history`
     /// (`fhir-loco`'s `SV2.17`), same semantics as `fhir-sqlite`'s.

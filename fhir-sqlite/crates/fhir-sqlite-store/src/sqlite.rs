@@ -361,6 +361,40 @@ impl SqliteStore {
         .map_err(join_err)?
     }
 
+    /// The map the installed schema was generated from (`M14.30`), or `None`
+    /// when the schema is not installed or records none.
+    ///
+    /// [`init`](Self::init) and [`upgrade`](Self::upgrade) write it. A caller
+    /// compares it with the map it is about to serve.
+    pub async fn installed_map(&self) -> Result<Option<RelMap>, StoreError> {
+        if self.installed_checksum().await?.is_none() {
+            return Ok(None);
+        }
+        let schema = escape_ident(&self.map.schema);
+        let conn = self.conn.clone();
+        let hex = tokio::task::spawn_blocking(move || -> Result<Option<String>, StoreError> {
+            conn.blocking_lock()
+                .query_row(
+                    &format!(
+                        "SELECT \"value\" FROM \"{schema}\".\"fhir_sqlite_meta\" \
+                         WHERE \"key\" = 'map_asset'"
+                    ),
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .store()
+        })
+        .await
+        .map_err(join_err)??;
+        let Some(hex) = hex else { return Ok(None) };
+        let bytes = crate::chain::hex_decode(&hex)
+            .map_err(|_| StoreError::Other("bad hex asset".into()))?;
+        RelMap::from_gz_bytes(&bytes)
+            .map(Some)
+            .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))
+    }
+
     /// Upgrade an installed schema to this store's map: additive changes (new
     /// tables, new columns, new indexes) apply automatically; destructive ones
     /// (dropped tables and columns) require `allow_destructive`. Column type

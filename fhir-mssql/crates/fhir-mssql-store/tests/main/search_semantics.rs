@@ -1099,4 +1099,28 @@ async fn partial_precision_point_dates_cover_their_span() {
         )
         .await;
     }
+    // A search value with a time is narrower than a stored day: the day is
+    // not inside it, and starts before it (audit of 2026-12-07, finding 2).
+    for name in ["birthdate", "death-date"] {
+        expect(
+            &store,
+            "Patient",
+            &[
+                (name, "2018-06-15T12:00:00Z", &[]),
+                (name, "ne2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+                (name, "lt2018-06-15T12:00:00Z", &["d", "m", "y"]),
+                (name, "le2018-06-15T12:00:00Z", &["d", "m", "y"]),
+                (name, "gt2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+                (name, "ge2018-06-15T12:00:00Z", &["d", "m", "n", "y"]),
+                (name, "sa2018-06-15T12:00:00Z", &["n"]),
+                (name, "eb2018-06-15T12:00:00Z", &[]),
+                (name, "lt2018-06-15T00:00:00Z", &["m", "y"]),
+                (name, "ge2018-06-16T00:00:00Z", &["m", "n", "y"]),
+                (name, "2018-06-16T00:30:00+02:00", &[]),
+                (name, "lt2018-06-16T00:30:00+02:00", &["d", "m", "y"]),
+                (name, "gt2018-06-16T00:30:00+02:00", &["d", "m", "n", "y"]),
+            ],
+        )
+        .await;
+    }
 }

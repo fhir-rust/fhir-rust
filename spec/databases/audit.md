@@ -245,6 +245,9 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-159](#f-159) | **High** | The server mounted a map for another release, or one the schema was not installed from, and reported ready | **fixed** 2026-12-07 (`SV1.2a`) |
+| [F-158](#f-158) | **High** | The XML reader dropped a namespace-prefixed element, so an explicit `active = false` was read as absent | **fixed** 2026-12-07 (model `R6.16`) |
+| [F-157](#f-157) | **High** | SQLite and SQL Server cut a search time to a day when the column is a date, so `birthdate` matched and missed wrongly | **fixed** 2026-12-07 (`P6.2i`) |
 | [F-156](#f-156) | **High** | Conditional delete and create accepted criteria that match everything (none, `family=`, `family=x,`), and acted on the lone resource | **fixed** 2026-12-06 (`H5.4d`) |
 | [F-155](#f-155) | **High** | A second purge of one id deleted the first erasure's tombstone, with its actor, time and reason | **fixed** 2026-12-05 (`M3.18a`) |
 | [F-154](#f-154) | Low | PostgreSQL: type and system history ordered by local-time text, and accepted a `since` naming no fixed instant | **fixed** 2026-12-05 (`P6.2h`) |
@@ -6860,6 +6863,30 @@ rest was found testing it, 2026-12-06. `fhir-sqlite` and `fhir-postgresql`, the
 two ports with conditional operations, now refuse (`H5.4d`); a test failed first
 on SQLite. Ordinary search still treats an empty value as matching everything,
 where FHIR® says an empty parameter is ignored; unchanged.
+
+## F-157
+
+`birthdate=2024-06-15T12:00:00Z` matched a Patient born on `2024-06-15`, and
+`lt` the same instant missed them, while `death-date` with the same stored text
+answered correctly. SQLite cut the search value to a day before comparing; SQL
+Server did the same by converting it to `DATE`. From the audit of 2026-12-07,
+which reported SQLite. The extended `F-119` test failed on SQLite and SQL Server
+and passed unchanged on the other four. A value with a time now compares with
+the instant the stored day starts. Date-only searches are unchanged.
+
+## F-158
+
+`<f:active value="false"/>`, with `f` bound to the FHIR® namespace, was filed
+under the name `f:active`, which no resource has, and typed reading ignored it.
+Names are now resolved against their namespace, and an element from another
+namespace is refused. From the audit of 2026-12-07.
+
+## F-159
+
+An R5 map under the R4 file name served R5 data at `/r4`. A map describing a type
+the schema did not have passed readiness and then answered `500`. The server now
+refuses to start in both cases. A schema installed before maps were recorded
+cannot be checked and is mounted with a warning. From the audit of 2026-12-07.
 
 ---
 

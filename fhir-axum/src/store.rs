@@ -297,6 +297,24 @@ impl AnyStore {
         forward!(self, installed_checksum())
     }
 
+    /// The map the installed schema records, as JSON so that either backend's
+    /// type compares with the mounted one.
+    async fn installed_map(&self) -> Result<Option<serde_json::Value>, String> {
+        let value = match self {
+            AnyStore::Sqlite(s) => s
+                .installed_map()
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|m| serde_json::to_value(&m)),
+            AnyStore::Postgres(s, _) => s
+                .installed_map()
+                .await
+                .map_err(|e| e.to_string())?
+                .map(|m| serde_json::to_value(&m)),
+        };
+        value.transpose().map_err(|e| e.to_string())
+    }
+
     /// Lightweight database reachability probe for `/ready`.
     pub async fn ping(&self) -> Result<(), StoreFailure> {
         forward!(self, ping())
@@ -346,6 +364,21 @@ pub enum BackendConfig<'a> {
     },
 }
 
+/// `SV1.2a`: the file name picks the URL, so the map inside must be for that
+/// release. Otherwise `/r4` serves whatever the file really describes.
+fn check_release(map: &RelMap, version: &str, asset: &std::path::Path) -> Result<(), String> {
+    let major = map.fhir_version.split('.').next().unwrap_or_default();
+    if map.schema == version && version.strip_prefix('r') == Some(major) {
+        return Ok(());
+    }
+    Err(format!(
+        "{}: the file name says {version}, but it maps FHIR {} into schema {}",
+        asset.display(),
+        map.fhir_version,
+        map.schema
+    ))
+}
+
 /// Open every installed version the configured backend holds.
 ///
 /// A version is mounted only when its schema is actually installed
@@ -385,6 +418,7 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                 };
                 let map = RelMap::from_gz_bytes(&bytes)
                     .map_err(|e| format!("{}: {e}", asset.display()))?;
+                check_release(&map, version, &asset)?;
                 let store = SqliteStore::open(db_path, Arc::new(map))
                     .await
                     .map_err(|e| format!("opening {db_path}: {e}"))?;
@@ -402,6 +436,7 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                 // parse is the copy `AnyStore::map` serves.
                 let map = RelMap::from_gz_bytes(&bytes)
                     .map_err(|e| format!("{}: {e}", asset.display()))?;
+                check_release(&map, version, &asset)?;
                 let Some(cfg_clone) = pg_cfg.clone() else {
                     continue;
                 };
@@ -413,6 +448,28 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
         };
         match store.installed_checksum().await {
             Ok(Some(_)) => {
+                // `SV1.2a`: the schema must be the one this map describes.
+                match store
+                    .installed_map()
+                    .await
+                    .map_err(|e| format!("probing {version}: {e}"))?
+                {
+                    Some(installed) => {
+                        let mounted = serde_json::to_value(store.map())
+                            .map_err(|e| format!("probing {version}: {e}"))?;
+                        if installed != mounted {
+                            return Err(format!(
+                                "{version}: the installed schema was generated from a different \
+                                 map than the one in FHIR_AXUM_ASSETS; run the store's upgrade, \
+                                 or point at the assets it was installed from"
+                            ));
+                        }
+                    }
+                    None => tracing::warn!(
+                        version,
+                        "the installed schema records no map, so it cannot be checked"
+                    ),
+                }
                 inner.insert(version.to_string(), store);
             }
             Ok(None) => tracing::info!(version, "schema not installed; not mounting"),

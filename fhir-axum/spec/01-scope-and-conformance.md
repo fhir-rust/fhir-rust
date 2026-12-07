@@ -15,6 +15,11 @@
   mount several FHIR versions of it. Today that store is `fhir-sqlite` and the
   versions are `r3`, `r4` and `r5`, selected by the `{version}` path segment.
 
+- **SV1.2a** It MUST refuse to start when a map asset is not for the release its
+  file name gives, or differs from the map the installed schema records. A
+  schema that records no map is mounted with a warning. *Added 2026-12-07
+  (audit **F-159**).*
+
 - **SV1.3** The database ports MUST NOT depend on this crate, and MUST NOT
   acquire a web framework by depending on anything that does (`C0.17`,
   `C0.18`). A program wanting FHIR storage should not also acquire an HTTP

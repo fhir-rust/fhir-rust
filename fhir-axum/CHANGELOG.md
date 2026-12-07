@@ -9,6 +9,16 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.1 — Unreleased
+
+**Fixed** (**F-159**, `SV1.2a`): the server refuses to start with a map asset for
+another release, or one the installed schema was not generated from. If it now
+refuses, run the store's `upgrade`, or point `FHIR_AXUM_ASSETS` at the assets
+the schema was installed from.
+
+**Fixed** (**F-157**): through `fhir-sqlite` 0.6.10, a date search with a time of
+day no longer matches or misses a stored day wrongly.
+
 ## 0.4.0 — 2026-12-07
 
 **Security:** requires `serde_json` 1.0.157 or later (RUSTSEC-2026-0649 and

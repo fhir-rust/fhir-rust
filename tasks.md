@@ -42,9 +42,16 @@ stored text instead. They pass their live suites with 1.0.154. With 1.0.156
       2026-12-07 with the publish-age override. Tagged at `b078075`;
       `check-published-match.sh` found 34 matched, 0 mismatched.
 - [x] **RUSTSEC-2026-0649 and -0650:** every lockfile holds `serde_json` 1.0.157.
-- [ ] **Assess the audit of 2026-12-07**
-      ([findings](docs/audits/codex/2026-12-07.md)): eight, three high. None is
-      checked or fixed here yet.
+- [x] **Audit of 2026-12-07, the three high findings**
+      ([findings](docs/audits/codex/2026-12-07.md)): all held; fixed as F-157,
+      F-158 and F-159. Date searches were wrong on SQL Server too.
+- [ ] **Publish** the six ports, `fhir-core` 3.3.9 and `fhir-axum` 0.4.1 with
+      those fixes.
+- [ ] **Audit findings 4 to 8,** not yet checked: a malformed `If-Match` accepted,
+      the client's `Content-Type`, `Decimal`'s partial order, a non-FHIR® error
+      body for a bad history version, and a malformed `_include`.
+- [ ] `cargo doc -p fhir-core --all-features` fails under `-D warnings` on a
+      redundant explicit link.
 - [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
       `RUST_TEST_THREADS=1` is set, because the tests share one schema.
 

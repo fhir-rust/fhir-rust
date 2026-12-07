@@ -24,6 +24,12 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.9 — Unreleased
+
+**Fixed** (**F-157**, `P6.2i`): a date search with a time of day no longer cuts it
+to a day. `birthdate=2018-06-15T12:00:00Z` no longer matches a stored
+`2018-06-15`, and `lt` that instant now does. No schema change or backfill.
+
 ## 0.6.8 — 2026-12-07
 
 **Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate

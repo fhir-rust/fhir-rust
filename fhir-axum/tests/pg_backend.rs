@@ -54,6 +54,16 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
         fhir_postgresql_map::model::RelMap::from_gz_bytes(&bytes).expect("relmap decodes");
     map.resources
         .retain(|k, _| k == "Patient" || k == "Practitioner");
+    // The server mounts only the map the schema was installed from, so the
+    // sampled map is what it must be given.
+    let sampled = std::env::temp_dir().join(format!("fhir-axum-pg-{}", std::process::id()));
+    std::fs::create_dir_all(&sampled).expect("assets dir");
+    std::fs::write(
+        sampled.join("fhir-postgresql-relmap-r5.json.gz"),
+        map.to_gz_bytes().expect("encode"),
+    )
+    .expect("write asset");
+    let assets = sampled;
     let cfg = fhir_postgresql_store::pg_config(None).expect("pg config from PG* env");
     let store = fhir_postgresql_store::Store::connect(cfg.clone(), std::sync::Arc::new(map))
         .await
@@ -62,10 +72,7 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
     store.init("loco-pg-test").await.expect("install schema");
     drop(store);
 
-    // Boot the app on the postgres backend. The mount reads the full asset
-    // map; only Patient/Practitioner tables exist, which is fine — the
-    // sampled install carries the checksum the probe looks for, and the
-    // tests below touch only what is installed.
+    // Boot the app on the postgres backend, with the sampled map.
     let dsn = format!(
         "host={} port={} user={} password={} dbname={}",
         std::env::var("PGHOST").unwrap_or_else(|_| "127.0.0.1".into()),

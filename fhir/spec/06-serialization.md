@@ -126,6 +126,10 @@ elements exist, never in how an element is mapped.
   typed `Resource` (`contained`, `issues`, `outcome`, `resource`); an element
   *named* `resourceType` MUST be written like any other. *Added 2026-12-05
   (audit **F-137**).*
+- **R6.16** *(added 2026-12-07, audit **F-158**)* The XML reader MUST name an
+  element by its local name once its prefix is resolved, so that a prefix never
+  changes what a document says. An element outside the FHIR® namespace, other
+  than the XHTML of a narrative, MUST be refused, not dropped.
 - **R6.15** The XML writer MUST write an element's children in the order its
   definition lists them. The order is that in which the typed model serializes
   its fields, which the generator takes from the StructureDefinition snapshot. A

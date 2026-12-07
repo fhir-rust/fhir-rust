@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9 — Unreleased
+
+Tests only: sub-day date searches against a date column (**F-157**). This port
+already answered them correctly; the library code is unchanged.
+
+**Added:** `Store::installed_map`.
+
 ## 0.6.8 — 2026-12-07
 
 **Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate

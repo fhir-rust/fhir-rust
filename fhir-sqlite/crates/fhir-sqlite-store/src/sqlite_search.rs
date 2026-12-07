@@ -494,7 +494,7 @@ fn target_pred(
             }
         }
         TargetKind::Date { lo, hi } => {
-            let lo_c = format!("«c».\"{lo}\"");
+            let mut lo_c = format!("«c».\"{lo}\"");
             // The generator names a Period's sort column after the column
             // holding the submitted text, which keeps the stated precision.
             let end = hi.as_ref().map(|h| PeriodEnd {
@@ -504,11 +504,19 @@ fn target_pred(
                     .filter(|raw| cols.iter().any(|c| c.name == *raw && c.ty == ColTy::Text))
                     .map(|raw| format!("«c».\"{raw}\"")),
             });
-            let storage = if cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date) {
+            let mut storage = if cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date) {
                 DateStorage::Date
             } else {
                 DateStorage::Timestamptz
             };
+            // A search value with a time is narrower than a day, so the stored
+            // day is compared as the instant it starts (`P6.2i`). Cutting the
+            // value to a day would widen it. Date-only searches compare the
+            // column itself, which keeps its index.
+            if storage == DateStorage::Date && date_prefix(value).1.contains('T') {
+                lo_c = format!("({lo_c} || 'T00:00:00.000000Z')");
+                storage = DateStorage::Timestamptz;
+            }
             // A point value (`birthDate`) keeps its submitted text in the column
             // the sort column is named after; it says how much time the value
             // covers, which a Period end already uses.
