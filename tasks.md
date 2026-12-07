@@ -14,15 +14,16 @@ dialect annex for what works. Nothing here speaks for a port.
 
 - [x] Rename and move from Loco to Axum with `axa` 0.25 (cooldown overridden for
       `axa` only, owner's instruction).
-- [ ] **Publish `fhir-axum` 0.4.0.** Needs the `serde_json` fix below first. Then
-      decide whether to yank or deprecate `fhir-loco` on crates.io.
+- [ ] **Publish `fhir-axum` 0.4.0,** after the port crates below.
+- [x] **`fhir-loco` on crates.io stays as it is:** no yank, no new release
+      (owner, 2026-12-07).
 - [ ] **`fhir-store`'s README, AGENTS.md, CLAUDE.md, deny.toml and doc comments
       still name `fhir-loco`,** as do comments in the SQLite and PostgreSQL
       stores. They are inside published crates, so change them with the next
       release (`O10.11`).
 - [ ] Re-measure `fhir-axum`'s line coverage (`BENCHMARKS.md` still shows
       `fhir-loco`).
-- [ ] Redeploy the website (the server pages moved).
+- [x] Redeploy the website (the server pages moved): done 2026-12-07.
 
 ## Urgent: release the `serde_json` fix — found 2026-12-06, fixed in source 2026-12-07
 
@@ -32,11 +33,14 @@ The published ports do not build with `serde_json` 1.0.155 or later: they call
 stored text instead. They pass their live suites with 1.0.154. With 1.0.156
 (2026-12-07) every workspace builds, and the old code fails as reported.
 
-- [ ] **Publish the six ports** (postgresql 0.6.8, mysql 0.6.7, mariadb 0.6.7,
-      sqlite 0.6.9, mssql 0.6.8, oracle 0.6.6), then `fhir-axum` 0.4.0.
-- [ ] After the push, check the `fhir-mssql` shred fuzz job and the
-      `repository gates` documentation-example job. The second is only presumed
-      to have the same cause.
+- [x] **Publish the six map crates** (postgresql 0.6.8, mysql 0.6.7, mariadb
+      0.6.7, sqlite 0.6.9, mssql 0.6.8, oracle 0.6.6): done 2026-12-07. A fresh
+      resolution of a published store picks these up.
+- [x] **Hosted CI** passed on `e539b4c`, and the website was deployed
+      (`7385e60` on `fhir-rust.github.io`).
+- [ ] **Publish the six `-gen` and `-store` crates, then `fhir-axum` 0.4.0.**
+      The publish-age limit blocks them until the owner approves the override.
+      Then date the changelogs, tag, and run `check-published-match.sh`.
 - [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
       `RUST_TEST_THREADS=1` is set, because the tests share one schema.
 
