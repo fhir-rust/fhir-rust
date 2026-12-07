@@ -45,8 +45,12 @@ stored text instead. They pass their live suites with 1.0.154. With 1.0.156
 - [x] **Audit of 2026-12-07, the three high findings**
       ([findings](docs/audits/codex/2026-12-07.md)): all held; fixed as F-157,
       F-158 and F-159. Date searches were wrong on SQL Server too.
-- [ ] **Publish** the six ports, `fhir-core` 3.3.9 and `fhir-axum` 0.4.1 with
-      those fixes.
+- [ ] **Publish** the six ports, `fhir-core` 3.3.9, `fhir` 4.2.9 and
+      `fhir-axum` 0.4.1 with those fixes.
+- [ ] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
+      (`ERROR 1213`), seen once in CI on 2026-12-07 in
+      `upgrade::a_write_during_a_reshred_is_not_undone`. That library code did
+      not change. Decide whether the store retries or the caller does.
 - [ ] **Audit findings 4 to 8,** not yet checked: a malformed `If-Match` accepted,
       the client's `Content-Type`, `Decimal`'s partial order, a non-FHIR® error
       body for a bad history version, and a malformed `_include`.
