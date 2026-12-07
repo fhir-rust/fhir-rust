@@ -8,6 +8,18 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-07 — three audit fixes released
+
+`fhir` 4.2.9, `fhir-core` 3.3.9, `fhir-axum` 0.4.1 and new patch versions of the
+six database ports are published. **Upgrade if you read FHIR® XML** (a
+namespace-prefixed element was silently dropped) **or search dates on SQLite or
+SQL Server** (a search with a time of day could match or miss wrongly). The
+server now refuses to start with a map that does not fit its schema; read
+[`CHANGELOG.md`](CHANGELOG.md) first. Five lesser findings of the same audit are
+not yet checked.
+
+---
+
 ## 2026-12-07 — `fhir-axum` 0.4.0, and a security fix
 
 The server is renamed from `fhir-loco` to `fhir-axum` and published as 0.4.0,
