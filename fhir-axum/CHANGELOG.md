@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.1 — Unreleased
+## 0.4.1 — 2026-12-07
 
 **Fixed** (**F-159**, `SV1.2a`): the server refuses to start with a map asset for
 another release, or one the installed schema was not generated from. If it now

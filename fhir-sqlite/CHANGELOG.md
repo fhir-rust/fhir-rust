@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.10 — Unreleased
+## 0.6.10 — 2026-12-07
 
 **Fixed** (**F-157**, `P6.2i`): a date search with a time of day no longer cuts it
 to a day. `birthdate=2018-06-15T12:00:00Z` no longer matches a stored

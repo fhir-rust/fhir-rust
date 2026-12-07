@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.8 — Unreleased
+## 0.6.8 — 2026-12-07
 
 Tests only: sub-day date searches against a date column (**F-157**). This port
 already answered them correctly; the library code is unchanged.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.9 — Unreleased
+## 0.6.9 — 2026-12-07
 
 Tests only: sub-day date searches against a date column (**F-157**). This port
 already answered them correctly; the library code is unchanged.
