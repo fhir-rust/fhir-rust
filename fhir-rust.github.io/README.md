@@ -39,8 +39,8 @@ The source is the fhir-rust **monorepo** (four families in one repository):
 | `/conformance/` | `spec/databases/conformance-matrix.md` |
 | `/model/` | `fhir/README.md` — the model family |
 | `/model/spec/…` | `fhir/spec/*.md` — 14 sections |
-| `/server/` | `fhir-loco/README.md` — the HTTP surface |
-| `/server/spec/…` | `fhir-loco/spec/*.md` — 4 sections |
+| `/server/` | `fhir-axum/README.md` — the HTTP surface |
+| `/server/spec/…` | `fhir-axum/spec/*.md` — 4 sections |
 | `/store/` | `fhir-store/README.md` — the shared persistence core |
 | `/examples/` | generated from `fhir/examples/*.rs` — see below |
 
@@ -77,7 +77,7 @@ re-run the script.
 
 | Directory / file | Script | From |
 | --- | --- | --- |
-| `content/` | `pnpm run sync:content` | the monorepo: `README.md`, `index.md`, `doc/`, `spec/`, `fhir/`, `fhir-loco/`, `fhir-store/` |
+| `content/` | `pnpm run sync:content` | the monorepo: `README.md`, `index.md`, `doc/`, `spec/`, `fhir/`, `fhir-axum/`, `fhir-store/` |
 | `static/themes/` | `pnpm run sync:lily-themes` | Lily's theme CSS |
 | `static/llms.txt`, `static/llms.json` | `pnpm run sync:llms` | the monorepo's `llms.txt`/`llms.json` ([spec](https://github.com/fhir-rust/fhir-rust/blob/main/spec/llms-json-and-llms-txt/index.md)), with every link rewritten to wherever it resolves from *this* domain via `routeFor()`/`sourceUrl()` (see [`src/lib/paths.js`](src/lib/paths.js)) — the workspace copies use repository-relative links, which don't resolve on a live site |
 

@@ -22,7 +22,7 @@ Versions keep moving independently per port (`W16.11`), so "current" is a
 moving target — read it from source rather than this file:
 `grep '^version' fhir-<engine>/Cargo.toml` (as of 2026-09-04:
 `fhir-postgresql` `0.6.2`; `fhir-sqlite`/`fhir-mysql`/`fhir-mariadb`/`fhir-mssql`
-`0.6.1`; `fhir-oracle` `0.6.0`; `fhir-store` `0.3.2`, `fhir-loco`
+`0.6.1`; `fhir-oracle` `0.6.0`; `fhir-store` `0.3.2`, `fhir-axum`
 `0.3.4`). The question for a release is no
 longer "has this ever been published" — it has — but whether the tree's
 version has moved past what crates.io already holds for that crate, which is
@@ -188,7 +188,7 @@ that exists only inside a session.
 Once §§1–4 pass: `cargo publish` per crate, in the dependency order
 [`spec/publishing.md`](../spec/publishing.md#order-of-publication) fixes
 (`fhir-store` before any port; a port's `map` before its `gen` before its
-`store`; `fhir-loco` last) — then tag and, per
+`store`; `fhir-axum` last) — then tag and, per
 [`MAINTAINERS.md`](../MAINTAINERS.md), sign both, from the machine holding
 `~/.cargo/credentials.toml`. This is still the laptop step
 [`spec/publishing.md`](../spec/publishing.md) documents, not a CI job; §5
@@ -236,7 +236,7 @@ confusing reason than the six-remotes one above. **F-37** was real, but it was
 about a *different* directory that used to be called `fhir-store/` — the HTTP
 surface, which had its own untracked `.git` with no remote. It was fixed
 2026-08-02 by removing the nested repo and committing the source directly;
-that directory was then renamed `fhir-loco` the same day (**F-45**). The name
+that directory was then renamed `fhir-loco` (now `fhir-axum`) the same day (**F-45**). The name
 `fhir-store` was reused a few days later for an unrelated extraction — the
 small shared audit/value-type library, not a server — and **that** crate has
 never had a nested `.git`: `git ls-files -s fhir-store/ | grep 160000` returns

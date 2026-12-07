@@ -129,7 +129,7 @@
 			</p>
 		</Card>
 
-		<Card heading="fhir-loco — the server" href="/server/" headingLevel={3} class="home-card">
+		<Card heading="fhir-axum — the server" href="/server/" headingLevel={3} class="home-card">
 			<p>
 				A FHIR RESTful API — Rust, Loco, Axum — mounted over a store. CRUD, vread, history,
 				search, CapabilityStatement, PASETO authentication. The split is the point: storage

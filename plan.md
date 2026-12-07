@@ -3,7 +3,7 @@
 Goal: a production-grade, spec-driven Rust monorepo for the HL7® FHIR®
 standard — the `fhir/` model family, six `fhir-<engine>/` database ports
 governed by one normative core, `fhir-store/` (shared library), and
-`fhir-loco/` (HTTP surface); 34 crates on crates.io — professionalized for
+`fhir-axum/` (HTTP surface); 34 crates on crates.io — professionalized for
 its real audience: healthcare professionals and the engineers who serve them,
 worldwide, in settings where a wrong claim has clinical cost.
 
@@ -32,7 +32,7 @@ implementation guide also brings its own profiles and terminology.
 | --- | --- | --- |
 | First, read integrity | Oracle `get` could mix a root and its children from different committed versions. The 2026-11-19 fix held a single snapshot on Oracle 26ai Free 23.26.2.0.0. | The live test reproduced a torn read before the fix and passed afterward. Check the matrix for the deployment's port and operations. [Matrix](spec/databases/conformance-matrix.md) |
 | First, recovery | Both mounted stores recovered a full R5 schema, two signed history entries, and a disclosure in local drills on 2026-11-19. SQLite reopens two snapshot files. PostgreSQL restores a custom archive and verifies the retained chain witness. | Rehearse recovery at the deployment's data volume and with its key configuration. Compare the observed recovery point and time with the operator's targets. [Drill results](spec/databases/audit.md#f-104) |
-| Before shared HTTP traffic | The production configuration sets a body limit and timeout. The service spec records the missing concurrency and in-flight limits. | Verify load shedding on the intended request path and recovery after a request releases capacity. [Service limits](fhir-loco/spec/04-operations.md) |
+| Before shared HTTP traffic | The production configuration sets a body limit and timeout. The service spec records the missing concurrency and in-flight limits. | Verify load shedding on the intended request path and recovery after a request releases capacity. [Service limits](fhir-axum/spec/04-operations.md) |
 | Before regional rollout | SQLite's folded family search finds both `が` and `か`. Literal search distinguishes them and a read returns the spelling supplied. Different spellings can therefore select several records. | Run the same fixtures on the target engine. Verify the applicable profile and terminology versions separately for each regional support claim. [Search contract](spec/databases/locale-accent-folding.md) |
 
 The [deployment tasks](tasks.md#deployment-verification) give the acceptance
@@ -160,7 +160,7 @@ posture. Open items for each are in `tasks.md`.
 - Countable claims (crate counts, coverage lists, status lines) are this
   repository's known failure mode — every number in a document needs the
   same verification discipline the audit register applies to code. Found
-  recurring 2026-09-03 auditing `spec/index.md`, `fhir-loco/spec/index.md`,
+  recurring 2026-09-03 auditing `spec/index.md`, `fhir-axum/spec/index.md`,
   and this file's own now-fixed items 2–3: a status summary that duplicates
   per-id or per-item text drifts independently of it and goes stale within
   weeks, silently.

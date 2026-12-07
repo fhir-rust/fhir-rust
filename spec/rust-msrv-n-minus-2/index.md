@@ -100,12 +100,12 @@ across all 41 `[package]` manifests, all nine workspaces:
 | model family (`fhir/`) — 14 crates | `1.98` | conformant — at the new floor, not above it |
 | the six database ports — 6 roots, 18 members inheriting | `1.98` | conformant, same reason |
 | [`fhir-store/`](../../fhir-store/) | `1.98` | conformant — `RV1.4` was unmet until this change; see below |
-| [`fhir-loco/`](../../fhir-loco/) | `1.98` | conformant — `RV1.4` was unmet until this change; see below |
+| [`fhir-axum/`](../../fhir-axum/) | `1.98` | conformant — `RV1.4` was unmet until this change; see below |
 | the seven `fuzz/` crates | none | out of scope — `publish = false` |
 
 **Two things this measurement closes, not just records.** The previous
 version of this table (under the old `N-3` rule) found `fhir-store` and
-`fhir-loco` declaring no `rust-version` at all — `RV1.4` unmet in both, a gap
+`fhir-axum` declaring no `rust-version` at all — `RV1.4` unmet in both, a gap
 this document itself said was worth catching and nobody had. Both now
 declare `1.98`, verified by `cargo +1.98 check --all-targets --workspace
 --locked` before being written down (`RV1.5`), and both gained an `msrv` CI

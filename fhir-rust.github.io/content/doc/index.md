@@ -8,7 +8,7 @@ pages explain how it works and how to use it.
 
 The repository's other two families are documented elsewhere: the model crate in
 [`fhir/`](../fhir/README.md), the HTTP surface in
-[`fhir-loco/`](../fhir-loco/README.md) (`fhir-store/` is the engine-agnostic
+[`fhir-axum/`](../fhir-axum/README.md) (`fhir-store/` is the engine-agnostic
 persistence-core library the ports share, not the HTTP surface).
 [`spec/index.md`](../spec/index.md)
 routes between all three.
@@ -68,7 +68,7 @@ defect.
 The per-port `book/` directories were rewritten on 2026-08-03 (**F-56**): each
 now names its own engine and its own backup tooling, opens with a "Read this
 first" banner, and attributes every `serve`/endpoint/status code to
-`fhir-loco`, the separate crate that actually provides them.
+`fhir-axum`, the separate crate that actually provides them.
 
 ## Which engine does the examples use
 
@@ -91,7 +91,7 @@ Where a port differs materially, the page says so.
   `scripts/check-doc-examples.sh` compiles every one of them (**F-60**). If an
   example does not compile, that is a bug in the page (`W16.9`). No example here
   describes a CLI, because none exists; the REST server does exist, as the
-  separate crate [`fhir-loco`](../fhir-loco/), and these pages are about the
+  separate crate [`fhir-axum`](../fhir-axum/), and these pages are about the
   storage libraries rather than about it.
 - Requirement ids appear inline — `(M3.4a)` — so you can get from an explanation
   to the decision behind it.

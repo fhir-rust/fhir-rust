@@ -19,7 +19,7 @@ minor="${msrv#*.}"; minor="${minor%%.*}"
 n_minus_1="${major}.$((minor + 1))"
 
 # The independent Cargo workspaces (each is its own root; there is no root manifest).
-workspaces=(fhir fhir-store fhir-loco fhir-mariadb fhir-mssql fhir-mysql fhir-oracle fhir-postgresql fhir-sqlite)
+workspaces=(fhir fhir-store fhir-axum fhir-mariadb fhir-mssql fhir-mysql fhir-oracle fhir-postgresql fhir-sqlite)
 
 installed="$(rustup toolchain list)"
 # rustup treats a minor alias (1.99) and a patch installation (1.99.1)

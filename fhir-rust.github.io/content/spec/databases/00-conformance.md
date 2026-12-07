@@ -103,23 +103,23 @@ conform, and how the text is changed.
 
   **Where that behaviour lives, as of 2026-08-03.** These ids were retired as
   "out of scope", meaning out of scope *for the ports*. The REST API they
-  describe exists — it is `fhir-loco` — so they are dangling in this
+  describe exists — it is `fhir-axum` — so they are dangling in this
   specification rather than obsolete in the repository. `A7.12` in particular is
   cited by a live audit finding (**F-57**), where it caught a
   CapabilityStatement that declared a read-only server while the router served
   writes.
 
   They are **not** un-retired here: `spec/databases/` governs the ports, and
-  §7 does not describe them. As of 2026-08-03 `fhir-loco` has its own
+  §7 does not describe them. As of 2026-08-03 `fhir-axum` has its own
   specification, and each is **restated** there under an `SV` id:
 
   | Struck id | Restated as |
   | --- | --- |
-  | `A7.8` | [`SV3.11`](../../fhir-loco/spec/03-trust-and-attribution.md) |
-  | `A7.10` | [`SV2.14`](../../fhir-loco/spec/02-endpoints.md) |
-  | `A7.11` | [`SV2.7`](../../fhir-loco/spec/02-endpoints.md) |
-  | `A7.12` | [`SV2.8`–`SV2.11`](../../fhir-loco/spec/02-endpoints.md) |
-  | `M8` | [`SV2.15`](../../fhir-loco/spec/02-endpoints.md) |
+  | `A7.8` | [`SV3.11`](../../fhir-axum/spec/03-trust-and-attribution.md) |
+  | `A7.10` | [`SV2.14`](../../fhir-axum/spec/02-endpoints.md) |
+  | `A7.11` | [`SV2.7`](../../fhir-axum/spec/02-endpoints.md) |
+  | `A7.12` | [`SV2.8`–`SV2.11`](../../fhir-axum/spec/02-endpoints.md) |
+  | `M8` | [`SV2.15`](../../fhir-axum/spec/02-endpoints.md) |
 
   Restated rather than moved, because `C0.5` makes ids permanent and renumbering
   across families is how the `R4` collision happened.
@@ -138,14 +138,14 @@ conform, and how the text is changed.
   obligations, which is the worst possible place for text nobody wrote. Tracked
   as [`audit.md`](audit.md) **F-04** — **closed 2026-08-03**: the citing
   obligations were restated as `SV` ids in
-  [`fhir-loco/spec/`](../../fhir-loco/spec/index.md); the struck citations
+  [`fhir-axum/spec/`](../../fhir-axum/spec/index.md); the struck citations
   stay struck.
 
 - **C0.17** Text elsewhere in the core that specifies a service — `serve`,
   `--bind`, `--admin-bind`, request headers, HTTP status codes, `/metrics`,
   `/health`, `/ready` — describes a **service layer that is not part of any
   port**. The service now exists as its own crate,
-  [`fhir-loco`](../../fhir-loco/), with its own specification (`SV1`–`SV4`) —
+  [`fhir-axum`](../../fhir-axum/), with its own specification (`SV1`–`SV4`) —
   that closed **F-05**, 2026-08-03 — but the rule stands unchanged for the
   ports: service text MUST NOT be read as describing a port's shipped
   behaviour, and a port MUST NOT be marked non-conformant for failing to

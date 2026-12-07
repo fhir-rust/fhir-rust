@@ -18,7 +18,7 @@ of it.
 | Does this software send data anywhere? | **No.** It opens no network connection except to the database you configure. |
 | Does it phone home, or collect telemetry or analytics? | **No.** There is no such code in the repository. |
 | Does it embed or call an AI model? | **No.** See [`AI_STATEMENT.md`](AI_STATEMENT.md) §1. |
-| Does it hold PHI? | In the database *you* run, in tables *you* created — and, if you run [`fhir-loco`](fhir-loco/) and use Bulk Data `$export`, in NDJSON files on its disk (see below). The libraries hold data in memory for the duration of a call. |
+| Does it hold PHI? | In the database *you* run, in tables *you* created — and, if you run [`fhir-axum`](fhir-axum/) and use Bulk Data `$export`, in NDJSON files on its disk (see below). The libraries hold data in memory for the duration of a call. |
 | Does it write PHI to logs? | **Not at default level** — `O10.2`, and `T11.7` tests it. |
 | Does it record who accessed a record? | **Yes**, deliberately — and that record contains identifiers. See below. |
 | Can I erase a patient? | **One resource at a time.** `purge` (`M3.18`, mapped to GDPR Art. 17) removes one resource type + id — its live row and its history — and leaves a tombstone saying who erased it, when and why. It does not follow references: the patient's Observations, Encounters and so on are separate resources you must find and purge yourself. Access-log rows naming the id, backups, replicas, WAL archives and `$export` files are untouched. Deciding what a patient's record *is*, consent, and patient-context access (e.g. SMART scopes) belong to your deployment. See [Erasure](#erasure-what-purge-does-and-does-not-reach). |
@@ -35,16 +35,16 @@ Four families, and their PHI posture genuinely differs:
 | [`fhir/`](fhir/) — the model | FHIR® resources as Rust types | **Touches no database and performs no I/O at all.** It parses and serializes values you hand it. If PHI passes through it, that is your program's memory, not a store. |
 | [`fhir-store/`](fhir-store/) — the persistence core | audit chain, attribution and disclosure record types | Links no driver and opens no socket. It defines the shapes; it does not move data. |
 | `fhir-<engine>/` — the six database ports | shred resources into relational tables in **your** database | The only family that stores anything. It connects to one database, the one whose DSN you supply. |
-| [`fhir-loco/`](fhir-loco/) — the HTTP surface | a FHIR REST API over one store | Accepts network connections. This is the only component that listens on a socket, and the only one with an authentication story. |
+| [`fhir-axum/`](fhir-axum/) — the HTTP surface | a FHIR REST API over one store | Accepts network connections. This is the only component that listens on a socket, and the only one with an authentication story. |
 
-## Exported files (`fhir-loco` `$export`)
+## Exported files (`fhir-axum` `$export`)
 
 A Bulk Data export is the largest disclosure this software makes, and it is
 written to disk: one NDJSON file per resource type, under
-`FHIR_LOCO_EXPORT_DIR/<job-id>/` (default: `<FHIR_LOCO_DB>.exports/`, beside
+`FHIR_AXUM_EXPORT_DIR/<job-id>/` (default: `<FHIR_AXUM_DB>.exports/`, beside
 the database file). Every file fetch is disclosure-logged.
 
-- **Lifetime.** A job and its files are deleted `FHIR_LOCO_EXPORT_TTL_SECS`
+- **Lifetime.** A job and its files are deleted `FHIR_AXUM_EXPORT_TTL_SECS`
   after kick-off (default 3600), by a sweep that runs every `min(TTL, 60 s)`,
   and on `DELETE` of the status URL.
 - **Restarts.** The job registry is in memory. At boot, every job directory
@@ -74,7 +74,7 @@ resource:
   `$export` files still hold the data until they age out or you remove it.
 - **Not policy.** Consent, legal holds, and patient-context access control
   (who may read *this* patient, e.g. SMART scopes) are outside these
-  libraries; `fhir-loco` authenticates callers but does not authorize them
+  libraries; `fhir-axum` authenticates callers but does not authorize them
   (`SV3.10`).
 
 Have your privacy lead verify the result against reads, searches with
@@ -87,7 +87,7 @@ This is the honest core of the document, and it is lifted from the
 must provide every one of these:
 
 - **Authentication.** The six libraries do not authenticate. They take an
-  identity you supply and record it. (`fhir-loco` is different — it verifies a
+  identity you supply and record it. (`fhir-axum` is different — it verifies a
   PASETO v4.public token on every request and refuses to boot without an issuer
   public key. Even there, only *authentication* is provided.)
 - **Authorization.** Nothing here evaluates whether a principal *may* see what
@@ -177,7 +177,7 @@ Stated here so you find them from this page rather than from an audit:
   day by switching the driver from `tiberius` to `mssql`, a fork maintained
   to carry the fixes forward — none of the four advisories remain in the
   dependency tree. **F-67 is closed.**
-- **No Inferno run has ever been performed** against `fhir-loco`, so
+- **No Inferno run has ever been performed** against `fhir-axum`, so
   ONC/HTI FHIR conformance and Bulk Data are recorded as *partly* satisfied in
   §13 rather than as met.
 - **Test depth is uneven.** Redaction and concurrency tests exist in five of

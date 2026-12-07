@@ -95,7 +95,7 @@ function requirementRoute(text, file = '') {
 		return table[prefix] ?? null;
 	}
 	const inModel = file.startsWith('fhir/');
-	const inServer = file.startsWith('fhir-loco/');
+	const inServer = file.startsWith('fhir-axum/');
 	if (inModel) {
 		const model = MODEL_ID.exec(text);
 		if (model) return MODEL_SECTIONS[model[1]] ?? null;

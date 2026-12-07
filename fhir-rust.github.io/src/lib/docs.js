@@ -83,8 +83,8 @@ export const modelSections = sectionFiles('fhir/spec/', 'fhir/spec/index.md')
 	.filter((file) => specNumber(file) !== Number.POSITIVE_INFINITY)
 	.map(entry);
 
-/** The HTTP surface's specification sections (fhir-loco/spec). */
-export const serverSections = sectionFiles('fhir-loco/spec/', 'fhir-loco/spec/index.md')
+/** The HTTP surface's specification sections (fhir-axum/spec). */
+export const serverSections = sectionFiles('fhir-axum/spec/', 'fhir-axum/spec/index.md')
 	.filter((file) => specNumber(file) !== Number.POSITIVE_INFINITY)
 	.map(entry);
 
@@ -105,7 +105,7 @@ const SEQUENCES = [
 	{ label: 'Guides', items: guides },
 	seq('Database specification', 'spec/databases/index.md', specSections),
 	seq('Model specification', 'fhir/spec/index.md', modelSections),
-	seq('Server specification', 'fhir-loco/spec/index.md', serverSections),
+	seq('Server specification', 'fhir-axum/spec/index.md', serverSections),
 	seq('Examples', 'examples/index.md', examples)
 ];
 

@@ -1,0 +1,128 @@
+[workspace]
+
+[package]
+name = "fhir-axum"
+version = "0.4.0"
+edition = "2021"
+license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
+description = "FHIR® RESTful API server: Axum, Axa, Tokio and Hyper over the fhir-* relational stores. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
+readme = "README.md"
+repository = "https://github.com/fhir-rust/fhir-rust/"
+keywords = ["fhir", "healthcare", "hl7", "rest", "medical"]
+categories = ["web-programming::http-server", "science", "database"]
+# `RV1.4` was unmet here until 2026-08-29: the six ports promised 1.90 and CI
+# built on exactly that toolchain; this crate's floor had never been
+# measured, and `agents/release.md` is explicit that an unverified MSRV is a
+# guess. Measured against axum with `cargo +1.96 check
+# --all-targets --locked` before being written down, per RV1.5.
+rust-version = "1.98"
+default-run = "fhir_axum-cli"
+
+# Publishing was blocked on its dependencies until 2026-08-22: the two
+# fhir-sqlite crates below had to reach crates.io first (spec/publishing.md
+# P-3, resolved). All 34 crates are published now — this crate included.
+# They carry `version` alongside `path`, which is what Cargo requires at
+# publish time — path wins locally, the registry version is what ships.
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[dependencies]
+# Settings from the environment, the standard middleware, the server and the
+# command line. No features: the FHIR stores are this service's own database.
+axa = "0.25"
+serde = { version = "1", features = ["derive"] }
+# `arbitrary_precision` is not optional here, and not a preference. FHIR
+# `decimal` must keep the precision it was written with (spec M3.6): without
+# this feature serde_json parses 9.60 into an f64 and hands back 9.6, so the
+# fidelity the storage layer works hard to preserve would be destroyed on the
+# way out of the HTTP layer. `float_roundtrip` covers the other direction — an
+# `f64` that does reach the parser is parsed exactly rather than to the nearest
+# short form. `preserve_order` keeps object key order stable, which matters for
+# readable diffs and for byte-comparable responses.
+# See spec/serde-json-float-roundtrip-arbitrary-precision/.
+serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
+# Timestamps the Bulk Data manifest's transactionTime (SV2.15). Migrated from chrono to jiff.
+jiff = { version = "1.0", default-features = false, features = ["std"] }
+# Parses the If-None-Exist header's query-string criteria (SV2.14). Already in
+# the dependency tree via axum; declared so the controller can name it.
+serde_urlencoded = "0.7"
+
+# The FHIR database crates. Path dependencies to the sibling repos: these are
+# libraries by design (each of those projects dropped its own server and CLI),
+# and this project is the HTTP surface they never had.
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.6.8" }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.6.8" }
+fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.6.7" }
+fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.6.7" }
+tokio-postgres = "0.7"
+tokio = { version = "1.54", default-features = false, features = [
+  "fs",
+  "macros",
+  "rt-multi-thread",
+] }
+# Streams an export file out in chunks (SV2.15b). Already in the tree.
+tokio-util = { version = "0.7", default-features = false, features = ["io"] }
+async-trait = { version = "0.1" }
+axum = { version = "0.8" }
+tracing = { version = "0.1" }
+# Never named in the source: declared to select features. Its defaults bring
+# `tracing-log`, which forwards what dependencies write through the `log`
+# crate.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# Server-assigned resource ids on POST.
+uuid = { version = "1", features = ["v4"] }
+# PASETO v4.public token verification. `pasetors` rather than a JWT library:
+# PASETO fixes the algorithm per version, so there is no `alg` field to confuse
+# and no "alg: none" class of bug. v4.public is Ed25519 — this service only
+# ever *verifies*, and never holds a key that could mint a token.
+pasetors = { version = "0.8", default-features = false, features = ["v4", "std"] }
+hex = "0.4"
+# SNOMED CT® terminology operations (SV1.11, SV2.20): the facade over
+# snomed-rust's zero-dependency crates — RF2 loading (snomed-store) and the
+# FHIR terminology semantics (snomed-fhir). It pulls in nothing else, and
+# the dependency runs one way: snomed-rust never depends on this crate.
+snomed = "0.56.1"
+
+[[bin]]
+name = "fhir_axum-cli"
+path = "src/bin/main.rs"
+required-features = []
+
+[dev-dependencies]
+# The request tests mint tokens for a throwaway keypair, because there is no
+# unauthenticated path left to test through.
+pasetors = { version = "0.8", default-features = false, features = ["v4", "std"] }
+# Drives the admin Router directly (SV4.3 tests) — already in the tree via axum.
+tower = { version = "0.5", features = ["util"] }
+hex = "0.4"
+# Each release's own model, to check what /metadata sends (F-126).
+fhir = { path = "../fhir", version = "4.2.7", default-features = false, features = ["r3", "r4", "r5"] }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.6.8" }
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.6.8" }
+# Drives the router in the request tests.
+axum-test = "21"
+serial_test = { version = "4.0.1" }
+# Makes the access-log insert fail on demand (PR12.5 fail-closed test);
+# the same version and bundled SQLite fhir-sqlite-store already links.
+rusqlite = { version = "0.43", features = ["bundled"] }
+rstest = { version = "0.29" }
+insta = { version = "1.49", features = ["redactions", "yaml", "filters"] }
+
+[profile.release]
+# RCA-ENF-4: a plain operator the lints miss panics instead of wrapping silently.
+overflow-checks = true
+
+# cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
+# incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.
+[profile.mutants]
+inherits = "test"
+debug = "none"
+incremental = false
+
+# Faster dev/test builds: keep line tables for backtraces, drop the rest of the debug info.
+[profile.dev]
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
+
+[profile.dev.package."*"]
+debug = false

@@ -1,0 +1,60 @@
+# Supply-chain policy (spec O10.10).
+#
+# fhir-axum serves clinical data over HTTP, so its dependency set is evidence
+# someone will be asked to produce. Keeping this green continuously is far
+# cheaper than reconstructing it during an audit.
+
+[advisories]
+# Any unpatched advisory fails the build. When one has no fix yet, add it
+# here with a dated note rather than lowering the bar globally.
+#
+# Removed 2026-11-30: RUSTSEC-2026-0194 / -0195 (quick-xml 0.39.4 via
+# opendal-core 0.57) — quick-xml is no longer present in the lockfile.
+yanked = "deny"
+ignore = [
+    # RUSTSEC-2026-0543 — `chrono` is unmaintained. An "unmaintained" notice,
+    # not a vulnerability. It reaches this lockfile only through the test client
+    # (axum-test, expect-json), so no deployment contains it. Dated 2026-12-06;
+    # re-check on every axum-test release and remove this entry.
+    "RUSTSEC-2026-0543",
+]
+
+[licenses]
+# Permissive licences only. Anything copyleft in a linked dependency would
+# change the licensing of a deployment we do not control.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "MPL-2.0",
+    # Both reached only through the web framework, and both permissive:
+    #   0BSD                  quoted_printable — BSD Zero Clause, no conditions
+    #   CDLA-Permissive-2.0   webpki-roots — a *data* licence for the root
+    #                         certificate set, not the code around it
+    # Neither is copyleft, so neither can change the licensing of a deployment,
+    # which is what this allowlist exists to prevent.
+    "0BSD",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate major versions are allowed but visible: they are how a
+# vulnerable transitive copy survives an upgrade of its sibling.
+multiple-versions = "warn"
+wildcards = "deny"
+# rustls's `ring` provider has no post-quantum key exchange, and a dependency
+# that selects it removes the hybrid without an error
+# (doc/post-quantum-cryptography.md).
+deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

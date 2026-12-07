@@ -62,7 +62,7 @@ and a tamper-evident audit chain in the storage layer rather than above it.
 
 The common and sensible arrangement is a mature FHIR server at the edge and a
 relational store behind it for analytics. Nothing here competes with HAPI for
-serving a FHIR API; [`fhir-loco`](fhir-loco/) exists to translate HTTP to store
+serving a FHIR API; [`fhir-axum`](fhir-axum/) exists to translate HTTP to store
 calls and get status codes right, not to be a platform.
 
 ### The adjacent idea: SQL on FHIR
@@ -114,7 +114,7 @@ the only axis that matters.
 An honest comparison should say what evidence would move it. Three things
 would: a published benchmark of a normalized query against the same data in
 JSONB ([`BENCHMARKS.md`](BENCHMARKS.md) records that this does not exist), an
-Inferno run against `fhir-loco`, and a first production deployment. Until those
+Inferno run against `fhir-axum`, and a first production deployment. Until those
 exist, treat the right-hand column of the first table as the decisive one.
 
 ## Trademarks

@@ -1,6 +1,6 @@
 ---
 name: fhir-skill
-description: Help someone use the fhir-rust monorepo as a dependency or as a learning resource - the `fhir` crate (FHIR® R2-R6 resources and datatypes as serde Rust types), the six relational database ports (fhir-postgresql, fhir-sqlite, fhir-mysql, fhir-mariadb, fhir-mssql, fhir-oracle), fhir-store, and the fhir-loco REST server - and explain FHIR concepts grounded in this repo. Use when a user asks how to build/parse/validate a FHIR resource in Rust, which crate or database port to choose, how to run the FHIR server, what a FHIR term means, or where this repo shows a concept. Not for changing this repository's own code - see fhir-rust-maintainer-skill for that.
+description: Help someone use the fhir-rust monorepo as a dependency or as a learning resource - the `fhir` crate (FHIR® R2-R6 resources and datatypes as serde Rust types), the six relational database ports (fhir-postgresql, fhir-sqlite, fhir-mysql, fhir-mariadb, fhir-mssql, fhir-oracle), fhir-store, and the fhir-axum REST server - and explain FHIR concepts grounded in this repo. Use when a user asks how to build/parse/validate a FHIR resource in Rust, which crate or database port to choose, how to run the FHIR server, what a FHIR term means, or where this repo shows a concept. Not for changing this repository's own code - see fhir-rust-maintainer-skill for that.
 ---
 
 # fhir-skill - using the fhir-rust crates and understanding FHIR
@@ -13,7 +13,7 @@ stacked one way (model knows nothing of databases; ports carry no HTTP):
 | Model | `fhir/` (+ `fhir-core`, `fhir-r2` ... `fhir-r6`) | Every resource, datatype, primitive newtype and code system as serde Rust types; one cargo feature per FHIR release |
 | Persistence core | `fhir-store/` | Engine-agnostic audit chain, `Audit`/`AccessRecord`, shared result types. A library, NOT an HTTP server |
 | Databases | `fhir-postgresql` (reference), `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle` | FHIR stored as real relational tables (typed columns, child tables, constraints), read back losslessly |
-| HTTP surface | `fhir-loco/` | A FHIR RESTful API server (Loco/Axum/Tokio) over a store; mounts over `fhir-sqlite` |
+| HTTP surface | `fhir-axum/` | A FHIR RESTful API server (Axum/Axa/Tokio) over a store; mounts over `fhir-sqlite` |
 
 ## Pick a model release
 
@@ -66,12 +66,12 @@ wrapped in `Coded::Known(..)`.
 
 ## The HTTP server
 
-`fhir-loco/README.md` and `fhir-loco/spec/index.md` (ids `SV1.x`-`SV4.x`) are the
-truth. Config lives in `fhir-loco/config/{development,production,test}.yaml`.
-A non-loopback bind refuses to boot unless `FHIR_LOCO_TLS_TERMINATED_UPSTREAM=true`
-(plain HTTP behind a TLS-terminating proxy). `FHIR_LOCO_ADMIN_BIND` exposes
+`fhir-axum/README.md` and `fhir-axum/spec/index.md` (ids `SV1.x`-`SV4.x`) are the
+truth. Settings are environment variables (`APP_ENV`, `PORT`, `BINDING`, `FHIR_AXUM_*`).
+A non-loopback bind refuses to boot unless `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true`
+(plain HTTP behind a TLS-terminating proxy). `FHIR_AXUM_ADMIN_BIND` exposes
 `/health`, `/ready`, `/metrics` on their own listener; `$export` uses
-`FHIR_LOCO_EXPORT_DIR` / `FHIR_LOCO_EXPORT_TTL_SECS`.
+`FHIR_AXUM_EXPORT_DIR` / `FHIR_AXUM_EXPORT_TTL_SECS`.
 
 ## Key concepts (short)
 
@@ -82,7 +82,7 @@ Resource (Patient, Observation ...), datatype, primitive, Reference, extension /
 modifierExtension, Bundle (batch/transaction/searchset), OperationOutcome,
 CodeSystem/ValueSet binding strength (required bindings become Rust enums),
 versions (R4 = 4.0.1, R4B = 4.3.0, R5 = 5.0.0). Standard: <https://hl7.org/fhir/>.
-Deeper notes: [`references/concepts.md`](references/concepts.md) (resources, references, extensions, versioning, search), [`references/glossary.md`](references/glossary.md) (terms), and [`references/examples.md`](references/examples.md) (worked examples pointing at real files in this repo; prefer reading the linked file over a remembered snippet). The guided walkthroughs live in [`../doc/`](../doc/index.md), [`../fhir/doc/`](../fhir/doc/) and [`../fhir-loco/`](../fhir-loco/).
+Deeper notes: [`references/concepts.md`](references/concepts.md) (resources, references, extensions, versioning, search), [`references/glossary.md`](references/glossary.md) (terms), and [`references/examples.md`](references/examples.md) (worked examples pointing at real files in this repo; prefer reading the linked file over a remembered snippet). The guided walkthroughs live in [`../doc/`](../doc/index.md), [`../fhir/doc/`](../fhir/doc/) and [`../fhir-axum/`](../fhir-axum/).
 
 ## Where the docs are
 

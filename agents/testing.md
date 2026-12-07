@@ -46,7 +46,7 @@ live GitHub Actions job since 2026-08-12. Its GitHub live job does set
 ## Faster local runs with cargo-nextest
 
 Optional and local; CI still runs `cargo test`. Each of the nine workspaces
-(`fhir/`, `fhir-store/`, `fhir-loco/`, the six ports) has a
+(`fhir/`, `fhir-store/`, `fhir-axum/`, the six ports) has a
 `.config/nextest.toml`, so from the workspace directory:
 
 ```sh
@@ -63,10 +63,10 @@ That serialisation costs time with no server present: `fhir-mysql` took ~200s
 under nextest against ~110s under `cargo test` (`fhir-sqlite` and
 `fhir-postgresql` were faster under nextest).
 
-**`fhir-loco`'s request suite (`requests::*`, 24 of 56 tests) runs under
+**`fhir-axum`'s request suite (`requests::*`, 24 of 56 tests) runs under
 nextest too**: the default profile has no filter, so nothing is silently
 skipped. The suite shares a process-global store and a scratch database that
-every test process rebuilds, so it runs serially (`loco-scratch` group,
+every test process rebuilds, so it runs serially (`axum-scratch` group,
 `max-threads = 1`) and takes ~17 minutes against ~25 seconds under
 `cargo test`. Prefer `cargo test` for quick local runs of this crate.
 `requests::home::can_get_home` is order-independent (commit `22ba5e5`).

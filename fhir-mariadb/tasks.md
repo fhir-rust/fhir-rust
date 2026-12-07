@@ -2,7 +2,7 @@
 
 > **Parts of this file were untrue of this port (audit [F-27](../spec/databases/audit.md#f-27)).**
 > The REST-server and CLI entries were **misattributed ancestor work**, not
-> unfinished plans: the server is [`fhir-loco`](../fhir-loco/) (owner decision
+> unfinished plans: the server is [`fhir-axum`](../fhir-axum/) (owner decision
 > 2026-08-03). Class 1 was resolved 2026-08-06 by **deletion, not unticking** —
 > each such entry below is now a one-line tombstone. There is no
 > `fhir-*-server` crate, no `serve` binary, and no CLI in this workspace.
@@ -62,7 +62,7 @@ criterion. Order within a milestone is roughly dependency order.
   here (7,396/7,396 live; 6,146 res/s; 1.18 ms reads) were
   `fhir-postgresql`'s — this port's own live evidence is its store suite
   against MariaDB 11.4, and it has no bench harness (**F-64**).
-### T8. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T8. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 - [x] **T9 Round-trip property tests.** Map-driven random-resource
   generator (deterministic SplitMix64 seeds — no proptest dependency):
   deep recursion, sparse primitive arrays with extensions, nested
@@ -123,10 +123,10 @@ criterion. Order within a milestone is roughly dependency order.
   `LIKE`); MariaDB has no `ILIKE` — the `ILIKE`/`text_pattern_ops` note here
   was PostgreSQL's.
 
-## M4 — REST server: **moved to `fhir-loco`**
+## M4 — REST server: **moved to `fhir-axum`**
 
 The REST server exists. It is **not** in this port and never will be: it is a
-separate crate, [`fhir-loco`](../fhir-loco/), built on Loco.rs, Axum, Tokio and
+separate crate, [`fhir-axum`](../fhir-axum/), built on Axum, Axa, Tokio and
 Hyper, and it currently mounts over `fhir-sqlite`.
 
 That resolves what **F-27** class 1 recorded as undecided. These milestones were
@@ -136,7 +136,7 @@ therefore correct, and unticking them would have been wrong: it would have
 asserted that this port is going to grow a server, which it is not
 (`C0.17`, `C0.18`).
 
-What `fhir-loco` serves today:
+What `fhir-axum` serves today:
 
 | Route | Methods |
 | --- | --- |
@@ -150,7 +150,7 @@ Authentication is PASETO v4.public, and there is no unauthenticated mode.
 
 **What this port owes the server** is the store API it calls, which is
 everything in M1–M3 and M6–M7 below. If you came here looking for endpoint
-work, it is in `fhir-loco`.
+work, it is in `fhir-axum`.
 
 ## M5 — R4 and R3
 
@@ -168,17 +168,17 @@ work, it is in `fhir-loco`.
 - [ ] **T22 R3 artifacts.** Same for 3.0.2.
   *Accept:* full R3 examples corpus round-trips live; REST suite green on
   `/r3`.
-### T23. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T23. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
 ## M6 — Production hardening
 
-### T-validate. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27) — no `fhir` dependency, `validate` feature, or `validate_tests` exists in this workspace
+### T-validate. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27) — no `fhir` dependency, `validate` feature, or `validate_tests` exists in this workspace
 
-### T-graceful. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T-graceful. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T24. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T24. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T25. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T25. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 - [x] **T26 Migrations + upgrade.** `init` stores the map asset in
   fhir_mariadb_meta; `init --upgrade` diffs installed vs current maps and
   applies additive DDL (new tables/columns/indexes) in lock-safe chunks;
@@ -188,7 +188,7 @@ work, it is in `fhir-loco`.
   downgrade guarded then forced.
 - [x] **T27 Encrypted connections.** The `serve --tls-cert/--tls-key` HTTPS
   listener, axum-server, and the loopback bind guard this entry used to
-  describe are [`fhir-loco`](../fhir-loco/)'s concern — nothing in this
+  describe are [`fhir-axum`](../fhir-axum/)'s concern — nothing in this
   library binds a socket (F-27). What is real here is store-level:
   `ssl::SslMode` in MariaDB's own `--ssl-mode` vocabulary, read from
   `FHIR_MARIADB_SSL_MODE`, defaulting to `VERIFY_IDENTITY`, live-verified by
@@ -275,27 +275,27 @@ guarantees, P2 items are reach.
   `put_audited`/`delete_audited`/`transact_audited`/`conditional_*_audited`
   variants and optimistic concurrency (`expected_version`) do not exist in
   this port. `PrincipalPolicy`, `--trust-proxy` and `--require-principal`
-  were server machinery and belong to [`fhir-loco`](../fhir-loco/) (F-27).
-### T35. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+  were server machinery and belong to [`fhir-axum`](../fhir-axum/) (F-27).
+### T35. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T36. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T36. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T37. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T37. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T38. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T38. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T39. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T39. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
 - [x] **T40 Diagnostics hygiene (A7.11).** The store half is real:
   `StoreError` distinguishes `Unsupported` (client-safe — it names the
   caller's own parameter, e.g. an unknown resource type or search parameter;
   `lib.rs:35`) from `Other` (internal detail). The OperationOutcome mapping,
   incident ids and response bodies this entry used to describe are the
-  server's surface, which is [`fhir-loco`](../fhir-loco/)'s (F-27).
+  server's surface, which is [`fhir-axum`](../fhir-axum/)'s (F-27).
 
 ### P1 — missing guarantees
 
-### T41. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27). The store-level disclosure log itself is real — `log_access`/`log_access_batch` and the access-log table, tested in `tests/mariadb_store.rs` and `tests/redaction.rs` (T74) — but the `--audit-mode` flags, async queue and `tests/audit_async.rs` described here never existed in this port
+### T41. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27). The store-level disclosure log itself is real — `log_access`/`log_access_batch` and the access-log table, tested in `tests/mariadb_store.rs` and `tests/redaction.rs` (T74) — but the `--audit-mode` flags, async queue and `tests/audit_async.rs` described here never existed in this port
 
 - [x] **T42 Tamper-evident history (M3.16, M3.17).** `prev_hash`/`row_hash`
   chain per resource id; per-table `SIGNAL` append-only triggers, proven to
@@ -372,11 +372,11 @@ guarantees, P2 items are reach.
   `backfill_norm` fills them — distinct values, batched, resumable — before
   returning (`tests/upgrade.rs`; **F-15**).
 
-### T44. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T44. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
-### T45. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27)
+### T45. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 - [x] **T46 Honest CapabilityStatement (A7.12).** *In
-  [`fhir-loco`](../fhir-loco/)* — `GET /{version}/metadata`, generated from
+  [`fhir-axum`](../fhir-axum/)* — `GET /{version}/metadata`, generated from
   the map this port produces.
 
   Corrected 2026-08-03: it declared `read`, `vread` and `search-type` while
@@ -409,7 +409,7 @@ guarantees, P2 items are reach.
   inside a transaction that sets `fhir_mariadb.erasure`. The book states the two
   limits plainly: backups and replicas are outside this, and the guard stops
   accidents rather than the application itself.
-### T50. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-loco](../fhir-loco/) (F-27). `book/src/trust-boundary.md` does exist, but the entry's substance — a worked `serve` invocation with its flags — was the ancestor server's
+### T50. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27). `book/src/trust-boundary.md` does exist, but the entry's substance — a worked `serve` invocation with its flags — was the ancestor server's
 
 ### P2 — reach
 

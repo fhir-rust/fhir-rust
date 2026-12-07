@@ -8,10 +8,10 @@
 > document, and `tasks.md` is the work breakdown (audit **F-61**).
 >
 > Two things it says that are true of no port: there is no CLI, and the REST
-> server is a separate crate, [`fhir-loco`](../fhir-loco/) (`C0.17`, `C0.18`).
+> server is a separate crate, [`fhir-axum`](../fhir-axum/) (`C0.17`, `C0.18`).
 
 Ground-up rewrite of fhir-mssql: fully normalized relational storage of FHIR®
-R3/R4/R5 in SQL Server. The REST server is a separate crate — `fhir-loco` — and
+R3/R4/R5 in SQL Server. The REST server is a separate crate — `fhir-axum` — and
 there is no CLI (`C0.17`, `C0.18`). The prior
 fhirbase-style implementation (jsonb bodies) remains in git history and is a
 reference, not a base. Normative behaviour: [`spec/index.md`](spec/index.md).
@@ -46,7 +46,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   binary-format parameters; this port's driver was `tiberius`, then, from
   2026-08-29, `mssql` — a fork of it — closing **F-67**.)
 - **D6 — axum for HTTP.** Inherited, and no longer this port's decision: the
-  HTTP surface is [`fhir-loco`](../fhir-loco/) (Loco.rs, which is Axum
+  HTTP surface is [`fhir-axum`](../fhir-axum/) (Axum with axa, so Axum
   underneath), and that crate owns the middleware for
   timeouts/limits/tracing (`C0.17`, `C0.18`).
 - **D7 — History is JSONB.** `<resource>_history` stores full-resource
@@ -90,7 +90,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   `fhir-mssql-gen` (spec → DDL + map), `fhir-mssql-store` (SQL Server layer:
   init/load/search/history). **There is no `fhir-mssql-server` and no
   `fhir-mssql` CLI binary** — this decision was the ancestor project's, and the
-  REST surface became a separate crate, `fhir-loco` (`C0.17`, `C0.18`).
+  REST surface became a separate crate, `fhir-axum` (`C0.17`, `C0.18`).
   Generated artifacts live in `assets/` and are embedded in the crate.
 - **D15 — Attribution is core, even though authentication is not.** D13
   keeps identity *verification* outside; it does not excuse anonymous
@@ -195,7 +195,7 @@ Work breakdown: [`tasks.md`](tasks.md).
 - **M3 — Search.** Search-parameter compiler, indexes, result parameters,
   paging; generated support matrix; search test suite.
 - **M4 — REST server.** *Not this port's milestone.* It became
-  [`fhir-loco`](../fhir-loco/) — Loco.rs, Axum — serving CRUD, vread/history,
+  [`fhir-axum`](../fhir-axum/) — Axum, axa — serving CRUD, vread/history,
   search and a CapabilityStatement over a store. Retained here because the
   decision to keep HTTP out of the port is a real design decision and this is
   where it is recorded.

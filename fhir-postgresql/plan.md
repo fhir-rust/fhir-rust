@@ -4,13 +4,13 @@
 > project's, adapted: it was written when the server and CLI lived inside the
 > port, and it survives as the record of *why* decisions were made. Two things
 > it assumes are true of no port: there is no CLI, and the REST server is a
-> separate crate, [`fhir-loco`](../fhir-loco/) (`C0.17`, `C0.18`). The
+> separate crate, [`fhir-axum`](../fhir-axum/) (`C0.17`, `C0.18`). The
 > [conformance matrix](../spec/databases/conformance-matrix.md) is the status
 > document (audit **F-61**).
 
 Ground-up rewrite of fhir-postgresql: fully normalized relational storage of FHIR®
 R3/R4/R5 in PostgreSQL 18, as an embeddable library — the REST server is a
-separate crate, `fhir-loco`, and there is no CLI. The prior
+separate crate, `fhir-axum`, and there is no CLI. The prior
 fhirbase-style implementation (jsonb bodies) remains in git history and is a
 reference, not a base. Normative behaviour: [`spec/index.md`](spec/index.md).
 Work breakdown: [`tasks.md`](tasks.md).
@@ -42,7 +42,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   dynamic; sqlx's compile-time checking can't see it, so its cost buys
   nothing. tokio-postgres gives pipelining and binary-format parameters.
 - **D6 — axum for HTTP.** Inherited decision, now owned by
-  [`fhir-loco`](../fhir-loco/): the HTTP layer left this port and the axum
+  [`fhir-axum`](../fhir-axum/): the HTTP layer left this port and the axum
   choice went with it. Retained because this is where it was recorded.
 - **D7 — History is JSONB.** `<resource>_history` stores full-resource
   snapshots as jsonb. This is the sanctioned exception to D1 (with contained
@@ -72,7 +72,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   clinical system; anything the map doesn't know is a 422/load error naming
   the path (R4.3).
 - **D13 — Auth is perimeter, not core.** This library implements no
-  authentication; that is [`fhir-loco`](../fhir-loco/)'s job (`SV3.x`,
+  authentication; that is [`fhir-axum`](../fhir-axum/)'s job (`SV3.x`,
   PASETO v4.public, no unauthenticated mode). This keeps the trust boundary
   explicit and auditable (O10.5). **Amended by D15:** the server
   authenticates, but fhir-postgresql must still *record* who acted — the
@@ -82,7 +82,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   `fhir-postgresql-gen` (spec → DDL + map), `fhir-postgresql-store` (PostgreSQL layer:
   init/load/search/history). **There is no `fhir-postgresql-server` and no
   `fhir-postgresql` CLI binary** — this decision was the ancestor project's, and the
-  REST surface became a separate crate, `fhir-loco` (`C0.17`, `C0.18`).
+  REST surface became a separate crate, `fhir-axum` (`C0.17`, `C0.18`).
   Generated artifacts live in `assets/` and are embedded in the crate.
 - **D15 — Attribution is core, even though authentication is not.** D13
   keeps identity *verification* outside; it does not excuse anonymous
@@ -101,7 +101,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   stricter: audited writes record their audit row synchronously, in the
   same transaction as the write, so a write without its record cannot
   commit. Whether a *disclosure* is recorded before a response is released
-  is the caller's (`fhir-loco`'s) decision via `log_access`.
+  is the caller's (`fhir-axum`'s) decision via `log_access`.
 - **D17 — Tamper-evidence by hash chain, per resource id.** A global chain
   would serialize every write; per-id chains keep concurrency and still make
   a silent edit or deletion detectable (M3.16). Chosen over write-once
@@ -121,7 +121,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   certificate (`SslPolicy::Require`, pinned by `tests/ssl_default.rs`),
   which is stronger than the original text asked for (O10.7). The "startup
   refusal when a non-loopback bind meets an unencrypted connection" half was
-  server fiction: a bind guard is [`fhir-loco`](../fhir-loco/)'s concern,
+  server fiction: a bind guard is [`fhir-axum`](../fhir-axum/)'s concern,
   not a library's. PHI in flight to PostgreSQL is exactly as sensitive as
   PHI in flight to the client.
 
@@ -183,7 +183,7 @@ Work breakdown: [`tasks.md`](tasks.md).
 - **M3 — Search.** Search-parameter compiler, indexes, result parameters,
   paging; generated support matrix; search test suite.
 - **M4 — REST server.** *Not this port's milestone.* It became
-  [`fhir-loco`](../fhir-loco/) — Loco.rs, Axum — serving CRUD, vread/history,
+  [`fhir-axum`](../fhir-axum/) — Axum, axa — serving CRUD, vread/history,
   search and a CapabilityStatement over a store. Retained here because the
   decision to keep HTTP out of the port is a real design decision and this is
   where it is recorded.

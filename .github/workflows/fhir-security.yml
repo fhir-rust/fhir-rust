@@ -7,7 +7,7 @@ name: fhir Security Audit
 # `[advisories] ignore` policy in deny.toml, so it is the single gate here.
 #
 # All nine workspaces, not just `fhir/` — this job was paths-filtered to the
-# model family until 2026-08-26, which meant the six ports and `fhir-loco`
+# model family until 2026-08-26, which meant the six ports and `fhir-axum`
 # were scanned only by the weekly cron, and the mssql chain that carries the
 # F-67 advisories (ignored in its deny.toml with dated reasons, pending an
 # owner decision — `M14.34`) was exactly the tree a push never checked.
@@ -25,7 +25,7 @@ on:
     paths:
       - 'fhir/**'
       - 'fhir-store/**'
-      - 'fhir-loco/**'
+      - 'fhir-axum/**'
       - 'fhir-postgresql/**'
       - 'fhir-sqlite/**'
       - 'fhir-mysql/**'
@@ -37,7 +37,7 @@ on:
     paths:
       - 'fhir/**'
       - 'fhir-store/**'
-      - 'fhir-loco/**'
+      - 'fhir-axum/**'
       - 'fhir-postgresql/**'
       - 'fhir-sqlite/**'
       - 'fhir-mysql/**'
@@ -70,7 +70,7 @@ jobs:
         workspace:
           - fhir
           - fhir-store
-          - fhir-loco
+          - fhir-axum
           - fhir-postgresql
           - fhir-sqlite
           - fhir-mysql

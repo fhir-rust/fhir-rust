@@ -53,8 +53,8 @@
     {
       "title": "HTTP surface",
       "links": [
-        { "title": "fhir-loco/README.md", "path": "fhir-loco/README.md", "description": "A FHIR RESTful API server (Loco/Axum/Tokio/Hyper) mounted over fhir-sqlite by default, or fhir-postgresql via FHIR_LOCO_BACKEND=postgresql; the only crate in the repo that speaks HTTP." },
-        { "title": "fhir-loco/spec/index.md", "path": "fhir-loco/spec/index.md", "description": "Server specification, ids SV1.x–SV4.x." }
+        { "title": "fhir-axum/README.md", "path": "fhir-axum/README.md", "description": "A FHIR RESTful API server (Axum/Axa/Tokio/Hyper) mounted over fhir-sqlite by default, or fhir-postgresql via FHIR_AXUM_BACKEND=postgresql; the only crate in the repo that speaks HTTP." },
+        { "title": "fhir-axum/spec/index.md", "path": "fhir-axum/spec/index.md", "description": "Server specification, ids SV1.x–SV4.x." }
       ]
     },
     {

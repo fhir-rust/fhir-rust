@@ -95,7 +95,7 @@ between — recorded here rather than left to read as still true.
   register hold.
 - **Rule 4 — met.** Eleven workflows cover all four families
   (`fhir-ci.yml`, one `<port>-ci.yml` per port, `fhir-store-ci.yml`,
-  `fhir-loco-ci.yml`, `fhir-security.yml`, `gates.yml`). The trademarks gate
+  `fhir-axum-ci.yml`, `fhir-security.yml`, `gates.yml`). The trademarks gate
   runs in `gates.yml`. `cargo deny` on push is **not** paths-filtered to
   `fhir/**` — checked directly against `.github/workflows/fhir-security.yml`
   rather than trusted from the prior assessment: both its `push` and

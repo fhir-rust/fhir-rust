@@ -1,6 +1,6 @@
 ---
 name: fhir-rust-maintainer-skill
-description: Maintain the fhir-rust monorepo - the spec-driven workflow, shared-core changes that must land across all six database ports at once, the root gate scripts, per-crate release and published-match rules, tasks/plan/audit tracking and repo-specific traps. Use when fixing, extending, reviewing or releasing anything in fhir/, fhir-store/, the six fhir-<engine> ports or fhir-loco/. For using the crates as a dependency or explaining FHIR® concepts, see fhir-skill.
+description: Maintain the fhir-rust monorepo - the spec-driven workflow, shared-core changes that must land across all six database ports at once, the root gate scripts, per-crate release and published-match rules, tasks/plan/audit tracking and repo-specific traps. Use when fixing, extending, reviewing or releasing anything in fhir/, fhir-store/, the six fhir-<engine> ports or fhir-axum/. For using the crates as a dependency or explaining FHIR® concepts, see fhir-skill.
 ---
 
 # fhir-rust-maintainer-skill - changing this repository
@@ -14,11 +14,11 @@ Spec says what must be true; `AGENTS.md` says how to work; when they conflict th
 
 1. `AGENTS.md` (root): five rules, four families, commit conventions. `CLAUDE.md` adds agent-harness traps.
 2. The one matching topic file in `agents/`: `spec-workflow.md`, `rust.md`, `testing.md`, `databases.md`, `documentation.md`, `security.md`, `release.md` (index in `agents/index.md`).
-3. `spec/index.md` (root of all specs). Database family: `spec/databases/` (conformance in `00-conformance.md`, `conformance-matrix.md`, `audit.md` with F-numbers, dialect/portability in `15-portability-and-dialects.md`). Model: `fhir/spec/index.md` + `fhir/AGENTS.md`. Server: `fhir-loco/spec/index.md` (SV ids) + `fhir-loco/AGENTS.md`. Each port also has `spec/14-<engine>-dialect.md` annexes and its own `AGENTS.md`.
+3. `spec/index.md` (root of all specs). Database family: `spec/databases/` (conformance in `00-conformance.md`, `conformance-matrix.md`, `audit.md` with F-numbers, dialect/portability in `15-portability-and-dialects.md`). Model: `fhir/spec/index.md` + `fhir/AGENTS.md`. Server: `fhir-axum/spec/index.md` (SV ids) + `fhir-axum/AGENTS.md`. Each port also has `spec/14-<engine>-dialect.md` annexes and its own `AGENTS.md`.
 
 ## Layout
 
-- `fhir/` model workspace (members `fhir-core`, `fhir-r1`..`fhir-r6`, name reservations `fhir-r7`..`r10`, `fhir-derive-macros`); `fhir-store/` shared library; `fhir-{postgresql,sqlite,mysql,mariadb,mssql,oracle}/` each its own workspace with `crates/*`, `book/`, `scripts/db.sh`; `fhir-loco/` server.
+- `fhir/` model workspace (members `fhir-core`, `fhir-r1`..`fhir-r6`, name reservations `fhir-r7`..`r10`, `fhir-derive-macros`); `fhir-store/` shared library; `fhir-{postgresql,sqlite,mysql,mariadb,mssql,oracle}/` each its own workspace with `crates/*`, `book/`, `scripts/db.sh`; `fhir-axum/` server.
 - Root: `scripts/` gates, `bin/` (`make-ci-minimum-supported-rust-version`, `make-github-pages`, `test-benchmarks`, `test-coverage`), `Makefile` (targets: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`), `doc/`, `docs/audits`, `audits/`, `fhir-rust.github.io/` (site), `plan.md`, `tasks.md`, `llms.txt`/`llms.json`.
 - There is no root Cargo workspace: build and test inside each crate directory (`cd fhir-sqlite && cargo test`).
 
@@ -33,7 +33,7 @@ Spec says what must be true; `AGENTS.md` says how to work; when they conflict th
 ## Commands
 
 ```sh
-cd fhir-<engine>            # or fhir/, fhir-store/, fhir-loco/
+cd fhir-<engine>            # or fhir/, fhir-store/, fhir-axum/
 cargo build && cargo test   # passes with no database; proves little for ports
 scripts/db.sh up && scripts/db.sh test    # the real gate for a port (live engine in a container)
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
@@ -51,12 +51,12 @@ make test-coverage WORKSPACE=all        # cargo-llvm-cov, 95% line floor; ports 
 ```
 
 Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/main/<stem>.rs`
-wired with `#[path]`. Run one with `cargo test --test main -- <module>::` (fhir-loco keeps `--test pg_backend`).
+wired with `#[path]`. Run one with `cargo test --test main -- <module>::` (fhir-axum keeps `--test pg_backend`).
 A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_TESTS` in `scripts/check-shared-core.sh`.
 
 ## Release and versioning
 
-- Each port/crate versions independently (`W16.11`); read current versions from `Cargo.toml` (e.g. `fhir` 4.2.x, `fhir-store` 0.3.x, `fhir-loco` 0.3.x), not from docs.
+- Each port/crate versions independently (`W16.11`); read current versions from `Cargo.toml` (e.g. `fhir` 4.2.x, `fhir-store` 0.3.x, `fhir-axum` 0.3.x), not from docs.
 - The gate that matters most (`O10.11`): a published version must match the source that claims it. Adding/moving a `tests/` file changes the packaged crate - bump the version instead of editing toward the published copy.
 - Trusted publishing, tags and publishing history: `agents/release.md`, `spec/publishing.md`, `spec/trusted-publishing`, `spec/git-tags-name-published-versions`. Per `AGENTS.md`, ask before pushing.
 - Cross-cutting policies each have a spec dir under `spec/` (rust-checked-arithmetic, rust-msrv-n-minus-2, licenses, dependabot, llms-json-and-llms-txt, professionalization, agent-skills).
@@ -69,7 +69,7 @@ A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_T
 
 - `grep` hits the same string six times; scope to one port.
 - `R4.x` exists in both `fhir/spec/04-resources.md` and `spec/databases/04-...`; cite qualified (`db:R4.2`, `model:R4.2`).
-- `fhir-store` is a library, not the HTTP server (that is `fhir-loco`).
+- `fhir-store` is a library, not the HTTP server (that is `fhir-axum`).
 - README/doc text-substitution across ports (F-01/F-08/F-16): never rename an engine while keeping another engine's claims.
 - `fhir/fhir.md` is ~22 MB generated (distinct from root `llms.txt`, ~6.6 KB); it is excluded from the `fhir` package `include` list.
 - Never real patient data anywhere. Mark HL7®/FHIR® with the registered mark and disclaimer (run the trademark script).

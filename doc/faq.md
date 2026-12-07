@@ -43,7 +43,7 @@ Each port is a library. Every port workspace contains three crates — `-map`,
 Sections 7 (REST API) and 8 (CLI) of the database specification are retired for
 that reason (`C0.15`): they are out of scope *for the ports*.
 
-The REST server is [`fhir-loco`](../fhir-loco/) — Loco.rs, Axum, Tokio, Hyper —
+The REST server is [`fhir-axum`](../fhir-axum/) — Axum, Axa, Tokio, Hyper —
 a separate crate that mounts a FHIR API over a store. It serves `metadata`,
 search, create, read, update, delete, `_history` and `vread`, and requires a
 PASETO v4.public token on every request.
@@ -52,7 +52,7 @@ That split is deliberate: a program that wants FHIR storage should not also
 acquire a web framework.
 
 **This answer used to be a flat "No."** It was written when nothing here served
-HTTP, and it stayed that way after `fhir-loco` arrived — so a reader asking the
+HTTP, and it stayed that way after `fhir-axum` arrived — so a reader asking the
 title question about *the repository* got the wrong answer. Corrected under
 [audit](../spec/databases/audit.md) **F-63**.
 
@@ -60,7 +60,7 @@ Historical note: every per-port README documented `fhir-<engine> serve` and
 `cargo install --path crates/fhir-<engine>` until 2026-07-31. Neither ever
 worked — that crate has never existed in any port (**F-01**, fixed). The books
 described the same fiction until 2026-08-03 (**F-56**, fixed); they now
-attribute every endpoint to `fhir-loco`.
+attribute every endpoint to `fhir-axum`.
 
 ## Can I use it in production?
 

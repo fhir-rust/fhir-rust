@@ -10,7 +10,7 @@
 //       databases/                    <- the database core (§0–§16)
 //     fhir/                           <- the model family
 //       README.md  spec/  examples/
-//     fhir-loco/                      <- the HTTP surface
+//     fhir-axum/                      <- the HTTP surface
 //       README.md  spec/
 //     fhir-store/README.md            <- the shared persistence core
 //
@@ -48,7 +48,7 @@ const files = [
 	'spec/index.md',
 	'spec/publishing.md',
 	'fhir/README.md',
-	'fhir-loco/README.md',
+	'fhir-axum/README.md',
 	'fhir-store/README.md'
 ];
 
@@ -90,7 +90,7 @@ const dirs = [
 	'spec/special-files-for-public-repos',
 	'spec/trusted-publishing',
 	'fhir/spec',
-	'fhir-loco/spec'
+	'fhir-axum/spec'
 ];
 
 // node:fs/promises' cp() resolves a symlink's target to an absolute path

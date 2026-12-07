@@ -26,11 +26,11 @@ there so a reviewer does not read a retired citation as a met obligation.
 
 **Corrected 2026-08-03.** This paragraph said those three rows "depend on a
 service layer this monorepo does not contain". It does contain one:
-[`fhir-loco`](../../fhir-loco/), a Loco/Axum FHIR REST API. The evidence cells
-therefore describe runs that *can* happen — against `fhir-loco`, not against a
+[`fhir-axum`](../../fhir-axum/), a Axum/Axa FHIR REST API. The evidence cells
+therefore describe runs that *can* happen — against `fhir-axum`, not against a
 port — and the honest status per row is:
 
-| Row | Against `fhir-loco` |
+| Row | Against `fhir-axum` |
 | --- | --- |
 | HIPAA §164.312(e) transmission security (~~`A7.8`~~) | **partly.** Plain HTTP behind a TLS-terminating proxy, and since 2026-08-07 `SV3.11` states and **enforces** the posture: a non-loopback plaintext bind refuses to boot without the deployment's acknowledgement |
 | ONC/HTI FHIR conformance (~~`A7.12`~~) | **partly.** A CapabilityStatement is served and was corrected under **F-57**; no Inferno run has been performed |
@@ -38,7 +38,7 @@ port — and the honest status per row is:
 
 The strikes stay, because a retired id is retired however live the behaviour it
 describes. Since 2026-08-03 each is **restated** in
-[`fhir-loco/spec/`](../../fhir-loco/spec/index.md) under an `SV` id — `A7.8` as
+[`fhir-axum/spec/`](../../fhir-axum/spec/index.md) under an `SV` id — `A7.8` as
 `SV3.11`, `A7.12` as `SV2.8`–`SV2.11`, `M8` as `SV2.15` — so these three rows
 now map to requirements that can be cited and audited rather than to struck
 identifiers. `C0.16` carries the full correspondence.

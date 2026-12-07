@@ -136,13 +136,13 @@ The six database libraries do not authenticate, and that has not changed: they
 take an `Audit` value and record it. What changed is that this repository now
 ships a service which supplies one.
 
-`fhir-loco` verifies a **PASETO v4.public** token on every request. There is no
+`fhir-axum` verifies a **PASETO v4.public** token on every request. There is no
 unauthenticated mode and no header fallback — the process refuses to boot
 without an issuer public key, and a request without a valid token is `401`
 before any handler runs (`PR12.9`).
 
 So the row that reads "Authentication — your deployment must provide" is true
-of the libraries and of any service you write yourself. If you run `fhir-loco`,
+of the libraries and of any service you write yourself. If you run `fhir-axum`,
 authentication is provided; **authorization** — scopes, compartments, consent —
 still is not, and remains yours.
 
@@ -150,7 +150,7 @@ Why a token rather than the trusted header the libraries' `Audit` was designed
 around: a header is only as trustworthy as the guarantee that nothing else can
 reach the port, and that guarantee lives in network configuration the service
 cannot see, cannot verify, and cannot fail loudly about. `PR12.2` requires the
-header be honoured only from a configured trusted proxy; `fhir-loco` never
+header be honoured only from a configured trusted proxy; `fhir-axum` never
 implemented that check, so under `PR12.2` its header should have been ignored
 rather than trusted. A signature it can verify itself is a property of the
 request, not an assumption about the topology.

@@ -30,14 +30,16 @@ for port in fhir-postgresql fhir-sqlite fhir-mysql fhir-mariadb fhir-mssql fhir-
   add_unit "$port" "$(version_of "$port/Cargo.toml")"
 done
 add_unit "fhir-store" "$(version_of fhir-store/Cargo.toml)"
-add_unit "fhir-loco"  "$(version_of fhir-loco/Cargo.toml)"
+add_unit "fhir-axum"  "$(version_of fhir-axum/Cargo.toml)"
 add_unit "fhir"       "$(version_of fhir/Cargo.toml)"
 for d in fhir/fhir-*/; do
   [ -f "$d/Cargo.toml" ] || continue
   add_unit "$(basename "$d")" "$(version_of "$d/Cargo.toml")"
 done
 
-known=" ${UNIT_NAME[*]} "
+# `fhir-loco` became `fhir-axum` on 2026-12-06. Its tags name published
+# versions, so they stay and stay valid.
+known=" ${UNIT_NAME[*]} fhir-loco "
 fail=0
 
 # 1. Every tag is well-formed and names a known unit.

@@ -48,7 +48,7 @@ updates:
       interval: weekly
       day: monday
   - package-ecosystem: cargo
-    directory: /fhir-loco
+    directory: /fhir-axum
     schedule:
       interval: weekly
       day: monday

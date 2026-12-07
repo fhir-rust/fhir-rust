@@ -60,8 +60,8 @@ version- or engine-specific.
 ## The REST API
 
 - **What HTTP interactions are actually served, and their status codes**:
-  [`fhir-loco/README.md`](../../fhir-loco/README.md) and
-  [`fhir-loco/spec/index.md`](../../fhir-loco/spec/index.md) — this is the
+  [`fhir-axum/README.md`](../../fhir-axum/README.md) and
+  [`fhir-axum/spec/index.md`](../../fhir-axum/spec/index.md) — this is the
   only crate in the repository that speaks HTTP; none of the six database
   ports do (that split is deliberate — see the maintainer skill).
 

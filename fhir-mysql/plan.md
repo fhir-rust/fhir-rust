@@ -8,10 +8,10 @@
 > document, and `tasks.md` is the work breakdown (audit **F-61**).
 >
 > Two things it says that are true of no port: there is no CLI, and the REST
-> server is a separate crate, [`fhir-loco`](../fhir-loco/) (`C0.17`, `C0.18`).
+> server is a separate crate, [`fhir-axum`](../fhir-axum/) (`C0.17`, `C0.18`).
 
 Ground-up rewrite of fhir-mysql: fully normalized relational storage of FHIR®
-R3/R4/R5 in MySQL 8.4. The REST server is a separate crate — `fhir-loco` — and
+R3/R4/R5 in MySQL 8.4. The REST server is a separate crate — `fhir-axum` — and
 there is no CLI (`C0.17`, `C0.18`). The prior
 fhirbase-style implementation (jsonb bodies) remains in git history and is a
 reference, not a base. Normative behaviour: [`spec/index.md`](spec/index.md).
@@ -45,7 +45,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   nothing. (The original reasoning was tokio-postgres's pipelining and
   binary-format parameters; this port's driver is mysql_async.)
 - **D6 — axum for HTTP.** Inherited; the decision is now
-  [`fhir-loco`](../fhir-loco/)'s to keep or revisit. Nothing in this
+  [`fhir-axum`](../fhir-axum/)'s to keep or revisit. Nothing in this
   workspace depends on axum (`C0.17`).
 - **D7 — History is JSONB.** `<resource>_history` stores full-resource
   snapshots as jsonb. This is the sanctioned exception to D1 (with contained
@@ -75,12 +75,12 @@ Work breakdown: [`tasks.md`](tasks.md).
   `put_audited` and no `expected_version` anywhere in the store (tasks
   T34). What does exist is write serialization per resource id (`FOR
   UPDATE` on the base row, H5.4). The If-Match header itself is
-  `fhir-loco`'s to honor.
+  `fhir-axum`'s to honor.
 - **D12 — Reject unknown elements.** Silent data loss is disqualifying in a
   clinical system; anything the map doesn't know is a 422/load error naming
   the path (R4.3).
 - **D13 — Auth is perimeter, not core.** This library implements no
-  authentication; the HTTP surface is [`fhir-loco`](../fhir-loco/)'s, and
+  authentication; the HTTP surface is [`fhir-axum`](../fhir-axum/)'s, and
   deployments front *that* with their identity layer. This keeps the trust
   boundary explicit and auditable. Documented prominently (O10.5).
   **Amended by D15:** the perimeter authenticates, but fhir-mysql must still
@@ -90,13 +90,13 @@ Work breakdown: [`tasks.md`](tasks.md).
   `fhir-mysql-gen` (spec → DDL + map), `fhir-mysql-store` (MySQL 8.4 layer:
   init/load/search/history). **There is no `fhir-mysql-server` and no
   `fhir-mysql` CLI binary** — this decision was the ancestor project's, and the
-  REST surface became a separate crate, `fhir-loco` (`C0.17`, `C0.18`).
+  REST surface became a separate crate, `fhir-axum` (`C0.17`, `C0.18`).
   Generated artifacts live in `assets/` and are embedded in the crate.
 - **D15 — Attribution is core, even though authentication is not.** D13
   keeps identity *verification* outside; it does not excuse anonymous
   history. The store records a caller-supplied `Audit` on every write and a
   disclosure record on reads (`log_access`); extracting a principal from a
-  trusted proxy header (PR12.1–PR12.3) is `fhir-loco`'s job. Rationale: HIPAA
+  trusted proxy header (PR12.1–PR12.3) is `fhir-axum`'s job. Rationale: HIPAA
   §164.312(b) asks who accessed a record, and no perimeter can answer that
   for us — the perimeter knows the identity, only the store knows which rows
   were touched. Consequence: a schema change (M3.15) and an access log
@@ -195,7 +195,7 @@ Work breakdown: [`tasks.md`](tasks.md).
 - **M3 — Search.** Search-parameter compiler, indexes, result parameters,
   paging; generated support matrix; search test suite.
 - **M4 — REST server.** *Not this port's milestone.* It became
-  [`fhir-loco`](../fhir-loco/) — Loco.rs, Axum — serving CRUD, vread/history,
+  [`fhir-axum`](../fhir-axum/) — Axum, axa — serving CRUD, vread/history,
   search and a CapabilityStatement over a store. Retained here because the
   decision to keep HTTP out of the port is a real design decision and this is
   where it is recorded.

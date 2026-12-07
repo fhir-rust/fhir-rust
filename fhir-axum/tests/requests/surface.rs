@@ -1,0 +1,121 @@
+//! What the middleware around the handlers does, and must not do.
+
+use serial_test::serial;
+
+use super::{
+    fhir::{bearer, store_ready},
+    request,
+};
+
+/// The credential check sits inside the standard middleware, so its refusal
+/// has a request id and the security headers.
+#[tokio::test]
+#[serial]
+async fn a_refusal_carries_the_standard_headers() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let res = request.get("/r5/Patient/nobody").await;
+        assert_eq!(res.status_code(), 401);
+        for name in ["x-request-id", "x-content-type-options", "x-frame-options"] {
+            assert!(res.headers().contains_key(name), "{name} is missing");
+        }
+    })
+    .await;
+}
+
+/// `SV3.1`, `SV4.3`: nothing outside the FHIR routes answers without a
+/// credential. No redirect for a trailing slash, and no open health route.
+#[tokio::test]
+#[serial]
+async fn unrouted_paths_are_plain_404s() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        for path in [
+            "/r5/Patient/",
+            "/r5/Patient/x/",
+            "/no/such/path/at/all/here",
+        ] {
+            let res = request.get(path).expect_failure().await;
+            assert_eq!(res.status_code(), 404, "{path}");
+            assert!(!res.headers().contains_key("location"), "{path}");
+            assert_eq!(
+                res.headers()["content-type"],
+                "application/problem+json",
+                "{path}"
+            );
+        }
+        // These look like `/{version}/{rtype}`, so they need a credential.
+        for path in ["/_health/live", "/_health/ready"] {
+            let res = request.get(path).expect_failure().await;
+            assert_eq!(res.status_code(), 401, "{path}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn no_origin_is_allowed_by_cors() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let res = request
+            .get("/r5/metadata")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("origin", "https://example.org")
+            .await;
+        assert!(!res.headers().contains_key("access-control-allow-origin"));
+    })
+    .await;
+}
+
+/// `SV2.22`: a read of the version the client already holds is a `304`, and a
+/// write carrying the same header is still a write.
+#[tokio::test]
+#[serial]
+async fn if_none_match_answers_304_to_a_read_only() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let body = serde_json::json!({"resourceType": "Patient", "id": "etag-1"});
+        let put = || {
+            request
+                .put("/r5/Patient/etag-1")
+                .add_header("authorization", bearer("dr-who"))
+                .add_header("content-type", "application/fhir+json")
+                .text(body.to_string())
+        };
+        let created = put().await;
+        assert_eq!(created.status_code(), 201, "{}", created.text());
+        let tag = created.headers()["etag"].to_str().unwrap().to_string();
+
+        let read = request
+            .get("/r5/Patient/etag-1")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("if-none-match", tag)
+            .await;
+        assert_eq!(read.status_code(), 304);
+        assert!(read.text().is_empty());
+
+        let again = put().add_header("if-none-match", "*").await;
+        assert_eq!(again.status_code(), 200, "{}", again.text());
+    })
+    .await;
+}
+
+/// A browser marks a cross-site write, and it is refused before the handler.
+#[tokio::test]
+#[serial]
+async fn a_cross_site_write_is_refused() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let res = request
+            .post("/r5/Patient")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("sec-fetch-site", "cross-site")
+            .add_header("content-type", "application/fhir+json")
+            .text(r#"{"resourceType":"Patient"}"#)
+            .expect_failure()
+            .await;
+        assert_eq!(res.status_code(), 403);
+    })
+    .await;
+}

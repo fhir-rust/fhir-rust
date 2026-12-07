@@ -1,0 +1,1854 @@
+//! FHIR RESTful endpoints, mounted per version at `/{r3|r4|r5}`.
+//!
+//! Deliberately thin. Every guarantee this service makes — history, the audit
+//! chain, search semantics, erasure — belongs to the storage crate; this layer
+//! translates HTTP to store calls and back, and its own job is to get the status
+//! codes right. Where a distinction exists in the store it must survive the
+//! translation: "deleted" and "never existed" are 410 and 404, and collapsing
+//! them would tell a caller that a record it once held never was.
+
+use axa::prelude::*;
+use axum::body::Bytes;
+use axum::extract::{Path, Query};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response as AxumResponse};
+use axum::Extension;
+use fhir_sqlite_store::{Audit, HistEntry};
+
+use crate::store;
+
+/// FHIR's own JSON media type. Returning `application/json` would be wrong
+/// enough that conformance tooling rejects it.
+pub(crate) const FHIR_JSON: &str = "application/fhir+json";
+
+#[allow(clippy::result_large_err)]
+fn serialize_json(body: &serde_json::Value) -> Result<String, AxumResponse> {
+    serde_json::to_string(body).map_err(|e| {
+        tracing::error!(error = %e, "failed to serialize FHIR JSON response");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON))],
+            r#"{"resourceType":"OperationOutcome","issue":[{"severity":"fatal","code":"exception","diagnostics":"internal serialization error"}]}"#,
+        )
+            .into_response()
+    })
+}
+
+/// An OperationOutcome, which is how FHIR reports a problem.
+///
+/// The text is deliberately about the request, never about storage: it names
+/// what the caller asked for, so it can be returned verbatim without leaking
+/// schema names or stored values.
+pub(crate) fn outcome(status: StatusCode, severity: &str, code: &str, text: &str) -> AxumResponse {
+    let body = serde_json::json!({
+        "resourceType": "OperationOutcome",
+        "issue": [{
+            "severity": severity,
+            "code": code,
+            "diagnostics": text,
+        }]
+    });
+    match serialize_json(&body) {
+        Ok(json) => (
+            status,
+            [(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON))],
+            json,
+        )
+            .into_response(),
+        Err(res) => res,
+    }
+}
+
+pub(crate) fn fhir_json(
+    status: StatusCode,
+    body: &serde_json::Value,
+    version_id: Option<i64>,
+) -> AxumResponse {
+    let json = match serialize_json(body) {
+        Ok(j) => j,
+        Err(res) => return res,
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON));
+    if let Some(v) = version_id {
+        // A weak ETag, because FHIR versions are not byte-identity: two
+        // representations of the same version may differ in whitespace.
+        if let Ok(tag) = format!("W/\"{v}\"").parse() {
+            headers.insert(header::ETAG, tag);
+        }
+    }
+    (status, headers, json).into_response()
+}
+
+/// Put the stored version into `meta.versionId`, keeping the rest of the
+/// stored `meta`.
+///
+/// Replacing `meta` wholesale dropped `meta.security`, `meta.tag` and
+/// `meta.profile` from every read — and a security label is exactly what a
+/// downstream access decision reads. A `meta` that is not an object is not
+/// valid FHIR and is replaced.
+pub(crate) fn stamp_version(body: &mut serde_json::Value, version_id: i64) {
+    let Some(obj) = body.as_object_mut() else {
+        return;
+    };
+    let meta = obj.entry("meta").or_insert_with(|| serde_json::json!({}));
+    if !meta.is_object() {
+        *meta = serde_json::json!({});
+    }
+    if let Some(m) = meta.as_object_mut() {
+        m.insert(
+            "versionId".to_string(),
+            serde_json::json!(version_id.to_string()),
+        );
+    }
+}
+
+/// Resolve a mounted version, or explain that it is not served.
+///
+/// The error side is a whole `AxumResponse`, which clippy notes is large. That
+/// is deliberate: the alternative is an error enum that every caller must
+/// re-translate into the same response, which trades one wide return value for
+/// duplicated status-code logic — and getting status codes right is this
+/// layer's only real job.
+#[allow(clippy::result_large_err)]
+pub(crate) fn version_of(v: &str) -> Result<&'static store::AnyStore, AxumResponse> {
+    let Some(versions) = store::versions() else {
+        return Err(outcome(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "fatal",
+            "transient",
+            "the store is not initialised",
+        ));
+    };
+    versions.get(v).ok_or_else(|| {
+        outcome(
+            StatusCode::NOT_FOUND,
+            "error",
+            "not-supported",
+            &format!(
+                "that FHIR version is not served here; mounted: {}",
+                versions.mounted().join(", ")
+            ),
+        )
+    })
+}
+
+/// `GET /{version}/{type}/{id}`
+#[debug_handler]
+async fn read(
+    Path((version, rtype, id)): Path<(String, String, String)>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+
+    match store.get_versioned(&rtype, &id).await {
+        Ok(Some((mut body, v))) => {
+            // The stored version travels in `meta.versionId` and the ETag; a
+            // client cannot do optimistic concurrency without it.
+            stamp_version(&mut body, v);
+            let v = Some(v);
+            if let Err(r) = disclose(
+                store,
+                &audit,
+                "read",
+                Some(&rtype),
+                Some(&id),
+                v,
+                "ok",
+                Some(1),
+            )
+            .await
+            {
+                return r;
+            }
+            fhir_json(StatusCode::OK, &body, v)
+        }
+        Ok(None) => match store.status(&rtype, &id).await {
+            // Deleted and never-existed are different answers, and a caller
+            // that once held this record needs to be able to tell them apart.
+            Ok(fhir_sqlite_store::ResourceStatus::Deleted(v)) => {
+                if let Err(r) = disclose(
+                    store,
+                    &audit,
+                    "read",
+                    Some(&rtype),
+                    Some(&id),
+                    Some(v),
+                    "deleted",
+                    Some(0),
+                )
+                .await
+                {
+                    return r;
+                }
+                outcome(
+                    StatusCode::GONE,
+                    "error",
+                    "deleted",
+                    &format!("the {rtype} was deleted at version {v}"),
+                )
+            }
+            Ok(_) => {
+                if let Err(r) = disclose(
+                    store,
+                    &audit,
+                    "read",
+                    Some(&rtype),
+                    Some(&id),
+                    None,
+                    "not-found",
+                    Some(0),
+                )
+                .await
+                {
+                    return r;
+                }
+                outcome(
+                    StatusCode::NOT_FOUND,
+                    "error",
+                    "not-found",
+                    &format!("no {rtype} has that id"),
+                )
+            }
+            // Do not collapse a store failure into 404 (SV2.4).
+            Err(e) => store_error(e),
+        },
+        Err(e) => store_error(e),
+    }
+}
+
+/// `GET /{version}/{type}/{id}/_history/{vid}`
+#[debug_handler]
+async fn vread(
+    Path((version, rtype, id, vid)): Path<(String, String, String, i64)>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    // One read, inspected and disclosed before answering: reading twice could
+    // disclose one version and serve another, and a store error must reach
+    // `store_error` rather than be misreported as a `not-found` disclosure.
+    match store.vread(&rtype, &id, vid).await {
+        Ok(Some(entry)) => match entry.resource {
+            Some(mut body) => {
+                stamp_version(&mut body, entry.version_id);
+                if let Err(r) = disclose(
+                    store,
+                    &audit,
+                    "vread",
+                    Some(&rtype),
+                    Some(&id),
+                    Some(vid),
+                    "ok",
+                    Some(1),
+                )
+                .await
+                {
+                    return r;
+                }
+                fhir_json(StatusCode::OK, &body, Some(entry.version_id))
+            }
+            // A deletion is a real version with no content: 410, not 404, and
+            // zero resources were disclosed.
+            None => {
+                if let Err(r) = disclose(
+                    store,
+                    &audit,
+                    "vread",
+                    Some(&rtype),
+                    Some(&id),
+                    Some(vid),
+                    "deleted",
+                    Some(0),
+                )
+                .await
+                {
+                    return r;
+                }
+                outcome(
+                    StatusCode::GONE,
+                    "error",
+                    "deleted",
+                    &format!("that version of the {rtype} is a deletion"),
+                )
+            }
+        },
+        Ok(None) => {
+            if let Err(r) = disclose(
+                store,
+                &audit,
+                "vread",
+                Some(&rtype),
+                Some(&id),
+                Some(vid),
+                "not-found",
+                Some(0),
+            )
+            .await
+            {
+                return r;
+            }
+            outcome(
+                StatusCode::NOT_FOUND,
+                "error",
+                "not-found",
+                &format!("the {rtype} has no such version"),
+            )
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+/// `GET /{version}/metadata` — the CapabilityStatement.
+#[debug_handler]
+async fn metadata(Path(version): Path<String>) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    // For a `kind: instance` statement, the date it was last changed: this
+    // process's first answer, since only a restart changes what it declares.
+    static PUBLISHED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let date = PUBLISHED.get_or_init(|| jiff::Timestamp::now().to_string());
+    let body = capability_statement(store.map(), crate::terminology::get().is_some(), date);
+    fhir_json(StatusCode::OK, &body, None)
+}
+
+/// The statement for one release's map, valid in that release's own model.
+fn capability_statement(
+    map: &fhir_sqlite_map::model::RelMap,
+    terminology: bool,
+    date: &str,
+) -> serde_json::Value {
+    let mut types: Vec<serde_json::Value> = map
+        .resources
+        .iter()
+        .map(|(t, rm)| {
+            // SV2.16: exactly the reference parameters the map compiled.
+            // searchRevInclude stays undeclared — reference columns are
+            // untyped here, so the honest list is every reference parameter
+            // of every type, thousands of entries serving nobody.
+            let search_include: Vec<String> = rm
+                .search
+                .iter()
+                .filter(|d| {
+                    d.targets.iter().any(|tg| {
+                        matches!(
+                            tg.kind,
+                            fhir_sqlite_map::model::TargetKind::Reference { .. }
+                        )
+                    })
+                })
+                .map(|d| format!("{t}:{}", d.code))
+                .collect();
+            // Every interaction this router actually serves. `A7.12` is
+            // usually read as "do not declare what you cannot do", and the
+            // reverse was true here: the routes have carried `POST`, `PUT` and
+            // `DELETE` since they were written, while this list advertised
+            // three read-only interactions. A client doing conformance-driven
+            // discovery would have concluded the server was read-only.
+            let mut entry = serde_json::json!({
+                "type": t,
+                "interaction": [
+                    { "code": "read" },
+                    { "code": "vread" },
+                    { "code": "search-type" },
+                    { "code": "create" },
+                    { "code": "update" },
+                    { "code": "delete" },
+                    { "code": "history-instance" },
+                    { "code": "history-type" },
+                ],
+                // If-None-Exist is served (SV2.14); a conformance-driven
+                // client discovers it here rather than by trying it.
+                "conditionalCreate": true,
+                // DELETE /{version}/{rtype}?params is served (SV2.19).
+                "conditionalDelete": "single",
+            });
+            // FHIR® JSON has no empty arrays: an element with no values is absent.
+            if !search_include.is_empty() {
+                entry["searchInclude"] = search_include.into();
+            }
+            entry
+        })
+        .collect();
+    types.sort_by(|a, b| a["type"].as_str().cmp(&b["type"].as_str()));
+    // SNOMED CT terminology operations, exactly when a release is loaded
+    // (SV2.20, SV2.9).
+    super::terminology::declare_operations(&mut types, terminology);
+
+    let mut body = serde_json::json!({
+        "resourceType": "CapabilityStatement",
+        "status": "active",
+        "date": date,
+        "kind": "instance",
+        "fhirVersion": map.fhir_version,
+        "format": ["application/fhir+json"],
+        // `fhir-axum`, not `fhir-store`: the split (F-45) gave the old name to
+        // the engine-agnostic persistence core, and this is the HTTP surface.
+        "software": { "name": "fhir-axum", "version": env!("CARGO_PKG_VERSION") },
+        "rest": [{
+            "mode": "server",
+            // Whole-system history is served (SV2.17).
+            "interaction": [{ "code": "history-system" }],
+            "resource": types,
+            // System-level Bulk Data export is served (SV2.15); a
+            // conformance-driven client discovers it here (SV2.9).
+            "operation": [{
+                "name": "export",
+                "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/export",
+            }],
+        }],
+    });
+    if map.fhir_version.starts_with("3.") {
+        as_stu3(&mut body);
+    }
+    body
+}
+
+/// Reshape a statement for STU3, which differs in three places: it requires
+/// `acceptUnknown`, has operations on `rest` only, and defines each by a
+/// Reference rather than a canonical URL.
+fn as_stu3(body: &mut serde_json::Value) {
+    // Unknown elements are refused by validation (V9.1); unknown extensions
+    // are stored.
+    body["acceptUnknown"] = "extensions".into();
+    let mut operations = Vec::new();
+    if let Some(types) = body["rest"][0]["resource"].as_array_mut() {
+        for resource in types
+            .iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            if let Some(serde_json::Value::Array(found)) = resource.shift_remove("operation") {
+                operations.extend(found);
+            }
+        }
+    }
+    if let Some(system) = body["rest"][0]["operation"].as_array_mut() {
+        system.append(&mut operations);
+        for operation in system {
+            let url = operation["definition"].take();
+            operation["definition"] = serde_json::json!({ "reference": url });
+        }
+    }
+}
+
+/// Translate a store failure into a response.
+///
+/// `Unsupported` is the only variant safe to return verbatim: it describes the
+/// request in the caller's own terms. Everything else may name schema objects or
+/// stored values, so it is logged and answered with a generic 500 — the detail
+/// belongs in an operator's log, not a response body.
+fn store_error(e: store::StoreFailure) -> AxumResponse {
+    use store::StoreFailure as E;
+    match e {
+        E::Unsupported(msg) => outcome(StatusCode::BAD_REQUEST, "error", "not-supported", &msg),
+        E::Conflict { found, .. } => outcome(
+            StatusCode::PRECONDITION_FAILED,
+            "error",
+            "conflict",
+            &format!("version conflict: the current version is {found}"),
+        ),
+        // V9.3: the failing path, in the caller's own terms; nothing stored.
+        E::Invalid { path, msg } => outcome(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "error",
+            "structure",
+            &format!("{path}: {msg}"),
+        ),
+        // SV2.4: unreachable backing store is retryable (503), not a 500 fault.
+        E::Unavailable(msg) => {
+            tracing::error!(error = %msg, "store unavailable");
+            outcome(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "fatal",
+                "transient",
+                "the store is temporarily unavailable",
+            )
+        }
+        other => {
+            tracing::error!(error = %other, "store failure");
+            outcome(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "fatal",
+                "exception",
+                "internal error",
+            )
+        }
+    }
+}
+
+/// The version named by `If-Match`, if any.
+///
+/// FHIR uses weak ETags (`W/"3"`), so the prefix and quotes are stripped. A
+/// header that is present but unparseable is *not* silently ignored: a client
+/// asking for optimistic concurrency and not getting it would be worse than an
+/// error, because it would believe a write was checked when it was not.
+#[allow(clippy::result_large_err)]
+fn if_match(headers: &HeaderMap) -> Result<Option<i64>, AxumResponse> {
+    let Some(raw) = headers.get(header::IF_MATCH) else {
+        return Ok(None);
+    };
+    let text = raw.to_str().unwrap_or("");
+    let trimmed = text.trim().trim_start_matches("W/").trim_matches('"');
+    trimmed.parse::<i64>().map(Some).map_err(|_| {
+        outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "structure",
+            "If-Match is not a version",
+        )
+    })
+}
+
+/// Parse a request body as a FHIR resource of the expected type.
+#[allow(clippy::result_large_err)]
+fn parse_body(bytes: &Bytes, rtype: &str) -> Result<serde_json::Value, AxumResponse> {
+    let v: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| {
+        outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "structure",
+            &format!("body is not JSON: {e}"),
+        )
+    })?;
+    match v.get("resourceType").and_then(serde_json::Value::as_str) {
+        Some(t) if t == rtype => Ok(v),
+        Some(_) => Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "invariant",
+            "the body's resourceType does not match the type in the URL",
+        )),
+        None => Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "required",
+            "resource has no resourceType",
+        )),
+    }
+}
+
+/// Wrap ids in a searchset Bundle.
+fn bundle(kind: &str, entries: Vec<serde_json::Value>, total: Option<i64>) -> serde_json::Value {
+    let mut b = serde_json::json!({
+        "resourceType": "Bundle",
+        "type": kind,
+        "entry": entries,
+    });
+    if let (Some(t), Some(o)) = (total, b.as_object_mut()) {
+        o.insert("total".to_string(), serde_json::json!(t));
+    }
+    b
+}
+
+/// Record a disclosure (PR12.5).
+///
+/// A store that logs only mutations cannot answer "who looked at this patient",
+/// which is the question an audit usually opens with — so this is a read-path
+/// obligation, and reads are where it is easiest to forget.
+///
+/// A logging failure **fails the request** (`PR12.5`: every read appends an
+/// access record): the caller gets a 503 OperationOutcome and no content,
+/// because a disclosure nobody recorded is the thing an access review cannot
+/// recover from. A deployment that would rather serve than refuse sets
+/// `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`, read once at boot and warned about;
+/// the failure is then logged and the request proceeds.
+// Eight parameters, which clippy dislikes. They are the columns of one access
+// log row; grouping them into a struct would mean building that struct at every
+// call site to satisfy a lint, and the call sites are where forgetting a field
+// would be easiest to miss.
+// `result_large_err`: the error is the response, as for `version_of`.
+#[allow(clippy::too_many_arguments, clippy::result_large_err)]
+pub(crate) async fn disclose(
+    store: &store::AnyStore,
+    audit: &Audit,
+    interaction: &str,
+    rtype: Option<&str>,
+    id: Option<&str>,
+    version_id: Option<i64>,
+    outcome: &str,
+    result_count: Option<i64>,
+) -> Result<(), AxumResponse> {
+    let rec = fhir_sqlite_store::AccessRecord {
+        audit: audit.clone(),
+        interaction: interaction.to_string(),
+        rtype: rtype.map(str::to_string),
+        id: id.map(str::to_string),
+        version_id,
+        outcome: outcome.to_string(),
+        result_count,
+    };
+    if let Err(e) = store.log_access(&rec).await {
+        tracing::error!(error = %e, interaction, "failed to record a disclosure");
+        if !disclosure_fails_open() {
+            return Err(self::outcome(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "error",
+                "transient",
+                "the disclosure could not be recorded, so nothing is returned (PR12.5)",
+            ));
+        }
+    }
+    Ok(())
+}
+
+static DISCLOSURE_FAIL_OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Set once at boot from `FHIR_AXUM_DISCLOSURE_FAIL_OPEN`. Unset (and so in
+/// every test) is fail-closed.
+pub fn set_disclosure_fail_open(fail_open: bool) {
+    let _ = DISCLOSURE_FAIL_OPEN.set(fail_open);
+}
+
+fn disclosure_fails_open() -> bool {
+    DISCLOSURE_FAIL_OPEN.get().copied().unwrap_or(false)
+}
+
+/// `POST /{version}/{type}` — create.
+///
+/// FHIR lets the server assign the id. The storage layer requires one, so a
+/// body without an id gets a UUID here — and *never* reuses a client-supplied
+/// id on POST, which is what `PUT` is for.
+#[debug_handler]
+async fn create(
+    Path((version, rtype)): Path<(String, String)>,
+    Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    if let Err(r) = refuse_if_match(&headers, "create") {
+        return r;
+    }
+    let mut resource = match parse_body(&body, &rtype) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    if let Some(obj) = resource.as_object_mut() {
+        obj.insert("id".to_string(), serde_json::json!(id));
+    }
+
+    // `If-None-Exist` makes this a conditional create (SV2.14). The store's
+    // `conditional_create_audited` holds its write gate across the
+    // search-then-create, so the sequence is indivisible with respect to
+    // other writers.
+    if let Some(raw) = headers.get("if-none-exist") {
+        return conditional_create(store, &version, &rtype, raw, &resource, &audit).await;
+    }
+
+    match store.put_audited(&resource, None, &audit).await {
+        Ok(out) => created_response(&version, &rtype, &out, &resource),
+        Err(e) => store_error(e),
+    }
+}
+
+async fn conditional_create(
+    store: &store::AnyStore,
+    version: &str,
+    rtype: &str,
+    raw: &HeaderValue,
+    resource: &serde_json::Value,
+    audit: &Audit,
+) -> AxumResponse {
+    // Present-but-unreadable must be an error, not an unconditional create:
+    // dropping the precondition silently is the duplicate-writing failure
+    // the header exists to prevent (SV2.14, SV2.5's reason).
+    let Some(criteria): Option<Vec<(String, String)>> = raw
+        .to_str()
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|s| serde_urlencoded::from_str::<Vec<(String, String)>>(s).ok())
+        .filter(|c| !c.is_empty())
+    else {
+        return outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "invalid",
+            "the If-None-Exist header is not readable as search criteria",
+        );
+    };
+    match store
+        .conditional_create_audited(rtype, &criteria, resource, audit)
+        .await
+    {
+        Ok(fhir_sqlite_store::CondCreate::Created(out)) => {
+            created_response(version, rtype, &out, resource)
+        }
+        // Exactly one match: FHIR says return it unchanged. The read goes
+        // through the same disclosure logging as `GET` — a returned resource
+        // is a disclosure whichever verb carried it.
+        Ok(fhir_sqlite_store::CondCreate::Existing(existing_id)) => {
+            match store.get_versioned(rtype, &existing_id).await {
+                Ok(Some((mut body, v))) => {
+                    stamp_version(&mut body, v);
+                    let v = Some(v);
+                    if let Err(r) = disclose(
+                        store,
+                        audit,
+                        "conditional-create",
+                        Some(rtype),
+                        Some(&existing_id),
+                        v,
+                        "existing",
+                        Some(1),
+                    )
+                    .await
+                    {
+                        return r;
+                    }
+                    fhir_json(StatusCode::OK, &body, v)
+                }
+                Ok(None) => outcome(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "error",
+                    "exception",
+                    "the matched resource could not be read back",
+                ),
+                Err(e) => store_error(e),
+            }
+        }
+        Ok(fhir_sqlite_store::CondCreate::Multiple) => outcome(
+            StatusCode::PRECONDITION_FAILED,
+            "error",
+            "multiple-matches",
+            "If-None-Exist matched more than one resource; the criteria are not selective enough",
+        ),
+        Err(e) => store_error(e),
+    }
+}
+
+/// The `201 Created` response both the plain and conditional create share.
+fn created_response(
+    version: &str,
+    rtype: &str,
+    out: &fhir_sqlite_store::PutOutcome,
+    resource: &serde_json::Value,
+) -> AxumResponse {
+    let mut stamped = resource.clone();
+    stamp_version(&mut stamped, out.version_id);
+    let mut res = fhir_json(StatusCode::CREATED, &stamped, Some(out.version_id));
+    if let Ok(loc) = format!("/{version}/{rtype}/{}", out.id).parse() {
+        res.headers_mut().insert(header::LOCATION, loc);
+    }
+    res
+}
+
+/// `PUT /{version}/{type}/{id}` — update, or create at a client-chosen id.
+#[debug_handler]
+async fn update(
+    Path((version, rtype, id)): Path<(String, String, String)>,
+    Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let mut resource = match parse_body(&body, &rtype) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    // A body whose id disagrees with the URL (or is not a string) is a mistake
+    // worth refusing rather than silently overwriting.
+    match resource.get("id") {
+        Some(serde_json::Value::String(b)) if b != &id => {
+            return outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "invariant",
+                "the body id does not match the id in the URL",
+            );
+        }
+        Some(serde_json::Value::String(_)) => {}
+        Some(_) => {
+            return outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "invariant",
+                "body id must be a string matching the URL",
+            );
+        }
+        None => {
+            if let Some(obj) = resource.as_object_mut() {
+                obj.insert("id".to_string(), serde_json::json!(id));
+            }
+        }
+    }
+    let expected = match if_match(&headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    match store.put_audited(&resource, expected, &audit).await {
+        Ok(out) => {
+            stamp_version(&mut resource, out.version_id);
+            let status = if out.created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
+            let mut res = fhir_json(status, &resource, Some(out.version_id));
+            if out.created {
+                if let Ok(loc) = format!("/{version}/{rtype}/{}", out.id).parse() {
+                    res.headers_mut().insert(header::LOCATION, loc);
+                }
+            }
+            res
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+/// Refuse `If-Match` on a write that cannot check it (`SV2.5b`).
+#[allow(clippy::result_large_err)]
+fn refuse_if_match(headers: &HeaderMap, what: &str) -> Result<(), AxumResponse> {
+    if headers.contains_key(header::IF_MATCH) {
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "not-supported",
+            &format!("If-Match is not supported on {what}; refusing rather than ignoring it"),
+        ));
+    }
+    Ok(())
+}
+
+/// `DELETE /{version}/{type}/{id}`
+///
+/// Without `If-Match`, deleting something already gone is not an error: FHIR
+/// treats delete as idempotent, and a client retrying after a dropped response
+/// must not get a failure for having succeeded. With it, the store checks the
+/// version in the deleting transaction and a mismatch is `412` (`SV2.5a`).
+#[debug_handler]
+async fn delete_(
+    Path((version, rtype, id)): Path<(String, String, String)>,
+    Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let expected = match if_match(&headers) {
+        Ok(v) => v,
+        Err(r) => return r,
+    };
+    match store
+        .delete_expected_audited(&rtype, &id, expected, &audit)
+        .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => store_error(e),
+    }
+}
+
+/// `DELETE /{version}/{type}?params` — conditional delete (`SV2.19`).
+///
+/// The query string is search criteria, read the same way a type-level
+/// search's is (`SV2.12`, `SV2.13`). No-match and single-match both answer
+/// `204`: deletion is idempotent, the same rule instance-level `delete_`
+/// rests on, and a criteria set matching nothing has already reached the
+/// end state a matching-and-deleting request would produce.
+#[debug_handler]
+async fn conditional_delete(
+    Path((version, rtype)): Path<(String, String)>,
+    Query(criteria): Query<Vec<(String, String)>>,
+    Extension(audit): Extension<Audit>,
+    headers: HeaderMap,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    if let Err(r) = refuse_if_match(&headers, "conditional delete") {
+        return r;
+    }
+    // Empty criteria match every resource of the type. Refusing this rather
+    // than treating it as a search-and-maybe-delete-one is the same
+    // principle SV2.13 states for a dropped filter, aimed at a sharper
+    // failure: silently allowing it turns one missing query parameter into
+    // a request that deletes the whole type the moment it happens to
+    // contain exactly one resource (SV2.19).
+    if criteria.is_empty() {
+        return outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "required",
+            "conditional delete requires at least one search parameter (SV2.19); \
+             DELETE on an id deletes one resource, DELETE with no criteria matches every \
+             resource of the type",
+        );
+    }
+    match store
+        .conditional_delete_audited(&rtype, &criteria, &audit)
+        .await
+    {
+        Ok(fhir_sqlite_store::CondDelete::NoMatch | fhir_sqlite_store::CondDelete::Deleted) => {
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Ok(fhir_sqlite_store::CondDelete::Multiple) => outcome(
+            StatusCode::PRECONDITION_FAILED,
+            "error",
+            "multiple-matches",
+            "the delete criteria matched more than one resource; the criteria are not \
+             selective enough",
+        ),
+        Err(e) => store_error(e),
+    }
+}
+
+/// `SV2.16`: more included resources than this refuses the request.
+const INCLUDE_CAP: i64 = 1000;
+
+/// Spec P6.3: `_count` defaults to 50 (when absent) and is at most 1000.
+// RCA-IN-3: absent only (P6.3: the default page size)
+const DEFAULT_COUNT: i64 = 50;
+const MAX_COUNT: i64 = 1000;
+
+/// A page size from a supplied `_count` query value.
+///
+/// A value that is not an integer from 1 to `MAX_COUNT` is an error naming
+/// the parameter (RCA-IN-2): never replaced by the default, lowered to the
+/// cap or raised to 1. `DEFAULT_COUNT` applies only when `_count` is absent.
+fn page_count(raw: &str) -> Result<i64, String> {
+    match raw.parse::<i64>() {
+        Ok(n) if (1..=MAX_COUNT).contains(&n) => Ok(n),
+        _ => Err(format!(
+            "_count must be an integer from 1 to {MAX_COUNT} (P6.3)"
+        )),
+    }
+}
+
+/// An offset from a supplied `_offset` query value: an integer of 0 or more.
+fn page_offset(raw: &str) -> Result<i64, String> {
+    match raw.parse::<i64>() {
+        Ok(n) if n >= 0 => Ok(n),
+        _ => Err("_offset must be an integer of 0 or more (P6.3)".to_string()),
+    }
+}
+
+/// Whether a supplied `_total` value asks for a total: `none`, `estimate` or
+/// `accurate`; anything else is an error.
+fn parse_total(raw: &str) -> Result<bool, String> {
+    match raw {
+        "none" => Ok(false),
+        "estimate" | "accurate" => Ok(true),
+        _ => Err("_total must be none, estimate or accurate (P6.3)".to_string()),
+    }
+}
+
+fn invalid_param(message: &str) -> AxumResponse {
+    outcome(StatusCode::BAD_REQUEST, "error", "invalid", message)
+}
+
+#[cfg(test)]
+mod page_count_tests {
+    use super::*;
+
+    #[test]
+    fn in_range_values_pass_through() {
+        assert_eq!(page_count("1"), Ok(1));
+        assert_eq!(page_count("200"), Ok(200));
+        assert_eq!(page_count("1000"), Ok(1000));
+    }
+
+    #[test]
+    fn out_of_range_or_malformed_is_an_error_naming_the_parameter() {
+        for raw in [
+            "0",
+            "-5",
+            "1001",
+            "9223372036854775807",
+            "abc",
+            "",
+            "1.5",
+            "99999999999999999999",
+        ] {
+            let err = page_count(raw).expect_err(raw);
+            assert!(err.starts_with("_count must be"), "{raw:?}: {err}");
+            assert!(!err.contains(&format!("{raw:?}")), "echoed (SV2.7): {err}");
+        }
+    }
+
+    #[test]
+    fn offset_accepts_zero_and_up_and_rejects_the_rest() {
+        assert_eq!(page_offset("0"), Ok(0));
+        assert_eq!(page_offset("25"), Ok(25));
+        for raw in ["-1", "x", "", "1.5", "99999999999999999999"] {
+            let err = page_offset(raw).expect_err(raw);
+            assert!(err.starts_with("_offset must be"), "{raw:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn total_accepts_the_three_codes_and_rejects_the_rest() {
+        assert_eq!(parse_total("none"), Ok(false));
+        assert_eq!(parse_total("estimate"), Ok(true));
+        assert_eq!(parse_total("accurate"), Ok(true));
+        for raw in ["", "yes", "NONE", "true"] {
+            let err = parse_total(raw).expect_err(raw);
+            assert!(err.starts_with("_total must be"), "{raw:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn capability_statement_is_valid_in_every_release() {
+        use serde_json::Value;
+        // The statement is large; name where the two part, not all of both.
+        fn first_difference(a: &Value, b: &Value, at: &str) -> Option<String> {
+            match (a, b) {
+                (Value::Object(x), Value::Object(y)) => {
+                    x.keys()
+                        .chain(y.keys())
+                        .find_map(|k| match (x.get(k), y.get(k)) {
+                            (Some(a), Some(b)) => first_difference(a, b, &format!("{at}/{k}")),
+                            (a, b) => Some(format!("{at}/{k}: sent {a:?}, model kept {b:?}")),
+                        })
+                }
+                (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+                    .iter()
+                    .zip(y)
+                    .enumerate()
+                    .find_map(|(i, (a, b))| first_difference(a, b, &format!("{at}/{i}"))),
+                _ => (a != b).then(|| format!("{at}: sent {a}, model kept {b}")),
+            }
+        }
+
+        // Deserialize into the release's own model and write it back: a
+        // missing element fails the first step, an element the release does
+        // not have is dropped and fails the comparison (audit F-126).
+        macro_rules! check {
+            ($release:ident, $asset:literal) => {{
+                let bytes = std::fs::read(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../fhir-sqlite/crates/fhir-sqlite-map/assets")
+                        .join($asset),
+                )
+                .expect("asset");
+                let map = fhir_sqlite_map::model::RelMap::from_gz_bytes(&bytes).expect("map");
+                for terminology in [false, true] {
+                    let mut sent = capability_statement(&map, terminology, "2026-12-04T00:00:00Z");
+                    let parsed: fhir::$release::resources::CapabilityStatement =
+                        serde_json::from_value(sent.clone()).expect($asset);
+                    let mut back = serde_json::to_value(parsed).expect("serialize");
+                    for side in [&mut sent, &mut back] {
+                        side.as_object_mut().expect("object").remove("resourceType");
+                    }
+                    let differs = first_difference(&sent, &back, "");
+                    assert_eq!(differs, None, "{} terminology={terminology}", $asset);
+                }
+            }};
+        }
+        check!(r3, "fhir-sqlite-relmap-r3.json.gz");
+        check!(r4, "fhir-sqlite-relmap-r4.json.gz");
+        check!(r5, "fhir-sqlite-relmap-r5.json.gz");
+    }
+
+    #[test]
+    fn stored_history_stamps_become_instants() {
+        for (stored, wanted) in [
+            // SQLite: UTC, no offset.
+            ("2026-12-04 10:00:00.822181", "2026-12-04T10:00:00.822181Z"),
+            ("2026-12-04 10:00:00.000000", "2026-12-04T10:00:00Z"),
+            // PostgreSQL: the session's offset, hours or hours and minutes.
+            ("2026-12-04 10:00:00.5+00", "2026-12-04T10:00:00.5Z"),
+            ("2026-12-04 12:00:00+02", "2026-12-04T10:00:00Z"),
+            ("2026-12-04 15:30:00+05:30", "2026-12-04T10:00:00Z"),
+        ] {
+            assert_eq!(instant(stored).as_deref(), Some(wanted), "{stored}");
+        }
+        assert_eq!(instant("yesterday"), None);
+    }
+
+    #[test]
+    fn stamp_version_store_error_and_uninitialised_version_of() {
+        let mut scalar = serde_json::json!(42);
+        stamp_version(&mut scalar, 1);
+        assert_eq!(scalar, serde_json::json!(42));
+
+        let mut bad_meta = serde_json::json!({"resourceType": "Patient", "meta": "oops"});
+        stamp_version(&mut bad_meta, 7);
+        assert_eq!(bad_meta["meta"]["versionId"], "7");
+
+        assert_eq!(
+            store_error(store::StoreFailure::Unsupported("u".into())).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            store_error(store::StoreFailure::Conflict {
+                expected: 1,
+                found: 2
+            })
+            .status(),
+            StatusCode::PRECONDITION_FAILED
+        );
+        assert_eq!(
+            store_error(store::StoreFailure::Invalid {
+                path: "p".into(),
+                msg: "m".into()
+            })
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            store_error(store::StoreFailure::Unavailable("down".into())).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            store_error(store::StoreFailure::Other("boom".into())).status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+
+        // `version_of` before `store::init` returns 503.
+        if store::versions().is_none() {
+            assert_eq!(
+                version_of("r5").err().expect("503").status(),
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+    }
+}
+
+/// Parse and validate one `_include`/`_revinclude` value (`SV2.16`):
+/// `<type>:<param>` with an optional third segment. Everything invalid is
+/// refused **by name** — a silently dropped include returns less than the
+/// client asked for while looking complete.
+fn include_spec(
+    store: &store::AnyStore,
+    spec: &str,
+    rev: bool,
+    searched: &str,
+) -> Result<(String, String, Option<String>), Box<AxumResponse>> {
+    let what = if rev { "_revinclude" } else { "_include" };
+    let refuse = |msg: String| {
+        Err(Box::new(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "not-supported",
+            &msg,
+        )))
+    };
+    let parts: Vec<&str> = spec.split(':').collect();
+    if parts.contains(&"iterate") {
+        return refuse(format!(
+            "{what}: iterated includes (:iterate) are not served (SV2.16)"
+        ));
+    }
+    let [src, param, rest @ ..] = parts.as_slice() else {
+        return refuse(format!("{what}: expected <type>:<param> (SV2.16)"));
+    };
+    if rest.len() > 1 {
+        return refuse(format!(
+            "{what}: expected <type>:<param>[:<target-type>] (SV2.16)"
+        ));
+    }
+    let target = rest.first().map(|s| (*s).to_string());
+    if !rev && *src != searched {
+        return refuse(format!(
+            "{what}: the source type must be the searched type (SV2.16)"
+        ));
+    }
+    if rev {
+        if let Some(t) = &target {
+            if t != searched {
+                return refuse(format!(
+                    "{what}: the target type of a _revinclude is the \
+                     searched type (SV2.16)"
+                ));
+            }
+        }
+    }
+    let Some(rm) = store.map().resources.get(*src) else {
+        return refuse(format!("{what}: unknown resource type"));
+    };
+    let Some(def) = rm.search.iter().find(|d| d.code == *param) else {
+        return refuse(format!("{what}: {src} has no such search parameter"));
+    };
+    let is_ref = def
+        .targets
+        .iter()
+        .any(|t| matches!(t.kind, fhir_sqlite_map::model::TargetKind::Reference { .. }));
+    if !is_ref {
+        return refuse(format!(
+            "{what}: {param:?} is not a reference parameter (SV2.16)"
+        ));
+    }
+    Ok(((*src).to_string(), (*param).to_string(), target))
+}
+
+struct SearchParams {
+    count: i64,
+    offset: i64,
+    total: bool,
+    criteria: Vec<(String, String)>,
+    includes: Vec<String>,
+    revincludes: Vec<String>,
+}
+
+#[allow(clippy::result_large_err)]
+fn parse_search_params(params: Vec<(String, String)>) -> Result<SearchParams, AxumResponse> {
+    // `_count`/`_offset`/`_total` are FHIR control parameters, not search
+    // criteria; passing them through would look like an unknown search
+    // parameter and fail the whole request.
+    let mut parsed = SearchParams {
+        count: DEFAULT_COUNT, // RCA-IN-3: absent only (P6.3)
+        offset: 0,
+        total: false,
+        criteria: Vec::new(),
+        includes: Vec::new(),
+        revincludes: Vec::new(),
+    };
+    for (k, v) in params {
+        match k.as_str() {
+            "_count" => parsed.count = page_count(&v).map_err(|m| invalid_param(&m))?,
+            "_offset" => parsed.offset = page_offset(&v).map_err(|m| invalid_param(&m))?,
+            "_total" => parsed.total = parse_total(&v).map_err(|m| invalid_param(&m))?,
+            "_include" => parsed.includes.push(v),
+            "_revinclude" => parsed.revincludes.push(v),
+            // Iteration is transitive closure; refusing by name beats
+            // pretending to bound it (SV2.16).
+            "_include:iterate" | "_revinclude:iterate" => {
+                return Err(outcome(
+                    StatusCode::BAD_REQUEST,
+                    "error",
+                    "not-supported",
+                    "iterated includes (:iterate) are not served (SV2.16)",
+                ));
+            }
+            _ => parsed.criteria.push((k, v)),
+        }
+    }
+    Ok(parsed)
+}
+
+#[allow(clippy::result_large_err)]
+async fn resolve_includes(
+    store: &store::AnyStore,
+    rtype: &str,
+    match_ids: &[String],
+    includes: &[String],
+    revincludes: &[String],
+) -> Result<std::collections::BTreeSet<(String, String)>, AxumResponse> {
+    let mut included = std::collections::BTreeSet::new();
+    let cap = usize::try_from(INCLUDE_CAP).unwrap_or(usize::MAX);
+    let match_set: std::collections::HashSet<&str> = match_ids.iter().map(String::as_str).collect();
+    // Validate specs even when `match_ids` is empty so malformed include
+    // parameters are always refused by name (SV2.16).
+    for spec in includes {
+        let (_, param, target) = include_spec(store, spec, false, rtype).map_err(|r| *r)?;
+        if match_ids.is_empty() {
+            continue;
+        }
+        let pairs = store
+            .refs_of(rtype, match_ids, &param)
+            .await
+            .map_err(store_error)?;
+        for (t, id) in pairs {
+            if t == rtype && match_set.contains(id.as_str()) {
+                continue;
+            }
+            if target.as_deref().is_none_or(|f| f == t) {
+                included.insert((t, id));
+                if included.len() > cap {
+                    break;
+                }
+            }
+        }
+        if included.len() > cap {
+            break;
+        }
+    }
+    for spec in revincludes {
+        let (src, param, _) = include_spec(store, spec, true, rtype).map_err(|r| *r)?;
+        if match_ids.is_empty() || included.len() > cap {
+            continue;
+        }
+        for id in match_ids {
+            let hits = store
+                .search(
+                    &src,
+                    &[(param.clone(), format!("{rtype}/{id}"))],
+                    INCLUDE_CAP + 1,
+                    0,
+                )
+                .await
+                .map_err(store_error)?;
+            for hid in hits {
+                if src == rtype && match_set.contains(hid.as_str()) {
+                    continue;
+                }
+                included.insert((src.clone(), hid));
+                if included.len() > cap {
+                    break;
+                }
+            }
+            if included.len() > cap {
+                break;
+            }
+        }
+    }
+    included.retain(|(t, id)| !(t == rtype && match_set.contains(id.as_str())));
+    if included.len() > cap {
+        // A truncated include silently returns less than it claims; refusing
+        // names the cap instead (SV2.16, C0.11's shape).
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "too-costly",
+            &format!(
+                "this search would include more than {INCLUDE_CAP} resources; \
+                 narrow it (SV2.16)"
+            ),
+        ));
+    }
+    Ok(included)
+}
+
+#[allow(clippy::result_large_err)]
+async fn fetch_bundle_entries<'a>(
+    store: &store::AnyStore,
+    version: &str,
+    items: impl Iterator<Item = (&'a str, &'a str)>,
+    mode: &str,
+    entries: &mut Vec<serde_json::Value>,
+) -> Result<(), AxumResponse> {
+    for (t, id) in items {
+        match store.get_versioned(t, id).await {
+            Ok(Some((mut resource, v))) => {
+                stamp_version(&mut resource, v);
+                entries.push(serde_json::json!({
+                    "fullUrl": format!("/{version}/{t}/{id}"),
+                    "resource": resource,
+                    "search": { "mode": mode },
+                }));
+            }
+            // A vanished match is a concurrent-delete race; a dangling include
+            // reference (including an unmapped target type) is data, not a
+            // request error (SV2.16, SV2.7).
+            Ok(None) => tracing::debug!(rtype = %t, %id, mode, "bundle target did not resolve"),
+            Err(store::StoreFailure::Unsupported(_)) if mode == "include" => {
+                tracing::debug!(rtype = %t, %id, mode, "include target type is not mapped");
+            }
+            Err(e) => return Err(store_error(e)),
+        }
+    }
+    Ok(())
+}
+
+/// Format one history row as a FHIR history Bundle entry, moving `entry.resource`
+/// without cloning.
+/// A stored history timestamp as an RFC 3339 instant in UTC (SV2.17).
+///
+/// The backends hand back their own text: SQLite stores UTC with no offset,
+/// PostgreSQL renders `2026-12-04 10:00:00.5+02`. Neither is a FHIR instant,
+/// nor something `_since` accepts. `None` if it is neither form.
+fn instant(stored: &str) -> Option<String> {
+    stored
+        .parse::<jiff::Timestamp>()
+        .or_else(|_| format!("{stored}Z").parse())
+        .ok()
+        .map(|at| at.to_string())
+}
+
+fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_json::Value {
+    // A stamp that cannot be read is passed on as stored, and reported, rather
+    // than dropped from an audit trail or replaced.
+    let last_modified = instant(&e.last_updated).unwrap_or_else(|| {
+        tracing::error!(
+            rtype,
+            version_id = e.version_id,
+            "unreadable history timestamp"
+        );
+        e.last_updated.clone()
+    });
+    // A deletion is a real entry with no resource. Emitting it is the point:
+    // history that hid its deletions would not be an audit trail.
+    let method = match e.op {
+        'C' => "POST",
+        'D' | 'X' => "DELETE",
+        _ => "PUT",
+    };
+    let mut entry = serde_json::json!({
+        "fullUrl": format!("/{version}/{rtype}/{id}"),
+        "request": { "method": method, "url": format!("{rtype}/{id}") },
+        "response": {
+            "status": if e.resource.is_some() { "200" } else { "204" },
+            "etag": format!("W/\"{}\"", e.version_id),
+            "lastModified": last_modified,
+        },
+    });
+    if let (Some(mut r), Some(o)) = (e.resource, entry.as_object_mut()) {
+        stamp_version(&mut r, e.version_id);
+        o.insert("resource".to_string(), r);
+    }
+    entry
+}
+
+/// `GET /{version}/{type}?name=value…` — search.
+#[debug_handler]
+async fn search(
+    Path((version, rtype)): Path<(String, String)>,
+    Query(params): Query<Vec<(String, String)>>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let parsed = match parse_search_params(params.clone()) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    // One id beyond the page says whether a `next` link is due, with or
+    // without `_total` (SV2.12a). `count` is at most `MAX_COUNT`, so there is
+    // always room for it.
+    let Some(one_past_the_page) = parsed.count.checked_add(1) else {
+        return outcome(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "fatal",
+            "exception",
+            "page size out of range",
+        );
+    };
+    let mut page = match store
+        .search_full(
+            &rtype,
+            &parsed.criteria,
+            one_past_the_page,
+            parsed.offset,
+            parsed.total,
+        )
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => return store_error(e),
+    };
+    let size = usize::try_from(parsed.count).unwrap_or(usize::MAX);
+    let next_offset = (page.ids.len() > size)
+        .then(|| parsed.offset.checked_add(parsed.count))
+        .flatten();
+    page.ids.truncate(size);
+    let links = match search_links(&rtype, params, next_offset) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to encode search links");
+            return outcome(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "fatal",
+                "exception",
+                "internal serialization error",
+            );
+        }
+    };
+    let included = match resolve_includes(
+        store,
+        &rtype,
+        &page.ids,
+        &parsed.includes,
+        &parsed.revincludes,
+    )
+    .await
+    {
+        Ok(inc) => inc,
+        Err(r) => return r,
+    };
+
+    let mut entries = Vec::with_capacity(page.ids.len() + included.len());
+    if let Err(r) = fetch_bundle_entries(
+        store,
+        &version,
+        page.ids.iter().map(|id| (rtype.as_str(), id.as_str())),
+        "match",
+        &mut entries,
+    )
+    .await
+    {
+        return r;
+    }
+    if let Err(r) = fetch_bundle_entries(
+        store,
+        &version,
+        included.iter().map(|(t, id)| (t.as_str(), id.as_str())),
+        "include",
+        &mut entries,
+    )
+    .await
+    {
+        return r;
+    }
+    if let Err(r) = disclose(
+        store,
+        &audit,
+        "search",
+        Some(&rtype),
+        None,
+        None,
+        "ok",
+        i64::try_from(entries.len()).ok(),
+    )
+    .await
+    {
+        return r;
+    }
+    let mut body = bundle("searchset", entries, page.total);
+    if let Some(o) = body.as_object_mut() {
+        o.insert("link".to_string(), links);
+    }
+    fhir_json(StatusCode::OK, &body, None)
+}
+
+/// A searchset's `self` and, when `next_offset` is given, `next` links
+/// (`SV2.12a`).
+///
+/// Each is relative to the service base (`Patient?…`): this server cannot
+/// know the scheme, host or path prefix a fronting proxy publishes, and a
+/// guessed absolute link is one a client must refuse to follow with its
+/// credential. The parameters are those received, in order, re-encoded;
+/// `next` differs only in `_offset`.
+fn search_links(
+    rtype: &str,
+    mut params: Vec<(String, String)>,
+    next_offset: Option<i64>,
+) -> Result<serde_json::Value, serde_urlencoded::ser::Error> {
+    let link = |relation: &str, params: &[(String, String)]| {
+        serde_urlencoded::to_string(params).map(|query| {
+            let url = if query.is_empty() {
+                rtype.to_string()
+            } else {
+                format!("{rtype}?{query}")
+            };
+            serde_json::json!({ "relation": relation, "url": url })
+        })
+    };
+    let mut links = vec![link("self", &params)?];
+    if let Some(offset) = next_offset {
+        params.retain(|(k, _)| k != "_offset");
+        params.push(("_offset".to_string(), offset.to_string()));
+        links.push(link("next", &params)?);
+    }
+    Ok(serde_json::Value::Array(links))
+}
+
+/// The parameters every history interaction serves, `_count` and `_since`, each
+/// absent unless supplied (`SV2.17`). Anything else is refused by name: a
+/// silently dropped filter returns more than was asked.
+#[allow(clippy::result_large_err)]
+fn history_params(
+    params: Vec<(String, String)>,
+) -> Result<(Option<i64>, Option<String>), AxumResponse> {
+    let mut count = None;
+    let mut since = None;
+    for (k, v) in params {
+        match k.as_str() {
+            "_count" => count = Some(page_count(&v).map_err(|m| invalid_param(&m))?),
+            "_since" => {
+                // A malformed instant silently compared as text would return
+                // wrong slices while looking right (SV2.17).
+                if v.parse::<jiff::Timestamp>().is_err() {
+                    return Err(invalid_param("_since must be an RFC 3339 instant (SV2.17)"));
+                }
+                since = Some(v);
+            }
+            other => {
+                return Err(outcome(
+                    StatusCode::BAD_REQUEST,
+                    "error",
+                    "not-supported",
+                    &format!("history does not serve parameter {other:?} (SV2.17)"),
+                ));
+            }
+        }
+    }
+    Ok((count, since))
+}
+
+/// Whether a version was written at or after `since`. A stamp that cannot be
+/// read is kept: a filter must not drop a version from the trail by accident.
+fn written_since(e: &HistEntry, since: jiff::Timestamp) -> bool {
+    instant(&e.last_updated)
+        .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+        .is_none_or(|at| at >= since)
+}
+
+/// `GET /{version}/{type}/{id}/_history` (`SV2.17a`).
+#[debug_handler]
+async fn history(
+    Path((version, rtype, id)): Path<(String, String, String)>,
+    Query(params): Query<Vec<(String, String)>>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let (count, since) = match history_params(params) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let since = since.and_then(|s| s.parse::<jiff::Timestamp>().ok());
+    match store.history(&rtype, &id).await {
+        Ok(entries) if entries.is_empty() => {
+            if let Err(r) = disclose(
+                store,
+                &audit,
+                "history",
+                Some(&rtype),
+                Some(&id),
+                None,
+                "not-found",
+                Some(0),
+            )
+            .await
+            {
+                return r;
+            }
+            outcome(
+                StatusCode::NOT_FOUND,
+                "error",
+                "not-found",
+                &format!("no {rtype} with that id has history"),
+            )
+        }
+        Ok(mut entries) => {
+            if let Some(since) = since {
+                entries.retain(|e| written_since(e, since));
+            }
+            // Every version that matched, however few `_count` lets through.
+            let total = i64::try_from(entries.len()).ok();
+            let out: Vec<serde_json::Value> = entries
+                .into_iter()
+                .take(count.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)))
+                .map(|e| history_entry(&version, &rtype, &id, e))
+                .collect();
+            if let Err(r) = disclose(
+                store,
+                &audit,
+                "history",
+                Some(&rtype),
+                Some(&id),
+                None,
+                "ok",
+                // What was disclosed, not what matched.
+                i64::try_from(out.len()).ok(),
+            )
+            .await
+            {
+                return r;
+            }
+            fhir_json(StatusCode::OK, &bundle("history", out, total), None)
+        }
+        Err(e) => store_error(e),
+    }
+}
+
+/// `GET /{version}/{type}/_history` (`SV2.17`).
+#[debug_handler]
+async fn type_history(
+    Path((version, rtype)): Path<(String, String)>,
+    Query(params): Query<Vec<(String, String)>>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    scoped_history(version, Some(rtype), params, audit).await
+}
+
+/// `GET /{version}/_history` (`SV2.17`).
+#[debug_handler]
+async fn system_history(
+    Path(version): Path<String>,
+    Query(params): Query<Vec<(String, String)>>,
+    Extension(audit): Extension<Audit>,
+) -> AxumResponse {
+    scoped_history(version, None, params, audit).await
+}
+
+async fn scoped_history(
+    version: String,
+    rtype: Option<String>,
+    params: Vec<(String, String)>,
+    audit: Audit,
+) -> AxumResponse {
+    let store = match version_of(&version) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    let (count, since) = match history_params(params) {
+        // RCA-IN-3: the default applies to an absent `_count` only (P6.3).
+        Ok((count, since)) => (count.unwrap_or(DEFAULT_COUNT), since),
+        Err(r) => return r,
+    };
+    let rows = match store
+        .history_page(rtype.as_deref(), count, since.as_deref())
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return store_error(e),
+    };
+    let out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(t, id, e)| history_entry(&version, &t, &id, e))
+        .collect();
+    let total = i64::try_from(out.len()).ok();
+    if let Err(r) = disclose(
+        store,
+        &audit,
+        "history",
+        rtype.as_deref(),
+        None,
+        None,
+        "ok",
+        total,
+    )
+    .await
+    {
+        return r;
+    }
+    // `Bundle.total` is omitted when unknown: `out.len()` is only the page
+    // slice capped by `_count`, not the total matching history (`SV2.17`).
+    fhir_json(StatusCode::OK, &bundle("history", out, None), None)
+}
+
+/// `POST /{version}` — transaction/batch Bundles, refused by name
+/// (`SV2.18`): the decision is served to clients, not left as a bare 405.
+#[debug_handler]
+async fn system_post(Path(version): Path<String>, body: Bytes) -> AxumResponse {
+    if let Err(r) = version_of(&version) {
+        return r;
+    }
+    // `Bytes`, not `axum::Json`: the body arrives as application/fhir+json,
+    // which the Json extractor answers with 415.
+    let b: serde_json::Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            return outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "invalid",
+                &format!("body is not JSON: {e}"),
+            );
+        }
+    };
+    if b["resourceType"] != "Bundle" {
+        return outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "invalid",
+            "the system endpoint takes a Bundle (SV2.18)",
+        );
+    }
+    match b["type"].as_str() {
+        Some("transaction") => outcome(
+            StatusCode::NOT_IMPLEMENTED,
+            "error",
+            "not-supported",
+            "transaction Bundles are not served: a FHIR transaction is atomic \
+             by definition, and this store cannot yet hold one transaction \
+             across the operations — emulating atomicity by compensation was \
+             rejected because readers between operations would observe a \
+             half-applied bundle (SV2.18)",
+        ),
+        Some("batch") => outcome(
+            StatusCode::NOT_IMPLEMENTED,
+            "error",
+            "not-supported",
+            "batch Bundles are not served yet — unbuilt rather than rejected; \
+             batch claims no atomicity (SV2.18)",
+        ),
+        _ => outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "invalid",
+            "unsupported Bundle type (SV2.18)",
+        ),
+    }
+}
+
+/// Refuse every FHIR request that lacks a verified credential (`SV3.1`),
+/// before any handler — and so any store read — runs.
+///
+/// A layer rather than a check in each handler: the read handlers once
+/// relied on `disclose` to look at the token, and `disclose` only *records*
+/// a rejected attempt, so an unauthenticated `GET` was answered with the
+/// resource. One gate over the whole router cannot be forgotten by the next
+/// handler someone adds. The mutating handlers still call
+/// `auth::audit_from` themselves, for the [`Audit`] they pass down.
+///
+/// The rejected attempt is still disclosure-logged (`PR12.5`) when the
+/// path names a mounted version: who tried to read what, unauthenticated,
+/// is exactly what an access review asks.
+///
+/// [`Audit`]: fhir_sqlite_store::Audit
+pub(crate) async fn require_credential(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> AxumResponse {
+    match crate::auth::audit_from(request.headers()) {
+        Ok(audit) => {
+            request.extensions_mut().insert(audit);
+            next.run(request).await
+        }
+        Err(refusal) => {
+            let mut segments = request.uri().path().trim_start_matches('/').split('/');
+            if let Some(Ok(store)) = segments.next().map(version_of) {
+                let plain = |s: &&str| !s.is_empty() && !s.starts_with(['_', '$']);
+                let rtype = segments.next().filter(plain);
+                let id = rtype.and(segments.next()).filter(plain);
+                disclose(
+                    store,
+                    &crate::auth::rejected_audit(),
+                    "unauthenticated",
+                    rtype,
+                    id,
+                    None,
+                    "rejected",
+                    Some(0),
+                )
+                .await
+                // The refusal carries no content, so it stands even when the
+                // attempt could not be recorded.
+                .ok();
+            }
+            refusal
+        }
+    }
+}
+
+/// Put [`require_credential`] on every route of a group.
+///
+/// On each method router, so that it covers exactly what the group serves.
+pub(crate) fn guarded(mut routes: Routes) -> Routes {
+    for handler in &mut routes.handlers {
+        handler.method = std::mem::take(&mut handler.method)
+            .layer(axum::middleware::from_fn(require_credential));
+    }
+    routes
+}
+
+pub fn routes() -> Routes {
+    guarded(
+        Routes::new()
+            .add("/{version}/metadata", get(metadata))
+            .add("/{version}", post(system_post))
+            .add("/{version}/_history", get(system_history))
+            .add(
+                "/{version}/{rtype}",
+                get(search).post(create).delete(conditional_delete),
+            )
+            .add("/{version}/{rtype}/_history", get(type_history))
+            .add(
+                "/{version}/{rtype}/{id}",
+                get(read).put(update).delete(delete_),
+            )
+            .add("/{version}/{rtype}/{id}/_history", get(history))
+            .add("/{version}/{rtype}/{id}/_history/{vid}", get(vread)),
+    )
+}

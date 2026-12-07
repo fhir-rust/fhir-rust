@@ -9,7 +9,7 @@ export const SITE_TAGLINE = 'FHIR in Rust, stored as real relational tables';
 //
 // The project merged into ONE monorepo — fhir-rust/fhir-rust — holding all
 // four families (the model in fhir/, the six database ports, fhir-store,
-// fhir-loco). That is the source tree's own `origin`; anonymous HTTP to it
+// fhir-axum). That is the source tree's own `origin`; anonymous HTTP to it
 // 404s today, which a private repository also does, so it is unverified
 // rather than known-absent. Every rewritten source link resolves through
 // REPOSITORY, so it all starts working the moment the repository is public —

@@ -10,6 +10,20 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## `fhir-loco` became `fhir-axum` — 2026-12-06
+
+- [x] Rename and move from Loco to Axum with `axa` 0.25 (cooldown overridden for
+      `axa` only, owner's instruction).
+- [ ] **Publish `fhir-axum` 0.4.0.** Needs the `serde_json` fix below first. Then
+      decide whether to yank or deprecate `fhir-loco` on crates.io.
+- [ ] **`fhir-store`'s README, AGENTS.md, CLAUDE.md, deny.toml and doc comments
+      still name `fhir-loco`,** as do comments in the SQLite and PostgreSQL
+      stores. They are inside published crates, so change them with the next
+      release (`O10.11`).
+- [ ] Re-measure `fhir-axum`'s line coverage (`BENCHMARKS.md` still shows
+      `fhir-loco`).
+- [ ] Redeploy the website (the server pages moved).
+
 ## Urgent: the ports do not build with `serde_json` 1.0.155 or later — found 2026-12-06
 
 - [ ] **Stop calling `serde_json::Number::from_string_unchecked`.** It is hidden,

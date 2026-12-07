@@ -29,7 +29,7 @@ measured on 2026-12-04.
 | Store to Oracle | `fhir-oracle-store` | Not ours: the Oracle client library encrypts | Not established |
 | Store to SQLite | `fhir-sqlite-store` | No network link | |
 | REST client to a FHIR® server | `fhir-core`, feature `client` | Hybrid preferred | The server's. Not measured |
-| Caller to `fhir-loco` | none: it serves plain HTTP | | **The deployer's proxy** must offer the hybrid, and so must each hop behind it |
+| Caller to `fhir-axum` | none: it serves plain HTTP | | **The deployer's proxy** must offer the hybrid, and so must each hop behind it |
 
 An application that installs its own rustls `CryptoProvider` before these crates
 connect keeps it. If that provider is `ring`, there is no hybrid. An application
@@ -45,7 +45,7 @@ Building these crates needs a C compiler (`aws-lc-sys`).
 | --- | --- | --- | --- |
 | History hash chain | SHA-256 and SHA3-256 | No change needed | Algorithm by column and checkpoint field |
 | History row MAC, counter-signature | HMAC-SHA-256 | No change needed | Key id, **not the algorithm** (`<key-id>:<hex>`). A tag without a key id is not reported by the verifier (open in `tasks.md`) |
-| Sign-in tokens to `fhir-loco` | PASETO v4.public (Ed25519), `pasetors` | **Forgeable once a machine exists.** Not retrospective | Version is in the token; the algorithm is fixed by the verifier. PASETO has no post-quantum version |
+| Sign-in tokens to `fhir-axum` | PASETO v4.public (Ed25519), `pasetors` | **Forgeable once a machine exists.** Not retrospective | Version is in the token; the algorithm is fixed by the verifier. PASETO has no post-quantum version |
 | Commit and tag signing | SSH Ed25519 (`MAINTAINERS.md`) | Later | |
 | Data at rest, backups | The deployer's | The deployer's: check how keys are wrapped | |
 | Package registry, CI, GitHub Pages | Theirs | Theirs | |

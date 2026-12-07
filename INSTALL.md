@@ -2,7 +2,7 @@
 
 These are **libraries**. There is no CLI and no server crate in any database
 port (`C0.17`, `C0.18`) — you add a crate to a Rust project and call it. The one
-exception is [`fhir-loco`](fhir-loco/), a separate crate that mounts a FHIR® REST
+exception is [`fhir-axum`](fhir-axum/), a separate crate that mounts a FHIR® REST
 API over a store; it is a binary you run.
 
 All 34 crates are published on crates.io. Nothing needs to be built from source,
@@ -145,15 +145,16 @@ against a generated relational map rather than against Rust types.
 
 ## Install the HTTP surface
 
-[`fhir-loco`](fhir-loco/) is a FHIR RESTful API server on Loco, Axum, Tokio and
+[`fhir-axum`](fhir-axum/) is a FHIR RESTful API server on Axum, Axa, Tokio and
 Hyper, over `fhir-sqlite` or `fhir-postgresql`:
 
 ```sh
-cargo install fhir-loco
+# not yet published as fhir-axum; from a checkout:
+cargo install --path fhir-axum
 ```
 
 Its endpoints, configuration and status-code behaviour are specified in
-[`fhir-loco/spec/`](fhir-loco/spec/index.md) (`SV1.x`–`SV4.x`). Note `SV3.11`:
+[`fhir-axum/spec/`](fhir-axum/spec/index.md) (`SV1.x`–`SV4.x`). Note `SV3.11`:
 a non-loopback plaintext bind refuses to boot without an explicit
 acknowledgement from the deployment.
 

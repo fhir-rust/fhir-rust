@@ -52,7 +52,7 @@ is welcome.
   patient's data in response to a request for another's.
 - SQL injection via any path — search parameters, identifiers, or the generated
   schema.
-- In `fhir-loco`: authentication bypass, or a route that discloses a resource to
+- In `fhir-axum`: authentication bypass, or a route that discloses a resource to
   an unauthenticated request (`SV3.x`).
 
 ## What is not a vulnerability here

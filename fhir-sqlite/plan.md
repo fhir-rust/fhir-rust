@@ -8,10 +8,10 @@
 > document, and `tasks.md` is the work breakdown (audit **F-61**).
 >
 > Two things it says that are true of no port: there is no CLI, and the REST
-> server is a separate crate, [`fhir-loco`](../fhir-loco/) (`C0.17`, `C0.18`).
+> server is a separate crate, [`fhir-axum`](../fhir-axum/) (`C0.17`, `C0.18`).
 
 Ground-up rewrite of fhir-sqlite: fully normalized relational storage of FHIR®
-R3/R4/R5 in SQLite 3. The REST server is a separate crate — `fhir-loco` — and
+R3/R4/R5 in SQLite 3. The REST server is a separate crate — `fhir-axum` — and
 there is no CLI (`C0.17`, `C0.18`). The prior
 fhirbase-style implementation (jsonb bodies) remains in git history and is a
 reference, not a base. Normative behaviour: [`spec/index.md`](spec/index.md).
@@ -45,7 +45,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   nothing. (The original reasoning was tokio-postgres's pipelining and
   binary-format parameters; this port's driver is rusqlite.)
 - **D6 — axum for HTTP.** Inherited decision, now owned by
-  [`fhir-loco`](../fhir-loco/): the HTTP layer left this port and the axum
+  [`fhir-axum`](../fhir-axum/): the HTTP layer left this port and the axum
   choice went with it. Retained because this is where it was recorded.
 - **D7 — History is JSONB.** `<resource>_history` stores full-resource
   snapshots as jsonb. This is the sanctioned exception to D1 (with contained
@@ -75,7 +75,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   clinical system; anything the map doesn't know is a 422/load error naming
   the path (R4.3).
 - **D13 — Auth is perimeter, not core.** This library implements no
-  authentication; that is [`fhir-loco`](../fhir-loco/)'s job (`SV3.x`,
+  authentication; that is [`fhir-axum`](../fhir-axum/)'s job (`SV3.x`,
   PASETO v4.public, no unauthenticated mode). This keeps the trust boundary
   explicit and auditable (O10.5). **Amended by D15:** the server
   authenticates, but fhir-sqlite must still *record* who acted — the store
@@ -85,7 +85,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   `fhir-sqlite-gen` (spec → DDL + map), `fhir-sqlite-store` (SQLite 3 layer:
   init/load/search/history). **There is no `fhir-sqlite-server` and no
   `fhir-sqlite` CLI binary** — this decision was the ancestor project's, and the
-  REST surface became a separate crate, `fhir-loco` (`C0.17`, `C0.18`).
+  REST surface became a separate crate, `fhir-axum` (`C0.17`, `C0.18`).
   Generated artifacts live in `assets/` and are embedded in the crate.
 - **D15 — Attribution is core, even though authentication is not.** D13
   keeps identity *verification* outside; it does not excuse anonymous
@@ -105,7 +105,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   row synchronously, in the same `BEGIN IMMEDIATE` transaction as the
   write, so a write without its record cannot commit. Whether a
   *disclosure* is recorded before a response is released is the caller's
-  (`fhir-loco`'s) decision via `log_access`.
+  (`fhir-axum`'s) decision via `log_access`.
 - **D17 — Tamper-evidence by hash chain, per resource id.** A global chain
   would serialize every write; per-id chains keep concurrency and still make
   a silent edit or deletion detectable (M3.16). Chosen over write-once
@@ -192,7 +192,7 @@ Work breakdown: [`tasks.md`](tasks.md).
 - **M3 — Search.** Search-parameter compiler, indexes, result parameters,
   paging; generated support matrix; search test suite.
 - **M4 — REST server.** *Not this port's milestone.* It became
-  [`fhir-loco`](../fhir-loco/) — Loco.rs, Axum — serving CRUD, vread/history,
+  [`fhir-axum`](../fhir-axum/) — Axum, axa — serving CRUD, vread/history,
   search and a CapabilityStatement over a store. Retained here because the
   decision to keep HTTP out of the port is a real design decision and this is
   where it is recorded.

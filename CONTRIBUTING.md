@@ -143,7 +143,7 @@ you intend to change.
 | Audit chain and shared types | `code fhir-store` | `cargo test --locked --lib`; follow `a_changed_preimage_changes_both` to `preimage` |
 | Relational mapping and reconstruction | `code fhir-sqlite` | edit in the map, gen or store package; for shared code also run `./scripts/check-shared-core.sh` |
 | Model for a release | `code fhir` | R5 is the default; for R4 only: `cargo check --locked -p fhir --no-default-features --features r4` |
-| HTTP requests and backend selection | `code fhir-loco` | a request test under `tests/requests/`, then `src/store.rs` |
+| HTTP requests and backend selection | `code fhir-axum` | a request test under `tests/requests/`, then `src/store.rs` |
 
 To see root specs and scripts beside the persistence core, open
 `persistence.code-workspace` (a pilot). It links only `fhir-store/Cargo.toml`,
@@ -152,7 +152,7 @@ preimage** CodeLLDB launch (builds the test with `CARGO_PROFILE_TEST_DEBUG=2`
 so `version_id` and `actor` are visible). The live-PostgreSQL task fails, not
 skips, without a database: start one first with
 `fhir-postgresql/scripts/db.sh up`. The HTTP-over-PostgreSQL check is separate:
-`cd fhir-loco && cargo test --locked --test pg_backend -- --ignored --nocapture`.
+`cd fhir-axum && cargo test --locked --test pg_backend -- --ignored --nocapture`.
 
 ## The five rules
 

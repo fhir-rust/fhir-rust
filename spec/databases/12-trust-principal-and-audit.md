@@ -35,7 +35,7 @@ the reason this section survives the retirement of §7 intact: identity
   A service that takes this option SHOULD NOT also accept the header. Two
   mechanisms mean one is a fallback, and a fallback that requires no key is the
   one a misconfigured deployment gets: it runs unauthenticated while appearing
-  configured. `fhir-loco` removed its header for exactly this reason, and
+  configured. `fhir-axum` removed its header for exactly this reason, and
   because it had never implemented `PR12.2`'s trusted-proxy check — it could
   not tell a perimeter-set header from a client-set one, which is the condition
   under which `PR12.2` says the header must be ignored rather than honoured.

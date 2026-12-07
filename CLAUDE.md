@@ -23,7 +23,7 @@ small shared **library** (the tamper-evident audit chain, `Audit`,
 `AccessRecord`, and the other engine-agnostic value types every port
 returns), extracted from ~860 duplicated lines across the six ports
 (**F-45**) and has no spec of its own. The actual HTTP surface is
-[`fhir-loco/`](fhir-loco/), a separate crate that mounts a FHIR REST API
+[`fhir-axum/`](fhir-axum/), a separate crate that mounts a FHIR REST API
 over `fhir-sqlite` — it inherited the name `fhir-store` briefly before being
 renamed (**F-37**, fixed 2026-08-02), and the name was then reused for the
 unrelated library crate a few days later (**F-45**), which is exactly the
@@ -53,9 +53,9 @@ six were rewritten (**F-01** fixed).
 Their `book/` directories were **not**, until 2026-08-03. The engine
 substitution is now fixed throughout (**F-56**): each book names its own engine,
 its own backup tooling, and its own namespace mapping, and opens with a banner.
-The REST half is settled too: the server is [`fhir-loco`](fhir-loco/), a
+The REST half is settled too: the server is [`fhir-axum`](fhir-axum/), a
 separate crate, and every book now says so in its banner — any `serve`, endpoint
-or status code in those chapters is `fhir-loco`'s behaviour, not the library's
+or status code in those chapters is `fhir-axum`'s behaviour, not the library's
 (`C0.17`, `C0.18`). Rewriting the eight chapters to describe it properly is
 documentation work, not a correctness defect. The
 [conformance matrix](spec/databases/conformance-matrix.md) remains the status document to
@@ -77,10 +77,10 @@ are now fixed:
   plainly that a local file has no link to encrypt.
 
 **The class-1 REST/CLI entries are gone as of 2026-08-06** (**F-80**): the
-owner had already resolved that the server is `fhir-loco` (F-27's class-1
+owner had already resolved that the server is `fhir-axum` (F-27's class-1
 disposition, 2026-08-03), and this pass executed it — each misattributed entry
 in the four store ports' files is now a one-line tombstone keeping its task id
-and pointing at `fhir-loco`. Two ticked store-layer *guarantees* that never
+and pointing at `fhir-axum`. Two ticked store-layer *guarantees* that never
 existed in mysql/mariadb (conditional-op atomicity, the `*_audited` envelope)
 were also found and unticked (**F-78**).
 
@@ -201,7 +201,7 @@ about a *different* directory that used to be called `fhir-store/` — the
 HTTP surface, which had its own untracked `.git` with no remote. It was
 fixed 2026-08-02 by removing the nested repo and committing the source
 directly; that directory was then renamed `fhir-loco` (**F-45**, the same
-day). The name `fhir-store` was reused a few days later for an unrelated
+day), and became `fhir-axum` on 2026-12-06. The name `fhir-store` was reused a few days later for an unrelated
 extraction — a small shared library, not a server — and **that** crate has
 never had a nested `.git`: `git status` shows its files tracked normally
 (`git ls-files fhir-store/` lists them; the index has no `160000` gitlink

@@ -2,7 +2,7 @@
 
 > **Parts of this file were untrue of this port (audit [F-27](../spec/databases/audit.md#f-27)).**
 > The REST-server and CLI entries were misattributed ancestor-project work:
-> the server is [`fhir-loco`](../fhir-loco/), a separate crate that mounts
+> the server is [`fhir-axum`](../fhir-axum/), a separate crate that mounts
 > this port, and there is no CLI (`C0.17`, `C0.18`). Class 1 was resolved
 > 2026-08-06 by **deleting** those entries — each is now a one-line tombstone
 > keeping its task id, because unticking would have asserted that this port
@@ -25,7 +25,7 @@ criterion. Order within a milestone is roughly dependency order.
 
 - [x] **T1 Workspace scaffold.** Cargo workspace per plan D14
   (`fhir-sqlite-map`, `fhir-sqlite-gen`, `fhir-sqlite-store`; the ancestor
-  plan's server crate became [`fhir-loco`](../fhir-loco/)),
+  plan's server crate became [`fhir-axum`](../fhir-axum/)),
   CI (fmt, clippy, test — SQLite-only, no service container).
   *Done:* `.github/workflows/ci.yml`; tests self-skip without inputs.
 - [x] **T2 Spec-package ingestion.** profiles-resources.json +
@@ -62,7 +62,7 @@ criterion. Order within a milestone is roughly dependency order.
   1.18 ms reads) were `fhir-postgresql`'s — this port has no bench harness,
   a recorded gap (**F-64**).
 - **T8.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the
-  server is [fhir-loco](../fhir-loco/), and no port has a CLI (**F-27**).
+  server is [fhir-axum](../fhir-axum/), and no port has a CLI (**F-27**).
 - [x] **T9 Round-trip property tests.** Map-driven random-resource
   generator (deterministic SplitMix64 seeds — no proptest dependency):
   deep recursion, sparse primitive arrays with extensions, nested
@@ -130,10 +130,10 @@ criterion. Order within a milestone is roughly dependency order.
   `LIKE` over the Rust-folded `_norm` column (T43); the
   `ILIKE`/`text_pattern_ops` note here was PostgreSQL's too.
 
-## M4 — REST server: **moved to `fhir-loco`**
+## M4 — REST server: **moved to `fhir-axum`**
 
 The REST server exists. It is **not** in this port and never will be: it is a
-separate crate, [`fhir-loco`](../fhir-loco/), built on Loco.rs, Axum, Tokio and
+separate crate, [`fhir-axum`](../fhir-axum/), built on Axum, Axa, Tokio and
 Hyper, and it currently mounts over `fhir-sqlite`.
 
 That resolves what **F-27** class 1 recorded as undecided. These milestones were
@@ -143,7 +143,7 @@ therefore correct, and unticking them would have been wrong: it would have
 asserted that this port is going to grow a server, which it is not
 (`C0.17`, `C0.18`).
 
-What `fhir-loco` serves today:
+What `fhir-axum` serves today:
 
 | Route | Methods |
 | --- | --- |
@@ -157,14 +157,14 @@ Authentication is PASETO v4.public, and there is no unauthenticated mode.
 
 **What this port owes the server** is the store API it calls, which is
 everything in M1–M3 and M6–M7 below. If you came here looking for endpoint
-work, it is in `fhir-loco`.
+work, it is in `fhir-axum`.
 
 ## M5 — R4 and R3
 
 > **Ledger drift, needs a human call.** T21 and T22 are unchecked, but T7
 > records a full-corpus live round trip of 7,396/7,396 across r3/r4/r5, the
 > README claims all three corpora round-trip losslessly, and
-> [`fhir-loco`](../fhir-loco/) loads all three maps at startup (T23,
+> [`fhir-axum`](../fhir-axum/) loads all three maps at startup (T23,
 > redirected — not `fhir-sqlite serve`, which does not exist). Either the
 > boxes are stale or the README overstates. Since the spec is meant to be
 > the source of truth, reconcile before release rather than after.
@@ -175,7 +175,7 @@ work, it is in `fhir-loco`.
 - [ ] **T22 R3 artifacts.** Same for 3.0.2.
   *Accept:* full R3 examples corpus round-trips live; REST suite green on
   `/r3`.
-- [x] **T23 Multi-version serve.** *Done, in [`fhir-loco`](../fhir-loco/),
+- [x] **T23 Multi-version serve.** *Done, in [`fhir-axum`](../fhir-axum/),
   not here.* It loads `r3`, `r4` and `r5` maps at startup and routes on
   `/{version}/…`; this port supplies the store it reads. Not `fhir-sqlite
   serve`, which does not exist (`C0.18`).
@@ -186,15 +186,15 @@ work, it is in `fhir-loco`.
   work; there is no `validate` build feature, no `load --validate`, and no
   `validate_tests` here — the `fhir` crate is not a dependency of any port
   crate (**F-27**).
-- [x] **T-graceful.** *Belongs to [`fhir-loco`](../fhir-loco/).* Shutdown
+- [x] **T-graceful.** *Belongs to [`fhir-axum`](../fhir-axum/).* Shutdown
   is the server's concern, and Loco owns the signal handling; a library
   has no process to shut down.
 
 - **T24.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (/health, /ready, /metrics, X-Request-Id); the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - **T25.** — removed 2026-08-06: misattributed ancestor (server
-  pool/timeout) work; the server is [fhir-loco](../fhir-loco/) (**F-27**).
+  pool/timeout) work; the server is [fhir-axum](../fhir-axum/) (**F-27**).
   SQLite has no `statement_timeout` and no pool; the store's real timeout
   knob is `busy_timeout` = 30 s (`sqlite.rs:170`).
 - [x] **T26 Migrations + upgrade.** `init` stores the map asset in
@@ -207,7 +207,7 @@ work, it is in `fhir-loco`.
   reduced install upgrades to full, data survives, re-upgrade no-ops,
   downgrade guarded then forced.
 - **T27.** — removed 2026-08-06: misattributed ancestor (TLS serve/bind
-  guard) work; the server is [fhir-loco](../fhir-loco/) (**F-27**). A SQLite
+  guard) work; the server is [fhir-axum](../fhir-axum/) (**F-27**). A SQLite
   file has no connection to encrypt, so `O10.7` is vacuous here — see T32
   for the honest statement of what displaces it.
 - [ ] **T28 Benchmarks + regression gate.** Unticked 2026-08-06: the "gated
@@ -283,21 +283,21 @@ guarantees, P2 items are reach.
   (`M14.32`). The `PrincipalPolicy`, `--trust-proxy`, `--require-principal`
   and `Audit::cli()` claims were the ancestor server/CLI's (**F-27**): the
   principal is a caller-supplied value type (`fhir-store::Audit`), and
-  verifying it is `fhir-loco`'s job.
+  verifying it is `fhir-axum`'s job.
 - **T35.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (`--base-url`, forwarded headers); the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - **T36.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (Bundle precondition handling); the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - **T37.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
-  (`rewrite_refs`); the server is [fhir-loco](../fhir-loco/) (**F-27**).
+  (`rewrite_refs`); the server is [fhir-axum](../fhir-axum/) (**F-27**).
 - **T38.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work;
   `valid_fhir_id` exists nowhere in this port; the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - **T39.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (PHI response headers, CORS); the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - [x] **T40 Diagnostics hygiene (A7.11).** *Done (store half):* `StoreError`
   distinguishes `Unsupported` (client-safe: names the caller's own
   parameter, or the operation the port honestly declines — e.g.
@@ -305,7 +305,7 @@ guarantees, P2 items are reach.
   Search-compilation errors are `Unsupported`, so the honest "this
   parameter is not supported" messages survive. The OperationOutcome and
   incident-id HTTP mapping this entry used to describe is the server's,
-  i.e. [`fhir-loco`](../fhir-loco/)'s (**F-27**).
+  i.e. [`fhir-axum`](../fhir-axum/)'s (**F-27**).
 
 ### P1 — missing guarantees
 
@@ -317,7 +317,7 @@ guarantees, P2 items are reach.
   `tests/audit_async.rs` never existed in this port — they were the
   ancestor server's (**F-27**, `PR12.6`); whether a disclosure is recorded
   before the response is released is the caller's
-  ([`fhir-loco`](../fhir-loco/)'s) decision.
+  ([`fhir-axum`](../fhir-axum/)'s) decision.
 
 - [x] **T42 Tamper-evident history (M3.16, M3.17).** `prev_hash`/`row_hash`
   chain per resource id, per-table `BEFORE UPDATE`/`BEFORE DELETE` triggers
@@ -393,12 +393,12 @@ guarantees, P2 items are reach.
 
 - **T44.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (edge limit flags; `tests/edge_limits.rs` does not exist); the server is
-  [fhir-loco](../fhir-loco/) (**F-27**).
+  [fhir-axum](../fhir-axum/) (**F-27**).
 - **T45.** — removed 2026-08-06: misattributed ancestor (REST/CLI) work
   (`--admin-bind`, the `fhir_sqlite_request_latency_seconds` histogram);
-  the server is [fhir-loco](../fhir-loco/) (**F-27**).
+  the server is [fhir-axum](../fhir-axum/) (**F-27**).
 - [x] **T46 Honest CapabilityStatement (A7.12).** *In
-  [`fhir-loco`](../fhir-loco/)* — `GET /{version}/metadata`, generated from
+  [`fhir-axum`](../fhir-axum/)* — `GET /{version}/metadata`, generated from
   the map this port produces.
 
   Corrected 2026-08-03: it declared `read`, `vread` and `search-type` while
@@ -627,7 +627,7 @@ PostgreSQL implementation, not new ground.
   `BEGIN IMMEDIATE`.
 
 - [x] **T64b HTTP server wired to the SQLite store.** All three blockers
-  cleared, and **[`fhir-loco`](../fhir-loco/)** now answers requests from a
+  cleared, and **[`fhir-axum`](../fhir-axum/)** now answers requests from a
   SQLite file. Not `fhir-sqlite serve` — no such binary exists (`C0.18`); the
   work is real, the name in this entry was the ancestor project's.
   Verified by starting the binary and curling it, not by unit tests:

@@ -5,7 +5,7 @@ repository serve today, and which does it refuse?** It is derived by hand from
 two sources, and where it disagrees with either, the source is right and this
 page is the defect:
 
-- the HTTP surface's requirements, [`fhir-loco/spec/02-endpoints.md`](../fhir-loco/spec/02-endpoints.md)
+- the HTTP surface's requirements, [`fhir-axum/spec/02-endpoints.md`](../fhir-axum/spec/02-endpoints.md)
   (`SV2.x`), and
 - the database ports' [conformance matrix](../spec/databases/conformance-matrix.md)
   and [search section](../spec/databases/06-search.md) (`P6.x`).
@@ -23,19 +23,19 @@ verified per feature.
 
 ## FHIR versions
 
-| Release | Model (`fhir/`) | Schema in each port | Served by `fhir-loco` |
+| Release | Model (`fhir/`) | Schema in each port | Served by `fhir-axum` |
 | --- | :-: | :-: | :-: |
 | R3 (`r3`) | • | • (`S1.1`) | • |
 | R4 (`r4`) | • | • (`S1.1`) | • |
 | R5 (`r5`) | • | • (`S1.1`) | • |
 
-`fhir-loco` mounts the versions the process was configured with and answers a
+`fhir-axum` mounts the versions the process was configured with and answers a
 request for an unmounted version by saying which are mounted (`SV2.2`). It
 serves one backend per process: `fhir-sqlite` (default) or `fhir-postgresql`
-(`fhir-loco/spec/01-scope-and-conformance.md`). The other four ports are
+(`fhir-axum/spec/01-scope-and-conformance.md`). The other four ports are
 libraries without a mounted HTTP surface.
 
-## RESTful interactions (`fhir-loco`, route table `SV2.1`)
+## RESTful interactions (`fhir-axum`, route table `SV2.1`)
 
 | Interaction | Status | Notes |
 | --- | :-: | --- |
@@ -120,7 +120,7 @@ above are served *with*; the per-port detail belongs to the matrix.
 | `export` store operation | — | — | — | — | — | — |
 
 **Consequence:** the conditional, audited and type/system-history endpoints
-above can be exercised only against the two backends `fhir-loco` mounts
+above can be exercised only against the two backends `fhir-axum` mounts
 (`fhir-postgresql`, `fhir-sqlite`). The other four ports have no HTTP surface
 and lack the store operations those endpoints need. Conformance level per
 port (Reference / Store) is in the matrix and is not repeated here; it is a

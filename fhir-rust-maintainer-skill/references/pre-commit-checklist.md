@@ -3,7 +3,7 @@
 ## Local checks
 
 ```sh
-cd fhir-<engine>              # or fhir/, fhir-store/, fhir-loco/
+cd fhir-<engine>              # or fhir/, fhir-store/, fhir-axum/
 cargo build
 cargo test                    # passes with no database; proves little on its own
 scripts/db.sh up              # start that port's engine in a container
@@ -16,7 +16,7 @@ scripts/db.sh test            # the real gate: snapshot isolation, row locks,
 Integration tests are **folded**: one `tests/main.rs` per crate, with modules
 at `tests/main/<stem>.rs` wired in by `#[path = "main/<stem>.rs"] mod <stem>;`.
 Run one module with `cargo test --test main -- <module>::`; there is no
-`--test <stem>` target any more (`fhir-loco` is the exception and keeps
+`--test <stem>` target any more (`fhir-axum` is the exception and keeps
 `--test pg_backend`). A new test file means a new `mod` line in that crate's
 `main.rs`, and in the gen crate a new entry in `GEN_TESTS` in
 `scripts/check-shared-core.sh`.
@@ -79,7 +79,7 @@ both resolved and shouldn't be revived:
   `git@github.com:fhir-rust/fhir-rust.git`.
 - The old `fhir-store/`-nested-repository warning (**F-37**) was about a
   *different* directory that used to carry this name (the HTTP surface,
-  since renamed `fhir-loco/`, **F-45**) — the persistence-core crate that
+  since renamed `fhir-loco/` (now `fhir-axum/`), **F-45**) — the persistence-core crate that
   holds the name `fhir-store` today has never had a nested `.git`
   (**F-72**, verified 2026-08-04: `git ls-files fhir-store/` lists its
   files tracked normally, no `160000` gitlink entries in the index).

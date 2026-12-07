@@ -98,7 +98,7 @@ jobs:
         with:
           toolchain: stable
       # O10.11: a published version must match the source that claims it.
-      # This crate had no such check at all until F-102 — like fhir-loco, it
+      # This crate had no such check at all until F-102 — like fhir-axum, it
       # never had one, unlike the six database ports.
       - name: Compare each published version against this tree
         run: ../scripts/check-published-match.sh --diff fhir-store

@@ -38,7 +38,7 @@ grep -n "image:" .github/workflows/fhir-<engine>-ci.yml
 ```
 
 Since the **F-49** consolidation, family CI files live at the repo root
-(`fhir-<port>-ci.yml` per port, plus `fhir-ci.yml`, `fhir-loco-ci.yml`,
+(`fhir-<port>-ci.yml` per port, plus `fhir-ci.yml`, `fhir-axum-ci.yml`,
 `fhir-store-ci.yml`), path-filtered to their family. There is no per-port
 `fhir-<engine>/.github/workflows/` directory any more — that path is always
 empty post-F-49, not merely sometimes empty, so the root-level file above is

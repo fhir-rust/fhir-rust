@@ -320,7 +320,7 @@ chain, append-only history, erasure with tombstone), `PR12.4`–`PR12.6`
 **Missing.** A statement addressed to the person who actually asks. What exists
 is written *for a specification auditor*, in requirement-id language, lives
 three levels down in `doc/`, and covers **the six ports only** — not the model
-crate, not `fhir-store`, not `fhir-loco`. The people who will ask are a
+crate, not `fhir-store`, not `fhir-axum`. The people who will ask are a
 hospital's privacy officer, a security reviewer filling in a vendor
 questionnaire, and a CTO deciding whether depending on this creates an
 obligation. None of them will find `doc/trust-boundary.md`, and none of them
@@ -344,7 +344,7 @@ reads `PR12.5` as an answer.
   column; it is the honest core of the document.
 - **The four families' differing posture** — the model crate touches no
   database and no I/O at all, which is a materially different answer from a
-  store's, and `fhir-loco` is different again.
+  store's, and `fhir-axum` is different again.
 - **The explicit non-claim**: these are components, not certified systems.
   §13 already says it well — *"they cannot make a deployment compliant, but they
   must not be the reason a deployment cannot be"* — and that sentence should be
@@ -377,7 +377,7 @@ a claim-accuracy clause). The gap analysis follows.
 the green gate as a command table, a pointer to `AGENTS.md` and `spec/`.
 
 **Missing.** The same at the repository root, and anything at all in the six
-ports, `fhir-store`, and `fhir-loco`. A root file also has to carry what the
+ports, `fhir-store`, and `fhir-axum`. A root file also has to carry what the
 model crate's does not: **the five rules from [`AGENTS.md`](../../AGENTS.md)**,
 and above all **rule 2 — the shared core is one file appearing six times, and
 `./scripts/check-shared-core.sh` gates it.** A first-time contributor who edits
@@ -458,7 +458,7 @@ readers, and neither is a status page:
 1. **To segment A, "conformance statement" is a FHIR artefact.** It means a
    machine-readable **`CapabilityStatement`**: which releases, which resource
    types, which interactions, which search parameters, which `_include`s.
-   `fhir-loco` serves one (`SV2.8`–`SV2.11`, corrected under **F-57**) — but
+   `fhir-axum` serves one (`SV2.8`–`SV2.11`, corrected under **F-57**) — but
    the *libraries*, which are what we are promoting, publish no statement of
    coverage in any form a tool can read. For a project whose pitch is
    completeness of coverage, that is a conspicuous absence, and generating one
@@ -472,7 +472,7 @@ readers, and neither is a status page:
    validation yes, terminology no, profile/IG no; search parameters compiled
    from the official `SearchParameter` definitions with per-port exceptions;
    **and no Inferno run has ever been performed** — which §13 already records
-   for `fhir-loco` and which must be said out loud rather than left for a
+   for `fhir-axum` and which must be said out loud rather than left for a
    reviewer to discover.
 
 **What it must contain.** One page stating, for each family and each port:

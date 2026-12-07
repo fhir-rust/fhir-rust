@@ -8,7 +8,7 @@
 [![fhir-mariadb](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mariadb-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mariadb-ci.yml)
 [![fhir-mssql](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml)
 [![fhir-oracle](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml)
-[![fhir-loco](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-loco-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-loco-ci.yml)
+[![fhir-axum](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-axum-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-axum-ci.yml)
 [![gates](https://github.com/fhir-rust/fhir-rust/actions/workflows/gates.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/gates.yml)
 [![security](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-security.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-security.yml)
 
@@ -23,7 +23,7 @@ International — see [Trademarks](#trademarks) below.*
 | **Model** | FHIR® R2/R3/R4/R4B/R5/R6 as serde-serializable Rust types, generated from the official specification packages, one cargo feature per release | [`fhir/`](fhir/) |
 | **Persistence core** | the engine-agnostic half of storage: audit chain, attribution, result types | [`fhir-store/`](fhir-store/) |
 | **Databases** | those resources stored as **real relational tables**, six SQL engines | [`fhir-postgresql/`](fhir-postgresql/) + 5 siblings |
-| **HTTP surface** | a FHIR RESTful API server over one of those stores | [`fhir-loco/`](fhir-loco/) |
+| **HTTP surface** | a FHIR RESTful API server over one of those stores | [`fhir-axum/`](fhir-axum/) |
 
 They stack in one direction: the model knows nothing about databases, the
 database ports carry no HTTP or CLI, and the server adds only status codes.
@@ -59,7 +59,7 @@ requirement, and it is the document to read before choosing one.
 > no store at all ([`spec/audit.md`](spec/databases/audit.md) **F-01**, fixed).
 >
 > The per-port `book/` directories were rewritten on 2026-08-03: each names its
-> own engine and attributes every `serve`/endpoint to `fhir-loco`
+> own engine and attributes every `serve`/endpoint to `fhir-axum`
 > (**F-56**). The [conformance matrix](spec/databases/conformance-matrix.md) is
 > the status document to trust, and [`spec/databases/audit.md`](spec/databases/audit.md)
 > is the live register of open and closed findings.
@@ -93,14 +93,14 @@ value types every port's operations return. It links no driver and opens no
 socket. It exists because `chain.rs` alone was 618 lines byte-identical in all
 six ports, and unwatched by the shared-core gate.
 
-[`fhir-loco/`](fhir-loco/) is a FHIR RESTful API server — Loco, Axum, Tokio and
+[`fhir-axum/`](fhir-axum/) is a FHIR RESTful API server — Axum, Axa, Tokio and
 Hyper — over `fhir-sqlite`. The ports deliberately ship no
 server so that a program wanting FHIR storage does not also acquire a web
 framework; this is where that surface lives, and its job is narrow: translate
 HTTP to store calls and get the status codes right, so that a resource which was
 deleted answers `410 Gone` and one that never existed answers `404 Not Found`.
 
-It has its own specification, `fhir-loco/spec/`, ids `SV1.x`–`SV4.x`, added
+It has its own specification, `fhir-axum/spec/`, ids `SV1.x`–`SV4.x`, added
 2026-08-03 — the gap that finding **F-58** tracked is closed, recorded in
 [`spec/index.md`](spec/index.md#gaps) and
 [`spec/databases/audit.md`](spec/databases/audit.md). Those externally visible
@@ -155,7 +155,7 @@ the whole generator — is byte-identical across all six.
 The ports are **libraries**: no CLI, and no server crate *in any port*
 ([`C0.17`](spec/databases/00-conformance.md),
 [`C0.18`](spec/databases/00-conformance.md)). The REST server is a separate
-crate — [`fhir-loco`](fhir-loco/), on Loco.rs, Axum, Tokio and Hyper — which
+crate — [`fhir-axum`](fhir-axum/), on Axum, Axa, Tokio and Hyper — which
 mounts a FHIR API over a store.
 
 SQLite needs no server, so it is the shortest path to a working store:
@@ -238,7 +238,7 @@ than implied ([§12](spec/databases/12-trust-principal-and-audit.md)):
 
 | Guaranteed here | Your deployment must provide |
 | --- | --- |
-| Attribution on every write | Authentication — unless you run [`fhir-loco`](fhir-loco/), which verifies a PASETO v4.public token on every request and has no unauthenticated mode |
+| Attribution on every write | Authentication — unless you run [`fhir-axum`](fhir-axum/), which verifies a PASETO v4.public token on every request and has no unauthenticated mode |
 | A disclosure record on every read | Authorization, scopes, compartments, consent |
 | Tamper-evident history (SHA-256 + SHA3-256, optional HMAC) | TLS termination |
 | Append-only history enforced in the database | Rate limiting per identity |

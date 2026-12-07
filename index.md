@@ -6,7 +6,7 @@ this is the fastest route; if you do not, start with
 
 The repository holds four families: the **model** crate ([`fhir/`](fhir/)), the
 **persistence core** ([`fhir-store/`](fhir-store/)), the six **database** ports
-(`fhir-<engine>/`), and the **HTTP surface** ([`fhir-loco/`](fhir-loco/)). Most
+(`fhir-<engine>/`), and the **HTTP surface** ([`fhir-axum/`](fhir-axum/)). Most
 of this page is about the database ports, which are the largest; the other three
 have their own sections at the end. [`spec/index.md`](spec/index.md) is the root of every specification and
 says which one governs which code.
@@ -164,16 +164,16 @@ the shared-core gate did not watch it (**F-45**).
 
 ## The HTTP surface
 
-[`fhir-loco/`](fhir-loco/) — a FHIR RESTful API server (Axum, Loco) over
+[`fhir-axum/`](fhir-axum/) — a FHIR RESTful API server (Axum, Axa) over
 `fhir-sqlite`. The database ports carry no server of their own by design
 (`C0.17`), and this is where that surface lives.
 
 | | |
 | --- | --- |
-| [README](fhir-loco/README.md) | endpoints, running it, what belongs where |
-| [plan](fhir-loco/plan.md) | its design decisions, and the open ones (`$export`) |
-| [tasks](fhir-loco/tasks.md) | its work breakdown |
-| Specification | [`fhir-loco/spec/index.md`](fhir-loco/spec/index.md) — 4 sections, ids `SV1.x`–`SV4.x` |
+| [README](fhir-axum/README.md) | endpoints, running it, what belongs where |
+| [plan](fhir-axum/plan.md) | its design decisions, and the open ones (`$export`) |
+| [tasks](fhir-axum/tasks.md) | its work breakdown |
+| Specification | [`fhir-axum/spec/index.md`](fhir-axum/spec/index.md) — 4 sections, ids `SV1.x`–`SV4.x` |
 
 ## Reading order, if you have an hour
 

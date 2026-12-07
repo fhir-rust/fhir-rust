@@ -14,7 +14,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-all=(fhir fhir-store fhir-loco fhir-mariadb fhir-mssql fhir-mysql fhir-oracle fhir-postgresql fhir-sqlite)
+all=(fhir fhir-store fhir-axum fhir-mariadb fhir-mssql fhir-mysql fhir-oracle fhir-postgresql fhir-sqlite)
 if [[ $# -eq 0 ]]; then set -- fhir-store; elif [[ "$1" == all ]]; then set -- "${all[@]}"; fi
 
 for ws in "$@"; do
@@ -23,7 +23,7 @@ for ws in "$@"; do
     cd "$root/$ws"
     serial=()
     case "$ws" in
-      fhir | fhir-store | fhir-loco) ;;
+      fhir | fhir-store | fhir-axum) ;;
       fhir-sqlite) serial=(-- --test-threads=1) ;;
       fhir-mariadb | fhir-mssql | fhir-mysql | fhir-oracle | fhir-postgresql)
         engine="${ws#fhir-}"

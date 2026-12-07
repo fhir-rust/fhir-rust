@@ -78,7 +78,7 @@ def all_markdown():
     return sorted(out)
 
 FILES = all_markdown()
-LIB_RS = ["fhir/src/lib.rs", "fhir-store/src/lib.rs", "fhir-loco/src/lib.rs"] + \
+LIB_RS = ["fhir/src/lib.rs", "fhir-store/src/lib.rs", "fhir-axum/src/lib.rs"] + \
     sorted(glob.glob("fhir-*/crates/fhir-*-store/src/lib.rs"))
 
 def rust_doc_prose(text):

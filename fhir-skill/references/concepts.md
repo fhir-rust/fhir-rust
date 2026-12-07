@@ -65,7 +65,7 @@ a field that only exists in one release doesn't leak into another.
 `create`, `read`, `vread`, `update`, `delete`, `history`, `search` — a FHIR
 server's capabilities are usually described as which of these it supports on
 which resource types. This repository's HTTP surface,
-[`fhir-loco`](../../fhir-loco/), implements this vocabulary directly (see its
+[`fhir-axum`](../../fhir-axum/), implements this vocabulary directly (see its
 own docs for exact endpoints and status codes); the database ports
 underneath expose the same operations as a Rust API (`put`, `get`, `delete`,
 `history`, `vread`, `search`, …) without an HTTP layer, so the same

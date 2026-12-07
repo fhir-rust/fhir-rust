@@ -24,7 +24,7 @@ is editorial and is applied in `README.md` and `NEWS.md` rather than gated; a
 script cannot tell which usage is dominant.
 
 **Also covered since 2026-08-26:** the rustdoc of the nine top-level crate
-roots (`fhir`, `fhir-store`, `fhir-loco`, and the six ports' `-store`
+roots (`fhir`, `fhir-store`, `fhir-axum`, and the six ports' `-store`
 crates) — the script extracts doc-comment prose, `er7-rust`'s
 `prose_rust_docs` approach, and applies the same two rules to what docs.rs
 renders.

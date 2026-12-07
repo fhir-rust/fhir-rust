@@ -87,9 +87,9 @@ export function routeFor(path) {
 		case 'fhir/spec/README.md':
 			return '/model/spec/about/';
 		// The HTTP surface and the shared persistence core.
-		case 'fhir-loco/README.md':
+		case 'fhir-axum/README.md':
 			return '/server/';
-		case 'fhir-loco/spec/index.md':
+		case 'fhir-axum/spec/index.md':
 			return '/server/spec/';
 		case 'fhir-store/README.md':
 			return '/store/';
@@ -102,7 +102,7 @@ export function routeFor(path) {
 	if (spec) return `/spec/${spec[1]}/`;
 	const model = /^fhir\/spec\/([\w.-]+)\.md$/.exec(path);
 	if (model) return `/model/spec/${model[1]}/`;
-	const server = /^fhir-loco\/spec\/([\w.-]+)\.md$/.exec(path);
+	const server = /^fhir-axum\/spec\/([\w.-]+)\.md$/.exec(path);
 	if (server) return `/server/spec/${server[1]}/`;
 	const example = /^examples\/([\w.-]+)\.md$/.exec(path);
 	if (example) return `/examples/${example[1]}/`;

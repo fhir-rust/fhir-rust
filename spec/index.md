@@ -27,7 +27,7 @@ conformance model.
 | **Model** | [`fhir/`](../fhir/) | [`fhir/spec/index.md`](../fhir/spec/index.md) — 14 sections | `R1.x`–`R14.x` | specified, versioned (see [`fhir/Cargo.toml`](../fhir/Cargo.toml) for the current version) |
 | **Persistence core** | [`fhir-store/`](../fhir-store/) | governed by [`spec/databases/`](databases/index.md) — `M3.16`, `PR12.x` | shares the database ids | specified |
 | **Databases** | [`fhir-postgresql/`](../fhir-postgresql/) and five sibling ports | [`spec/databases/index.md`](databases/index.md) — sections 0–16 | see table below | specified, pre-release |
-| **HTTP surface** | [`fhir-loco/`](../fhir-loco/) | [`fhir-loco/spec/index.md`](../fhir-loco/spec/index.md) — 4 sections | `SV1.x`–`SV4.x` | specified 2026-08-03 |
+| **HTTP surface** | [`fhir-axum/`](../fhir-axum/) | [`fhir-axum/spec/index.md`](../fhir-axum/spec/index.md) — 4 sections | `SV1.x`–`SV4.x` | specified 2026-08-03 |
 
 They compose in one direction only:
 
@@ -41,7 +41,7 @@ fhir-store/           the engine-agnostic half of persistence: audit chain,
 fhir-<engine>/        those resources shredded into real relational tables
    │                  (no HTTP, no CLI — C0.17, C0.18)
    ▼
-fhir-loco/            an HTTP surface over one of those stores
+fhir-axum/            an HTTP surface over one of those stores
 ```
 
 Nothing lower in that stack may depend on something higher. A requirement about
@@ -142,14 +142,14 @@ libraries. The numbering keeps the gap rather than renumbering, so `V9.2` still
 means what it meant. Section **13** is a compliance mapping table and defines no
 requirements of its own.
 
-### HTTP surface — `fhir-loco/spec/`
+### HTTP surface — `fhir-axum/spec/`
 
 | Prefix | Section | Subject |
 | --- | --- | --- |
-| `SV1` | [1](../fhir-loco/spec/01-scope-and-conformance.md) | what the crate is, three conformance levels, honesty |
-| `SV2` | [2](../fhir-loco/spec/02-endpoints.md) | routes, status codes, `OperationOutcome`, CapabilityStatement |
-| `SV3` | [3](../fhir-loco/spec/03-trust-and-attribution.md) | PASETO, the principal, what the store is told |
-| `SV4` | [4](../fhir-loco/spec/04-operations.md) | limits, configuration, binding, logging |
+| `SV1` | [1](../fhir-axum/spec/01-scope-and-conformance.md) | what the crate is, three conformance levels, honesty |
+| `SV2` | [2](../fhir-axum/spec/02-endpoints.md) | routes, status codes, `OperationOutcome`, CapabilityStatement |
+| `SV3` | [3](../fhir-axum/spec/03-trust-and-attribution.md) | PASETO, the principal, what the store is told |
+| `SV4` | [4](../fhir-axum/spec/04-operations.md) | limits, configuration, binding, logging |
 
 `SV` collides with neither other family, deliberately — see the `R4` note below
 for what a shared prefix costs once ids are permanent.
@@ -213,8 +213,8 @@ in this repository all three have been wrong.
 Recorded here so that "no specification" is a stated fact rather than an
 oversight a reader has to infer:
 
-- ~~**`fhir-loco/` has no specification.**~~ **Closed 2026-08-03.** It now has
-  one: [`fhir-loco/spec/`](../fhir-loco/spec/index.md), ids `SV1.x`–`SV4.x`.
+- ~~**`fhir-axum/` has no specification.**~~ **Closed 2026-08-03.** It now has
+  one: [`fhir-axum/spec/`](../fhir-axum/spec/index.md), ids `SV1.x`–`SV4.x`.
   Every promise this gap listed — `410` versus `404`, `If-Match`,
   `_count`/`_offset`/`_total`, the CapabilityStatement — is now a numbered
   requirement that can be cited and shown to have regressed.
@@ -225,15 +225,15 @@ oversight a reader has to infer:
   them, because `C0.5` makes ids permanent.
 
   **Resolved the same day.** The owner chose the second of the two ways out:
-  `fhir-loco` has its own specification, and it restates the `[service]`
+  `fhir-axum` has its own specification, and it restates the `[service]`
   obligations under `SV` ids while citing the originals. The `[service]` markers
-  in §10 and §12 stay and now mean "binds `fhir-loco`, restated as `SV4.x`".
+  in §10 and §12 stay and now mean "binds `fhir-axum`, restated as `SV4.x`".
 
   What it does **not** meet is recorded at the `SV` id rather than in a list
   that drifts — the previous version of this list did drift, and named four
   requirements met weeks earlier as still unmet. As of 2026-09-03, only
-  `SV4.2` (no concurrency or in-flight limit — Loco 1.0.1 exposes neither) is
-  unmet; read `fhir-loco/spec/` directly for current status rather than
+  `SV4.2` (no in-flight limit that sheds load) is
+  unmet; read `fhir-axum/spec/` directly for current status rather than
   trusting this sentence as it ages.
 - **All six dialect annexes are still marked *proposed*** (`X15.9`), so none may
   be cited as evidence for a conformance level.

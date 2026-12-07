@@ -18,7 +18,7 @@ conformance model.
 | Model | [`fhir/`](fhir/) | [`fhir/spec/`](fhir/spec/index.md), ids `R1.x`–`R14.x` | [`fhir/AGENTS.md`](fhir/AGENTS.md) |
 | Persistence core | [`fhir-store/`](fhir-store/) | [`spec/databases/`](spec/databases/index.md) — `M3.16`, `PR12.x` | [`fhir-store/AGENTS.md`](fhir-store/AGENTS.md) |
 | Databases | `fhir-<engine>/` ×6 | [`spec/databases/`](spec/databases/index.md) | **this file**, plus each port's own `AGENTS.md` |
-| HTTP surface | [`fhir-loco/`](fhir-loco/) | [`fhir-loco/spec/`](fhir-loco/spec/index.md), ids `SV1.x`–`SV4.x` | [`fhir-loco/AGENTS.md`](fhir-loco/AGENTS.md) |
+| HTTP surface | [`fhir-axum/`](fhir-axum/) | [`fhir-axum/spec/`](fhir-axum/spec/index.md), ids `SV1.x`–`SV4.x` | [`fhir-axum/AGENTS.md`](fhir-axum/AGENTS.md) |
 
 They stack downward only: the model knows nothing about databases, the
 persistence core links no driver, the ports carry no HTTP or CLI, and the server
@@ -74,7 +74,7 @@ A consequence worth knowing: a change to the shared half now needs a
 price of the duplication being impossible rather than merely visible.
 
 There is **no server crate and no CLI crate** in any port (`C0.17`, `C0.18`).
-The REST server is a separate crate, [`fhir-loco`](fhir-loco/) — Loco.rs, Axum,
+The REST server is a separate crate, [`fhir-axum`](fhir-axum/) — Axum, Axa,
 Tokio, Hyper — mounted over `fhir-sqlite`. Endpoint work goes there, not into a
 port; a port's job is the store API the server calls.
 
@@ -97,7 +97,7 @@ were misattributed rather than unfinished.
    **Run it yourself before pushing.** `.github/workflows/gates.yml` at the
    root runs this and `scripts/check-doc-examples.sh` in CI, and since the
    F-49 consolidation (2026-08-06) every family's CI lives beside it at the
-   root too — `fhir-ci.yml`, one `<port>-ci.yml` per port, `fhir-loco-ci.yml`,
+   root too — `fhir-ci.yml`, one `<port>-ci.yml` per port, `fhir-axum-ci.yml`,
    `fhir-store-ci.yml` — each path-filtered to its family.
 3. **A dialect difference goes in the annex, by number** (`C0.12`). If the port
    cannot do what the core requires, write an `M14.x` departure that names the
@@ -197,7 +197,7 @@ rather than green (`T11.12`, `T11.13`). See [`agents/testing.md`](agents/testing
   nested-repository warning about `fhir-store/` (**F-37**) is also resolved,
   and for a more confusing reason than F-11: F-37 was about a *different*
   directory that used to carry this name — the HTTP surface, since renamed
-  `fhir-loco/` (**F-45**) — not the persistence-core crate that holds the
+  `fhir-loco/` (now `fhir-axum/`) (**F-45**) — not the persistence-core crate that holds the
   name today, which has never had a nested `.git` (verified 2026-08-04,
   **F-72**). Ask anyway; it is still someone else's decision when to push.
 
