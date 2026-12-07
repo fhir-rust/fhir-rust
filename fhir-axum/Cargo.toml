@@ -81,7 +81,7 @@ hex = "0.4"
 # snomed-rust's zero-dependency crates — RF2 loading (snomed-store) and the
 # FHIR terminology semantics (snomed-fhir). It pulls in nothing else, and
 # the dependency runs one way: snomed-rust never depends on this crate.
-snomed = "0.56.1"
+snomed = "0.58.0"
 
 [[bin]]
 name = "fhir_axum-cli"
