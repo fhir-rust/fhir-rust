@@ -32,7 +32,9 @@
   the searched range, so `birthdate=2018-06` misses a stored `2018` and
   `birthdate=2018-01-01` no longer matches it. `gt`, `ge` and `eb` use the end
   of the stored span, as they do for a Period end. A value with a time is a
-  point at its own precision. *Added 2026-12-06 (audit **F-119**).*
+  point at its own precision. *Added 2026-12-06 (audit **F-119**).* A search
+  value with a time MUST NOT be cut to a day to compare it with a date column.
+  *Added 2026-12-07 (audit **F-157**).*
 - **P6.2c** Token, `:exact`, `uri` and reference matching is exact: case,
   accents and composition distinguish values, whatever the engine's collation
   does by default. `Patient/A` never matches `Patient/a`.
