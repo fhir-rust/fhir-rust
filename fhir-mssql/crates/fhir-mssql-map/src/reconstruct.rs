@@ -547,7 +547,7 @@ fn prim_json(prim: Prim, text: &str) -> Result<Value, ShredError> {
             Value::Number(serde_json::Number::from(n))
         }
         Prim::Int64 => Value::String(text.to_string()),
-        Prim::Decimal => Value::Number(serde_json::Number::from_string_unchecked(text.to_string())),
+        Prim::Decimal => Value::Number(crate::value::number(text)?),
         Prim::Date | Prim::DateTime | Prim::Instant | Prim::Time | Prim::Str => {
             Value::String(text.to_string())
         }

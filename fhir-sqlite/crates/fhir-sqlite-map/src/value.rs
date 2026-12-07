@@ -11,6 +11,15 @@ use serde_json::{Map, Value};
 
 use crate::error::ShredError;
 
+/// The JSON number a stored text image spells, keeping its digits (`M3.6`).
+///
+/// An image that is not a JSON number is corrupt storage. It is refused, and
+/// the value is not echoed in the error (`A7.11`).
+pub(crate) fn number(text: &str) -> Result<serde_json::Number, ShredError> {
+    text.parse()
+        .map_err(|_| ShredError::integrity("bad numeric image"))
+}
+
 /// A typed leaf value. `Num` keeps the lexical form.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LeafVal {
@@ -55,7 +64,7 @@ impl LeafVal {
         Ok(match self {
             LeafVal::Null => Value::Null,
             LeafVal::Bool(b) => Value::Bool(*b),
-            LeafVal::Num(s) => Value::Number(serde_json::Number::from_string_unchecked(s.clone())),
+            LeafVal::Num(s) => Value::Number(number(s)?),
             LeafVal::Str(s) => Value::String(s.clone()),
         })
     }
@@ -404,6 +413,26 @@ mod tests {
             parse_reference("Patient/123/_history/2"),
             ParsedRef::Other(_)
         ));
+    }
+
+    #[test]
+    fn a_numeric_image_keeps_its_digits_or_is_refused() {
+        for image in [
+            "0",
+            "-0",
+            "-0.0",
+            "42",
+            "1.50",
+            "0.00010",
+            "18446744073709551616",
+            "3.141592653589793238462643383279",
+            "1e+400",
+        ] {
+            assert_eq!(number(image).unwrap().to_string(), image);
+        }
+        for image in ["", " 1", "1 ", ".5", "+1", "01", "1.", "NaN", "1,5", "{}"] {
+            assert!(number(image).is_err(), "{image:?}");
+        }
     }
 
     #[test]

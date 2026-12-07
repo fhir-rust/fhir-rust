@@ -268,7 +268,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fhir-sqlite-gen"
-version = "0.6.8"
+version = "0.6.9"
 dependencies = [
  "criterion",
  "fhir-sqlite-map",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.6.8"
+version = "0.6.9"
 dependencies = [
  "flate2",
  "fnv",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.6.8"
+version = "0.6.9"
 dependencies = [
  "fhir-sqlite-gen",
  "fhir-sqlite-map",

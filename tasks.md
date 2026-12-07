@@ -24,19 +24,21 @@ dialect annex for what works. Nothing here speaks for a port.
       `fhir-loco`).
 - [ ] Redeploy the website (the server pages moved).
 
-## Urgent: the ports do not build with `serde_json` 1.0.155 or later — found 2026-12-06
+## Urgent: release the `serde_json` fix — found 2026-12-06, fixed in source 2026-12-07
 
-- [ ] **Stop calling `serde_json::Number::from_string_unchecked`.** It is hidden,
-      test-only API that 1.0.155 (2026-12-06) moved into a trait. All six `-map`
-      crates call it (`value.rs`, `reconstruct.rs`), published versions included,
-      and require `serde_json = "1"`, so a fresh resolution of any port or of
-      `fhir-loco` should fail to compile. Seen in CI: the `fhir-mssql` shred fuzz
-      job. Workaround for users:
-      `cargo update -p serde_json --precise 1.0.154`.
-      The fix is shared core (six ports), must keep a decimal's text exactly
-      (`R4`), and needs new releases. Also check the failed
-      `repository gates` documentation-example job, which passes locally and is
-      probably the same cause.
+The published ports do not build with `serde_json` 1.0.155 or later: they call
+`Number::from_string_unchecked`. Workaround for users:
+`cargo update -p serde_json --precise 1.0.154`. All six ports now parse the
+stored text instead. They pass their live suites with 1.0.154. With 1.0.156
+(2026-12-07) every workspace builds, and the old code fails as reported.
+
+- [ ] **Publish the six ports** (postgresql 0.6.8, mysql 0.6.7, mariadb 0.6.7,
+      sqlite 0.6.9, mssql 0.6.8, oracle 0.6.6), then `fhir-axum` 0.4.0.
+- [ ] After the push, check the `fhir-mssql` shred fuzz job and the
+      `repository gates` documentation-example job. The second is only presumed
+      to have the same cause.
+- [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
+      `RUST_TEST_THREADS=1` is set, because the tests share one schema.
 
 ## Outside review of 2026-12-03 (Codex): assessment, 2026-12-04
 

@@ -12,6 +12,17 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.9 — Unreleased
+
+**Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate
+called `Number::from_string_unchecked`, a hidden function that release removed
+from `Number`. It now parses the stored text with `str::parse`, which keeps a
+decimal's digits (`M3.6`).
+
+**Changed:** a stored numeric value that is not a JSON number is now an
+integrity error on read. It was copied into the response before. No schema
+change or backfill.
+
 ## 0.6.8 — 2026-12-06
 
 **Fixed** (**F-119**, `P6.2i`): a point date written as `2018`, `2018-06` or `2018-06-15`

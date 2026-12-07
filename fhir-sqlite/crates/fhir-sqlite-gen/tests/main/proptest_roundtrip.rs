@@ -99,9 +99,7 @@ impl<'m> Gen<'m> {
                 (self.rng.below(2_000_001) as i64) - 1_000_000,
             )),
             Prim::Int64 => Value::String(((self.rng.next() as i64) / 2).to_string()),
-            Prim::Decimal => Value::Number(serde_json::Number::from_string_unchecked(
-                (*self.rng.pick(DECIMALS)).to_string(),
-            )),
+            Prim::Decimal => Value::Number(self.rng.pick(DECIMALS).parse().expect("a JSON number")),
             Prim::Date => Value::String((*self.rng.pick(DATES)).to_string()),
             Prim::DateTime | Prim::Instant => {
                 Value::String((*self.rng.pick(DATETIMES)).to_string())
@@ -132,9 +130,7 @@ impl<'m> Gen<'m> {
                 1 => {
                     m.insert(
                         "valueDecimal".to_string(),
-                        Value::Number(serde_json::Number::from_string_unchecked(
-                            (*self.rng.pick(DECIMALS)).to_string(),
-                        )),
+                        Value::Number(self.rng.pick(DECIMALS).parse().expect("a JSON number")),
                     );
                 }
                 2 => {
