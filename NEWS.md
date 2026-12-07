@@ -8,6 +8,18 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-07 — `fhir-axum` 0.4.0, and a security fix
+
+The server is renamed from `fhir-loco` to `fhir-axum` and published as 0.4.0,
+with the six database ports in new patch versions. **If you run the server,
+rebuild it with `serde_json` 1.0.157 or later:** with an earlier version an
+authenticated client can end the process with a request body (RUSTSEC-2026-0650).
+This includes `fhir-loco`, which gets no further versions. The ports also build
+again with current `serde_json`. Read [`CHANGELOG.md`](CHANGELOG.md) before
+upgrading.
+
+---
+
 ## 2026-12-04 — search and write-safety fixes released
 
 `fhir-store` 0.3.7, `fhir` 4.2.7, `fhir-core` 3.3.7, `fhir-sqlite` 0.6.7,

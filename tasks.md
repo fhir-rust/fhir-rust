@@ -14,7 +14,7 @@ dialect annex for what works. Nothing here speaks for a port.
 
 - [x] Rename and move from Loco to Axum with `axa` 0.25 (cooldown overridden for
       `axa` only, owner's instruction).
-- [ ] **Publish `fhir-axum` 0.4.0,** after the port crates below.
+- [x] **Publish `fhir-axum` 0.4.0:** done 2026-12-07.
 - [x] **`fhir-loco` on crates.io stays as it is:** no yank, no new release
       (owner, 2026-12-07).
 - [ ] **`fhir-store`'s README, AGENTS.md, CLAUDE.md, deny.toml and doc comments
@@ -38,9 +38,13 @@ stored text instead. They pass their live suites with 1.0.154. With 1.0.156
       resolution of a published store picks these up.
 - [x] **Hosted CI** passed on `e539b4c`, and the website was deployed
       (`7385e60` on `fhir-rust.github.io`).
-- [ ] **Publish the six `-gen` and `-store` crates, then `fhir-axum` 0.4.0.**
-      The publish-age limit blocks them until the owner approves the override.
-      Then date the changelogs, tag, and run `check-published-match.sh`.
+- [x] **Publish the six `-gen` and `-store` crates and `fhir-axum`:** done
+      2026-12-07 with the publish-age override. Tagged at `b078075`;
+      `check-published-match.sh` found 34 matched, 0 mismatched.
+- [x] **RUSTSEC-2026-0649 and -0650:** every lockfile holds `serde_json` 1.0.157.
+- [ ] **Assess the audit of 2026-12-07**
+      ([findings](docs/audits/codex/2026-12-07.md)): eight, three high. None is
+      checked or fixed here yet.
 - [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
       `RUST_TEST_THREADS=1` is set, because the tests share one schema.
 

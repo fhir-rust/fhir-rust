@@ -149,8 +149,7 @@ against a generated relational map rather than against Rust types.
 Hyper, over `fhir-sqlite` or `fhir-postgresql`:
 
 ```sh
-# not yet published as fhir-axum; from a checkout:
-cargo install --path fhir-axum
+cargo install fhir-axum
 ```
 
 Its endpoints, configuration and status-code behaviour are specified in
