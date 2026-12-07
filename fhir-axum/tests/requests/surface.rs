@@ -119,3 +119,31 @@ async fn a_cross_site_write_is_refused() {
     })
     .await;
 }
+
+/// RUSTSEC-2026-0650: a body that hides nesting inside `serde_json`'s private
+/// `RawValue` key is refused. Before `serde_json` 1.0.157 it overflowed the
+/// stack and ended the process.
+#[tokio::test]
+#[serial]
+async fn deeply_nested_raw_values_are_refused_not_fatal() {
+    let slash = '\\';
+    let mut body = "1".to_string();
+    for _ in 0..400 {
+        let text = format!("{}{body}{}", "[".repeat(120), "]".repeat(120))
+            .replace(slash, &format!("{slash}u005c"))
+            .replace('"', &format!("{slash}u0022"));
+        body = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let res = request
+            .post("/r5/Patient")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("content-type", "application/fhir+json")
+            .text(body)
+            .expect_failure()
+            .await;
+        assert_eq!(res.status_code(), 400, "{}", res.text());
+    })
+    .await;
+}

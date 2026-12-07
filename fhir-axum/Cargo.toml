@@ -40,7 +40,9 @@ serde = { version = "1", features = ["derive"] }
 # short form. `preserve_order` keeps object key order stable, which matters for
 # readable diffs and for byte-comparable responses.
 # See spec/serde-json-float-roundtrip-arbitrary-precision/.
-serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
+# 1.0.157 or later: RUSTSEC-2026-0649 and -0650, reachable through request
+# bodies because Axum turns on `raw_value`.
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 # Timestamps the Bulk Data manifest's transactionTime (SV2.15). Migrated from chrono to jiff.
 jiff = { version = "1.0", default-features = false, features = ["std"] }
 # Parses the If-None-Exist header's query-string criteria (SV2.14). Already in

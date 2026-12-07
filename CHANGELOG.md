@@ -31,6 +31,11 @@ with `axa` 0.25. See [its changelog](fhir-axum/CHANGELOG.md). `fhir-loco`
 The six ports build with `serde_json` 1.0.155 and later again. A stored numeric
 value that is not a JSON number is now an integrity error on read.
 
+**Security:** every lockfile holds `serde_json` 1.0.157 (RUSTSEC-2026-0649,
+RUSTSEC-2026-0650). An authenticated client could end the server process with a
+request body, in `fhir-axum` as built before this and in `fhir-loco`. Rebuild
+with 1.0.157 or later.
+
 ## 2026-12-06 — F-119 and F-151 to F-156, hybrid TLS, released
 
 `scripts/check-published-match.sh` now fails on a crate name that no manifest

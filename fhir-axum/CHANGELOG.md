@@ -11,6 +11,11 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.4.0 — 2026-12-07
 
+**Security:** requires `serde_json` 1.0.157 or later (RUSTSEC-2026-0649 and
+RUSTSEC-2026-0650). With an earlier version, an authenticated client could end
+the server process with a small, deeply nested request body. `fhir-loco` is
+affected too: run `cargo update -p serde_json` and rebuild.
+
 **Renamed from `fhir-loco`, and no longer built on Loco.** The crate is now plain
 Axum with [`axa`](https://crates.io/crates/axa) 0.25. The FHIR® API is
 unchanged except as listed here.
