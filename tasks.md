@@ -25,7 +25,35 @@ dialect annex for what works. Nothing here speaks for a port.
       `fhir-loco`).
 - [x] Redeploy the website (the server pages moved): done 2026-12-07.
 
-## Urgent: release the `serde_json` fix — found 2026-12-06, fixed in source 2026-12-07
+## Next: where work stopped, 2026-12-07
+
+Everything is released and pushed, and the website is deployed. In the order
+suggested:
+
+- [ ] **`fhir-mysql CI` is red on `a4027c9`** before any test runs: the "Install a
+      client" step fails because `apt-get install mysql-client` cannot configure
+      the runner's `mysql-server` (`dpkg` error), twice in a row. Likely fix in
+      `.github/workflows/fhir-mysql-ci.yml`: install only when `command -v mysql`
+      finds nothing. The same code passed this job on `46651fa`.
+- [ ] **Audit findings 4 to 8** of
+      [2026-12-07](docs/audits/codex/2026-12-07.md), not yet checked. Start with 4,
+      a malformed `If-Match` (`W/1`) that lets an update or delete through. Then:
+      the client sends `Content-Type: application/json`; `Decimal`'s `PartialOrd`
+      disagrees with its equality; a bad history version gets a non-FHIR® error
+      body; a malformed `_include` returns `200`.
+- [ ] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
+      (`ERROR 1213`), seen once in CI on 2026-12-07 in
+      `upgrade::a_write_during_a_reshred_is_not_undone`. That library code did
+      not change. Decide whether the store retries or the caller does.
+- [ ] `cargo doc -p fhir-core --all-features` fails under `-D warnings` on a
+      redundant explicit link.
+- [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
+      `RUST_TEST_THREADS=1` is set, because the tests share one schema.
+- [ ] `docs/audits/codex/testing.md` is in the working tree, untracked. It was not
+      written or read by the session that left this note; the owner decides
+      whether to commit it.
+
+## Released 2026-12-07: the `serde_json` fix, then three audit fixes
 
 The published ports do not build with `serde_json` 1.0.155 or later: they call
 `Number::from_string_unchecked`. Workaround for users:
@@ -49,17 +77,6 @@ stored text instead. They pass their live suites with 1.0.154. With 1.0.156
       `fhir-axum` 0.4.1 with those fixes: done 2026-12-07 with the publish-age
       override. Tagged at `a4027c9`; `check-published-match.sh` found 34 matched,
       0 mismatched.
-- [ ] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
-      (`ERROR 1213`), seen once in CI on 2026-12-07 in
-      `upgrade::a_write_during_a_reshred_is_not_undone`. That library code did
-      not change. Decide whether the store retries or the caller does.
-- [ ] **Audit findings 4 to 8,** not yet checked: a malformed `If-Match` accepted,
-      the client's `Content-Type`, `Decimal`'s partial order, a non-FHIR® error
-      body for a bad history version, and a malformed `_include`.
-- [ ] `cargo doc -p fhir-core --all-features` fails under `-D warnings` on a
-      redundant explicit link.
-- [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
-      `RUST_TEST_THREADS=1` is set, because the tests share one schema.
 
 ## Outside review of 2026-12-03 (Codex): assessment, 2026-12-04
 
