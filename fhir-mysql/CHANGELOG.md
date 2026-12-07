@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.7 — Unreleased
+## 0.6.7 — 2026-12-07
 
 **Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate
 called `Number::from_string_unchecked`, a hidden function that release removed

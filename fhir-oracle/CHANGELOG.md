@@ -25,7 +25,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.6 — Unreleased
+## 0.6.6 — 2026-12-07
 
 **Fixed:** the build broke with `serde_json` 1.0.155 and later. The map crate
 called `Number::from_string_unchecked`, a hidden function that release removed

@@ -22,11 +22,14 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
-## Unreleased — the server is `fhir-axum`
+## 2026-12-07 — the server is `fhir-axum`; the `serde_json` fix
 
 `fhir-loco` is renamed [`fhir-axum`](fhir-axum/) and moved from Loco to Axum
 with `axa` 0.25. See [its changelog](fhir-axum/CHANGELOG.md). `fhir-loco`
 0.3.13 stays on crates.io and gets no further versions.
+
+The six ports build with `serde_json` 1.0.155 and later again. A stored numeric
+value that is not a JSON number is now an integrity error on read.
 
 ## 2026-12-06 — F-119 and F-151 to F-156, hybrid TLS, released
 

@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.0 — Unreleased
+## 0.4.0 — 2026-12-07
 
 **Renamed from `fhir-loco`, and no longer built on Loco.** The crate is now plain
 Axum with [`axa`](https://crates.io/crates/axa) 0.25. The FHIR® API is
