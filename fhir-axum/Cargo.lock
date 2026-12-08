@@ -910,7 +910,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "4.2.9"
+version = "4.2.10"
 dependencies = [
  "convert_case",
  "fhir-core",
@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-axum"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "async-trait",
  "axa",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-core"
-version = "3.3.9"
+version = "3.3.10"
 dependencies = [
  "convert_case",
  "num-bigint 0.5.1",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-map"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "flate2",
  "fnv",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-store"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "deadpool-postgres",
  "fhir-postgresql-map",
@@ -1017,7 +1017,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "convert_case",
  "fhir-core",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "flate2",
  "fnv",
@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",
@@ -1086,7 +1086,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-store"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "getrandom 0.4.3",
  "hmac",

@@ -230,7 +230,7 @@ fn remove_orphans(
 }
 
 /// At boot: delete what a previous process left behind (see
-/// [`remove_orphans`]), then sweep expired jobs on a timer — every
+/// `remove_orphans`), then sweep expired jobs on a timer — every
 /// `min(ttl, 60 s)` — rather than only when the next kick-off happens to
 /// arrive, which on a quiet server could be never.
 ///
@@ -972,6 +972,41 @@ mod tests {
 
         let fail_resp = status(Path(("r5".into(), failed_id.clone()))).await;
         assert_eq!(fail_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        std::env::set_var("FHIR_AXUM_EXPORT_TTL_SECS", "not-a-number");
+        let bad_cfg_resp = status(Path(("r5".into(), running_id.clone()))).await;
+        assert_eq!(bad_cfg_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bad_cfg_bytes = axum::body::to_bytes(bad_cfg_resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let bad_cfg_text = String::from_utf8_lossy(&bad_cfg_bytes);
+        assert!(!bad_cfg_text.contains("not-a-number"), "{bad_cfg_text}");
+        std::env::set_var("FHIR_AXUM_EXPORT_TTL_SECS", "3600");
+
+        // Trigger the `absent` / retry log branch of `clean_up` on an unwritable parent.
+        let retry_dir = dir.join("locked-cleanup");
+        create_private_dir(&retry_dir).unwrap();
+        let sentinel = create_private_file(&retry_dir.join("phi.ndjson")).unwrap();
+        drop(sentinel);
+        let mut perms = std::fs::metadata(&retry_dir).unwrap().permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            perms.set_mode(0o500);
+            std::fs::set_permissions(&retry_dir, perms).unwrap();
+        }
+        lock_cleanups().insert("locked-job".into(), retry_dir.clone());
+        clean_up("locked-job", &retry_dir);
+        assert!(lock_cleanups().contains_key("locked-job"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mut restore = std::fs::metadata(&retry_dir).unwrap().permissions();
+            restore.set_mode(0o700);
+            std::fs::set_permissions(&retry_dir, restore).unwrap();
+        }
+        clean_up("locked-job", &retry_dir);
+        assert!(!lock_cleanups().contains_key("locked-job"));
 
         // Insert an expired job with TTL = 0 and run `sweep_expired`.
         std::fs::create_dir_all(dir.join("exp")).unwrap();

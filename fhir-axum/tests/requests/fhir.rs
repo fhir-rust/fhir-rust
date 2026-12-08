@@ -208,6 +208,48 @@ async fn an_unmounted_version_says_what_is_mounted() {
 
 #[tokio::test]
 #[serial]
+async fn vread_rejects_non_integer_vid_with_operation_outcome() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let auth = bearer("dr-who");
+        let res = request
+            .get("/r5/Patient/pat-1/_history/foo")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(res.status_code(), 400);
+        let ct = res
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.starts_with(FHIR_JSON), "content-type was {ct:?}");
+        let body = body_of(&res.text());
+        assert_eq!(body["resourceType"], "OperationOutcome");
+        assert!(
+            !res.text().contains("foo"),
+            "vread refusal must not echo submitted vid"
+        );
+
+        // Version routing check runs before vid parsing (`SV2.2`).
+        let res = request
+            .get("/r2/Patient/pat-1/_history/foo")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(res.status_code(), 404);
+        let body = body_of(&res.text());
+        assert_eq!(body["resourceType"], "OperationOutcome");
+        assert!(
+            body["issue"][0]["diagnostics"]
+                .as_str()
+                .is_some_and(|d| d.contains("r5")),
+            "expected version refusal before vid parse: {body}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn create_read_update_delete_round_trip() {
     store_ready().await;
     request(|request, _ctx| async move {
@@ -328,14 +370,65 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
         // An If-Match that is present but unparseable is an error, not a
         // shrug: a client asking for optimistic concurrency and not getting it
         // is worse off than one told no.
+        let seed = request
+            .put("/r5/Observation/abc")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &bearer("dr-who"))
+            .text(r#"{"resourceType":"Observation","id":"abc","status":"final","code":{"text":"Synthetic assay"}}"#)
+            .await;
+        assert!(
+            matches!(seed.status_code().as_u16(), 200 | 201),
+            "seed PUT failed: {} {}",
+            seed.status_code(),
+            seed.text()
+        );
+        let before_ver = body_of(&seed.text())["meta"]["versionId"]
+            .as_str()
+            .expect("versionId")
+            .to_string();
+
+        for bad in [
+            "not-a-version",
+            "W/1",
+            "\"1\"",
+            "1",
+            "W/\"1",
+            "W/1\"",
+            "W/\"+1\"",
+            "W/\"-1\"",
+            "W/\"\"",
+        ] {
+            let res = request
+                .put("/r5/Observation/abc")
+                .add_header("content-type", FHIR_JSON)
+                .add_header("authorization", &bearer("dr-who"))
+                .add_header("if-match", bad)
+                .text(r#"{"resourceType":"Observation","id":"abc","status":"amended","code":{"text":"Synthetic assay"}}"#)
+                .await;
+            assert_eq!(res.status_code(), 400, "If-Match={bad:?} must refuse");
+            let body = body_of(&res.text());
+            assert_eq!(body["resourceType"], "OperationOutcome");
+        }
+
+        // Duplicate If-Match headers must also refuse without mutating.
         let res = request
             .put("/r5/Observation/abc")
             .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
-            .add_header("if-match", "not-a-version")
-            .text(r#"{"resourceType":"Observation","id":"abc","status":"final"}"#)
+            .add_header("if-match", "W/\"1\"")
+            .add_header("if-match", "W/\"1\"")
+            .text(r#"{"resourceType":"Observation","id":"abc","status":"amended","code":{"text":"Synthetic assay"}}"#)
             .await;
-        assert_eq!(res.status_code(), 400);
+        assert_eq!(res.status_code(), 400, "duplicate If-Match must refuse");
+        let after = request
+            .get("/r5/Observation/abc")
+            .add_header("authorization", &bearer("dr-who"))
+            .await;
+        assert_eq!(
+            body_of(&after.text())["meta"]["versionId"],
+            before_ver,
+            "refused If-Match must not bump stored version"
+        );
     })
     .await;
 }
@@ -598,6 +691,15 @@ async fn includes_are_refused_by_name_never_dropped() {
             ("_include:iterate=Patient:link", "iterate"),
             ("_revinclude=Nonexistent:subject", "unknown resource type"),
             ("_include=Patient", "expected <type>:<param>"),
+            (
+                "_include=Patient:general-practitioner:",
+                "must not be empty",
+            ),
+            (
+                "_include=Patient:general-practitioner:NoSuchType",
+                "unknown target resource type",
+            ),
+            ("_include=Patient:general-practitioner:Binary", "not valid"),
         ] {
             let res = request
                 .get(&format!("/r5/Patient?{query}"))
@@ -978,12 +1080,37 @@ async fn a_read_keeps_stored_meta_and_adds_the_version() {
 /// succeed again once the log is writable. Fail-closed is the default (no
 /// `FHIR_AXUM_DISCLOSURE_FAIL_OPEN` in the test environment). Shown to fail
 /// (`T11.10`) with `disclose`'s refusal removed: the read returns 200.
+/// `PR12.5` / `SV3.12`: every disclosure site (read incl. 304/404/410, vread,
+/// conditional-create existing match, search, instance/type/system history,
+/// and `$export-file`) fails closed with 503 + `OperationOutcome` and no PHI
+/// when `log_access` cannot be recorded; succeeds when
+/// `FHIR_AXUM_DISCLOSURE_FAIL_OPEN` is enabled; and returns to fail-closed once
+/// restored. Shown to fail (`T11.10`) with `disclose`'s refusal removed.
 #[tokio::test]
 #[serial]
 async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
+    struct FailOpenReset;
+    impl Drop for FailOpenReset {
+        fn drop(&mut self) {
+            fhir_axum::controllers::fhir::set_disclosure_fail_open(false);
+        }
+    }
+
+    struct TriggerReset(std::path::PathBuf);
+    impl Drop for TriggerReset {
+        fn drop(&mut self) {
+            if let Ok(c) = rusqlite::Connection::open(&self.0) {
+                let _ = c.busy_timeout(std::time::Duration::from_secs(5));
+                let _ = c.execute_batch("DROP TRIGGER IF EXISTS test_deny_access_log;");
+            }
+        }
+    }
+
     store_ready().await;
+    let _reset = FailOpenReset;
     let r5 = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target/test-scratch/fhir-r5.sqlite");
+    let _trigger_reset = TriggerReset(r5.clone());
     let block = |on: bool| {
         let c = rusqlite::Connection::open(&r5).expect("open r5 file");
         c.busy_timeout(std::time::Duration::from_secs(5))
@@ -997,41 +1124,170 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
         };
         c.execute_batch(sql).expect("toggle trigger");
     };
+    block(false);
     request(|request, _ctx| async move {
+        let auth = bearer("dr-who");
         let res = request
             .put("/r5/Patient/undisclosed-1")
             .add_header("content-type", FHIR_JSON)
-            .add_header("authorization", &bearer("dr-who"))
-            .json(
-                &serde_json::json!({"resourceType": "Patient", "id": "undisclosed-1",
-                "name": [{"family": "Unrecorded"}]}),
-            )
+            .add_header("authorization", &auth)
+            .json(&serde_json::json!({
+                "resourceType": "Patient",
+                "id": "undisclosed-1",
+                "name": [{"family": "Unrecorded"}]
+            }))
             .await;
         assert!(res.status_code().is_success(), "{}", res.text());
+        let etag = res
+            .headers()
+            .get("etag")
+            .expect("etag")
+            .to_str()
+            .expect("utf-8")
+            .to_string();
+
+        let del_put = request
+            .put("/r5/Patient/undisclosed-del")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &auth)
+            .json(&serde_json::json!({"resourceType": "Patient", "id": "undisclosed-del"}))
+            .await;
+        assert!(del_put.status_code().is_success(), "{}", del_put.text());
+        let del = request
+            .delete("/r5/Patient/undisclosed-del")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(del.status_code(), 204);
+
+        let kick = request
+            .get("/r5/$export?_type=Patient")
+            .add_header("authorization", &auth)
+            .add_header("prefer", "respond-async")
+            .await;
+        assert_eq!(kick.status_code(), 202, "{}", kick.text());
+        let status_url = kick
+            .headers()
+            .get("content-location")
+            .expect("content-location")
+            .to_str()
+            .expect("utf-8")
+            .to_string();
+        let mut export_file_url = None;
+        for _ in 0..100 {
+            let poll = request
+                .get(&status_url)
+                .add_header("authorization", &auth)
+                .await;
+            if poll.status_code() == 200 {
+                let manifest = body_of(&poll.text());
+                export_file_url = manifest["output"]
+                    .as_array()
+                    .and_then(|arr| arr.iter().find(|o| o["type"] == "Patient"))
+                    .and_then(|o| o["url"].as_str())
+                    .map(str::to_string);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let export_file_url = export_file_url.expect("completed export Patient url");
 
         block(true);
-        let res = request
-            .get("/r5/Patient/undisclosed-1")
-            .add_header("authorization", &bearer("dr-who"))
+
+        let assert_503 = |label: &str, status: axum::http::StatusCode, text: &str| {
+            assert_eq!(status, 503, "{label}: {text}");
+            assert!(
+                !text.contains("Unrecorded"),
+                "{label}: leaked content without disclosure log: {text}"
+            );
+            assert!(text.contains("PR12.5"), "{label}: missing PR12.5: {text}");
+            let oo = body_of(text);
+            assert_eq!(oo["resourceType"], "OperationOutcome", "{label}: {text}");
+            assert_eq!(oo["issue"][0]["code"], "transient", "{label}: {text}");
+        };
+
+        for (label, path, extra_hdr) in [
+            ("read live", "/r5/Patient/undisclosed-1", None),
+            (
+                "read 304",
+                "/r5/Patient/undisclosed-1",
+                Some(("if-none-match", etag.as_str())),
+            ),
+            ("read 404", "/r5/Patient/undisclosed-missing", None),
+            ("read 410", "/r5/Patient/undisclosed-del", None),
+            ("vread", "/r5/Patient/undisclosed-1/_history/1", None),
+            ("search", "/r5/Patient?family=Unrecorded", None),
+            (
+                "history instance",
+                "/r5/Patient/undisclosed-1/_history",
+                None,
+            ),
+            ("history type", "/r5/Patient/_history", None),
+            ("history system", "/r5/_history", None),
+            ("export file", export_file_url.as_str(), None),
+        ] {
+            let mut req = request.get(path).add_header("authorization", &auth);
+            if let Some((k, v)) = extra_hdr {
+                req = req.add_header(k, v);
+            }
+            let res = req.await;
+            assert_503(label, res.status_code(), &res.text());
+        }
+
+        let cond_create = request
+            .post("/r5/Patient")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &auth)
+            .add_header("if-none-exist", "_id=undisclosed-1")
+            .text(r#"{"resourceType":"Patient","name":[{"family":"Other"}]}"#)
             .await;
-        let (status, text) = (res.status_code(), res.text());
-        block(false);
-        assert_eq!(status, 503, "{text}");
-        assert!(
-            !text.contains("Unrecorded"),
-            "no content without a record: {text}"
+        assert_503(
+            "conditional-create existing",
+            cond_create.status_code(),
+            &cond_create.text(),
         );
-        assert!(text.contains("PR12.5"), "the refusal says why: {text}");
+
+        // Opt-out (`FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`) serves despite the
+        // failed log, then flipping back to false fails closed again.
+        fhir_axum::controllers::fhir::set_disclosure_fail_open(true);
+        let open_read = request
+            .get("/r5/Patient/undisclosed-1")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(open_read.status_code(), 200, "{}", open_read.text());
+        assert!(open_read.text().contains("Unrecorded"));
+        let open_search = request
+            .get("/r5/Patient?family=Unrecorded")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(open_search.status_code(), 200, "{}", open_search.text());
+
+        fhir_axum::controllers::fhir::set_disclosure_fail_open(false);
+        let closed_again = request
+            .get("/r5/Patient/undisclosed-1")
+            .add_header("authorization", &auth)
+            .await;
+        assert_503(
+            "closed again",
+            closed_again.status_code(),
+            &closed_again.text(),
+        );
+
+        block(false);
 
         let res = request
             .get("/r5/Patient/undisclosed-1")
-            .add_header("authorization", &bearer("dr-who"))
+            .add_header("authorization", &auth)
             .await;
         assert_eq!(
             res.status_code(),
             200,
             "served again once the log is writable"
         );
+        let cancel = request
+            .delete(&status_url)
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(cancel.status_code(), 202);
     })
     .await;
 }
@@ -1757,8 +2013,14 @@ async fn refusals_never_repeat_a_submitted_value() {
         };
         for path in [
             "/zzmarkzz/Patient/x",
+            "/r5/zzmarkzz/x",
+            "/r5/zzmarkzz/x/_history/1",
+            "/r5/zzmarkzz/x/_history",
+            "/r5/zzmarkzz/_history",
+            "/r5/zzmarkzz",
             "/r5/Patient/zzmarkzz",
             "/r5/Patient/zzmarkzz/_history/1",
+            "/r5/Patient/p1/_history/zzmarkzz",
             "/r5/Patient/zzmarkzz/_history",
             "/r5/Patient?_count=zzmarkzz",
             "/r5/Patient?_offset=zzmarkzz",
@@ -1766,9 +2028,13 @@ async fn refusals_never_repeat_a_submitted_value() {
             "/r5/Patient?_include=zzmarkzz",
             "/r5/Patient?_include=zzmarkzz:link",
             "/r5/Patient?_include=Patient:zzmarkzz",
+            "/r5/Patient?_include=Patient:general-practitioner:zzmarkzz",
             "/r5/Patient?_include=Patient:link:iterate:zzmarkzz",
             "/r5/Patient?_revinclude=zzmarkzz:subject",
             "/r5/Patient?_revinclude=Observation:subject:zzmarkzz",
+            "/r5/Patient?birthdate=zzmarkzz",
+            "/r5/Patient?_lastUpdated=zzmarkzz",
+            "/r5/Observation?value-quantity=zzmarkzz",
             "/r5/_history?_since=zzmarkzz",
             "/r5/_history?_count=zzmarkzz",
         ] {
@@ -1792,6 +2058,28 @@ async fn refusals_never_repeat_a_submitted_value() {
 
         for (path, body) in [
             ("/r5/Patient", r#"{"resourceType":"zzmarkzz"}"#),
+            ("/r5/zzmarkzz", r#"{"resourceType":"zzmarkzz"}"#),
+            (
+                "/r5/Patient",
+                r#"{"$serde_json::private::Number":"zzmarkzz"}"#,
+            ),
+            ("/r5", r#"{"$serde_json::private::Number":"zzmarkzz"}"#),
+            (
+                "/r5/Patient",
+                r#"{"resourceType":"Patient","birthDate":"zzmarkzz"}"#,
+            ),
+            (
+                "/r5/Patient",
+                r#"{"resourceType":"Patient","active":"zzmarkzz"}"#,
+            ),
+            (
+                "/r5/Patient",
+                r#"{"resourceType":"Patient","multipleBirthInteger":"zzmarkzz"}"#,
+            ),
+            (
+                "/r5/Observation",
+                r#"{"resourceType":"Observation","status":"final","code":{"text":"x"},"valueQuantity":{"value":"zzmarkzz"}}"#,
+            ),
             ("/r5", r#"{"resourceType":"Bundle","type":"zzmarkzz"}"#),
         ] {
             let res = request
@@ -1802,6 +2090,20 @@ async fn refusals_never_repeat_a_submitted_value() {
                 .await;
             check(
                 format!("POST {path} {body}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
+        for hdr in ["zzmarkzz", "birthdate=zzmarkzz"] {
+            let res = request
+                .post("/r5/Patient")
+                .add_header("authorization", &auth)
+                .add_header("content-type", FHIR_JSON)
+                .add_header("if-none-exist", hdr)
+                .text(r#"{"resourceType":"Patient"}"#)
+                .await;
+            check(
+                format!("POST If-None-Exist {hdr}"),
                 res.status_code().as_u16(),
                 res.text(),
             );
@@ -1838,6 +2140,28 @@ async fn refusals_never_repeat_a_submitted_value() {
                 res.text(),
             );
         }
+        let res = request
+            .put("/r5/zzmarkzz/x")
+            .add_header("authorization", &auth)
+            .add_header("content-type", FHIR_JSON)
+            .text(r#"{"resourceType":"zzmarkzz","id":"x"}"#)
+            .await;
+        check(
+            "PUT /r5/zzmarkzz/x".into(),
+            res.status_code().as_u16(),
+            res.text(),
+        );
+        for path in ["/r5/zzmarkzz/x", "/r5/zzmarkzz?family=zzmarkzz"] {
+            let res = request
+                .delete(path)
+                .add_header("authorization", &auth)
+                .await;
+            check(
+                format!("DELETE {path}"),
+                res.status_code().as_u16(),
+                res.text(),
+            );
+        }
 
         // A deleted resource: gone, without repeating its id.
         let put = request
@@ -1865,6 +2189,580 @@ async fn refusals_never_repeat_a_submitted_value() {
         }
 
         assert!(echoed.is_empty(), "echoed:\n{}", echoed.join("\n"));
+    })
+    .await;
+}
+
+/// Clinical safety: `Observation?patient=…` keeps the target type restriction
+/// (`Patient` vs `Group`) for both bare ids and `Type/id`, and unsupported
+/// search modifiers (`:not`, `:missing`, `:above`, `:exact` on non-strings, etc.)
+/// refuse with `400` `OperationOutcome` rather than silently broadening results.
+#[tokio::test]
+#[serial]
+async fn patient_reference_type_and_unsupported_modifiers_are_enforced_over_http() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let auth = bearer("dr-who");
+        for (path, body) in [
+            (
+                "/r5/Patient/shared-subj",
+                serde_json::json!({
+                    "resourceType": "Patient",
+                    "id": "shared-subj",
+                    "name": [{"family": "Shared"}]
+                }),
+            ),
+            (
+                "/r5/Group/shared-subj",
+                serde_json::json!({
+                    "resourceType": "Group",
+                    "id": "shared-subj",
+                    "type": "person",
+                    "membership": "enumerated"
+                }),
+            ),
+            (
+                "/r5/Observation/obs-patient",
+                serde_json::json!({
+                    "resourceType": "Observation",
+                    "id": "obs-patient",
+                    "status": "entered-in-error",
+                    "code": {"text": "test"},
+                    "subject": {"reference": "Patient/shared-subj"}
+                }),
+            ),
+            (
+                "/r5/Observation/obs-group",
+                serde_json::json!({
+                    "resourceType": "Observation",
+                    "id": "obs-group",
+                    "status": "final",
+                    "code": {"text": "test"},
+                    "subject": {"reference": "Group/shared-subj"}
+                }),
+            ),
+        ] {
+            let res = request
+                .put(path)
+                .add_header("content-type", FHIR_JSON)
+                .add_header("authorization", &auth)
+                .json(&body)
+                .await;
+            assert!(res.status_code().is_success(), "{path}: {}", res.text());
+        }
+
+        let ids_of = |text: &str| -> Vec<String> {
+            let b = body_of(text);
+            b["entry"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| e["resource"]["id"].as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let patient_bare = request
+            .get("/r5/Observation?patient=shared-subj")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(patient_bare.status_code(), 200, "{}", patient_bare.text());
+        assert_eq!(ids_of(&patient_bare.text()), vec!["obs-patient"]);
+
+        let patient_group = request
+            .get("/r5/Observation?patient=Group/shared-subj")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(patient_group.status_code(), 200, "{}", patient_group.text());
+        assert!(ids_of(&patient_group.text()).is_empty());
+
+        let subj_group = request
+            .get("/r5/Observation?subject=Group/shared-subj")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(subj_group.status_code(), 200, "{}", subj_group.text());
+        assert_eq!(ids_of(&subj_group.text()), vec!["obs-group"]);
+
+        let subj_mod_group = request
+            .get("/r5/Observation?subject:Group=shared-subj")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(
+            subj_mod_group.status_code(),
+            200,
+            "{}",
+            subj_mod_group.text()
+        );
+        assert_eq!(ids_of(&subj_mod_group.text()), vec!["obs-group"]);
+
+        let subj_mod_patient = request
+            .get("/r5/Observation?subject:Patient=shared-subj")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(
+            subj_mod_patient.status_code(),
+            200,
+            "{}",
+            subj_mod_patient.text()
+        );
+        assert_eq!(ids_of(&subj_mod_patient.text()), vec!["obs-patient"]);
+
+        for path in [
+            "/r5/Observation?status:not=entered-in-error",
+            "/r5/Observation?status:missing=false",
+            "/r5/Patient?family:above=A",
+            "/r5/Patient?birthdate:exact=2000-01-01",
+            "/r5/Observation?subject:not=Patient/shared-subj",
+            "/r5/Patient?_id:exact=shared-subj",
+            "/r5/Patient?_lastUpdated:missing=false",
+        ] {
+            let res = request.get(path).add_header("authorization", &auth).await;
+            assert_eq!(res.status_code(), 400, "{path}: {}", res.text());
+            let oo = body_of(&res.text());
+            assert_eq!(oo["resourceType"], "OperationOutcome", "{path}");
+            assert_eq!(oo["issue"][0]["code"], "not-supported", "{path}");
+        }
+    })
+    .await;
+}
+
+fn search_ty_code(ty: fhir_sqlite_map::model::SearchTy) -> &'static str {
+    use fhir_sqlite_map::model::SearchTy;
+    match ty {
+        SearchTy::Number => "number",
+        SearchTy::Date => "date",
+        SearchTy::String => "string",
+        SearchTy::Token => "token",
+        SearchTy::Reference => "reference",
+        SearchTy::Composite => "composite",
+        SearchTy::Quantity => "quantity",
+        SearchTy::Uri => "uri",
+        SearchTy::Special => "special",
+    }
+}
+
+/// SV2.9 / SV2.13 / SV2.22: `/metadata` declares `conditionalRead: "not-match"`
+/// and every compiled `searchParam` (plus `_id` and `_lastUpdated`), while
+/// omitting deferred parameters with zero targets that the store refuses.
+#[tokio::test]
+#[serial]
+async fn metadata_declares_compiled_search_params_and_conditional_read() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let auth = bearer("dr-who");
+        let res = request
+            .get("/r5/metadata")
+            .add_header("authorization", &auth)
+            .await;
+        assert_eq!(res.status_code(), 200);
+        let body = body_of(&res.text());
+        let patient = body["rest"][0]["resource"]
+            .as_array()
+            .expect("resource array")
+            .iter()
+            .find(|r| r["type"] == "Patient")
+            .expect("Patient resource entry");
+
+        assert_eq!(patient["conditionalRead"], "not-match");
+
+        let declared: std::collections::BTreeMap<&str, &str> = patient["searchParam"]
+            .as_array()
+            .expect("Patient searchParam array")
+            .iter()
+            .map(|p| {
+                (
+                    p["name"].as_str().expect("searchParam.name"),
+                    p["type"].as_str().expect("searchParam.type"),
+                )
+            })
+            .collect();
+
+        for (code, expected_ty) in [
+            ("_id", "token"),
+            ("_lastUpdated", "date"),
+            ("family", "string"),
+            ("birthdate", "date"),
+            ("identifier", "token"),
+            ("general-practitioner", "reference"),
+        ] {
+            assert_eq!(
+                declared.get(code).copied(),
+                Some(expected_ty),
+                "Patient.searchParam missing {code}:{expected_ty}"
+            );
+        }
+
+        let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../fhir-sqlite/crates/fhir-sqlite-map/assets");
+        let bytes = std::fs::read(assets.join("fhir-sqlite-relmap-r5.json.gz")).expect("r5 asset");
+        let map = fhir_sqlite_map::model::RelMap::from_gz_bytes(&bytes).expect("decode r5 map");
+        let pat_rm = map.resources.get("Patient").expect("Patient in RelMap");
+
+        let mut deferred_codes = Vec::new();
+        for def in &pat_rm.search {
+            if def.targets.is_empty() {
+                assert!(
+                    !declared.contains_key(def.code.as_str()),
+                    "deferred parameter {} must not be declared",
+                    def.code
+                );
+                deferred_codes.push(def.code.as_str());
+            } else {
+                assert_eq!(
+                    declared.get(def.code.as_str()).copied(),
+                    Some(search_ty_code(def.ty)),
+                    "declared searchParam type mismatch for {}",
+                    def.code
+                );
+            }
+        }
+        assert!(
+            !deferred_codes.is_empty(),
+            "expected deferred Patient parameters to probe"
+        );
+
+        for code in deferred_codes {
+            let res = request
+                .get(&format!("/r5/Patient?{code}=probe"))
+                .add_header("authorization", &auth)
+                .await;
+            assert_eq!(
+                res.status_code(),
+                400,
+                "undeclared deferred parameter {code} should refuse 400"
+            );
+            let oo = body_of(&res.text());
+            assert_eq!(oo["issue"][0]["code"], "not-supported");
+        }
+        for path in [
+            "/r5/Patient?_id=probe",
+            "/r5/Patient?_lastUpdated=ge2026-01-01",
+            "/r5/Patient?family=probe",
+        ] {
+            let res = request.get(path).add_header("authorization", &auth).await;
+            assert_eq!(res.status_code(), 200, "{path}: {}", res.text());
+        }
+    })
+    .await;
+}
+
+/// U11a / `tasks.md`: hold `doc/fhir-feature-support.md` to what `/metadata`
+/// declares so the prose summary and the running CapabilityStatement cannot
+/// drift silently apart.
+#[tokio::test]
+#[serial]
+async fn metadata_and_feature_support_doc_agree() {
+    store_ready().await;
+    let doc_path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../doc/fhir-feature-support.md");
+    let md = std::fs::read_to_string(&doc_path).expect("read doc/fhir-feature-support.md");
+
+    let mut sections: std::collections::BTreeMap<String, Vec<Vec<String>>> =
+        std::collections::BTreeMap::new();
+    let mut heading = String::new();
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+            heading = trimmed.trim_start_matches('#').trim().to_string();
+            continue;
+        }
+        if !trimmed.starts_with('|') {
+            continue;
+        }
+        let cells: Vec<String> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(|c| c.trim().to_string())
+            .collect();
+        let is_sep = cells
+            .iter()
+            .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':')));
+        if is_sep {
+            continue;
+        }
+        sections.entry(heading.clone()).or_default().push(cells);
+    }
+
+    let row_status = |section: &str, needle: &str, col: usize| -> String {
+        let rows = sections
+            .get(section)
+            .unwrap_or_else(|| panic!("missing section {section:?}"));
+        let row = rows
+            .iter()
+            .find(|cols| cols.first().is_some_and(|c| c.contains(needle)))
+            .unwrap_or_else(|| panic!("missing row {needle:?} in {section:?}"));
+        row.get(col)
+            .unwrap_or_else(|| panic!("missing column {col} for {needle:?}"))
+            .clone()
+    };
+
+    request(|request, _ctx| async move {
+        let res = request
+            .get("/r5/metadata")
+            .add_header("authorization", &bearer("dr-who"))
+            .await;
+        assert_eq!(res.status_code(), 200);
+        let body = body_of(&res.text());
+        let resources = body["rest"][0]["resource"]
+            .as_array()
+            .expect("resource array");
+        let patient = resources
+            .iter()
+            .find(|r| r["type"] == "Patient")
+            .expect("Patient entry");
+        let interactions: std::collections::BTreeSet<&str> = patient["interaction"]
+            .as_array()
+            .expect("Patient interactions")
+            .iter()
+            .filter_map(|i| i["code"].as_str())
+            .collect();
+        let sys_interactions: std::collections::BTreeSet<&str> = body["rest"][0]["interaction"]
+            .as_array()
+            .expect("rest interactions")
+            .iter()
+            .filter_map(|i| i["code"].as_str())
+            .collect();
+        let sys_ops: std::collections::BTreeSet<&str> = body["rest"][0]["operation"]
+            .as_array()
+            .expect("rest operations")
+            .iter()
+            .filter_map(|o| o["name"].as_str())
+            .collect();
+        let res_ops: std::collections::BTreeSet<(&str, &str)> = resources
+            .iter()
+            .flat_map(|r| {
+                let rtype = r["type"].as_str().unwrap_or_default();
+                r["operation"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(move |o| Some((rtype, o["name"].as_str()?)))
+            })
+            .collect();
+        let search_types: std::collections::BTreeSet<&str> = resources
+            .iter()
+            .flat_map(|r| {
+                r["searchParam"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|p| p["type"].as_str())
+            })
+            .collect();
+
+        // 1. Supported FHIR versions table matches bundled maps.
+        let assets = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../fhir-sqlite/crates/fhir-sqlite-map/assets");
+        for (label, asset) in [
+            ("R3 (`r3`)", "fhir-sqlite-relmap-r3.json.gz"),
+            ("R4 (`r4`)", "fhir-sqlite-relmap-r4.json.gz"),
+            ("R5 (`r5`)", "fhir-sqlite-relmap-r5.json.gz"),
+        ] {
+            assert_eq!(row_status("FHIR versions", label, 3), "•", "{label}");
+            let bytes = std::fs::read(assets.join(asset)).expect(asset);
+            fhir_sqlite_map::model::RelMap::from_gz_bytes(&bytes).expect(asset);
+        }
+
+        // 2. RESTful interactions table matches CapabilityStatement declarations.
+        let rest_sec = "RESTful interactions (`fhir-axum`, route table `SV2.1`)";
+        let is_served = |s: &str| matches!(s, "•" | "~");
+        assert!(is_served(&row_status(rest_sec, "`read`", 1)));
+        assert!(interactions.contains("read"));
+        assert!(is_served(&row_status(rest_sec, "`vread`", 1)));
+        assert!(interactions.contains("vread"));
+        assert!(is_served(&row_status(rest_sec, "`create`", 1)));
+        assert!(interactions.contains("create"));
+        assert!(is_served(&row_status(rest_sec, "`update`", 1)));
+        assert!(interactions.contains("update"));
+        assert!(is_served(&row_status(rest_sec, "`delete`", 1)));
+        assert!(interactions.contains("delete"));
+        assert!(is_served(&row_status(rest_sec, "`history-instance`", 1)));
+        assert!(interactions.contains("history-instance"));
+        assert!(is_served(&row_status(rest_sec, "`history-type`", 1)));
+        assert!(interactions.contains("history-type"));
+        assert!(sys_interactions.contains("history-system"));
+        assert!(is_served(&row_status(rest_sec, "`search-type`", 1)));
+        assert!(interactions.contains("search-type"));
+        assert!(is_served(&row_status(rest_sec, "`conditional create`", 1)));
+        assert_eq!(patient["conditionalCreate"], true);
+        assert!(is_served(&row_status(rest_sec, "`conditional delete`", 1)));
+        assert_eq!(patient["conditionalDelete"], "single");
+        assert!(is_served(&row_status(rest_sec, "`conditional read`", 1)));
+        assert_eq!(patient["conditionalRead"], "not-match");
+        assert!(is_served(&row_status(rest_sec, "`capabilities`", 1)));
+        assert_eq!(body["resourceType"], "CapabilityStatement");
+
+        assert_eq!(row_status(rest_sec, "`search-system`", 1), "—");
+        assert!(!sys_interactions.contains("search-system"));
+        assert_eq!(row_status(rest_sec, "`conditional update`", 1), "—");
+        assert!(patient.get("conditionalUpdate").is_none());
+        assert_eq!(row_status(rest_sec, "`patch`", 1), "—");
+        assert!(!interactions.contains("patch"));
+        assert_eq!(row_status(rest_sec, "`batch` Bundle", 1), "—");
+        assert!(!sys_interactions.contains("batch"));
+        assert_eq!(row_status(rest_sec, "`transaction` Bundle", 1), "—");
+        assert!(!sys_interactions.contains("transaction"));
+
+        // 3. Search parameter types table matches `/metadata` searchParam types.
+        assert_eq!(
+            row_status(
+                "Search",
+                "token, string, date, number, quantity, reference, uri parameters",
+                1
+            ),
+            "• specified"
+        );
+        for ty in [
+            "token",
+            "string",
+            "date",
+            "number",
+            "quantity",
+            "reference",
+            "uri",
+        ] {
+            assert!(search_types.contains(ty), "missing searchParam type {ty}");
+        }
+        assert_eq!(
+            row_status("Search", "composite and special parameters", 1),
+            "—"
+        );
+        assert!(!search_types.contains("composite"));
+        assert!(!search_types.contains("special"));
+
+        let id_status = row_status("Search", "`_id`, `_lastUpdated`", 1);
+        assert!(is_served(&id_status));
+        let pat_params: std::collections::BTreeSet<&str> = patient["searchParam"]
+            .as_array()
+            .expect("Patient searchParam")
+            .iter()
+            .filter_map(|p| p["name"].as_str())
+            .collect();
+        assert!(pat_params.contains("_id"));
+        assert!(pat_params.contains("_lastUpdated"));
+
+        // 4. Operations table agrees with CapabilityStatement operations
+        //    (when terminology RF2 is unconfigured in this binary).
+        assert_eq!(row_status("Operations", "`$export` (system", 1), "~");
+        assert!(sys_ops.contains("export"));
+        assert_eq!(row_status("Operations", "`Patient/$export`", 1), "—");
+        assert!(!res_ops.contains(&("Patient", "export")));
+        assert_eq!(row_status("Operations", "`$everything`", 1), "—");
+        assert!(!res_ops.contains(&("Patient", "everything")));
+        assert_eq!(row_status("Operations", "`$validate`", 1), "—");
+        assert!(!sys_ops.contains("validate"));
+    })
+    .await;
+}
+
+/// V9.3 / SV2.6: element-level write validation failures (`422`) and body
+/// identity refusals (`400`) carry the failing FHIRPath location in
+/// `issue[0].expression` and specific FHIR `IssueType` codes without echoing
+/// submitted values (`SV2.7`).
+#[tokio::test]
+#[serial]
+async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_code() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let auth = bearer("dr-who");
+        let assert_oo = |text: &str, expected_code: &str, expected_expr: &[&str]| {
+            let oo_val = body_of(text);
+            let parsed: fhir::r5::resources::OperationOutcome =
+                serde_json::from_str(text).expect("valid R5 OperationOutcome");
+            let issues = fhir::validate::Validate::validate(&parsed);
+            assert!(issues.is_empty(), "OperationOutcome invalid: {issues:?}");
+            assert_eq!(oo_val["issue"][0]["code"], expected_code, "{text}");
+            let exprs: Vec<&str> = oo_val["issue"][0]["expression"]
+                .as_array()
+                .expect("issue.expression array")
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            assert_eq!(exprs, expected_expr, "{text}");
+        };
+
+        // 1. Missing required element -> 422, code = "required", expression = ["Observation.code"].
+        let res = request
+            .put("/r5/Observation/val-req")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &auth)
+            .text(r#"{"resourceType":"Observation","id":"val-req","status":"final"}"#)
+            .await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert_oo(&res.text(), "required", &["Observation.code"]);
+
+        // 2. Invalid primitive value -> 422, code = "value", expression = ["Patient.birthDate"], no echo.
+        let secret = "bad-secret-date-99";
+        let res = request
+            .put("/r5/Patient/val-prim")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &auth)
+            .text(format!(
+                r#"{{"resourceType":"Patient","id":"val-prim","birthDate":"{secret}"}}"#
+            ))
+            .await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert!(!res.text().contains(secret), "echoed value: {}", res.text());
+        assert_oo(&res.text(), "value", &["Patient.birthDate"]);
+
+        // 3. Mutually exclusive choice -> 422, code = "invariant", expression = ["Observation.valueInteger"].
+        let res = request
+            .put("/r5/Observation/val-choice")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &auth)
+            .text(
+                r#"{"resourceType":"Observation","id":"val-choice","status":"final",
+                    "code":{"text":"Synthetic"},"valueString":"a","valueInteger":1}"#,
+            )
+            .await;
+        assert_eq!(res.status_code(), 422, "{}", res.text());
+        assert_oo(&res.text(), "invariant", &["Observation.valueInteger"]);
+
+        // 4. Unknown structural field on POST and conditional POST -> 422, code = "structure".
+        for conditional in [false, true] {
+            let mut req = request
+                .post("/r5/Patient")
+                .add_header("content-type", FHIR_JSON)
+                .add_header("authorization", &auth);
+            if conditional {
+                req = req.add_header("if-none-exist", "family=NoSuchMatch999");
+            }
+            let res = req
+                .text(r#"{"resourceType":"Patient","bogusField":1}"#)
+                .await;
+            assert_eq!(res.status_code(), 422, "{}", res.text());
+            assert_oo(&res.text(), "structure", &["Patient.bogusField"]);
+        }
+
+        // 5. Body identity refusals -> 400 with FHIRPath expression.
+        for (body, code, expr) in [
+            (r#"{"active":true}"#, "required", &["Patient"][..]),
+            (
+                r#"{"resourceType":"Observation","id":"val-id","status":"final","code":{"text":"x"}}"#,
+                "invariant",
+                &["Patient.resourceType"][..],
+            ),
+            (
+                r#"{"resourceType":"Patient","id":"other-id"}"#,
+                "invariant",
+                &["Patient.id"][..],
+            ),
+            (
+                r#"{"resourceType":"Patient","id":123}"#,
+                "invariant",
+                &["Patient.id"][..],
+            ),
+        ] {
+            let res = request
+                .put("/r5/Patient/val-id")
+                .add_header("content-type", FHIR_JSON)
+                .add_header("authorization", &auth)
+                .text(body)
+                .await;
+            assert_eq!(res.status_code(), 400, "{}", res.text());
+            assert_oo(&res.text(), code, expr);
+        }
     })
     .await;
 }

@@ -3,13 +3,25 @@
 //! Plain functions over [`axa`]: nothing here is a framework hook, so the order
 //! things happen in is the order they are written in [`run`].
 
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
 use axa::{
     cli::{Cli, Command},
     config::{Config, Defaults, MB},
     routes::AppRoutes,
     server, AppContext, Environment, Error, Result,
 };
-use axum::{http::StatusCode, Router};
+use axum::{
+    body::Body,
+    extract::State,
+    http::{header, HeaderValue, Request, StatusCode},
+    middleware::Next,
+    response::Response,
+    Router,
+};
 
 use crate::controllers;
 
@@ -151,9 +163,10 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
     // (SV4.3): operational endpoints must be exposable to an operations
     // network without exposing the FHIR API's PHI to it. Off unless
     // FHIR_AXUM_ADMIN_BIND is set.
-    // Validate the export lifetime now, so a bad setting stops startup.
+    // Validate the export lifetime, job limit, and in-flight cap now, so a bad setting stops startup.
     crate::config::export_ttl_secs().map_err(Error::Message)?;
     crate::config::export_max_jobs().map_err(Error::Message)?;
+    crate::config::max_in_flight().map_err(Error::Message)?;
     // Exported PHI has a lifetime across restarts too: remove what a
     // previous process orphaned, then expire on a timer.
     crate::controllers::export::start_retention().map_err(Error::Message)?;
@@ -163,15 +176,102 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
     Ok(())
 }
 
-/// Every route, with the request timer inside the standard middleware.
+/// Concurrent-request gate enforcing edge load shedding (`SV4.2`).
+#[derive(Clone)]
+pub struct InFlightGate {
+    in_flight: Arc<AtomicUsize>,
+    limit: usize,
+}
+
+impl InFlightGate {
+    /// Create a gate allowing at most `limit` simultaneous in-flight requests.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `limit == 0` (`config::max_in_flight` enforces `>= 1` at startup).
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        assert!(limit >= 1, "in-flight limit must be >= 1");
+        Self {
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            limit,
+        }
+    }
+
+    fn acquire(&self) -> Option<InFlightPermit> {
+        self.in_flight
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < self.limit).then(|| n.checked_add(1)).flatten()
+            })
+            .ok()
+            .map(|_| InFlightPermit(Arc::clone(&self.in_flight)))
+    }
+
+    /// Number of requests currently holding a permit.
+    #[must_use]
+    pub fn active(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+}
+
+struct InFlightPermit(Arc<AtomicUsize>);
+
+impl Drop for InFlightPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How long a shed request is told to wait (`Retry-After`, seconds) under `SV4.2`.
+const OVERLOAD_RETRY_AFTER_SECS: &str = "1";
+
+/// Middleware that sheds excess concurrent requests with `503`, `Retry-After`,
+/// and a FHIR `OperationOutcome` before reaching any store call (`SV4.2`).
+pub async fn shed_overload(
+    State(gate): State<InFlightGate>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    let Some(_permit) = gate.acquire() else {
+        let mut resp = controllers::fhir::outcome(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "error",
+            "throttled",
+            "server busy: too many concurrent requests",
+        );
+        resp.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from_static(OVERLOAD_RETRY_AFTER_SECS),
+        );
+        return resp;
+    };
+    next.run(req).await
+}
+
+/// Every route, with edge load shedding (`SV4.2`) and request timing inside the
+/// standard middleware.
 ///
 /// `axa`'s health routes are left out on purpose: they would answer without a
 /// credential (`SV3.1`). Health belongs to the admin listener (`SV4.3`).
 ///
 /// # Errors
 ///
-/// As [`AppRoutes::into_app_with`].
+/// As [`AppRoutes::into_app_with`] or [`crate::config::max_in_flight`].
 pub fn router(ctx: &AppContext) -> Result<Router> {
+    let limit = crate::config::max_in_flight().map_err(Error::Message)?;
+    router_with_max_in_flight(ctx, limit)
+}
+
+/// Build [`router`] with an explicit in-flight concurrency limit (`SV4.2`).
+///
+/// # Errors
+///
+/// If `max_in_flight == 0` or [`AppRoutes::into_app_with`] fails.
+pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Result<Router> {
+    if max_in_flight == 0 {
+        return Err(Error::string("FHIR_AXUM_MAX_IN_FLIGHT must be >= 1"));
+    }
+    let gate = InFlightGate::new(max_in_flight);
     AppRoutes::empty()
         .add_route(controllers::home::routes())
         .add_route(controllers::fhir::routes())
@@ -182,6 +282,8 @@ pub fn router(ctx: &AppContext) -> Result<Router> {
                 // An unrouted path is a plain 404. `axa`'s own fallback would
                 // redirect a trailing slash, ahead of the credential check.
                 .fallback(|| async { StatusCode::NOT_FOUND })
+                // Shed excess concurrent requests before routing or storage (SV4.2).
+                .layer(axum::middleware::from_fn_with_state(gate, shed_overload))
                 // Time every request into the admin plane's histogram (SV4.3).
                 .layer(axum::middleware::from_fn(crate::admin::record)))
         })

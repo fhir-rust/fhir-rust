@@ -9,6 +9,52 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.2 — 2026-12-08
+
+- **Added** (`SV3.12`, `PR12.5`): specified fail-closed disclosure logging
+  (and `FHIR_AXUM_DISCLOSURE_FAIL_OPEN` opt-out) across all clinical disclosure
+  sites (`read` incl. `304`/`404`/`410`, `vread`, conditional create, `search`,
+  `_history`, `$export-file`), updated `README.md`, and verified all paths in
+  integration tests.
+- **Added** (`SV4.2`): bounded concurrent in-flight request load shedding via
+  `FHIR_AXUM_MAX_IN_FLIGHT` (default `512`, `>= 1`), returning `503 Service
+  Unavailable`, `Retry-After: 1`, and an `application/fhir+json`
+  `OperationOutcome` before reaching storage.
+- **Fixed** (`SV2.5`, `SV2.5a`): `If-Match` rejects duplicate headers and
+  non-canonical values (`W/1`, `"1"`, `1`, `W/"1`, `W/1"`, `W/"+1"`), requiring
+  exact weak ETag `W/"<digits>"`.
+- **Fixed** (`SV2.6`, `SV2.7`, **F-138**, **F-161**): non-integer `vread` version ids return a `400`
+  `application/fhir+json` `OperationOutcome` without echoing the submitted
+  segment, after `SV2.2` version routing; malformed JSON request bodies no
+  longer format `serde_json::Error` `arbitrary_precision` payloads into
+  `OperationOutcome.diagnostics`.
+- **Fixed** (`SV2.16`): forward `_include` validates its optional 3rd
+  target-type segment against mapped resource types and allowed reference
+  targets, refusing invalid values with `400` without echoing them.
+- **Added** (`SV2.8`–`SV2.10`, `SV2.13`, `SV2.22`): `/metadata` now emits
+  `conditionalRead: "not-match"` and per-resource `searchParam` entries derived
+  from compiled `RelMap` search definitions plus `_id` and `_lastUpdated`
+  (omitting deferred zero-target parameters), validated with `fhir::validate::Validate`
+  across R3/R4/R5 and checked against `doc/fhir-feature-support.md` by
+  `metadata_and_feature_support_doc_agree`.
+- **Added** (`SV2.6`, `V9.3`): element-level `422` validation failures and
+  `400` body-identity refusals now populate `OperationOutcome.issue[0].expression`
+  with the failing FHIRPath location and map causes to specific FHIR `IssueType`
+  codes (`required`, `value`, `invariant`, `structure`) without echoing submitted
+  values (`SV2.7`), verified by
+  `validation_and_identity_failures_carry_fhirpath_expression_and_issue_code`.
+- **Changed:** updated `fhir` (`4.2.10`), `fhir-sqlite` (`0.6.11`), and
+  `fhir-postgresql` (`0.6.10`) dependencies, and updated the `SV2.18` `POST
+  /{version}` `501` `transaction` Bundle refusal text and spec note so it cites
+  unbuilt HTTP Bundle entry dispatch rather than claiming `SqliteStore::transact_audited`
+  is unsupported.
+- **Tests** (`SV2.15a`, `M3.18`): added multi-process `$export` orphan cleanup
+  across a real OS process restart (`tests/export_restart.rs`), end-to-end
+  HTTP `purge` boundary verification (`tests/purge_surface.rs`), the synthetic
+  clinical-safety acceptance suite (`tests/clinical_acceptance.rs`), and CLI /
+  empty-mount / export / terminology error-path tests (`tests/cli.rs`,
+  `export.rs`, `terminology.rs`).
+
 ## 0.4.1 — 2026-12-07
 
 **Fixed** (**F-159**, `SV1.2a`): the server refuses to start with a map asset for

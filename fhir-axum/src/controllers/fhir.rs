@@ -40,13 +40,30 @@ fn serialize_json(body: &serde_json::Value) -> Result<String, AxumResponse> {
 /// what the caller asked for, so it can be returned verbatim without leaking
 /// schema names or stored values.
 pub(crate) fn outcome(status: StatusCode, severity: &str, code: &str, text: &str) -> AxumResponse {
+    outcome_at(status, severity, code, text, None)
+}
+
+/// [`outcome`] with an optional FHIRPath `expression` (`V9.3`, `SV2.6`).
+pub(crate) fn outcome_at(
+    status: StatusCode,
+    severity: &str,
+    code: &str,
+    text: &str,
+    expression: Option<&str>,
+) -> AxumResponse {
+    let mut issue = serde_json::json!({
+        "severity": severity,
+        "code": code,
+        "diagnostics": text,
+    });
+    if let Some(expr) = expression {
+        if !expr.is_empty() {
+            issue["expression"] = serde_json::json!([expr]);
+        }
+    }
     let body = serde_json::json!({
         "resourceType": "OperationOutcome",
-        "issue": [{
-            "severity": severity,
-            "code": code,
-            "diagnostics": text,
-        }]
+        "issue": [issue]
     });
     match serialize_json(&body) {
         Ok(json) => (
@@ -223,12 +240,20 @@ async fn read(
 /// `GET /{version}/{type}/{id}/_history/{vid}`
 #[debug_handler]
 async fn vread(
-    Path((version, rtype, id, vid)): Path<(String, String, String, i64)>,
+    Path((version, rtype, id, raw_vid)): Path<(String, String, String, String)>,
     Extension(audit): Extension<Audit>,
 ) -> AxumResponse {
     let store = match version_of(&version) {
         Ok(s) => s,
         Err(r) => return r,
+    };
+    let Ok(vid) = raw_vid.parse::<i64>() else {
+        return outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "structure",
+            "history version id must be an integer",
+        );
     };
     // One read, inspected and disclosed before answering: reading twice could
     // disclose one version and serve another, and a store error must reach
@@ -319,6 +344,22 @@ async fn metadata(Path(version): Path<String>) -> AxumResponse {
     fhir_json(StatusCode::OK, &body, None)
 }
 
+/// Map a compiled search-parameter type onto the FHIR `SearchParamType` code.
+fn search_ty_code(ty: fhir_sqlite_map::model::SearchTy) -> &'static str {
+    use fhir_sqlite_map::model::SearchTy;
+    match ty {
+        SearchTy::Number => "number",
+        SearchTy::Date => "date",
+        SearchTy::String => "string",
+        SearchTy::Token => "token",
+        SearchTy::Reference => "reference",
+        SearchTy::Composite => "composite",
+        SearchTy::Quantity => "quantity",
+        SearchTy::Uri => "uri",
+        SearchTy::Special => "special",
+    }
+}
+
 /// The statement for one release's map, valid in that release's own model.
 fn capability_statement(
     map: &fhir_sqlite_map::model::RelMap,
@@ -346,6 +387,24 @@ fn capability_statement(
                 })
                 .map(|d| format!("{t}:{}", d.code))
                 .collect();
+            // SV2.9 / SV2.13: every resource serves `_id` and `_lastUpdated`
+            // (P6.3) plus the compiled (`!targets.is_empty()`) parameters from
+            // `RelMap`. Deferred entries with no targets are refused at runtime
+            // (`StoreError::Unsupported`), so omit them here.
+            let mut search_params: Vec<(&str, &'static str)> =
+                vec![("_id", "token"), ("_lastUpdated", "date")];
+            search_params.extend(
+                rm.search
+                    .iter()
+                    .filter(|d| !d.targets.is_empty())
+                    .map(|d| (d.code.as_str(), search_ty_code(d.ty))),
+            );
+            search_params.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            search_params.dedup_by(|a, b| a.0 == b.0);
+            let search_param_json: Vec<serde_json::Value> = search_params
+                .into_iter()
+                .map(|(name, ty)| serde_json::json!({ "name": name, "type": ty }))
+                .collect();
             // Every interaction this router actually serves. `A7.12` is
             // usually read as "do not declare what you cannot do", and the
             // reverse was true here: the routes have carried `POST`, `PUT` and
@@ -367,12 +426,18 @@ fn capability_statement(
                 // If-None-Exist is served (SV2.14); a conformance-driven
                 // client discovers it here rather than by trying it.
                 "conditionalCreate": true,
+                // If-None-Match on GET/HEAD answers 304 Not Modified (SV2.22);
+                // If-Modified-Since is not served.
+                "conditionalRead": "not-match",
                 // DELETE /{version}/{rtype}?params is served (SV2.19).
                 "conditionalDelete": "single",
             });
             // FHIR® JSON has no empty arrays: an element with no values is absent.
             if !search_include.is_empty() {
                 entry["searchInclude"] = search_include.into();
+            }
+            if !search_param_json.is_empty() {
+                entry["searchParam"] = search_param_json.into();
             }
             entry
         })
@@ -438,13 +503,49 @@ fn as_stu3(body: &mut serde_json::Value) {
     }
 }
 
+/// Map a shred-time validation failure message to a standard FHIR `IssueType`
+/// code (`required`, `invariant`, `value`, or `structure`), valid across R3,
+/// R4, and R5.
+fn invalid_issue_code(msg: &str) -> &'static str {
+    if msg == fhir_sqlite_map::shred::MISSING_REQUIRED || msg == "extension without a url" {
+        return "required";
+    }
+    if msg.starts_with("choice element also present as") {
+        return "invariant";
+    }
+    if matches!(
+        msg,
+        "expected a boolean"
+            | "expected an integer"
+            | "integer out of 32-bit range"
+            | "integer64 must be a JSON string"
+            | "invalid integer64"
+            | "expected a decimal number"
+            | "invalid date"
+            | "invalid dateTime"
+            | "expected a string"
+            | "reference must be a string"
+            | "resource id must be a string"
+            | "element id must be a string"
+    ) {
+        return "value";
+    }
+    "structure"
+}
+
+/// Translate a store failure into a response, scoping `V9.3` expressions to
+/// `rtype` when known.
+fn store_error(e: store::StoreFailure) -> AxumResponse {
+    store_error_for(None, e)
+}
+
 /// Translate a store failure into a response.
 ///
 /// `Unsupported` is the only variant safe to return verbatim: it describes the
 /// request in the caller's own terms. Everything else may name schema objects or
 /// stored values, so it is logged and answered with a generic 500 — the detail
 /// belongs in an operator's log, not a response body.
-fn store_error(e: store::StoreFailure) -> AxumResponse {
+fn store_error_for(rtype: Option<&str>, e: store::StoreFailure) -> AxumResponse {
     use store::StoreFailure as E;
     match e {
         E::Unsupported(msg) => outcome(StatusCode::BAD_REQUEST, "error", "not-supported", &msg),
@@ -454,13 +555,34 @@ fn store_error(e: store::StoreFailure) -> AxumResponse {
             "conflict",
             &format!("version conflict: the current version is {found}"),
         ),
-        // V9.3: the failing path, in the caller's own terms; nothing stored.
-        E::Invalid { path, msg } => outcome(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "error",
-            "structure",
-            &format!("{path}: {msg}"),
-        ),
+        // V9.3: the failing path in FHIRPath `expression` and caller-facing diagnostics; nothing stored.
+        E::Invalid { path, msg } => {
+            let expr: Option<String> = match rtype {
+                Some(rt) => {
+                    if path.is_empty() {
+                        Some(rt.to_string())
+                    } else if path == rt || path.starts_with(&format!("{rt}.")) {
+                        Some(path.clone())
+                    } else {
+                        Some(format!("{rt}.{path}"))
+                    }
+                }
+                None if !path.is_empty() => Some(path.clone()),
+                None => None,
+            };
+            let diagnostics = if path.is_empty() {
+                msg.clone()
+            } else {
+                format!("{}: {msg}", expr.as_deref().unwrap_or(&path))
+            };
+            outcome_at(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "error",
+                invalid_issue_code(&msg),
+                &diagnostics,
+                expr.as_deref(),
+            )
+        }
         // SV2.4: unreachable backing store is retryable (503), not a 500 fault.
         E::Unavailable(msg) => {
             tracing::error!(error = %msg, "store unavailable");
@@ -491,12 +613,25 @@ fn store_error(e: store::StoreFailure) -> AxumResponse {
 /// error, because it would believe a write was checked when it was not.
 #[allow(clippy::result_large_err)]
 fn if_match(headers: &HeaderMap) -> Result<Option<i64>, AxumResponse> {
-    let Some(raw) = headers.get(header::IF_MATCH) else {
+    let mut values = headers.get_all(header::IF_MATCH).iter();
+    let Some(raw) = values.next() else {
         return Ok(None);
     };
-    let text = raw.to_str().unwrap_or("");
-    let trimmed = text.trim().trim_start_matches("W/").trim_matches('"');
-    trimmed.parse::<i64>().map(Some).map_err(|_| {
+    if values.next().is_some() {
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "structure",
+            "If-Match must not appear more than once",
+        ));
+    }
+    let text = raw.to_str().map(str::trim).unwrap_or("");
+    let version = text
+        .strip_prefix("W/\"")
+        .and_then(|s| s.strip_suffix('"'))
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|d| d.parse::<i64>().ok());
+    version.map(Some).ok_or_else(|| {
         outcome(
             StatusCode::BAD_REQUEST,
             "error",
@@ -514,22 +649,28 @@ fn parse_body(bytes: &Bytes, rtype: &str) -> Result<serde_json::Value, AxumRespo
             StatusCode::BAD_REQUEST,
             "error",
             "structure",
-            &format!("body is not JSON: {e}"),
+            &format!(
+                "body is not valid JSON (line {}, column {})",
+                e.line(),
+                e.column()
+            ),
         )
     })?;
     match v.get("resourceType").and_then(serde_json::Value::as_str) {
         Some(t) if t == rtype => Ok(v),
-        Some(_) => Err(outcome(
+        Some(_) => Err(outcome_at(
             StatusCode::BAD_REQUEST,
             "error",
             "invariant",
             "the body's resourceType does not match the type in the URL",
+            Some(&format!("{rtype}.resourceType")),
         )),
-        None => Err(outcome(
+        None => Err(outcome_at(
             StatusCode::BAD_REQUEST,
             "error",
             "required",
             "resource has no resourceType",
+            Some(rtype),
         )),
     }
 }
@@ -598,16 +739,17 @@ pub(crate) async fn disclose(
     Ok(())
 }
 
-static DISCLOSURE_FAIL_OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static DISCLOSURE_FAIL_OPEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Set once at boot from `FHIR_AXUM_DISCLOSURE_FAIL_OPEN`. Unset (and so in
 /// every test) is fail-closed.
 pub fn set_disclosure_fail_open(fail_open: bool) {
-    let _ = DISCLOSURE_FAIL_OPEN.set(fail_open);
+    DISCLOSURE_FAIL_OPEN.store(fail_open, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn disclosure_fails_open() -> bool {
-    DISCLOSURE_FAIL_OPEN.get().copied().unwrap_or(false)
+    DISCLOSURE_FAIL_OPEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// `POST /{version}/{type}` — create.
@@ -648,7 +790,7 @@ async fn create(
 
     match store.put_audited(&resource, None, &audit).await {
         Ok(out) => created_response(&version, &rtype, &out, &resource),
-        Err(e) => store_error(e),
+        Err(e) => store_error_for(Some(&rtype), e),
     }
 }
 
@@ -714,7 +856,7 @@ async fn conditional_create(
                     "exception",
                     "the matched resource could not be read back",
                 ),
-                Err(e) => store_error(e),
+                Err(e) => store_error_for(Some(rtype), e),
             }
         }
         Ok(fhir_sqlite_store::CondCreate::Multiple) => outcome(
@@ -723,7 +865,7 @@ async fn conditional_create(
             "multiple-matches",
             "If-None-Exist matched more than one resource; the criteria are not selective enough",
         ),
-        Err(e) => store_error(e),
+        Err(e) => store_error_for(Some(rtype), e),
     }
 }
 
@@ -763,20 +905,22 @@ async fn update(
     // worth refusing rather than silently overwriting.
     match resource.get("id") {
         Some(serde_json::Value::String(b)) if b != &id => {
-            return outcome(
+            return outcome_at(
                 StatusCode::BAD_REQUEST,
                 "error",
                 "invariant",
                 "the body id does not match the id in the URL",
+                Some(&format!("{rtype}.id")),
             );
         }
         Some(serde_json::Value::String(_)) => {}
         Some(_) => {
-            return outcome(
+            return outcome_at(
                 StatusCode::BAD_REQUEST,
                 "error",
                 "invariant",
                 "body id must be a string matching the URL",
+                Some(&format!("{rtype}.id")),
             );
         }
         None => {
@@ -805,7 +949,7 @@ async fn update(
             }
             res
         }
-        Err(e) => store_error(e),
+        Err(e) => store_error_for(Some(&rtype), e),
     }
 }
 
@@ -1040,6 +1184,12 @@ mod page_count_tests {
                     let mut sent = capability_statement(&map, terminology, "2026-12-04T00:00:00Z");
                     let parsed: fhir::$release::resources::CapabilityStatement =
                         serde_json::from_value(sent.clone()).expect($asset);
+                    let issues = fhir::validate::Validate::validate(&parsed);
+                    assert!(
+                        issues.is_empty(),
+                        "{} terminology={terminology}: validation issues: {issues:?}",
+                        $asset
+                    );
                     let mut back = serde_json::to_value(parsed).expect("serialize");
                     for side in [&mut sent, &mut back] {
                         side.as_object_mut().expect("object").remove("resourceType");
@@ -1099,6 +1249,28 @@ mod page_count_tests {
             })
             .status(),
             StatusCode::UNPROCESSABLE_ENTITY
+        );
+        for (path, msg) in [
+            ("", fhir_sqlite_map::shred::MISSING_REQUIRED),
+            ("Patient", "resource must be a JSON object"),
+            ("Patient.birthDate", "invalid date"),
+            ("name", "expected an array"),
+        ] {
+            assert_eq!(
+                store_error_for(
+                    Some("Patient"),
+                    store::StoreFailure::Invalid {
+                        path: path.into(),
+                        msg: msg.into(),
+                    }
+                )
+                .status(),
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+        assert_eq!(
+            invalid_issue_code("choice element also present as \"valueString\""),
+            "invariant"
         );
         assert_eq!(
             store_error(store::StoreFailure::Unavailable("down".into())).status(),
@@ -1182,6 +1354,29 @@ fn include_spec(
         return refuse(format!(
             "{what}: {param:?} is not a reference parameter (SV2.16)"
         ));
+    }
+    if !rev {
+        if let Some(t) = &target {
+            if t.is_empty() {
+                return refuse(format!(
+                    "{what}: target resource type must not be empty (SV2.16)"
+                ));
+            }
+            if !store.map().resources.contains_key(t) {
+                return refuse(format!("{what}: unknown target resource type (SV2.16)"));
+            }
+            let allowed = def.targets.iter().any(|tgt| match &tgt.kind {
+                fhir_sqlite_map::model::TargetKind::Reference { types, .. } => {
+                    types.is_empty() || types.iter().any(|allowed| allowed == t)
+                }
+                _ => false,
+            });
+            if !allowed {
+                return refuse(format!(
+                    "{what}: target resource type is not valid for {param:?} (SV2.16)"
+                ));
+            }
+        }
     }
     Ok(((*src).to_string(), (*param).to_string(), target))
 }
@@ -1733,7 +1928,11 @@ async fn system_post(Path(version): Path<String>, body: Bytes) -> AxumResponse {
                 StatusCode::BAD_REQUEST,
                 "error",
                 "invalid",
-                &format!("body is not JSON: {e}"),
+                &format!(
+                    "body is not valid JSON (line {}, column {})",
+                    e.line(),
+                    e.column()
+                ),
             );
         }
     };
@@ -1750,11 +1949,11 @@ async fn system_post(Path(version): Path<String>, body: Bytes) -> AxumResponse {
             StatusCode::NOT_IMPLEMENTED,
             "error",
             "not-supported",
-            "transaction Bundles are not served: a FHIR transaction is atomic \
-             by definition, and this store cannot yet hold one transaction \
-             across the operations — emulating atomicity by compensation was \
-             rejected because readers between operations would observe a \
-             half-applied bundle (SV2.18)",
+            "transaction Bundles are not served yet: a FHIR transaction is \
+             atomic by definition, and while emulating atomicity by \
+             compensation was rejected because readers would observe a \
+             half-applied bundle, HTTP Bundle entry dispatch and intra-bundle \
+             reference resolution are not built on POST /{version} (SV2.18)",
         ),
         Some("batch") => outcome(
             StatusCode::NOT_IMPLEMENTED,

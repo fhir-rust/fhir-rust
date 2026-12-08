@@ -26,15 +26,15 @@ there — `410` versus `404` is `SV2.4`, `If-Match` is `SV2.5`, the
 CapabilityStatement is `SV2.8`–`SV2.11`, PASETO is `SV3.2`–`SV3.6`.
 
 What this crate does **not** do is recorded at its own id rather than in a list
-that drifts: no in-flight request limit that sheds load (`SV4.2`),
-and within `$export` no `_since` and no compartment exports — the served
-slice's edges are stated in `SV2.15` itself. The listener
+that drifts: within `$export`, no `_since` and no compartment exports — the
+served slice's edges are stated in `SV2.15` itself. The listener
 speaks plain HTTP behind a TLS-terminating proxy, and `SV3.11` enforces
 that posture: a non-loopback bind refuses to boot unless
 `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true` acknowledges the proxy.
-(Conditional create, the admin plane, and system-level async Bulk Data
-`$export` — all formerly on this list — are served: `SV2.14` and `SV4.3`
-since 2026-08-07, `SV2.15` since 2026-08-09. Set `FHIR_AXUM_ADMIN_BIND`
+(Conditional create, the admin plane, system-level async Bulk Data `$export`,
+and `SV4.2` edge load shedding are all served: `SV2.14` and `SV4.3` since
+2026-08-07, `SV2.15` since 2026-08-09, and `SV4.2` via
+`FHIR_AXUM_MAX_IN_FLIGHT` defaulting to 512. Set `FHIR_AXUM_ADMIN_BIND`
 for `/health`, `/ready`, and `/metrics` on their own listener;
 `FHIR_AXUM_EXPORT_DIR`/`FHIR_AXUM_EXPORT_TTL_SECS` govern where export
 files live and how long, and `FHIR_AXUM_EXPORT_MAX_JOBS` how many exports run
@@ -182,7 +182,10 @@ the header (`SV2.5b`). A search that has more matches than the page carries a
 
 Reads are recorded in the store's disclosure log — "who looked at this patient"
 is usually the first question an audit asks, and reads are where it is easiest
-to forget. A logging failure is reported but does not fail the request.
+to forget. By default disclosure logging fails closed (`PR12.5`, `SV3.12`): if
+the access record cannot be written, the request returns `503` with an
+`OperationOutcome` and no stored content, unless `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`
+is explicitly configured at boot.
 
 `{version}` is `r3`, `r4`, or `r5`. Responses are `application/fhir+json` —
 plain `application/json` is wrong enough that conformance tooling rejects it —
@@ -196,17 +199,19 @@ values; anything else is logged and answered with a generic 500.
 ## Status
 
 SQLite by default; PostgreSQL by configuration (`SV1.10`). Read, vread,
-create, update, delete, search (including
-`_include`/`_revinclude`, `SV2.16`), history at instance, type and system
-level (`SV2.17`), conditional create (`SV2.14`), conditional delete
-(`SV2.19`), and system-level `$export` (`SV2.15`) work and have been
-exercised end to end against a real database. (Until 2026-08-10 this
+conditional read (`If-None-Match` → `304`, `SV2.22`), create, update, delete
+(including `If-Match`, `SV2.5a`), search (including `_include`/`_revinclude`,
+`SV2.16`), history at instance, type and system level (`SV2.17`, `SV2.17a`),
+conditional create (`SV2.14`), conditional delete (`SV2.19`), system-level
+`$export` (`SV2.15`), and optional SNOMED CT® terminology operations (`SV2.20`)
+work and have been exercised end to end against a real database. (Until
+2026-08-10 this
 paragraph still listed conditional create as unimplemented — stale since
 2026-08-07; until 2026-09-03 it listed conditional delete as
 unimplemented too — stale the same day it was written, since the store
 capability already existed and only the route was missing.) Not
-implemented: transaction and batch Bundles — the store refuses those
-explicitly rather than pretending.
+implemented: HTTP `POST /{version}` `transaction` and `batch` Bundle dispatch
+— the system endpoint refuses those explicitly with `501` (`SV2.18`).
 
 `FHIR_AXUM_BACKEND=postgresql` (with `FHIR_AXUM_PG_DSN` and the postgres
 relmap assets in `FHIR_AXUM_ASSETS`) mounts `fhir-postgresql` instead —
@@ -242,7 +247,12 @@ order things happen: settings, startup checks (`prepare`), router, serve.
 There are no configuration files. `APP_ENV` names the environment, and a release
 build without it is production. `fhir_axum-cli check` prints the settings a
 start would use. Defaults that matter: port 5150, loopback (`BINDING` changes
-it), a 32 MB body limit, a 30 second request limit, no CORS, no compression.
+it; a non-loopback bind requires `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true`,
+`SV3.11`), a 32 MB body limit, a 30 second request limit, 512 max concurrent
+in-flight requests (`FHIR_AXUM_MAX_IN_FLIGHT`), no CORS, no compression. This
+service speaks plain HTTP; the fronting TLS-terminating proxy — and any TLS hop
+behind it — should offer hybrid key exchange `X25519MLKEM768` for post-quantum
+transport protection (see [`../doc/post-quantum-cryptography.md`](../doc/post-quantum-cryptography.md)).
 
 Health is on the admin listener only (`FHIR_AXUM_ADMIN_BIND`), so `axa`'s
 `health` command and `/_health/*` routes are not used.

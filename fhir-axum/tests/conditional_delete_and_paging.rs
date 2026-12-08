@@ -121,15 +121,27 @@ async fn if_match_on_delete(app: &Router, bearer: &str) {
     }
 
     // Unparseable is an error, as on PUT, and deletes nothing.
-    let (st, _) = call(
+    for bad in [
+        "nonsense", "W/1", "\"2\"", "2", "W/\"2", "W/2\"", "W/\"+2\"",
+    ] {
+        let (st, body) = call(app, Method::DELETE, "/r5/Patient/g", &with(bad), None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "unparseable If-Match {bad:?}");
+        assert_eq!(body["resourceType"], "OperationOutcome");
+    }
+    let (st, body) = call(
         app,
         Method::DELETE,
         "/r5/Patient/g",
-        &with("nonsense"),
+        &[
+            ("authorization", bearer),
+            ("if-match", "W/\"2\""),
+            ("if-match", "W/\"2\""),
+        ],
         None,
     )
     .await;
-    assert_eq!(st, StatusCode::BAD_REQUEST, "unparseable If-Match");
+    assert_eq!(st, StatusCode::BAD_REQUEST, "duplicate If-Match");
+    assert_eq!(body["resourceType"], "OperationOutcome");
 
     // Stale: 412, still readable, no deletion in history.
     let (st, body) = call(app, Method::DELETE, "/r5/Patient/g", &with("W/\"1\""), None).await;

@@ -61,6 +61,19 @@ terminates a request, so it is the only one that can turn a credential into an
   be recorded alongside, and MUST NOT be treated as identity. They are
   unauthenticated strings; their value is correlation, not attribution.
 
+- **SV3.12** *(added 2026-12-08)* Every interaction that discloses stored
+  clinical data or resource existence/version status — `read` (including
+  `304`, `404` and `410`), `vread`, conditional create returning an existing
+  match, `search`, instance/type/system `_history`, and Bulk Data
+  `$export-file` fetches — MUST append an access record via the store's
+  `log_access` before returning the response (`PR12.5`). By default, if
+  `log_access` fails, the server MUST fail closed with `503` and an
+  `OperationOutcome` (`code: "transient"`), returning no stored content. A
+  deployment that explicitly chooses availability over guaranteed disclosure
+  logging MAY set `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true` (validated at startup
+  per `SV4.1` and logged as a warning at boot), under which the failure is
+  logged and the response is served.
+
 ## What this crate does not do
 
 - **SV3.10** **No authorization.** This crate verifies *who* is calling and

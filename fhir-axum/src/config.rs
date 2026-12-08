@@ -58,6 +58,28 @@ pub fn export_ttl_secs() -> Result<u64, String> {
     ttl_secs(env_opt("FHIR_AXUM_EXPORT_TTL_SECS")?.as_deref())
 }
 
+/// Default maximum concurrent requests accepted by the clinical listener (`SV4.2`).
+pub const DEFAULT_MAX_IN_FLIGHT: usize = 512;
+
+/// `FHIR_AXUM_MAX_IN_FLIGHT`: how many concurrent requests the clinical listener
+/// handles at once before shedding with `503 Service Unavailable` (`SV4.2`).
+/// Defaults to `512` when unset; `0` and non-numbers stop startup (`SV4.1`).
+pub fn max_in_flight() -> Result<usize, String> {
+    in_flight_limit(env_opt("FHIR_AXUM_MAX_IN_FLIGHT")?.as_deref())
+}
+
+fn in_flight_limit(raw: Option<&str>) -> Result<usize, String> {
+    match raw {
+        None => Ok(DEFAULT_MAX_IN_FLIGHT), // RCA-IN-3: absent only (concurrent in-flight cap)
+        Some(v) => match v.trim().parse::<usize>() {
+            Ok(n) if n >= 1 => Ok(n),
+            _ => Err(format!(
+                "FHIR_AXUM_MAX_IN_FLIGHT must be a positive whole number of requests, got {v:?}"
+            )),
+        },
+    }
+}
+
 /// `FHIR_AXUM_EXPORT_MAX_JOBS`: how many exports may run at once, default 4 when
 /// unset. `0` is valid and refuses every kick-off (`SV2.15c`).
 pub fn export_max_jobs() -> Result<usize, String> {
@@ -108,6 +130,19 @@ mod tests {
     #[test]
     fn ttl_absent_is_the_default() {
         assert_eq!(ttl_secs(None), Ok(3600));
+        assert_eq!(in_flight_limit(None), Ok(DEFAULT_MAX_IN_FLIGHT));
+    }
+
+    #[test]
+    fn in_flight_limit_rejects_zero_and_non_numbers() {
+        assert_eq!(in_flight_limit(Some(" 64 ")), Ok(64));
+        for bad in ["0", "", "abc", "-1", "1.5"] {
+            let err = in_flight_limit(Some(bad)).expect_err(bad);
+            assert!(
+                err.starts_with("FHIR_AXUM_MAX_IN_FLIGHT must be"),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -163,5 +198,29 @@ mod tests {
                 Err("X is set but is not valid Unicode".to_string())
             );
         }
+    }
+
+    #[test]
+    fn disclosure_fail_open_reads_env_and_rejects_invalid_values() {
+        struct Restore(Option<OsString>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("FHIR_AXUM_DISCLOSURE_FAIL_OPEN", v),
+                    None => std::env::remove_var("FHIR_AXUM_DISCLOSURE_FAIL_OPEN"),
+                }
+            }
+        }
+        let _restore = Restore(std::env::var_os("FHIR_AXUM_DISCLOSURE_FAIL_OPEN"));
+
+        std::env::remove_var("FHIR_AXUM_DISCLOSURE_FAIL_OPEN");
+        assert_eq!(disclosure_fail_open(), Ok(false));
+        for (raw, expected) in [("true", true), ("1", true), ("false", false), ("0", false)] {
+            std::env::set_var("FHIR_AXUM_DISCLOSURE_FAIL_OPEN", raw);
+            assert_eq!(disclosure_fail_open(), Ok(expected), "{raw}");
+        }
+        std::env::set_var("FHIR_AXUM_DISCLOSURE_FAIL_OPEN", "maybe");
+        let err = disclosure_fail_open().expect_err("invalid flag must refuse");
+        assert!(err.contains("FHIR_AXUM_DISCLOSURE_FAIL_OPEN"), "{err}");
     }
 }

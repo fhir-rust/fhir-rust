@@ -60,13 +60,12 @@ ports this service sits over.
   `includes_are_refused_by_name_never_dropped`,
   `metadata_declares_search_includes`.
 - [x] **Transaction Bundles: the documented refusal** (`SV2.18`) — *done
-  2026-08-10*. `POST /{version}` now answers with a `501`
-  `OperationOutcome` that says *why* (atomicity by compensation was
-  rejected; the store refuses rather than pretending), instead of a bare
-  405 from an unrouted path; `batch` is refused by its own name as
-  unbuilt-not-rejected. Serving transactions for real still needs the
-  store's `put`/`delete` split to run inside one caller-held transaction —
-  that remains tracked in `fhir-sqlite`'s `tasks.md`.
+  2026-08-10*. `POST /{version}` answers with a `501` `OperationOutcome` that
+  says *why* (atomicity by compensation was rejected, and HTTP Bundle entry
+  dispatch / `urn:uuid:` rewriting is unbuilt), instead of a bare 405 from an
+  unrouted path; `batch` is refused by its own name as unbuilt-not-rejected.
+  (Both `fhir-postgresql` and `fhir-sqlite` now implement atomic store-level
+  `transact_audited`.)
 - [x] **Type-level and system-level `_history`** (`SV2.17`) — *done
   2026-08-10*. `GET /{version}/{type}/_history` and `GET
   /{version}/_history` over `fhir-sqlite`'s new `history_page` (merged
@@ -99,10 +98,11 @@ ports this service sits over.
   `a_non_loopback_plaintext_bind_refuses_without_the_acknowledgement`.
   In-process TLS termination (rustls on this listener) remains unbuilt and
   undemanded; the requirement obliges the posture decision, not a stack.
-- [ ] **`SV4.2` edge concurrency limits.** Body limit (`32mb`) and timeout
-  (`30s`) are set in production config; Loco 1.0.1 exposes neither a
-  concurrency limit nor an in-flight cap, so those two halves are unmet.
-  One of **F-58**'s five gaps.
+- [x] **`SV4.2` edge concurrency limits.** Body limit (`32mb`) and timeout
+  (`30s`) are set in production config, and `InFlightGate` (`app::router`,
+  `FHIR_AXUM_MAX_IN_FLIGHT`, default `512`) enforces an in-flight cap with RAII
+  drop guards, shedding excess requests with `503` + `Retry-After` +
+  `OperationOutcome` (`tests/overload.rs`). Closes the last of **F-58**'s gaps.
 - [x] **`SV4.3` admin plane** — *done 2026-08-07*. A second listener
   (`FHIR_AXUM_ADMIN_BIND`; off unless set) serves `/health`, `/ready` (a
   mounted store — separate from liveness because liveness-green-over-a-dead-

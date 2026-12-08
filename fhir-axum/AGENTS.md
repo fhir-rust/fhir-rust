@@ -42,9 +42,10 @@ port's `Cargo.toml` can require regenerating *this* crate's `Cargo.lock` too,
 and nothing automated catches that across the directory boundary (found the
 hard way — see `fhir-axum`'s `CHANGELOG.md` 0.3.1 entry).
 
-**No in-flight request limit sheds load** (`SV4.2`) — stated at its own
-requirement id rather than left to a stale list. `axa` caps open connections
-(`MAX_CONNECTIONS`), which is not the same thing.
+**In-flight request load shedding** (`SV4.2`, `FHIR_AXUM_MAX_IN_FLIGHT`,
+default `512`) is enforced per clinical router via `InFlightGate` (`app.rs`),
+returning `503` with `Retry-After` and an `OperationOutcome` before reaching
+storage.
 `$export` (`SV2.15`) serves no `_since` and no compartment exports; the
 served slice's edges are in that requirement, not restated here where they
 would drift.

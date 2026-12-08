@@ -440,10 +440,30 @@ fn expand_response(version: &str, params: Params) -> Result<AxumResponse, Refusa
     };
     let expansion =
         snomed::fhir::expand(&release.store, &canonical, &options).map_err(|e| fhir_error(&e))?;
+    check_expand_bounds(
+        count_given,
+        expansion.total,
+        options.offset,
+        MAX_EXPAND_COUNT,
+    )?;
+    Ok(fhir_json(
+        StatusCode::OK,
+        &value_set(release, url, &expansion),
+        None,
+    ))
+}
+
+#[allow(clippy::result_large_err)]
+fn check_expand_bounds(
+    count_given: bool,
+    total: usize,
+    offset: usize,
+    max_expand_count: usize,
+) -> Result<(), Refusal> {
     // No `count` and more concepts than one page holds: refuse rather than
     // return the first page as if it were the whole expansion. The caller
     // pages explicitly with `count` and `offset`.
-    if !count_given && expansion.total > MAX_EXPAND_COUNT {
+    if !count_given && total > max_expand_count {
         return Err(outcome(
             StatusCode::BAD_REQUEST,
             "error",
@@ -453,14 +473,10 @@ fn expand_response(version: &str, params: Params) -> Result<AxumResponse, Refusa
     }
     // An offset past the end is refused, never clamped to an empty page that
     // looks like the end of a shorter expansion (RCA-IN-1).
-    if options.offset > expansion.total {
+    if offset > total {
         return Err(bad_request("the `offset` is past the end of the expansion"));
     }
-    Ok(fhir_json(
-        StatusCode::OK,
-        &value_set(release, url, &expansion),
-        None,
-    ))
+    Ok(())
 }
 
 /// The expansion as a `ValueSet`. Each entry carries `inactive`, read from
@@ -685,5 +701,17 @@ mod tests {
         };
         let min_params = lookup_parameters(&lr_minimal, false).expect("minimal lookup_parameters");
         assert_eq!(min_params["parameter"].as_array().unwrap().len(), 1);
+
+        // Cover `check_expand_bounds`: unpaged expansion > 1000 refused as too-costly,
+        // paged > 1000 admitted, offset past end refused, within bounds allowed.
+        let err_unpaged = check_expand_bounds(false, 1001, 0, 1000).unwrap_err();
+        assert_eq!(err_unpaged.status(), StatusCode::BAD_REQUEST);
+        assert!(check_expand_bounds(true, 1001, 0, 1000).is_ok());
+        assert_eq!(
+            check_expand_bounds(true, 10, 11, 1000)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
     }
 }
