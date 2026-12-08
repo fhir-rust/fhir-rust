@@ -38,6 +38,9 @@ Read in order the first time; each builds on the last.
   status, type bindings, what each costs you.
 - **[FHIR® feature support](fhir-feature-support.md)** — which interactions,
   search features and operations are served, `~` limited, or refused.
+- **[Implementation guides](implementation-guides.md)** — task-oriented
+  workflows: store and search a `Patient`, history and `If-Match`, audited writes
+  and `purge`, and running `fhir-axum`.
 - **[The storage model](storage-model.md)** — the conceptual reference behind
   tutorial 2, for looking things up rather than reading through.
 - **[The trust boundary](trust-boundary.md)** — what these libraries guarantee
@@ -90,9 +93,10 @@ Where a port differs materially, the page says so.
 - Code is Rust against the crates as they exist, and
   `scripts/check-doc-examples.sh` compiles every one of them (**F-60**). If an
   example does not compile, that is a bug in the page (`W16.9`). No example here
-  describes a CLI, because none exists; the REST server does exist, as the
-  separate crate [`fhir-axum`](../fhir-axum/), and these pages are about the
-  storage libraries rather than about it.
+  describes a database-port CLI, because none exists; the REST server does exist,
+  as the separate crate [`fhir-axum`](../fhir-axum/), and these pages focus on
+  the storage libraries alongside an operational guide for mounting them under
+  `fhir-axum`.
 - Requirement ids appear inline — `(M3.4a)` — so you can get from an explanation
   to the decision behind it.
 - Limitations are stated next to capabilities, not in a footnote.

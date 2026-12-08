@@ -40,15 +40,17 @@ Verifying a history (link + tag per 1 KiB row) runs at roughly 200,000 rows/s
 
 ## Measured — line coverage
 
-**Apple Silicon development machine, 2026-12-03, cargo-llvm-cov 0.9.1, live
-databases for the server ports.** Not produced by hosted CI. Reproduce with
-`make test-coverage WORKSPACE=all` (`bin/test-coverage` fails under 95 %).
+**Apple Silicon development machine, live databases for the server ports.**
+`fhir-store` and `fhir-axum` measured **2026-12-08** (`cargo-llvm-cov 0.9.2`); all
+other rows measured **2026-12-03** (`cargo-llvm-cov 0.9.1`). Not produced by
+hosted CI. Reproduce with `make test-coverage WORKSPACE=all` (`bin/test-coverage`
+fails under 95 %).
 
 | Workspace | Lines | Engine under test |
 | --- | --- | --- |
 | `fhir` | 96.31 % | none |
-| `fhir-store` | 99.39 % | none |
-| `fhir-loco` | 95.01 % | SQLite (the ignored PostgreSQL test not run) |
+| `fhir-store` | 96.40 % | none |
+| `fhir-axum` | 95.05 % | SQLite (the ignored PostgreSQL test not run) |
 | `fhir-sqlite` | 96.99 % | SQLite |
 | `fhir-postgresql` | 95.96 % | PostgreSQL 18 |
 | `fhir-mysql` | 95.74 % | MySQL 8.4 |
@@ -56,8 +58,8 @@ databases for the server ports.** Not produced by hosted CI. Reproduce with
 | `fhir-mssql` | 96.61 % | Azure SQL Edge |
 | `fhir-oracle` | 96.39 % | Oracle Free 23 |
 
-These were measured before the same day's search fixes; those add tests with
-the code they change.
+The 2026-12-03 rows were measured before the search fixes that followed on that
+date; those fixes added tests alongside the code they changed.
 
 ## Measured — `fhir-postgresql`
 

@@ -58,7 +58,7 @@ the database file). Every file fetch is disclosure-logged.
 
 ## Erasure: what `purge` does and does not reach
 
-`purge <Type> <id> --reason <text>` (`M3.18`) deletes that resource's live
+`store.purge(rtype, id, &audit)` (`M3.18` — a Rust `Store` method; there is no CLI crate, `C0.18`) deletes that resource's live
 row and every history row, and writes one tombstone recording who purged
 what, when, why, and the chain it terminated, so the audit chain shows a
 deliberate hole rather than a silent one. It is scoped to exactly one
@@ -96,7 +96,10 @@ must provide every one of these:
   read happened; it does not decide whether it should have.
 - **Terminology validation.** A `required` binding is checked against the
   literal list of codes the generator extracted (`M3.7`). No value set is
-  expanded, no subsumption computed, no `$validate-code` performed (`V9.4`).
+  expanded, no subsumption computed, no `$validate-code` performed at write
+  validation (`V9.4`). Separately, [`fhir-axum`](fhir-axum/) optionally serves
+  read-only `$lookup`, `$subsumes`, and `$expand` terminology operations when
+  configured (`SV2.20`).
 - **Profile and implementation-guide conformance.** Structural validation only
   (`V9.1`).
 - **Rate limiting, TLS termination for your clients, log retention and review,
@@ -193,8 +196,11 @@ Stated here so you find them from this page rather than from an audit:
   the only document in this repository that distinguishes them, and step 4 of
   §13's audit procedure — check the matrix for the port you are actually
   deploying — is the step that gets skipped.
-- **Nothing is signed.** No commit or tag carries a signature, so provenance of
-  a given change cannot be cryptographically verified.
+- **Commits before 2026-08-27 are unsigned.** Commit and tag signing with the
+  maintainer's SSH Ed25519 key
+  ([`.github/jph-code-signing.pub`](.github/jph-code-signing.pub)) started
+  2026-08-27; the 104 earlier commits carry no signature and history is not
+  rewritten to add one (see [`MAINTAINERS.md`](MAINTAINERS.md)).
 
 ## If you are filling in a questionnaire
 

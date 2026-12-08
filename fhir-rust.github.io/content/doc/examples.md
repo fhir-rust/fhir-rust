@@ -214,19 +214,45 @@ as a forgery burns an incident response.
 
 ## Emit a checkpoint
 
-> **`fhir-postgresql` only.** `chain_witness` exists on that port and no other
-> — the [conformance matrix](../spec/databases/conformance-matrix.md) row says
-> `• — — — — —`. On the other five this does not compile; `fhir-sqlite` emits
-> checkpoints but has no witness (`M3.16c`).
+> **`fhir-postgresql` and `fhir-sqlite`.** Both ports compute `chain_witness`
+> over every active chain head (`M3.16c`); on the other four ports (`mysql`,
+> `mariadb`, `mssql`, `oracle`) this is absent in the
+> [conformance matrix](../spec/databases/conformance-matrix.md) (`• • — — — —`).
 
-```rust,ignore
-// fhir-postgresql only — see the note above.
+```rust
 let witness = store.chain_witness().await?;
 println!("{witness}");
 ```
 
 Record it somewhere the database cannot reach (`M3.16c`). A chain missing its
 most recent version verifies perfectly — only an off-box value catches that.
+
+## Atomic multi-resource writes
+
+```rust
+use fhir_sqlite_store::{TxOp, TxOutcome};
+
+let org = serde_json::json!({ "resourceType": "Organization", "id": "clinic-1", "name": "Harbor Clinic" });
+let pat = serde_json::json!({
+    "resourceType": "Patient",
+    "id": "example",
+    "managingOrganization": { "reference": "Organization/clinic-1" }
+});
+let outcomes = store
+    .transact_audited(
+        &[
+            TxOp::Put { resource: org, expected: Some(0) },
+            TxOp::Put { resource: pat, expected: None },
+        ],
+        &audit,
+    )
+    .await?;
+assert!(matches!(outcomes.as_slice(), [TxOutcome::Put(_), TxOutcome::Put(_)]));
+```
+
+All entries execute inside one `BEGIN IMMEDIATE` write transaction: concurrent
+readers observe either every write or none, and any conflict or validation error
+rolls back the whole batch.
 
 ## Erasure
 

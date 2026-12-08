@@ -168,11 +168,10 @@ A MAC proves a row was not rewritten. It says nothing about a row that is
 **gone** — and a chain missing its most recent version verifies perfectly,
 because nothing left behind refers to what was removed.
 
-> **`fhir-postgresql` only**, and this tutorial's other examples are written
-> against `fhir-sqlite`. On any port but PostgreSQL the line below does not
-> compile.
+> **`fhir-postgresql` and `fhir-sqlite`.** On the four non-witness ports
+> (`mysql`, `mariadb`, `mssql`, `oracle`), `chain_witness` is not implemented.
 
-```rust,ignore
+```rust
 let checkpoint = store.chain_witness().await?;
 ```
 
@@ -234,8 +233,8 @@ unrecorded kind.
 | `verify_audit` (incl. counter-signatures) | • | • | • | • | • | • |
 | `purge` | • | • | • | • | • | • |
 | `emit_checkpoint` | • | • | — | — | — | — |
-| `chain_witness` | • | — | — | — | — | — |
-| `resign_history` | • | — | — | — | — | — |
+| `chain_witness` | • | • | — | — | — | — |
+| `resign_history` | • | • | — | — | — | — |
 
 All six ports now ship Store-level crates implementing history, hash-chain
 verification, counter-signature verification, and erasure (`M3.15`–`M3.18`),

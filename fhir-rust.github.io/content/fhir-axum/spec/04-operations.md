@@ -20,12 +20,13 @@
   and a maximum in-flight request count, shedding as `503` with `Retry-After`
   rather than queueing. Restates `O10.8`.
 
-  **Partly unmet.** Production sets a `32mb` body limit and a `30s` timeout.
-  **Neither is configured:** `axa` caps open connections (`MAX_CONNECTIONS`,
-  10,000), which makes more wait and sheds nothing, so
-  those two are not configured — a framework limit, not an oversight, and it is
-  recorded here rather than assumed covered. Running `$export` jobs are the
-  one exception, bounded by this crate (`SV2.15c`).
+  **Met.** Production sets a `32mb` body limit and a `30s` timeout via `axa`,
+  and `fhir-axum`'s `InFlightGate` middleware caps concurrent in-flight requests
+  on the clinical listener via `FHIR_AXUM_MAX_IN_FLIGHT` (default `512`, `>= 1`),
+  shedding excess traffic immediately with `503 Service Unavailable`,
+  `Retry-After: 1`, and an `application/fhir+json` `OperationOutcome` before any
+  store call (`tests/overload.rs`). Running `$export` jobs are bounded
+  separately by `FHIR_AXUM_EXPORT_MAX_JOBS` (`SV2.15c`).
 
 - **SV4.3** Metrics and health endpoints MUST be servable on a **separate bind
   address** from the FHIR® API, so operational endpoints are not exposed to the

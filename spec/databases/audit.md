@@ -233,10 +233,10 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-135](#f-135) | Medium | The model's REST client retried without jitter, and `new` could fall back to a client with no timeouts that follows redirects | **fixed** 2026-12-05 (`model:R13.5`, `model:R13.8`); not released |
 | [F-136](#f-136) | **High** | Cross-release conversion dropped data from a backbone with an element called `resourceType`, even converting a release to itself, and accepted a datatype as a resource | **fixed** 2026-12-05 (`model:R14.7a`); not released |
 | [F-137](#f-137) | **High** | The model's XML writer silently dropped elements named `resourceType`, and wrote one backbone as an embedded resource | **fixed** 2026-12-05 (`model:R6.14`); not released |
-| [F-138](#f-138) | Medium | `fhir-loco` error responses repeated submitted values, including resource ids, against `SV2.7` | **fixed** 2026-12-05; store-generated messages not reviewed |
+| [F-138](#f-138) | Medium | `fhir-loco` error responses repeated submitted values, including resource ids, against `SV2.7` | **fixed** 2026-12-05; store, shredder and JSON-parser messages reviewed and tightened 2026-12-08 |
 | [F-139](#f-139) | Medium | `fhir-loco` instance `_history` ignored its query parameters, so a filtered request returned every version | **fixed** 2026-12-05 (`SV2.17a`); no default page limit, by choice |
 | [F-140](#f-140) | Medium | `fhir-loco` search, history and `$export` returned resources without `meta.versionId` | **fixed** 2026-12-05 (`SV2.21`); SQLite backend tested |
-| [F-141](#f-141) | Medium | `fhir-loco` read each export file whole into memory and ran any number of export jobs at once | **fixed** 2026-12-05 (`SV2.15b`, `SV2.15c`); general request limits still open (`SV4.2`) |
+| [F-141](#f-141) | Medium | `fhir-loco` read each export file whole into memory and ran any number of export jobs at once | **fixed** 2026-12-05 (`SV2.15b`, `SV2.15c`); `SV4.2` edge request load shedding (`FHIR_AXUM_MAX_IN_FLIGHT`) added 2026-12-08 |
 | [F-142](#f-142) | Low | `fhir-mssql` search over 2,098 bound values failed as a database error | **fixed** 2026-12-05 (`M14.42`); the other ports’ limits not checked |
 | [F-143](#f-143) | Medium | Search counted and paged in separate snapshots (SQLite, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-05 (`R4.5a`) |
 | [F-144](#f-144) | High | The upgrade re-shred read a resource before locking it, so a concurrent write was lost (MySQL, MariaDB, Oracle, SQL Server) | **fixed** 2026-12-05 (`O10.4d`); not reproduced on SQL Server |
@@ -245,9 +245,13 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
+| [F-162](#f-162) | Medium | `fhir-store` `KeyRing::signing` returned `&keys[0]` even when loaded from retired keys only, allowing retired verification keys to sign new history rows (`M3.16b`, `M3.16d`) | **fixed** 2026-12-08 in `fhir-store` `0.3.9` (`has_signing` flag + subprocess `KeyRing::from_env` test) |
+| [F-161](#f-161) | Medium | `fhir-postgresql` `Store::rm` returned `StoreError::Other` (`500`) instead of `StoreError::Unsupported` (`400`) on unknown resource types (`SV2.4`, `SV2.16`), and all six stores + shredder echoed unknown resource types, `history_page` `_since`/`count`, and `resourceType` (`SV2.7`, `T11.7`) | **fixed** 2026-12-08 in all six ports and `fhir-axum`; SQLite verified in-process, live server-engine suites unrun offline |
+| [F-160](#f-160) | Low | `Decimal::PartialOrd` returns `Some(Equal)` on lexically distinct decimals (`1.0` vs `1.00`) while `PartialEq` compares lexically, breaking Rust's `PartialOrd`/`PartialEq` contract (`model:R2.2a`) | **mitigated** 2026-12-08 (`Decimal::numeric_cmp`); removing/changing `PartialOrd` held for major release |
 | [F-159](#f-159) | **High** | The server mounted a map for another release, or one the schema was not installed from, and reported ready | **fixed** 2026-12-07 (`SV1.2a`) |
-| [F-158](#f-158) | **High** | The XML reader dropped a namespace-prefixed element, so an explicit `active = false` was read as absent | **fixed** 2026-12-07 (model `R6.16`) |
-| [F-157](#f-157) | **High** | SQLite and SQL Server cut a search time to a day when the column is a date, so `birthdate` matched and missed wrongly | **fixed** 2026-12-07 (`P6.2i`) |
+| [F-158](#f-158) | **High** | The XML reader dropped a namespace-prefixed element, so an explicit `active = false` was read as absent | **fixed** 2026-12-07; follow-up namespace/attribute tightening 2026-12-08 (model `R6.16`) |
+| [F-157](#f-157) | **High** | SQLite and SQL Server cut a search time to a day when the column is a date, so `birthdate` matched and missed wrongly | **fixed** 2026-12-07; SQL Server redundant/double `CAST` fixed 2026-12-08 (`P6.2i`) |
 | [F-156](#f-156) | **High** | Conditional delete and create accepted criteria that match everything (none, `family=`, `family=x,`), and acted on the lone resource | **fixed** 2026-12-06 (`H5.4d`) |
 | [F-155](#f-155) | **High** | A second purge of one id deleted the first erasure's tombstone, with its actor, time and reason | **fixed** 2026-12-05 (`M3.18a`) |
 | [F-154](#f-154) | Low | PostgreSQL: type and system history ordered by local-time text, and accepted a `since` naming no fixed instant | **fixed** 2026-12-05 (`P6.2h`) |
@@ -265,6 +269,7 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
+| [F-160](#f-160) | `Decimal::numeric_cmp` provides the consistent explicit comparator in `fhir-core` 3.3.10; changing `PartialOrd` for `Decimal` breaks `model:R2.2a` and semver 3.x/4.x, so the trait change is held for a major-version owner decision. |
 | [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6200,8 +6205,12 @@ SQLite 3.54.1 store confirmed that voiced and unvoiced kana share a search key.
 The existing `non_latin_scripts_fold_but_are_never_romanised` test uses
 `中文` for its CJK example. Those two Han characters retain their spelling.
 L8 now also describes what the existing fold does to kana and Hangul.
-The remaining work is to commit and run the [L15a store cases](locale-accent-folding.md#testing)
-for each engine, including literal lookup and reconstruction.
+On 2026-12-08, `l15a_multilingual_search_and_reconstruction` (voiced/unvoiced
+kana NFC vs NFD, Latin `Ærø`/`Muñoz`, Greek/Cyrillic/Han/Hangul, Turkish `İ`/`ı`,
+`:exact` literal queries, and codepoint-exact reconstruction) was added across
+all six ports' store suites and live-verified + mutation-checked (`:exact`
+folded-key mutant fails) on SQLite; live runs against the five server engines
+remain open.
 
 ## F-104
 
@@ -6588,9 +6597,15 @@ by one test over 23 refusals, fixed, and re-run with the crate's tests. One
 existing test required `$export` to name an unknown `_type` value; it now
 requires the opposite. The export-lifetime message was changed by reading.
 
-Not done: messages the stores build (`Unsupported`, and the shredder's `path:
-message`) pass through unchanged and were not reviewed; they name parameters,
-types and object keys. The PostgreSQL backend test was not run.
+Reviewed 2026-12-08 (`SV2.7`, `T11.7`, [**F-161**](#f-161)): audited all
+`StoreError::Unsupported` sites across all six ports, shared-core
+`ShredError::at` across all six maps, and `fhir-axum`'s `serde_json`
+`arbitrary_precision` parse-error formatting. Removed echoed submitted values
+from unknown resource type errors across all six stores, `history_page`
+`since`/`count` refusals in SQLite and PostgreSQL, `resourceType` mismatch
+errors in shared-core `shred.rs`, and malformed JSON errors in `fhir-axum`;
+extended `refusals_never_repeat_a_submitted_value` to cover these paths
+in-process against SQLite. The live `pg_backend` test was not run.
 
 ## F-139
 
@@ -6887,6 +6902,72 @@ An R5 map under the R4 file name served R5 data at `/r4`. A map describing a typ
 the schema did not have passed readiness and then answered `500`. The server now
 refuses to start in both cases. A schema installed before maps were recorded
 cannot be checked and is mounted with a warning. From the audit of 2026-12-07.
+
+## F-160
+
+From the external audit of 2026-12-07 (`docs/audits/codex/2026-12-07.md` Finding 6):
+`Decimal::PartialEq` compares lexical strings (`"1.0" != "1.00"`, `model:R2.2`),
+while `Decimal::PartialOrd` (`model:R2.2a`) compares numeric values and returns
+`Some(Ordering::Equal)`. That violates `std::cmp::PartialOrd`'s contract (`a <= b`
+and `b <= a` must imply `a == b`). `fhir-core` 3.3.10 adds
+`Decimal::numeric_cmp(&self, other: &Self) -> Option<Ordering>` and documents the
+caveat on `PartialOrd`; removing or narrowing `PartialOrd` is semver-breaking on
+`3.x`/`4.x` and is held for the next major release.
+
+## F-161
+
+Found during the **F-138** store/shredder diagnostics review (2026-12-08):
+
+1. `fhir-postgresql`'s `Store::rm` returned `StoreError::Other` (mapped by
+   `fhir-axum` to HTTP `500`, `SV2.4`) with `unknown resource type {rtype:?}`
+   instead of `StoreError::Unsupported` (`400`), which also broke
+   `fetch_bundle_entries` skipping unmapped `_include` target types (`SV2.16`).
+2. All six ports' `StoreError::Unsupported` paths echoed submitted unknown
+   `{rtype}` values, SQLite and PostgreSQL `history_page` echoed invalid `since`
+   and `count` arguments, shared-core `shred.rs` echoed submitted `resourceType`
+   values (`found {rt:?}`), and `fhir-axum` formatted `serde_json`
+   `arbitrary_precision` errors (`{"$serde_json::private::Number":"zzmarkzz"}`),
+   echoing submitted string payloads in `OperationOutcome.diagnostics` (`SV2.7`,
+   `T11.7`).
+
+Fixed across all six ports' map/store crates and `fhir-axum`, and covered by the
+expanded `refusals_never_repeat_a_submitted_value` HTTP test plus store/shredder
+unit tests. SQLite and `fhir-axum` in-process suites ran and passed; the five
+live server-engine suites did not run offline.
+
+## F-162
+
+Found in `fhir-store` (`src/chain.rs`, 2026-12-08): `KeyRing` stored only
+`keys: Vec<ChainKey>`, and `KeyRing::signing(&self)` returned `self.keys.first()`
+unconditionally. When a ring held retired verification keys with no active
+signing key — via `KeyRing::from_files(None, &retired)` or
+`KeyRing::from_env(prefix)` with `<prefix>_CHAIN_KEYS_RETIRED` set and
+`<prefix>_CHAIN_KEY` unset — `signing()` returned `Some(&retired[0])`,
+promoting a retired key meant strictly for verification (`M3.16b`, `M3.16d`) into
+the signer for new history rows.
+
+Fixed in `fhir-store` `0.3.9` by tracking `has_signing: bool` on `KeyRing`
+(`from_files` sets it from `signing.is_some()`, `from_env` from
+`ChainKey::from_env(prefix)?.is_some()`, and `new` keeps the existing ordered-list
+contract `!keys.is_empty()`), verified by
+`retired_only_keyring_verifies_without_signing` and subprocess integration test
+`keyring_from_env_loads_signing_and_retired_keys_in_subprocess`.
+
+## F-163
+
+Found in `fhir-sqlite` (`sqlite.rs`, 2026-12-08): while implementing atomic
+multi-resource `SqliteStore::transact_audited`, inspection of `SqliteStore::get_all`
+showed it looped over `self.get_versioned(rtype, id)` in separate
+`spawn_blocking` calls — giving each item its own WAL snapshot (`db:R4.5`),
+unlike `fhir-postgresql`'s single-snapshot `Store::get_all`. Under concurrent
+multi-resource transactions, a reader calling `get_all(&[Patient, Observation])`
+could observe `Patient` at generation `k` beside `Observation` at generation `k + 1`.
+
+Fixed by extracting `read_current_in` and executing every lookup inside one
+deferred `unchecked_transaction()` in `SqliteStore::get_all`, verified by
+`concurrency::transact_bundles_are_atomic_across_handles_under_concurrent_get_all`
+(and mutation-verified under `T11.10`: reverting `get_all` to per-item
+`get_versioned` caused 5 cross-resource torn observations).
 
 ---
 

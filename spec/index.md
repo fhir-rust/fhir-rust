@@ -231,10 +231,9 @@ oversight a reader has to infer:
 
   What it does **not** meet is recorded at the `SV` id rather than in a list
   that drifts — the previous version of this list did drift, and named four
-  requirements met weeks earlier as still unmet. As of 2026-09-03, only
-  `SV4.2` (no in-flight limit that sheds load) is
-  unmet; read `fhir-axum/spec/` directly for current status rather than
-  trusting this sentence as it ages.
+  requirements met weeks earlier as still unmet. `SV4.2` load shedding was
+  implemented on 2026-12-08; read `fhir-axum/spec/` directly for current
+  status rather than trusting this sentence as it ages.
 - **All six dialect annexes are still marked *proposed*** (`X15.9`), so none may
   be cited as evidence for a conformance level.
 

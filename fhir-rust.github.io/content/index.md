@@ -20,6 +20,7 @@ says which one governs which code.
 | [README](README.md) | what this is, in five minutes |
 | [Choosing an engine](doc/choosing-an-engine.md) | which of the six, and what each costs |
 | [Conformance matrix](spec/databases/conformance-matrix.md) | what each port actually satisfies today |
+| [FHIR® feature support](doc/fhir-feature-support.md) | which interactions, search parameters, modifiers, and operations are served today |
 | [The storage model](doc/storage-model.md) | how a FHIR® resource becomes tables |
 | [Trust boundary](doc/trust-boundary.md) | what is guaranteed, what your deployment must add |
 | [PHI.md](PHI.md) | the same question in plain language, for a privacy or security review |
@@ -35,6 +36,7 @@ says which one governs which code.
 | [Tutorial 4 — FHIR search](doc/tutorial-04-search.md) | search parameters, modifiers, the fold |
 | [Tutorial 5 — history and audit](doc/tutorial-05-history-and-audit.md) | versions, attribution, the hash chain |
 | [Tutorial 6 — porting](doc/tutorial-06-porting.md) | adding a seventh database |
+| [Implementation guides](doc/implementation-guides.md) | end-to-end tasks: Patient search, history and `If-Match`, audit and `purge`, running `fhir-axum` |
 | [Examples](doc/examples.md) | short, runnable recipes |
 
 ### Using an AI agent

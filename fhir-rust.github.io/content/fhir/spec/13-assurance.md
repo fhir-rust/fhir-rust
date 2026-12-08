@@ -71,6 +71,10 @@ stated rather than implied.
   resource structs do, and refused before anything is sent when it differs or
   the value is not a JSON object. *Added 2026-12-04 (audit **F-127**); tests in
   `tests/main/client_r5.rs`.*
+- **R13.7b** Requests MUST send FHIR JSON media types (`Accept` on every
+  request and `Content-Type` on request bodies): `application/json+fhir` for
+  DSTU2 (`1.x`) and `application/fhir+json` for STU3 onward. *Added
+  2026-12-08; tests in `tests/main/client_r5.rs` and `fhir-core` unit tests.*
 - **R13.8** The client MUST offer bounded, opt-in retry with exponential
   backoff and jitter for idempotent interactions only (`GET`, `PUT`, `DELETE`),
   and MUST NOT retry `POST` without an explicit idempotency strategy. Each wait

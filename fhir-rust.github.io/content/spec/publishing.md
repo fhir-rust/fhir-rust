@@ -102,8 +102,8 @@ The count changed on 2026-08-02: `fhir-store` was split in two. The name now
 belongs to the **engine-agnostic persistence core** (`chain`, `Audit`,
 `AccessRecord`, the result types — **F-45**), and the HTTP server it used to
 name is **`fhir-loco`**. Both names were checked and are unregistered.
-(`fhir-loco` became `fhir-axum` on 2026-12-06; the new name is not yet
-published.)
+(`fhir-loco` became `fhir-axum` on 2026-12-06; `fhir-axum` was published on
+crates.io on 2026-12-07 at `0.4.0` and `0.4.1`.)
 
 | Family | Crates | Names on crates.io |
 | --- | --- | --- |

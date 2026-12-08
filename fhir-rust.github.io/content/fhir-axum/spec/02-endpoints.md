@@ -85,6 +85,12 @@
 
 - **SV2.6** An error response MUST carry an `OperationOutcome`.
 
+  Element-level write validation failures (`422`, `V9.3`) and body-identity
+  refusals (`400`) MUST include the failing FHIRPath location in
+  `OperationOutcome.issue[0].expression` (such as `["Observation.code"]` or
+  `["Patient.id"]`) and use specific FHIR `IssueType` codes (`required`,
+  `value`, `invariant`, or `structure`), while still obeying `SV2.7`.
+
 - **SV2.7** An `OperationOutcome` MUST NOT echo a submitted value, and MUST NOT
   disclose stored data or internal structure. It describes **the request**.
   It MAY name a parameter, header or element, including one the server does not
@@ -140,6 +146,10 @@
 - **SV2.13** A search parameter the store does not support MUST be refused,
   naming the parameter, rather than silently ignored. A filter that is dropped
   returns **more** results than asked for, and the caller cannot tell.
+  `CapabilityStatement.rest[0].resource[i].searchParam` declares `_id`,
+  `_lastUpdated`, and every compiled (`!targets.is_empty()`) parameter from that
+  resource's relational map, omitting uncompiled parameters so declared and
+  served parameters agree (`SV2.9`).
 
 - **SV2.12a** *(added 2026-12-03)* A searchset Bundle MUST carry a `self`
   link, and MUST carry a `next` link exactly when further matches exist beyond
@@ -339,14 +349,13 @@
 
   - A `Bundle` of type `transaction` is refused with `501` and an
     `OperationOutcome` naming the reason: a FHIR transaction is atomic by
-    definition, the store's `transact_audited` deliberately returns
-    `Unsupported` because atomicity by compensation was rejected (readers
-    between operations would observe a half-applied bundle, and a process
-    dying mid-unwind leaves the partial state permanently), and an
-    endpoint that emulated it would claim a guarantee the system does not
-    provide (`C0.11`'s shape). Serving it for real needs the store's
-    `put`/`delete` split to run inside one caller-held transaction —
-    tracked in `fhir-sqlite`'s `tasks.md`, not promised here.
+    definition, atomicity by compensation was rejected (readers between
+    operations would observe a half-applied bundle, and a process dying
+    mid-unwind leaves partial state permanently — `C0.11`'s shape), and HTTP
+    Bundle entry dispatch (`urn:uuid:` reference rewriting and conditional
+    entry routing into a single store `transact_audited` call) is not yet
+    specified or built on `POST /{version}` (although both `fhir-sqlite` and
+    `fhir-postgresql` now implement atomic store-level `transact_audited`).
   - A `Bundle` of type `batch` is refused with `501` too, by its own
     name: batch is *not* atomic and is implementable without the question
     above, so its refusal names it as unbuilt rather than rejected.
@@ -463,7 +472,8 @@
   the `ETag` of the answer MUST be `304 Not Modified` with no body. The header
   MUST NOT change the outcome of any other method: a write is never answered
   `304`. The disclosure record (`PR12.5`) is written all the same, since the
-  server read the resource for the caller.
+  server read the resource for the caller. The CapabilityStatement declares
+  `conditionalRead: "not-match"` (`SV2.9`).
 
 
 ---

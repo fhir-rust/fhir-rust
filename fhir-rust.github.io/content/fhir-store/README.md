@@ -58,7 +58,7 @@ become "the record of who did what is nowhere" (§12) — so `Audit` carries
 attribution, `AccessRecord` carries disclosure, and `chain` makes both
 tamper-evident.
 
-The RESTful surface is [`fhir-loco`](https://crates.io/crates/fhir-loco).
+The RESTful surface is `fhir-axum` (in the monorepo, `../fhir-axum/`).
 
 ## Further reading
 

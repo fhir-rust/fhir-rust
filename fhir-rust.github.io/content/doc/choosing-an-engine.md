@@ -22,19 +22,18 @@ the `store` crate — and in how much has been verified.
 | Store implementation | • | • | • | • | • | • |
 | Search | • | • | • | • | • | • |
 | History, audit, chain | • | • | • | • | • | • |
-| Transaction bundles | • | ~ | — | — | — | — |
+| Transaction bundles | • | • | — | — | — | — |
 | Conditional create/delete | • | • | — | — | — | — |
 | `upgrade` / backfill | • | • | • | • | • | • |
-| `chain_witness`, re-sign | • | — | — | — | — | — |
-| Concurrency / redaction / audit **tests** | • | • | • | • | • | — |
-| CI runs the right engine | ~ | ~ | ~ | ~ | ~ | — |
+| `chain_witness`, re-sign | • | • | — | — | — | — |
+| Concurrency / redaction / audit **tests** | • | • | • | • | • | ~ |
+| CI runs the right engine | • | • | • | • | • | • |
 | Dialect annex describes the right engine | • | • | • | • | • | • |
 
-(The CI row is `~` everywhere because per-family workflows are inert in the
-monorepo — the workflow files provision the right engines but nothing runs
-them until they are consolidated rootward, **F-49**.)
-
-Full detail: [conformance matrix](../spec/databases/conformance-matrix.md).
+Full detail: [conformance matrix](../spec/databases/conformance-matrix.md) (`O10.12`
+live CI runs against each port's own engine on GitHub Actions; Oracle concurrency
+`H5.4` and live `redaction.rs` trace capture await live execution alongside
+offline tests).
 
 The row that surprises people is the tests row. `fhir-sqlite`, `fhir-mysql` and
 `fhir-mariadb` have working stores built on the same shared engine as
@@ -88,11 +87,11 @@ pinned rather than whatever the host ships. Its tests need no environment
 variables and always run — which, as its own test header notes, means a green
 run there proves more than a green run in the inherited PostgreSQL suites.
 
-Costs: `transact_audited` returns `Unsupported` deliberately (a compensating
-unwind is not atomic, and refusing is better than pretending); no `upgrade`;
-`chain_witness` and re-signing unimplemented; numeric range search works via
-`CAST(… AS REAL)`, which is correct but gives up the index. And the `ords`
-subscript idiom the book teaches does not work on a `TEXT` column.
+Costs: `export` (store) is unimplemented (`fhir-axum` serves async Bulk Data
+`$export`); numeric range search works via `CAST(… AS REAL)`, which is correct
+but gives up the index. And the `ords` subscript idiom the book teaches does
+not work on a `TEXT` column. (`transact` / `transact_audited` run atomically inside
+one `BEGIN IMMEDIATE` transaction.)
 
 Concurrency is SQLite's, so WAL mode and a single writer.
 

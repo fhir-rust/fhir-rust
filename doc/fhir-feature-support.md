@@ -10,8 +10,9 @@ page is the defect:
 - the database ports' [conformance matrix](../spec/databases/conformance-matrix.md)
   and [search section](../spec/databases/06-search.md) (`P6.x`).
 
-Compiled 2026-11-17. It is a statement about **what the specifications say is
-served**, not a fresh test run — see [What this page is not](#what-this-page-is-not).
+Compiled 2026-11-17 (updated 2026-12-08). It is a statement about **what the
+specifications say is served**, not a fresh test run — see [What this page is
+not](#what-this-page-is-not).
 For a running server the authoritative, machine-readable answer is
 `GET /{version}/metadata`, which `SV2.8`–`SV2.10` require to declare every
 interaction the router serves and no others, and a test
@@ -43,23 +44,32 @@ libraries without a mounted HTTP surface.
 | `vread` | • | `/{rtype}/{id}/_history/{vid}` |
 | `create` | • | `201` with `Location` and `ETag` |
 | `update` (`PUT`) | • | weak ETag `If-Match` honoured; unparseable header is an error (`SV2.5`) |
-| `delete` | • | `204`; idempotent |
-| `history-instance` | • | |
+| `delete` | • | `204`; idempotent without `If-Match`; weak ETag `If-Match` checked inside delete transaction (`412` on mismatch, `SV2.5a`); `If-Match` refused on conditional delete (`SV2.5b`) |
+| `history-instance` | • | `_since` and `_count` only; other parameters refused (`SV2.17a`) |
 | `history-type`, `history-system` | ~ | newest first, deletions included, `_since` and `_count` only; **no continuation link**; other parameters refused (`SV2.17`) |
 | `search-type` | ~ | see [Search](#search) |
 | `search-system` | — | not served; listed as low priority in `tasks.md` |
 | `conditional create` | • | `If-None-Exist`; `201`/`200`/`412` (`SV2.14`) |
-| `conditional delete` | • | `204`/`412`; criteria-less request refused `400` (`SV2.19`) |
-| `conditional read` (`If-None-Match`, `If-Modified-Since` → `304`) | — | not in `SV2`; proposed in `tasks.md` |
+| `conditional delete` | • | `204`/`412`; criteria-less or empty criteria refused `400` (`SV2.19`, `H5.4d`) |
+| `conditional read` (`If-None-Match` → `304`) | ~ | `If-None-Match` on `GET`/`HEAD` answers `304 Not Modified` and still records disclosure (`SV2.22`); `If-Modified-Since` is not served |
 | `conditional update` | — | not in `SV2` |
 | `patch` | — | no `PATCH` route (`SV2.1`) |
 | `batch` Bundle | — | `501`, named "unbuilt" (`SV2.18`) |
-| `transaction` Bundle | — | `501`; atomicity by compensation was rejected on purpose (`SV2.18`) |
+| `transaction` Bundle | — | `501`; atomicity by compensation was rejected on purpose; Bundle entry dispatch unbuilt (`SV2.18`) |
 | `capabilities` (`/metadata`) | • | generated from the relational map (`SV2.8`) |
 
 Errors are `OperationOutcome`s that never echo a submitted value (`SV2.6`,
 `SV2.7`). `403` is not issued: the crate authenticates but does not authorize
-(`SV2.4`, `SV1.4`).
+(`SV2.4`, `SV1.4`). Concurrent requests on the clinical listener are bounded by
+`FHIR_AXUM_MAX_IN_FLIGHT` (default 512), shedding excess traffic with `503`,
+`Retry-After`, and an `OperationOutcome` before reaching storage (`SV4.2`).
+
+## Model & Client (`fhir/`)
+
+| Capability | Status | Notes |
+| --- | :-: | --- |
+| XML parsing (`xml` feature) | • | Enforces FHIR® namespace inheritance once declared at root, restricts XHTML narrative to `Narrative.div`, refuses unexpected/prefixed non-XHTML attributes, and resolves `xsi:*` by URI (`model:R6.16`, **F-158**) |
+| REST client (`client` feature) | • | Sends `application/json+fhir` (DSTU2 `1.x`) or `application/fhir+json` (STU3+) for `Accept` and request body `Content-Type` (`model:R13.7b`) |
 
 ## Search
 
@@ -75,21 +85,38 @@ Oracle).
 | string: case-, accent- and composition-insensitive prefix | • | `P6.2`, `P6.6`; `Ærø` is found by `aero` |
 | `:exact`, `:contains` | • | `P6.2` |
 | token, `:exact`, `uri`, reference matching is case- and accent-exact | • | `P6.2c`; MySQL and MariaDB fixed 2026-12-03 (**F-114**) |
-| escaped `\,` in values | • | `P6.2b`; escaped `\|` is not honoured |
-| `date` on partial-precision point values | ~ | compared as the first instant (**F-119**) |
-| date prefixes `eq ne lt gt ge le sa eb` | • specified | `P6.2` |
+| escaped `\,`, `\|`, `\$`, `\\` in values | • | `P6.2b`, `P6.2g` (**F-150**, fixed across all six ports) |
+| `date` on partial-precision point values | • | `eq` uses full-span containment and sub-day queries against `DATE` columns compare against the start instant (`P6.2i`, **F-119**, **F-157**); `Period` `eq` remains overlap |
+| date prefixes `eq ne lt gt ge le sa eb` | • specified | `P6.2`; unsupported prefixes (e.g. `ap`) return `StoreError::Unsupported` / `400` |
 | token `system\|code` | • | `P6.2` |
 | `_count` (default 50, max 1000), `_offset`, `_total` | • | `P6.3`, `SV2.12` |
-| `_sort`, `_id`, `_lastUpdated` | • specified | `P6.3`; not independently verified per port |
+| `_id`, `_lastUpdated` | • | `P6.3`; served on every resource and declared in `CapabilityStatement.rest[0].resource[i].searchParam` (`SV2.9`) |
+| `_sort` | ~ | `P6.3`; library `search_page` `SortKey` on base-table columns; refused over HTTP by `fhir-axum` (`SV2.12a`, `SV2.13`) |
 | `_include` / `_revinclude`, one hop | • | `SV2.16`; `:iterate` refused; relative references only; more than 1,000 included resources refused `400` |
 | chained reference search | ~ | works on mssql and was found broken once and fixed (**F-65**); the matrix lists deeper chained coverage as open |
-| other modifiers (`:missing`, `:not`, `:above`, `:below`, `:text`, `:in`) | ? | not named in `P6`; no inventory exists |
+| search modifiers | • / ~ | see [Search modifiers](#search-modifiers) below |
 | `_elements`, `_summary` | — | not in `SV2`; proposed in `tasks.md` |
 | `_has`, `_filter`, `_text`, `_content`, `_list` | — | not in `P6` |
 | unsupported parameter | refused by name | `SV2.13` (the HTTP layer); `P6.5` allows the library to warn instead |
 
 Every search value is bound as a parameter, never concatenated (`P6.8`), and
 include expansion is capped with the truncation reported (`P6.7`).
+
+### Search modifiers
+
+Inventory from each port's search SQL builder (`search.rs` /
+`*_search.rs`). Unsupported modifiers return `StoreError::Unsupported` (`400`
+`OperationOutcome` with `not-supported` in `fhir-axum`, never silently dropped
+to broaden the match set):
+
+| Target kind / modifier | pg | sqlite | mysql | mariadb | mssql | oracle | Notes |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
+| `string`: default / `:text` | • | • | • | • | • | • | Case-, accent-, and composition-insensitive prefix (`P6.2`, `P6.6`) |
+| `string:exact` | • | • | • | • | • | • | Case- and accent-exact equality (`P6.2c`) |
+| `string:contains` | • | • | • | • | • | ~ | Uses folded/digest column where present; Oracle refuses bare `CLOB` without a folded column |
+| `reference:<ResourceType>` | • | • | • | • | • | • | Restricts bare ids and checks `Type/id`; refused on URL or `#fragment` values |
+| `token`, `date`, `number`, `quantity`, `uri`, `_id`, `_lastUpdated` modifiers | — | — | — | — | — | — | No modifiers served; any modifier returns `Unsupported` / `400` |
+| `:not`, `:missing`, `:above`, `:below`, `:in`, `:not-in`, `:of-type`, `:identifier` | — | — | — | — | — | — | Explicitly refused (`Unsupported` / `400`), never ignored |
 
 ## Operations
 
@@ -99,7 +126,7 @@ include expansion is capped with the truncation reported (`P6.7`).
 | `Patient/$export`, `Group/$export` | — | no compartment machinery |
 | `$everything` | — | no compartment machinery |
 | `$validate` | — | out of scope by decision (`SV1.4`) |
-| `$expand`, `$lookup`, `$translate`, other terminology | — | not specified |
+| `CodeSystem/$lookup`, `CodeSystem/$subsumes`, `ValueSet/$expand` | ~ | SNOMED CT® by `GET` when `FHIR_AXUM_SNOMED_RF2` is configured (`SV1.11`, `SV2.20`); `$translate`, `$validate-code`, and `POST` `Parameters` bodies are not served |
 | Subscriptions | — | absent from the spec; needs a scope decision |
 
 ## Storage semantics beneath the API (database ports)
@@ -115,7 +142,7 @@ above are served *with*; the per-port detail belongs to the matrix.
 | `conditional_create`, `conditional_delete` (store) | • | • | — | — | — | — |
 | `put_audited`, `delete_audited` | • | • | — | — | — | — |
 | `history_page` (type / system) | • | • | — | — | — | — |
-| `transact_audited` | • | ~ | — | — | — | — |
+| `transact_audited` | • | • | — | — | — | — |
 | `verify_audit`, `purge`, `log_access` | • | • | • | • | • | • |
 | `export` store operation | — | — | — | — | — | — |
 
@@ -134,10 +161,12 @@ claim about what has been verified, not about what the code contains (`C0.8`).
 - **Not a clinical or regulatory compliance statement.** Mapping to regulatory
   controls is [`13-compliance-mapping.md`](../spec/databases/13-compliance-mapping.md).
   Nothing here is endorsed by HL7®.
-- **Not generated yet.** The honest long-term form is a `CapabilityStatement`
-  plus a per-parameter search inventory generated from the relational map, so
-  it cannot drift (tracked in `tasks.md`, Tier 4). Until then, update this
-  page in the same commit as any change to `SV2`, `P6` or the matrix.
+- **Checked against `/metadata` by test.** `GET /{version}/metadata` generates
+  each resource's `searchParam` and `searchInclude` inventory directly from
+  `RelMap` (`SV2.8`, `SV2.9`). This summary page remains hand-maintained prose,
+  held to the generated `CapabilityStatement` by the `fhir-axum` integration
+  test `metadata_and_feature_support_doc_agree` (`U11a`) alongside updating
+  this page in the same commit as any change to `SV2`, `P6`, or the matrix.
 
 ## Trademarks
 

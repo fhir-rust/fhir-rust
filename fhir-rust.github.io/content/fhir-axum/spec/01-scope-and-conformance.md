@@ -69,8 +69,8 @@
   because the thing worth testing is the join between the store's distinctions
   and HTTP's, and a mock asserts only that the test author understood it.
 
-  Not Hardened: `SV4.2`'s concurrency limits and `SV4.3`'s admin plane are
-  unmet, and no adversarial run has been performed.
+  Not Hardened: no adversarial run has been performed (`SV4.2` load shedding
+  and `SV4.3`'s admin plane are both served).
 
 ## Honesty
 

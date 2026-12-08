@@ -17,41 +17,179 @@ dialect annex for what works. Nothing here speaks for a port.
 - [x] **Publish `fhir-axum` 0.4.0:** done 2026-12-07.
 - [x] **`fhir-loco` on crates.io stays as it is:** no yank, no new release
       (owner, 2026-12-07).
-- [ ] **`fhir-store`'s README, AGENTS.md, CLAUDE.md, deny.toml and doc comments
+- [x] **`fhir-store`'s README, AGENTS.md, CLAUDE.md, deny.toml and doc comments
       still name `fhir-loco`,** as do comments in the SQLite and PostgreSQL
-      stores. They are inside published crates, so change them with the next
-      release (`O10.11`).
-- [ ] Re-measure `fhir-axum`'s line coverage (`BENCHMARKS.md` still shows
-      `fhir-loco`).
+      stores. Updated alongside the bumped `fhir-store` `0.3.9`, `fhir-sqlite`
+      `0.6.11`, and `fhir-postgresql` `0.6.10` versions (`O10.11`, 2026-12-08).
+- [x] Re-measure `fhir-axum`'s line coverage (**2026-12-08**: **95.05 %** lines,
+      4,061 total / 201 missed via `./bin/test-coverage fhir-axum` on Apple
+      Silicon with `cargo-llvm-cov 0.9.2`, SQLite in-process + CLI suites;
+      `pg_backend` ignored; `fhir-store` **96.29 %**; recorded in
+      [`BENCHMARKS.md`](BENCHMARKS.md)).
 - [x] Redeploy the website (the server pages moved): done 2026-12-07.
+
+## Review and plan — 2026-12-08
+
+Source review of the 2026-12-06/07 commits (`05b4228` through `f8902f0`), the
+2026-12-07 Codex code and test-performance audits, the stopped work items below,
+and the next backlog slice. **Rule `O10.11` applies to every code or doc edit
+inside a crate root:** all 34 crates are published and tagged at `a4027c9`
+(2026-12-07), and `fhir/CHANGELOG.md`,
+`fhir-axum/{CHANGELOG.md,spec/**,tests/**,tasks.md}`, `fhir-store/**`, and
+`crates/fhir-<port>-store/tests/**` are packaged inside published `.crate`
+archives, so any crate whose packaged files change must bump its patch version
+(`Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, and sibling path-dependency
+versions) in the same change.
+
+### 1. Issues found in recent agent commits (`a3104de`, `05b4228`)
+
+- [x] **F-158 (`a3104de`, `fhir/fhir-core/src/xml.rs`, `model:R6.16`) left three
+      namespace and attribute holes in the FHIR® XML reader:**
+      - `element_name` (`xml.rs:432`) accepted `ResolveResult::Unbound` even
+        when the root element was bound to `http://hl7.org/fhir`. Fixed
+        2026-12-08 (`fhir-core` 3.3.10): tracks `require_ns` from root/embedded
+        resource elements and admits `Unbound` only when unbound at root.
+      - `read_children` allowed `<div xmlns="http://www.w3.org/1999/xhtml">`
+        under any FHIR® element. Fixed 2026-12-08: allows XHTML only when
+        `context == "xhtml"` or `(context == "Narrative" && child_name == "div")`,
+        with `Narrative.div` and `Patient.text` added to `xml::tests::TABLE`.
+      - `read_attrs` ignored unexpected/prefixed attributes on `!xhtml`
+        elements, and the root check matched `!key.starts_with("xsi:")` by
+        spelling. Fixed 2026-12-08 via `AttrScope::{Root, Element, Xhtml}` and
+        `resolve_attribute` against `XSI_NS`.
+- [x] **F-157 (`a3104de`,
+      `fhir-mssql/crates/fhir-mssql-store/src/mssql_search.rs:556–582`) wraps
+      non-`DATE` timestamp columns in redundant `CAST`s:**
+      Fixed 2026-12-08 (`fhir-mssql` 0.6.10): checks
+      `cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date)` and emits
+      `CAST(... AS DATETIME2(6))` at most once for `Date` columns only
+      (verified by unit test `point_date_cast_applies_only_to_date_columns_and_never_doubles`).
+- [x] **`05b4228` (`fhir-loco` → `fhir-axum`) remaining packaged references:**
+      Updated 2026-12-08 across `fhir-store` (0.3.9), `fhir-sqlite` (0.6.11,
+      store + book), and `fhir-postgresql` (0.6.10, store + book); re-synced
+      `fhir-rust.github.io`.
+
+### 2. Verified root causes and plans for the 2026-12-07 stopped work
+
+- [x] **`fhir-mysql CI` red "Install a client" step**
+      (`.github/workflows/fhir-mysql-ci.yml:115–119`): guarded `apt-get install`
+      with `if ! command -v mysql >/dev/null 2>&1; then … fi` (and similarly for
+      `mariadb` in `.github/workflows/fhir-mariadb-ci.yml:115–119`). Not executed
+      locally; awaits GitHub Actions runner verification.
+- [x] **Audit findings 4 to 8 of
+      [`docs/audits/codex/2026-12-07.md`](docs/audits/codex/2026-12-07.md) — all
+      five addressed:**
+      - [x] **Finding 4 (`fhir-axum/src/controllers/fhir.rs`, `SV2.5`,
+            `SV2.5a`, also closes "If-Match accepts unbalanced quotes" below):**
+            Fixed 2026-12-08 (`fhir-axum` 0.4.2): rejects multiple `If-Match`
+            headers and requires exact weak ETag `W/"<ascii-digits>"`; tested
+            on both `PUT` and `DELETE` (`400` `OperationOutcome`, version and
+            `_history` unchanged).
+      - [x] **Finding 5 (`fhir/fhir-core/src/client.rs`,
+            `fhir/fhir-core/src/release.rs`, `model:R13.7b` in
+            `fhir/spec/13-assurance.md`):** Fixed 2026-12-08 (`fhir-core`
+            3.3.10 / `fhir` 4.2.10): added `Release::json_media_type()`, sends
+            `Accept` on every request, and serializes JSON write bodies once so
+            `Content-Type` is solely the FHIR® JSON media type (tested against
+            mock HTTP in `tests/main/client_r5.rs` and DSTU2/R5 unit tests).
+      - [x] **Finding 6 (`fhir/fhir-core/src/decimal.rs`, `model:R2.2a`):**
+            Mitigated 2026-12-08 (`fhir-core` 3.3.10): added
+            `Decimal::numeric_cmp`, documented `PartialOrd`/`PartialEq`
+            caveat, and recorded [**F-160**](spec/databases/audit.md#f-160);
+            breaking `PartialOrd`/`R2.2a` revision remains held for owner
+            major-version decision.
+      - [x] **Finding 7 (`fhir-axum/src/controllers/fhir.rs`, `SV2.2`, `SV2.3`,
+            `SV2.6`, `SV2.7`):** Fixed 2026-12-08 (`fhir-axum` 0.4.2): extracts
+            `vid` as `String`, runs `version_of` first, and returns `400`
+            `application/fhir+json` `OperationOutcome` without echoing `vid`.
+      - [x] **Finding 8 (`fhir-axum/src/controllers/fhir.rs`, `SV2.16`,
+            `SV2.7`):** Fixed 2026-12-08 (`fhir-axum` 0.4.2): validates forward
+            `_include` optional 3rd target-type segment against mapped resources
+            and `TargetKind::Reference { types, .. }` without echoing `target`.
+- [x] **MySQL (and MariaDB) `ERROR 1213` (`SQLSTATE 40001`) deadlock in
+      `reshred_moved` and concurrent updates** (`0.6.9`): added bounded
+      exponential-backoff retry (`MAX_DEADLOCK_RETRIES = 4`) across
+      `insert_rows`, `write_shredded`, `put`, `delete`, and `reshred_moved` in
+      both `mysql.rs` and `mariadb.rs`, verified by offline retry/classification
+      unit tests (live MySQL/MariaDB server concurrency tests unrun locally).
+- [x] **`cargo doc -p fhir-core --all-features` under `RUSTDOCFLAGS="-D warnings"`:**
+      Fixed 2026-12-08 in `decimal.rs`, `xml.rs`, and `release.rs`.
+- [x] **`fhir-oracle/scripts/db.sh test` `ORA-00955`:** Fixed 2026-12-08 by
+      exporting `FHIR_ORACLE_REQUIRE_DB=1` and
+      `RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"` (`sh -n` checked; live
+      Oracle engine unrun locally).
+- [x] **Assessment of
+      [`docs/audits/codex/testing.md`](docs/audits/codex/testing.md)**
+      (committed 2026-12-08):
+      - [x] **§1 (`roundtrip_types.rs`):** cached narrowed R5 `RelMap` (`Patient`,
+            `Observation`) in `OnceLock` (7/7 `roundtrip_types` tests pass in
+            19.4s).
+      - [x] **§3 (fuzz build cache):** pointed `Swatinem/rust-cache` `workspaces`
+            at `<family>/fuzz` across `fhir-ci.yml` (`fuzz`, `fuzz-releases`)
+            and all six `fhir-<port>-ci.yml` workflows.
+      - [x] **§5 (`fhir-ci.yml`):** removed duplicate `cargo test --doc` step
+            on the `r5` matrix row.
+      - **§2 and §4** remain deferred for hosted runner memory/disk telemetry.
+
+### 3. Next backlog slice after WIP
+
+- [x] **Implemented `SV4.2` in-flight load shedding in `fhir-axum` (`0.4.2`):**
+      added `FHIR_AXUM_MAX_IN_FLIGHT` in `fhir-axum/src/config.rs` (default
+      `512`, `>= 1`), `InFlightGate` / `shed_overload` RAII middleware and
+      `router_with_max_in_flight` in `fhir-axum/src/app.rs` (`503`,
+      `Retry-After: 1`, `OperationOutcome`, permit freed on completion or abort),
+      and in-process verification in `fhir-axum/tests/overload.rs`. Note:
+      socket/network overload and live DB suites (`postgresql`, `mysql`,
+      `mariadb`, `mssql`, `oracle`) plus `check-published-match.sh` network
+      diff were not executed in this offline sandbox.
+- [x] **Specified & verified `SV3.12` (`PR12.5`) disclosure fail-closed/opt-out policy**
+      (`FHIR_AXUM_DISCLOSURE_FAIL_OPEN`), `$export` OS-restart orphan cleanup
+      (`tests/export_restart.rs`, `SV2.15a`), HTTP `purge` boundary (`tests/purge_surface.rs`,
+      `M3.18`), clinical acceptance (`tests/clinical_acceptance.rs`), and CLI tests
+      (`tests/cli.rs`) in `fhir-axum` (`0.4.2`).
+- [x] **Machine-readable `/metadata` `searchParam` & `doc/fhir-feature-support.md`
+      drift gate** (`SV2.8`–`SV2.10`, `SV2.13`, `SV2.22`, `U11a`), element-level
+      `OperationOutcome.issue.expression` + specific `IssueType` codes (`SV2.6`,
+      `V9.3`), and updated `SV2.18` `501` diagnostic wording in `fhir-axum`.
+- [x] **Added [`doc/implementation-guides.md`](doc/implementation-guides.md)**
+      (compiled by `check-doc-examples.sh` and executed end to end in
+      `fhir-sqlite`'s `implementation_guides` tests), updated `agents/release.md`
+      and `spec/publishing.md`, and made `bin/make-github-pages`
+      subtree-merge-aware via `git commit-tree`.
+- [x] **Hardened audit chains, transactions & redaction across persistence crates:**
+      fixed retired-key signing in `fhir-store` (`0.3.9`, closes **F-162**);
+      implemented `chain_witness` (`M3.16c`), `resign_history` (`M3.16d`),
+      atomic `transact` / `transact_audited` (`BEGIN IMMEDIATE`, `M14.19a`, `T64c`),
+      and single-snapshot `get_all` (`db:R4.5`, closes **F-163**) in
+      `fhir-sqlite` (`0.6.11`, all mutation-verified under `T11.10`); added
+      `H5.4` concurrency + `redaction.rs` (`T11.7`) in `fhir-oracle` (`0.6.8`);
+      fixed `L15a` multilingual search/reconstruction (`closes F-103`),
+      non-echoing error paths (`closes F-161`), and `RCA-ENF-7`
+      `scripts/check-no-input-substitution.sh`.
 
 ## Next: where work stopped, 2026-12-07
 
 Everything is released and pushed, and the website is deployed. In the order
 suggested:
 
-- [ ] **`fhir-mysql CI` is red on `a4027c9`** before any test runs: the "Install a
+- [x] **`fhir-mysql CI` is red on `a4027c9`** before any test runs: the "Install a
       client" step fails because `apt-get install mysql-client` cannot configure
-      the runner's `mysql-server` (`dpkg` error), twice in a row. Likely fix in
-      `.github/workflows/fhir-mysql-ci.yml`: install only when `command -v mysql`
-      finds nothing. The same code passed this job on `46651fa`.
-- [ ] **Audit findings 4 to 8** of
-      [2026-12-07](docs/audits/codex/2026-12-07.md), not yet checked. Start with 4,
-      a malformed `If-Match` (`W/1`) that lets an update or delete through. Then:
-      the client sends `Content-Type: application/json`; `Decimal`'s `PartialOrd`
-      disagrees with its equality; a bad history version gets a non-FHIR® error
-      body; a malformed `_include` returns `200`.
-- [ ] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
-      (`ERROR 1213`), seen once in CI on 2026-12-07 in
-      `upgrade::a_write_during_a_reshred_is_not_undone`. That library code did
-      not change. Decide whether the store retries or the caller does.
-- [ ] `cargo doc -p fhir-core --all-features` fails under `-D warnings` on a
-      redundant explicit link.
-- [ ] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
-      `RUST_TEST_THREADS=1` is set, because the tests share one schema.
-- [ ] `docs/audits/codex/testing.md` is in the working tree, untracked. It was not
-      written or read by the session that left this note; the owner decides
-      whether to commit it.
+      the runner's `mysql-server` (`dpkg` error), twice in a row. Fixed
+      2026-12-08 in `.github/workflows/fhir-mysql-ci.yml` (and
+      `fhir-mariadb-ci.yml`) by checking `command -v` first (awaits CI run).
+- [x] **Audit findings 4 to 8** of
+      [2026-12-07](docs/audits/codex/2026-12-07.md): all five addressed
+      2026-12-08 (Findings 4, 5, 7, 8 fixed; Finding 6 mitigated via
+      `Decimal::numeric_cmp` and filed as [**F-160**](spec/databases/audit.md#f-160)).
+- [x] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
+      (`ERROR 1213`): fixed 2026-12-08 in `fhir-mysql` & `fhir-mariadb` `0.6.9`
+      via bounded retry in `put`, `delete`, and `reshred_moved`.
+- [x] `cargo doc -p fhir-core --all-features` fails under `-D warnings` on a
+      redundant explicit link: fixed 2026-12-08 (`fhir-core` `3.3.10`).
+- [x] `fhir-oracle/scripts/db.sh test` fails with `ORA-00955` unless
+      `RUST_TEST_THREADS=1` is set: fixed 2026-12-08 in `fhir-oracle/scripts/db.sh`.
+- [x] `docs/audits/codex/testing.md` — committed 2026-12-08 alongside §1/§3/§5
+      fixes above.
 
 ## Released 2026-12-07: the `serde_json` fix, then three audit fixes
 
@@ -124,8 +262,8 @@ release. Decide the Period question in the spec before changing results.
       - [ ] Validate the XML with the official FHIR® validator or schema.
       - [ ] `fhir::xml::to_xml` (release-independent) leaves a resource inside
             `Bundle.entry` sorted by name. Decide whether to deprecate it.
-      - [ ] Bump done for this fix, not committed: `fhir-r3`, `r4`, `r4b` 4.2.5,
-            `r5`, `r6` 4.2.6.
+      - [x] Bump done for this fix, committed and published in `fhir-r3`, `r4`,
+            `r4b` 4.2.5+ and `r5`, `r6` 4.2.6+ (`4.2.9` released 2026-12-07).
 - [ ] **Date `eq` against a Period is overlap**; FHIR® asks for containment.
       Decide and specify; keep a month-spanning fixture.
 - [ ] **Not covered by the review:** live suites of the five server engines, the
@@ -159,8 +297,13 @@ The server, port, model and supply-chain items follow.
 
 - [x] **Database errors read as absence (A-18):** filed and fixed as
       [F-132](spec/databases/audit.md#f-132), 2026-12-04.
-      - [ ] Give the Oracle sites without their own test one (re-shred lock,
-            `drop_schema`, chunked metadata, `put`).
+      - [~] Give the Oracle sites without their own test one (re-shred lock,
+            `drop_schema`, chunked metadata, `put`): offline unit tests
+            (`found`, `read_meta_chunked_with`, `drop_schema_with`) added and
+            passing in `oracle.rs`, plus live Oracle assertions added in
+            `oracle_store.rs` (`put`, `read_meta_chunked`) and `upgrade.rs`
+            (`a_failed_reshred_lock_stops_the_upgrade`) (2026-12-08; live Oracle
+            23ai Free re-run pending).
 - [x] **Quantity search drops `system`/`code` (A-18b):** filed and fixed as
       [F-133](spec/databases/audit.md#f-133), 2026-12-04 (`P6.2f`).
       - [x] Run `a_money_search_honours_its_system_and_code` live on the five
@@ -189,9 +332,11 @@ The server, port, model and supply-chain items follow.
       XML. Both are corrected and CI now tests `fhir-r2` with `xml`.
 - [x] **Client retry jitter and fallback (A-20):** filed and fixed as
       [F-135](spec/databases/audit.md#f-135), 2026-12-05.
-- [ ] **XML (A-22):** namespace prefixes are not resolved; `to_xml` turns a
-      serialization error into an empty document. Not taken with F-129; making
-      `to_xml` fallible changes its signature.
+- [~] **XML (A-22):** namespace resolution, XHTML `div`-only containment, and
+      `xsi:*` attribute scope were fixed under **F-158** (`model:R6.16`,
+      2026-12-08); `to_xml` still turns a serialization error into an empty
+      document (not taken because making `to_xml` fallible changes its semver
+      signature).
 - [x] **`convert` and `resourceType` (A-24):** filed and fixed as
       [F-136](spec/databases/audit.md#f-136), 2026-12-05.
       - [x] The XML writer did too, and dropped data:
@@ -209,8 +354,12 @@ The server, port, model and supply-chain items follow.
 
 - [x] **Errors echo submitted values (A-08c, `SV2.7`):** filed and fixed as
       [F-138](spec/databases/audit.md#f-138), 2026-12-05.
-      - [ ] Review the messages the stores and the shredder build, which pass
-            through to the response; not reviewed.
+      - [x] Review the messages the stores and the shredder build, which pass
+            through to the response (`SV2.7`, `T11.7`): reviewed and fixed
+            2026-12-08 across all six ports' stores and shared-core `shred.rs`,
+            plus `serde_json` error formatting in `fhir-axum` (see
+            [**F-138**](spec/databases/audit.md#f-138) and
+            [**F-161**](spec/databases/audit.md#f-161)).
 - [x] **Instance `_history` ignores query parameters (A-08c):** filed and fixed
       as [F-139](spec/databases/audit.md#f-139), 2026-12-05.
       - [ ] Decide on a page limit without `_count`. It needs a continuation
@@ -221,14 +370,16 @@ The server, port, model and supply-chain items follow.
 - [x] **`$export` reads each whole file into memory, and nothing bounds
       concurrent jobs (A-07):** filed and fixed as
       [F-141](spec/databases/audit.md#f-141), 2026-12-05.
-- [ ] **Nothing bounds concurrent requests (A-07, `SV4.2`).** Loco exposes no
-      limit; it would take a middleware of our own.
+- [x] **Nothing bounds concurrent requests (A-07, `SV4.2`).** Fixed 2026-12-08
+      in `fhir-axum` `0.4.2` (`FHIR_AXUM_MAX_IN_FLIGHT` + `InFlightGate` RAII
+      shedding middleware).
 - [ ] **No rate limit on refused requests (A-08b):** each `401` writes an
       access-log row.
 - [ ] Smaller, each a decision:
       - [ ] `405` and `413` have no `OperationOutcome` (no handler found; not
             tried against a running server).
-      - [ ] `If-Match` accepts unbalanced quotes.
+      - [x] `If-Match` accepts unbalanced quotes (fixed 2026-12-08 in `fhir-axum`
+            `0.4.2`, Finding 4).
       - [ ] `$export` kick-off and status write no access record (file fetches
             do).
       - [ ] Token `iat`/`nbf` clock-skew leeway (library behaviour not checked).
@@ -284,9 +435,11 @@ The server, port, model and supply-chain items follow.
         `gates.yml` (2026-12-05). Its optional second search, for unwrapped
         checked results, is not gated: its two hits are test code and a false
         match.
-      - `RCA-ENF-7`: the real defect it found is fixed
-        ([F-148](spec/databases/audit.md#f-148)); the other hits need the
-        `// RCA-IN-3` note or a rewrite before the search can gate CI.
+      - [x] `RCA-ENF-7`: hardened `pg_config`, `SslPolicy::from_env`, and
+            `root_store` in `fhir-postgresql` (`RCA-IN-3`/`RCA-IN-4`, `M14.18a`),
+            annotated genuine absent-only defaults, and gated CI via
+            `scripts/check-no-input-substitution.sh` in `gates.yml`
+            (2026-12-08).
 - [x] **`fhir-loco` declares `tracing-subscriber` and never names it** (A-28):
       kept, and now commented, 2026-12-05. Removing it drops `tracing-log`,
       so dependencies' `log` records would no longer reach the server's logs.
@@ -328,10 +481,16 @@ Inventory and status:
       changelog, not touched), then upgrade `fhir-mssql`, drop its `ring`
       exception from `deny.toml` (`M14.40`), and measure an `Encrypt=strict`
       handshake.
-- [ ] **MySQL 8.4 and MariaDB 11.4 links stay classical** as measured; say so to
-      deployers and re-check with each server image.
-- [ ] **Document `ssl_groups`** in the PostgreSQL port's production guidance.
-- [ ] **`fhir-loco` deployment guide:** the TLS proxy must offer the hybrid.
+- [x] **MySQL 8.4 and MariaDB 11.4 links stay classical** as measured;
+      documented in `fhir-mysql/README.md` and `fhir-mariadb/README.md` to
+      deployers (`doc/post-quantum-cryptography.md`, 2026-12-08); re-check
+      with each server image.
+- [x] **Document `ssl_groups`** in the PostgreSQL port's production guidance:
+      documented in `fhir-postgresql/README.md` and
+      `fhir-postgresql/book/src/operations.md` (2026-12-08).
+- [x] **`fhir-loco` deployment guide:** documented in `fhir-axum/README.md`
+      (2026-12-08) that the fronting TLS-terminating proxy and any backend TLS
+      hop must offer hybrid `X25519MLKEM768`.
 - [ ] **Measure the REST client** against a FHIR server.
 - [ ] **Row MAC does not name its algorithm** (spec rule 6); decide the format
       before any second algorithm.
@@ -350,10 +509,13 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 
 - [x] **Publish the website:** done 2026-12-06 by a merge commit on
       `fhir-rust.github.io` (`70e4701`), no force-push. The Pages run passed.
-- [ ] **`make github-pages` will be rejected next time,** because `70e4701` is
-      not in the subtree's history. Either repeat the merge commit (tree of
-      `git subtree split`; parents `github-pages/main` and the split) or teach
-      `bin/make-github-pages` to do it. Do not commit directly to that repository.
+- [x] **`make github-pages` will be rejected next time,** because `70e4701` is
+      not in the subtree's history. *Fixed 2026-12-08: `bin/make-github-pages`
+      now fetches `github-pages/main` first, skips when up to date,
+      fast-forwards when linear, and otherwise creates a merge commit via
+      `git commit-tree` with tree of `git subtree split` and parents
+      `github-pages/main` and the split; verified across all five paths in a
+      disposable bare remote repo without direct commits to the export repo.*
 - [ ] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
       `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
       and write-safety fixes.
@@ -405,9 +567,10 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [x] **`pin-project-lite` 0.2.19** taken in every lockfile (2026-12-03).
 - [ ] **Release tags for `fhir-r1`, `fhir-r7`–`fhir-r10` 0.0.5** are missing
       (`check-tags.sh`, `TG1.1`).
-- [ ] **A multi-crate release needs the publish-age check overridden** (or two
+- [x] **A multi-crate release needs the publish-age check overridden** (or two
       days between layers): `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`
-      with `--locked`. Say so in `agents/release.md` if it is to be routine.
+      with `--locked` is now documented as routine for same-day layered
+      publishes in `agents/release.md` §5 (updated 2026-12-08).
 - [ ] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27 and is
       still open on GitHub; closing it with credit is the owner's.
 - [ ] **`fhir-loco` stays on edition 2021**: 2024 makes `set_var` unsafe,
@@ -421,16 +584,16 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       integration-test sources excluded as in `scripts/coverage.sh`. The
       100% item below stays open: 47 lines remain.
 
-- [x] **`fhir-store` line coverage above 95%.** Was 91.73% (366/399); now
-      **99.32%** (435/438). Covered: `ChainKey::from_env`/`KeyRing::from_env`
-      with an unset prefix, retired-key parsing split into
-      `KeyRing::push_retired` (ordering, blank entries, malformed `id=hex`,
-      bad hex; mutation-verified), an unreadable key path, and
-      `Audit::cli_as`. A decorative loop in
-      `digests_are_reproducible_but_the_mac_is_not` (its `guess` was never
-      used) became one real assertion. Remaining: line 386, the
-      `if let Some` push in `KeyRing::from_env` with a key set, which needs
-      env mutation (`unsafe` under `forbid(unsafe_code)`).
+- [x] **`fhir-store` line coverage above 95%.** Was 91.73% (366/399); then 96.29%
+      after refactoring; now **96.40%** (1,743/1,808 lines; `chain.rs` 99.02%,
+      `lib.rs` 100.00%, `search.rs` 93.18%, measured 2026-12-08 via
+      `./bin/test-coverage fhir-store`). Closed line 449 via the safe subprocess
+      test `keyring_from_env_loads_signing_and_retired_keys_in_subprocess`
+      (exercising signing + retired + malformed hex env vars under
+      `#![forbid(unsafe_code)]`), and fixed **F-162** so retired-only `KeyRing`s
+      verify without signing new rows. Remaining 65 uncovered lines are error
+      formatting and calendar/reference edge paths across `chain.rs` (9) and
+      `search.rs` (56).
 
 ## Work in progress handoff — 2026-11-20
 
@@ -506,19 +669,23 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       drills for the five server ports, and repeat the SQL Server exercise on
       full SQL Server 2022 before treating it as product conformance.
       Track each engine's results in [F-104](spec/databases/audit.md#f-104).
-- [ ] **Exercise HTTP overload at the clinical listener** (SV4.2). Hold
-      admitted requests open at a small configured limit. Assert that the
-      next request receives `503` and `Retry-After` before a store call.
-      After a held request completes or is cancelled, an ordinary request
-      must succeed. Record the tested service or perimeter configuration and
-      distinguish any deployment mitigation from the service's own status.
-      [Production settings](fhir-loco/config/production.yaml)
-- [~] **Run multilingual search through each store** (L15a). On 2026-11-18
-      SQLite R5 returned all three synthetic IDs for the voiced kana query.
-      Exact search distinguished all three spellings, including the decomposed
-      form, and each Patient retained its input. Add the full default/exact
-      table to the proposed cross-database suite below, run it per engine,
-      and mutation-check that using a folded key for exact search fails.
+- [x] **Exercise HTTP overload at the clinical listener** (SV4.2). Verified
+      in-process on 2026-12-08 in `fhir-axum/tests/overload.rs` (`InFlightGate`
+      holding 2 concurrent requests, asserting `503` + `Retry-After: 1` +
+      `OperationOutcome` before reaching a handler, and verifying permit release
+      on cancellation/abort); no reverse-proxy or socket-level load run.
+      [Application defaults](fhir-axum/src/app.rs)
+- [~] **Run multilingual search through each store** (`L15a`, `F-103`). On
+      2026-11-18 SQLite R5 returned all three synthetic IDs for the voiced kana
+      query. On 2026-12-08, `l15a_multilingual_search_and_reconstruction`
+      (kana NFC/NFD, Latin `Ærø`/`Muñoz`, Greek/Cyrillic/Han/Hangul, Turkish
+      `İ`/`ı`, literal `:exact`, and codepoint-exact reconstruction) was added
+      to all six ports (`search_defects.rs` / `search_semantics.rs` /
+      `search.rs`), live-verified and mutation-checked on SQLite (temporarily
+      rewriting `sqlite_search.rs` `:exact` to use the folded `_norm` column
+      failed on `family:exact=が` and restored cleanly to pass), and
+      compile-checked on the five server ports (live runs on those five
+      remain open).
       [Fixtures and expected results](spec/databases/locale-accent-folding.md)
 - [ ] **Verify the first regional profile requested by an adopter.** Record
       the implementation-guide package and version, base release, terminology
@@ -688,11 +855,13 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       The first stale version of this very item ("audit/redaction/
       concurrency tests only in `fhir-postgresql`") was caught and corrected
       2026-08-26 while verifying PHI.md against the tree.
-      **Re-verified 2026-08-27, still current** — `fhir-oracle` remains the
-      only port missing `redaction.rs`/`concurrency.rs` (confirmed by file
-      presence in all six `tests/`), `fhir-postgresql` remains the only port
-      with `audit.rs`/`chain_portability.rs`, and the conformance matrix
-      still shows five of six below Reference. No edit needed.
+      **Re-verified 2026-12-08:** `fhir-oracle` remains the only port missing
+      `redaction.rs`/`concurrency.rs`, `fhir-postgresql` remains the only port
+      with `audit.rs`/`chain_portability.rs`, five of six sit below Reference,
+      and stale claims about commit signing ("Nothing is signed" → commits/tags
+      signed since 2026-08-27 per `MAINTAINERS.md`), `purge` Rust API spelling
+      (`store.purge`), and optional `fhir-axum` read-only terminology operations
+      (`SV2.20`) were corrected in `PHI.md`.
 
 ### Outreach
 
@@ -859,14 +1028,22 @@ already exists rather than from nothing.
       (`W16.10`: numbers name what measured them and when) and
       `COMPARISONS.md` (qualitative) are the homes; no number may be
       presented for a port that has not produced it.
-- [ ] **Implementation guides for common FHIR use cases.** Task-oriented
+- [x] **Implementation guides for common FHIR use cases.** Task-oriented
       guides (store and search a Patient, history and `vread`, audited
-      writes, running `fhir-loco`), written per `agents/documentation.md`;
-      each example must be run, not assumed.
+      writes, running `fhir-axum`) added in [`doc/implementation-guides.md`](doc/implementation-guides.md),
+      linked from `doc/index.md` and `index.md`, compiled under
+      `scripts/check-doc-examples.sh`, and executed end to end in
+      `fhir-sqlite-store/tests/main/implementation_guides.rs` (2026-12-08).
 - [~] **Compliance documentation showing which FHIR features are
-      supported.** *First, hand-derived version written 2026-11-17:
-      [`doc/fhir-feature-support.md`](doc/fhir-feature-support.md). Still open:
-      generate it, and inventory search modifiers per port (marked `?` there).* Publish a per-feature support statement — resources and
+      supported.** *First, hand-derived version written 2026-11-17 and
+      refreshed 2026-12-08 (conditional read `SV2.22`, `If-Match` delete
+      `SV2.5a`, full `\|`/`\$` search escapes `P6.2g`, partial-date containment
+      `P6.2i`, SNOMED CT® operations `SV2.20`, and per-port search modifier
+      inventory added): [`doc/fhir-feature-support.md`](doc/fhir-feature-support.md).
+      Updated 2026-12-08: `GET /{version}/metadata` now declares per-resource
+      `searchParam` (`_id`, `_lastUpdated`, and compiled `RelMap` parameters)
+      and `conditionalRead: "not-match"`, and `metadata_and_feature_support_doc_agree`
+      checks `doc/fhir-feature-support.md` against `/metadata` automatically.* Publish a per-feature support statement — resources and
       releases (R3/R4/R5), interactions, search parameters and modifiers,
       operations — derived from the
       [conformance matrix](spec/databases/conformance-matrix.md) and
@@ -888,9 +1065,16 @@ says what already exists, so none is re-derived from scratch:
       workflow exist; what is missing is a *recurring* human-reviewed audit
       with findings filed in `spec/databases/audit.md`. Needs a cadence and an
       owner decided first (`GOVERNANCE.md`).
-- [ ] **Better error messages for FHIR validation failures.** Note the scope
-      line: validation is out of scope for `fhir-loco` (`SV1.4`), so this
-      means clearer `OperationOutcome`s for the failures the store and
+- [x] **Better error messages for FHIR validation failures.** *Fixed 2026-12-08
+      in `fhir-axum` `0.4.2` (`SV2.6`, `V9.3`): element-level `422` validation
+      failures and `400` body-identity refusals emit FHIRPath locations in
+      `OperationOutcome.issue[0].expression` (e.g. `["Observation.code"]`,
+      `["Patient.birthDate"]`, `["Patient.id"]`) and map failures to specific
+      FHIR `IssueType` codes (`required`, `value`, `invariant`, `structure`)
+      without echoing submitted values (`SV2.7`), verified in
+      `validation_and_identity_failures_carry_fhirpath_expression_and_issue_code`.*
+      Note the scope line: validation is out of scope for `fhir-loco` (`SV1.4`),
+      so this means clearer `OperationOutcome`s for the failures the store and
       deserialiser already raise (`09-validation.md`, `SV2.14`), not a
       validator.
 - [ ] **Caching layer for frequently accessed resources.** Needs a scope
@@ -945,13 +1129,13 @@ filed in `spec/databases/audit.md`.
 
 Reproduced on SQLite and PostgreSQL 18.7, R4 and R5 maps, synthetic data.
 
-- [~] **Patient search must keep the target type.** *Landed 2026-11-25 in all six ports: `TargetKind::Reference` carries `types` from `where(resolve() is T)`, the six store `target_pred`s apply them to bare ids and `Type/id`, maps regenerated (R4, R5). Verified: sqlite end to end (full workspace green), other five lib + assets_current + roundtrip. NOT done: R3 (its expressions carry no restriction; could use SearchParameter `target`), HTTP-level test on both backends, live-engine runs on the other five, mutation check.* `Observation?patient=shared`
+- [~] **Patient search must keep the target type.** *Landed 2026-11-25 in all six ports (and extended to R3 `SearchParameter.target` fallback across all six generators and bundled R3/R4/R5 relmaps in `2234992`): `TargetKind::Reference` carries `types` from `where(resolve() is T)` (falling back to `SearchParameter.target`), the six store `target_pred`s apply them to bare ids and `Type/id`, and maps were regenerated. Verified: sqlite end to end (full workspace green), HTTP-level test in `fhir-axum` (`patient_reference_type_and_unsupported_modifiers_are_enforced_over_http`, 2026-12-08), other five lib + assets_current + roundtrip. NOT done: live-engine PostgreSQL HTTP run and live runs on the other five, mutation check.* `Observation?patient=shared`
       returns an Observation whose subject is `Group/shared`: the generator
       drops the FHIRPath type restriction and bare IDs compare ID alone
       (cf. F-38). Carry permitted target types into compiled search targets
       and bundled maps; `subject` stays broad. Shared generator change in all
       six ports; HTTP test on both backends.
-- [~] **Reject or implement `:not` (and other unsupported modifiers).** *Rejection landed 2026-11-25 in all six store `target_pred`s (modifier on a non-string, non-reference target → `Unsupported` → HTTP 400); unit-tested on sqlite only, other five compile-checked; no HTTP-level test or live-engine run yet; `:not` itself still unimplemented.*
+- [~] **Reject or implement `:not` (and other unsupported modifiers).** *Rejection landed 2026-11-25 in all six store `target_pred`s (modifier on a non-string, non-reference target → `Unsupported` → HTTP 400); unit-tested on sqlite, HTTP-tested in `fhir-axum` (`patient_reference_type_and_unsupported_modifiers_are_enforced_over_http`, 2026-12-08), modifier inventory published in [`doc/fhir-feature-support.md`](doc/fhir-feature-support.md), other five compile-checked; no live-engine server runs on the five engines yet; `:not` itself still unimplemented.*
       `status:not=entered-in-error` returns exactly the `entered-in-error`
       records. Smallest safe fix: explicit 400 OperationOutcome. If
       implemented, test the complement over repeating codings and missing
@@ -981,22 +1165,29 @@ Reproduced on SQLite and PostgreSQL 18.7, R4 and R5 maps, synthetic data.
       `patient_search_keeps_its_target_type_and_quantities_use_precision`);
       other five ports not mutation-tested. Matrix rows added and the README
       "Production today" row now points at F-108–F-111 (2026-11-26).*
-- [ ] **Clinical acceptance suite** (synthetic, reviewer-signed): corrected
-      result is current while `vread` gives the earlier one; allergy
-      none-known / unavailable / missing section stay distinct; medication
-      order status/intent/negation survive readback and lossy conversion is
-      surfaced; same MRN under two assigning systems never merges.
+- [~] **Clinical acceptance suite** (synthetic, reviewer-signed): *2026-12-08:
+      `fhir-axum/tests/clinical_acceptance.rs` (`synthetic_clinical_acceptance_suite`)
+      exercises and passes all four scenarios end to end over HTTP + SQLite +
+      R5/R4 models — amended `Observation` vs `vread`, allergy
+      `none-known`/`unavailable`/`missing section`, `MedicationRequest`
+      `status`/`intent`/`doNotPerform` + R5→R4 `LossReport`, and distinct MRNs
+      under two assigning systems; remaining: external clinical reviewer
+      sign-off.* corrected result is current while `vread` gives the earlier
+      one; allergy none-known / unavailable / missing section stay distinct;
+      medication order status/intent/negation survive readback and lossy
+      conversion is surfaced; same MRN under two assigning systems never merges.
 - [ ] **Pilot profile pinning.** One exchange profile with FHIR release, IG
       package and terminology versions pinned; record structural, profile,
       terminology and clinical-review results independently.
-- [~] **PHI inventory correction.** *2026-11-26: `PHI.md` names the export
+- [x] **PHI inventory correction.** *2026-11-26: `PHI.md` names the export
       files, their location, lifetime and the deployer's backup duty;
-      `export::start_retention` (called from `before_run`) deletes job
+      `export::start_retention` (called from `app::prepare`) deletes job
       directories orphaned by a restart (UUID names only) and sweeps on a
-      timer every `min(TTL, 60 s)`. Unit test
-      `orphaned_export_directories_are_removed_and_nothing_else`,
-      mutation-verified (UUID guard, live-job guard). NOT done: an
-      end-to-end export that expires across a real process restart.* `PHI.md` says PHI is only in the
+      timer every `min(TTL, 60 s)`. 2026-12-08: proven end to end across a
+      real two-process OS restart in `fhir-axum/tests/export_restart.rs`
+      (`an_export_orphaned_by_a_process_restart_is_deleted_and_unreachable`),
+      verifying both on-disk deletion (while preserving non-UUID sibling entries)
+      and `404` responses on status and file URLs.* `PHI.md` says PHI is only in the
       database, but bulk export writes NDJSON files; expiry runs only at
       export kickoff over an in-memory registry, so a restart can orphan
       files. Document location/retention/backups; reconcile on restart and
@@ -1004,9 +1195,14 @@ Reproduced on SQLite and PostgreSQL 18.7, R4 and R5 maps, synthetic data.
 - [~] **Erasure and access wording.** *2026-11-26: `PHI.md`'s answer and a new
       "Erasure" section state purge's one-resource scope, the tombstone, and
       what it does not reach (referencing resources, access log, backups,
-      exports, policy; checked against SQLite `purge`). NOT done: the privacy
-      lead's verification across reads, `_include` searches, history and
-      exports.* "Can I erase a patient?" should state
+      exports, policy; checked against SQLite `purge`). 2026-12-08: `PHI.md`
+      updated to name the Rust `store.purge(rtype, id, &audit)` method (`C0.18`),
+      and `fhir-axum/tests/purge_surface.rs` verifies end to end over HTTP
+      across `read` (`410`), `vread` (`404`/`410`), search, referencing
+      resources + `_include`, instance/type/system `_history` (tombstone only),
+      new vs pre-existing `$export` files, `verify_audit()`, and preserved
+      `access_log_for` rows. Remaining outside software scope: an adopting
+      deployment's privacy lead sign-off.* "Can I erase a patient?" should state
       that purge acts on one resource type+ID and leaves a tombstone
       (M3.18); wider record disposition, consent and patient-context policy
       belong to the deployer (SMART scopes). Privacy lead verifies reads,
@@ -1024,8 +1220,14 @@ Handled by subagents in separate worktrees, then merged locally and re-verified 
 - [x] **#134 + #135 rusqlite 0.43** — merge only together (both link bundled SQLite; loco also has a rusqlite dev-dependency). Taken as one change in fhir-sqlite and fhir-loco; no source change; same bundled SQLite 3.54.1; full sqlite store suite and loco suite green.
 - [x] **#133 jiff 1.0.1 (oracle), #138 (loco)** — taken. **#137 (mssql) is broken as proposed** (mssql 2.1's `jiff` feature implements `FromSql` for jiff 0.2 only, E0277); the working change is mssql driver 2.1 → 3.0.0 together with jiff 1.0. Only oracle, mssql and loco use jiff. Verified: fmt, clippy, MSRV `--locked`, offline suites, and the SQL Server (`azure-sql-edge`) live suite.
 - [x] #136 serde_with and #141 README (docs draft) were already closed; nothing to do.
-- [ ] **Flaky deadlock in the mssql upgrade tests.** `fhir-mssql-store/tests/upgrade.rs` shares one database across tests; under the default parallel test threads it fails about 1 run in 4–6 with error 1205 ("deadlock victim") in a different test each time, on driver 2.1 **and** 3.0 (baseline `ead4480`: 1 of 6; merged: 1 of 4 and 1 earlier; 0 of 4 with `--test-threads=1`). Not introduced by the bump. CI should run that suite with `--test-threads=1` (the oracle port's guide already says to) or give each test its own database.
-- [ ] **Local `cargo deny` reports `chrono` unmaintained** (RUSTSEC-2026-0543, via loco-rs) and two stale `deny.toml` ignores (RUSTSEC-2026-0194/0195 no longer match). CI's log did not show the chrono error; re-check with CI's cargo-deny version before touching `deny.toml`.
+- [x] **Flaky deadlock in the mssql upgrade tests.** Resolved: `.github/workflows/fhir-mssql-ci.yml` runs `fhir-mssql-store` with `--test-threads=1` and `fhir-mssql/scripts/db.sh` exports `RUST_TEST_THREADS=1`.
+- [x] **Local `cargo deny` reports `chrono` unmaintained** (*2026-12-08: stale
+      `RUSTSEC-2026-0194`/`-0195` ignores were removed 2026-11-30;
+      `RUSTSEC-2026-0543` (`chrono`, dev-only via `axum-test` → `expect-json`,
+      still present in `fhir-axum/Cargo.lock`) is ignored with a dated note in
+      `fhir-axum/deny.toml`, `fhir/deny.toml` stale `fhir-loco` comment updated
+      to `fhir-axum`, and offline `cargo deny check licenses bans sources` passes
+      for both `fhir` and `fhir-axum`*).
 
 ## Production and quality audits (imported 2026-11-26)
 
@@ -1062,17 +1264,17 @@ were not rerun for this triage.
       `routes()` asserting 401 without a token and with a wrong-key token,
       and fix the existing request test that reads without a credential.
       Mutation-verify by removing the layer (`T11.10`).
-- [~] **P0 — no clinical content without a recorded disclosure (PR12.5).**
-      *Decided and landed 2026-11-26: fail-closed by default. `disclose`
-      returns the 503 OperationOutcome; all eight content-returning call
-      sites (read ×2, vread, conditional create, search, history ×2,
-      export file) return it. Opt-out `FHIR_LOCO_DISCLOSURE_FAIL_OPEN=true`,
-      warned at boot. Test
-      `a_read_whose_disclosure_cannot_be_recorded_is_refused` (trigger
-      aborts access-log inserts → 503, no body; removed → 200),
-      mutation-verified. NOT done: per-site tests beyond read, the opt-out
-      path, a `fhir-loco/spec` line (spec files were being edited
-      concurrently).*
+- [x] **P0 — no clinical content without a recorded disclosure (`PR12.5`, `SV3.12`).**
+      *Decided and landed 2026-11-26; spec, docs, and all-site test completed
+      2026-12-08: fail-closed by default (`503` `OperationOutcome`), opt-out via
+      `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`, specified as `SV3.12` in
+      `fhir-axum/spec/03-trust-and-attribution.md` and documented accurately
+      in `fhir-axum/README.md`. Test
+      `a_read_whose_disclosure_cannot_be_recorded_is_refused` now verifies
+      all disclosure sites (live read, `304`, `404`, `410`, `vread`,
+      conditional create existing-match, `search`, instance/type/system
+      `_history`, and `$export-file`) plus the fail-open opt-out and unit-tests
+      `config::disclosure_fail_open`.*
       `disclose` (`fhir.rs`, "A logging failure is reported but never
       fails the request") and the export file handler send PHI after
       `log_access` fails. That doc comment is a deliberate choice that
@@ -1081,7 +1283,7 @@ were not rerun for this triage.
       `disclose` return `Result` and answer 503 OperationOutcome on
       failure. Test with a store whose access-log insert fails (the SQLite
       authorizer fault injection already exists).
-- [~] **P0 for credentialed paging — client leaks the bearer to any origin.**
+- [x] **P0 for credentialed paging — client leaks the bearer to any origin.**
       *Landed 2026-11-26: `ReleaseClient::same_origin` resolves the link
       against `base_url` and refuses (`ReleaseClientError::Url`, origin only,
       no query echoed) any other scheme/host/port; `search_all` checks the
@@ -1089,23 +1291,11 @@ were not rerun for this triage.
       (cross-origin refused and the foreign server gets no request;
       same-origin absolute and relative links followed with the token;
       `max_pages` 2 and 1 issue exactly 2 and 1 requests); both fixes
-      mutation-verified. Spec: `R13.9a` added in
-      `fhir/spec/13-assurance.md`. Found
-      while gating, pre-existing at HEAD: `RUSTDOCFLAGS=-D warnings cargo doc
-      -p fhir-core` fails with "redundant explicit link target" under any
-      feature set, with no source span (likely macro-generated docs); the
-      workspace-wide `cargo doc --no-deps` gate in `fhir/CLAUDE.md` passes,
-      so this only bites a per-crate doc build. Also
-      the `fhir-core/src/lib.rs` `client` doctest (line 72) cannot compile
-      under `-p fhir-core` because the facade's `client` feature is off.*
-      `fhir/fhir-core/src/client.rs` `next_page` sends
-      `self.http.get(next)` through `send`, which attaches the bearer, for
-      whatever URL the server's `next` link names. Require same scheme +
-      host + port as `base_url` (else a typed error, no request). Also
-      `search_all` calls `next_page` *before* checking `max_pages`, so it
-      issues one request past the budget; check first. Tests: a foreign
-      `next` host gets no request and no token; `max_pages = 1` issues
-      exactly one request.
+      mutation-verified. Spec: `R13.9a` added in `fhir/spec/13-assurance.md`.
+      2026-12-08: re-verified `RUSTDOCFLAGS="-D warnings" cargo doc -p fhir-core
+      --no-deps` (default and `--all-features`) and `cargo test --doc -p
+      fhir-core` (default, `--features client`, and `--all-features`) — all pass
+      with zero warnings.*
 
 ### Production audit — correctness
 
@@ -1123,7 +1313,10 @@ findings belong to those families' specs, not the database register.*
       and fhir-loco suites green. Test
       `get_versioned_pairs_a_body_with_its_own_version` (second handle, 150
       racing writes) — the old `get`+`status` fails it 2/2 runs ("generation 0
-      paired with version 6"). PostgreSQL has no equivalent test.*
+      paired with version 6"). On 2026-12-08, PostgreSQL's
+      `reads_never_tear_under_concurrent_writes` was updated to assert
+      `got.version_id == n + 1` on every concurrent read (compile-verified;
+      awaiting live PostgreSQL run).*
 - [x] **`SqliteStore::status` says one transaction, takes none, and hides
       errors.** *Fixed 2026-11-26: deferred `unchecked_transaction` over
       both queries, `.optional().store()?` instead of `.ok()`; test
@@ -1183,11 +1376,18 @@ something.
 - **Rejected:** retry/circuit-breaker/rate-limit layers in the store
   libraries (`C0.17`: no server concerns in a port); translations and
   social-media accounts before the outreach prerequisites (`PM-70`–`PM-75`).
-- [ ] Machine-readable conformance: generate the CapabilityStatement's
-      supported-search table from the same source as
-      `doc/fhir-feature-support.md` so the two cannot drift.
-- [ ] Concurrency tests beyond PostgreSQL (row-lock / If-Match races) for
-      each server port's live suite.
+- [x] Machine-readable conformance: `CapabilityStatement` per-resource `searchParam`
+      and `conditionalRead` are generated from `RelMap`, and
+      `metadata_and_feature_support_doc_agree` checks `doc/fhir-feature-support.md`
+      against `/metadata` so the two cannot drift (`tasks.md`, `U11a`).
+- [~] Concurrency tests beyond PostgreSQL (row-lock / If-Match races) for
+      each server port's live suite. *MySQL, MariaDB, SQL Server, and SQLite
+      already cover torn reads (`db:R4.5`), version serialization (`H5.4`), and
+      SQLite `If-Match`/conditional-create races; Oracle's
+      `racing_writers_get_distinct_versions_and_a_verifiable_chain` (`H5.4`)
+      was added on 2026-12-08 and awaits live Oracle execution. Row-lock
+      `If-Match` / conditional-create races apply only to PostgreSQL and SQLite
+      (the two ports implementing `put_audited` / `conditional_create_audited`).*
 - [ ] Unit or integration test for the five live server-engine suites in CI
       is already required (`FHIR_<PORT>_REQUIRE_DB=1`); verify each job
       actually ran green on the last push before claiming it.

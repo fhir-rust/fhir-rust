@@ -22,6 +22,65 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-08 — audit findings 4–8, F-157/F-158 follow-ups, SV4.2 load shedding, and CI/port fixes
+
+- **Model (`fhir` 4.2.10, `fhir-core` 3.3.10):** tightened XML namespace
+  inheritance, `Narrative.div`-only XHTML containment, and strict attribute /
+  `xsi:*` URI validation (**F-158** follow-up, `model:R6.16`); added
+  `Release::json_media_type()` (`model:R13.7b`) so `ReleaseClient` sends FHIR®
+  JSON `Accept`/`Content-Type` headers (`application/json+fhir` in DSTU2,
+  `application/fhir+json` in STU3+); added `Decimal::numeric_cmp` (**F-160**);
+  fixed rustdoc intra-doc link warnings.
+- **`fhir-axum` (0.4.2):** rejected malformed/duplicate `If-Match` (`SV2.5`,
+  `SV2.5a`), returned `OperationOutcome` for non-integer `vread` `vid` (`SV2.6`,
+  `SV2.7`), validated forward `_include` 3rd-segment target types (`SV2.16`),
+  stopped echoing `serde_json` `arbitrary_precision` payloads (**F-138**,
+  **F-161**), added `FHIR_AXUM_MAX_IN_FLIGHT` edge load shedding (`SV4.2`,
+  `503` + `Retry-After`), specified `SV3.12` (`PR12.5`) disclosure
+  fail-closed/opt-out guarantees, emitted per-resource `searchParam` (`_id`,
+  `_lastUpdated`, compiled `RelMap` params) and `conditionalRead: "not-match"`
+  in `/metadata` with automated `doc/fhir-feature-support.md` drift tests
+  (`SV2.8`–`SV2.10`, `SV2.13`, `SV2.22`, `U11a`), populated
+  `OperationOutcome.issue[0].expression` FHIRPath locations and
+  `required`/`value`/`invariant`/`structure` `IssueType` codes on `422`/`400`
+  write refusals (`SV2.6`, `V9.3`), and added HTTP clinical-safety search and
+  acceptance tests.
+- **Documentation & Tooling:** added [`doc/implementation-guides.md`](doc/implementation-guides.md)
+  (compiled by `scripts/check-doc-examples.sh` and executed end to end by
+  `fhir-sqlite-store`'s `implementation_guides` tests), made
+  `bin/make-github-pages` subtree-merge-aware via `git commit-tree` when
+  `github-pages/main` has an external merge commit, and refreshed
+  `agents/release.md` and `spec/publishing.md`.
+- **Databases (`fhir-store` 0.3.9 and all six ports):** fixed retired-only
+  `KeyRing::signing()` defect (**F-162**, `M3.16b`, `M3.16d`) and added safe
+  subprocess `KeyRing::from_env` coverage (`96.40%` lines); implemented
+  `SqliteStore::chain_witness` (`M3.16c`), `SqliteStore::resign_history`
+  (`M3.16d`), `after-purge` checkpoints, atomic `SqliteStore::transact` /
+  `transact_audited` inside one `BEGIN IMMEDIATE` transaction (`M14.19`,
+  `M14.19a`, `T64c`), single-snapshot `SqliteStore::get_all` (**F-163**,
+  `db:R4.5`), and full `T11.8` tamper/witness/re-sign assertions in
+  `fhir-sqlite` (`0.6.11`, un-ignoring `chain_witness` doc examples and
+  adding a compiled `transact_audited` example in `doc/examples.md`); added
+  Oracle `H5.4` concurrent-writer test and `T11.7`
+  `redaction.rs` suite (`fhir-oracle` `0.6.8`); removed submitted-value
+  echoing from unknown resource types, `history_page` `_since`/`count`, and
+  shared-core `shred::shred` `resourceType` errors across all six ports and
+  changed `fhir-postgresql` `Store::rm` unknown-type errors from `Other` to
+  `Unsupported` (**F-138**, **F-161**); hardened `fhir-postgresql` `PG*`
+  environment parsing against non-UTF-8 silent fallbacks (`M14.18a`,
+  `RCA-ENF-7`); resolved all remaining rustdoc intra-doc link warnings across
+  all six ports; fixed SQL Server
+  redundant/double `CAST` on `DATETIME2(6)` point columns (**F-157** follow-up,
+  `fhir-mssql` 0.6.10); added bounded InnoDB `ERROR 1213`/`40001` deadlock retry
+  in `fhir-mysql` / `fhir-mariadb` (0.6.9); defaulted `fhir-oracle/scripts/db.sh
+  test` to `RUST_TEST_THREADS=1` and `FHIR_ORACLE_REQUIRE_DB=1` (`fhir-oracle`
+  0.6.8); cached narrowed R5 map in SQLite `roundtrip_types` (`fhir-sqlite`
+  0.6.11); cleaned up remaining `fhir-loco` references (`fhir-postgresql`
+  0.6.10); documented PQC TLS guidance (`README.md` / `doc/fhir-feature-support.md`
+  / search modifier inventory); added `scripts/check-no-input-substitution.sh`
+  (`RCA-ENF-7`) to `gates.yml` and updated CI workflows (`fhir-ci.yml`, `fhir-mysql-ci.yml`,
+  `fhir-mariadb-ci.yml`, and fuzz cache paths across all six port workflows).
+
 ## 2026-12-07 — three defects from the audit of 2026-12-07
 
 The XML reader no longer drops a prefixed element (**F-158**). SQLite and SQL
