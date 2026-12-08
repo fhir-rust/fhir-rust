@@ -56,9 +56,6 @@ fn jittered(delay: std::time::Duration) -> std::time::Duration {
     half + std::time::Duration::from_nanos(offset)
 }
 
-/// FHIR JSON media type.
-const FHIR_JSON: &str = "application/fhir+json";
-
 /// Whether a failure is worth retrying: transport trouble, or a server that
 /// said it could not answer *this time*. A 4xx is the client's fault and will
 /// fail identically on a second attempt.
@@ -415,7 +412,7 @@ impl<R: Release> ReleaseClient<R> {
         &self,
         req: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, ReleaseClientError<R>> {
-        let mut req = req.header(reqwest::header::ACCEPT, FHIR_JSON);
+        let mut req = req.header(reqwest::header::ACCEPT, R::json_media_type());
         if let Some(source) = &self.auth
             && let Some(token) = source()
         {
@@ -531,6 +528,23 @@ impl<R: Release> ReleaseClient<R> {
         self.json(resp).await
     }
 
+    fn json_write_request<T: Serialize>(
+        &self,
+        req: reqwest::RequestBuilder,
+        resource_type: &str,
+        resource: &T,
+    ) -> Result<reqwest::RequestBuilder, ReleaseClientError<R>> {
+        let body = typed_body(resource_type, resource)?;
+        let bytes = ::serde_json::to_vec(&body).map_err(|_| {
+            ReleaseClientError::Url(format!(
+                "cannot write a {resource_type}: the resource does not serialize"
+            ))
+        })?;
+        Ok(req
+            .header(reqwest::header::CONTENT_TYPE, R::json_media_type())
+            .body(bytes))
+    }
+
     /// `POST [base]/[type]` — create a resource; returns the server's copy.
     pub async fn create<T: Serialize>(
         &self,
@@ -538,8 +552,8 @@ impl<R: Release> ReleaseClient<R> {
         resource: &T,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
-        let body = typed_body(resource_type, resource)?;
-        let resp = self.send(self.http.post(url).json(&body)).await?;
+        let req = self.json_write_request(self.http.post(url), resource_type, resource)?;
+        let resp = self.send(req).await?;
         self.json(resp).await
     }
 
@@ -556,15 +570,12 @@ impl<R: Release> ReleaseClient<R> {
         if_none_exist: &str,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
-        let body = typed_body(resource_type, resource)?;
-        let resp = self
-            .send(
-                self.http
-                    .post(url)
-                    .header("If-None-Exist", if_none_exist)
-                    .json(&body),
-            )
-            .await?;
+        let req = self.json_write_request(
+            self.http.post(url).header("If-None-Exist", if_none_exist),
+            resource_type,
+            resource,
+        )?;
+        let resp = self.send(req).await?;
         self.json(resp).await
     }
 
@@ -598,8 +609,7 @@ impl<R: Release> ReleaseClient<R> {
         etag: Option<&str>,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
         let url = self.url(&[resource_type, id])?;
-        let body = typed_body(resource_type, resource)?;
-        let mut req = self.http.put(url).json(&body);
+        let mut req = self.json_write_request(self.http.put(url), resource_type, resource)?;
         if let Some(etag) = etag {
             req = req.header(reqwest::header::IF_MATCH, etag);
         }
@@ -830,6 +840,26 @@ mod tests {
         assert_eq!(ok.as_str(), "https://fhir.example/base/Patient/123");
         assert!(DummyRelease::elements().is_empty());
         assert!(DummyRelease::next_link(&serde_json::json!({})).is_none());
+        assert_eq!(DummyRelease::json_media_type(), "application/fhir+json");
+
+        struct DummyDstu2;
+        impl Release for DummyDstu2 {
+            const LABEL: &'static str = "R2";
+            const VERSION: &'static str = "1.0.2";
+            type Resource = serde_json::Value;
+            type Bundle = serde_json::Value;
+            type OperationOutcome = serde_json::Value;
+            type CapabilityStatement = serde_json::Value;
+
+            fn elements() -> &'static [crate::meta::ElementMeta] {
+                &[]
+            }
+
+            fn next_link(_bundle: &Self::Bundle) -> Option<String> {
+                None
+            }
+        }
+        assert_eq!(DummyDstu2::json_media_type(), "application/json+fhir");
 
         // Base without trailing slash joins path-relative link cleanly; bad base URL errors.
         let no_slash = ReleaseClient::<DummyRelease>::new("https://fhir.example/base");

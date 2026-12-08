@@ -5,7 +5,7 @@
 //! `decimal` is defined identically in R3, R4 and R5 — "a rational number
 //! with implicit precision" — so unlike the other primitives it is written
 //! once here and re-exported by each release's `types` module, alongside
-//! [`Coded`](crate::coded) and [`temporal`](crate::temporal).
+//! [`Coded`](crate::coded) and [`crate::temporal`].
 //!
 //! See spec 02 (R2.2) for why the representation is lexical.
 
@@ -161,10 +161,11 @@ impl std::str::FromStr for Decimal {
     }
 }
 
-/// Numeric ordering over lexically distinct values: `1.0` and `1.00` are the
-/// same quantity even though they are not the same assertion.
-impl PartialOrd for Decimal {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+impl Decimal {
+    /// Numeric ordering over lexically distinct values: `1.0` and `1.00` compare
+    /// as `Ordering::Equal` even though [`PartialEq`] compares lexically (`"1.0" != "1.00"`).
+    #[must_use]
+    pub fn numeric_cmp(&self, other: &Self) -> Option<Ordering> {
         let left = NumericParts::parse(self.as_str())?;
         let right = NumericParts::parse(other.as_str())?;
         let signs = left.sign.cmp(&right.sign);
@@ -180,6 +181,18 @@ impl PartialOrd for Decimal {
         } else {
             magnitude
         })
+    }
+}
+
+/// Numeric ordering over lexically distinct values: `1.0` and `1.00` are the
+/// same quantity even though they are not the same assertion.
+///
+/// Note: this differs from [`PartialEq`], which compares lexically per R2.2;
+/// prefer [`Decimal::numeric_cmp`] when comparing numeric quantities without
+/// relying on `PartialOrd` / `PartialEq` equivalence.
+impl PartialOrd for Decimal {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        self.numeric_cmp(other)
     }
 }
 
@@ -505,6 +518,13 @@ mod validate_tests {
         let big = Decimal::new("1e100000000000000000000").unwrap();
         assert!(small < big);
         assert!(big > small);
+        assert_eq!(
+            Decimal::new("1.0")
+                .unwrap()
+                .numeric_cmp(&Decimal::new("1.00").unwrap()),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(small.numeric_cmp(&big), Some(Ordering::Less));
         assert!(
             Order::Small(5) == Order::Small(5),
             "Order PartialEq should compare equal"

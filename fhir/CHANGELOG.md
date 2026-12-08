@@ -5,6 +5,26 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 4.2.10 / 3.3.10 (fhir-core) / 4.2.6 (fhir-r2, r3, r4, r4b) / 4.2.7 (fhir-r5, fhir-r6) — 2026-12-08
+
+- **Fixed** (**F-158** follow-up, `R6.16`): `fhir-core::xml` tracks whether the
+  root resource declared the FHIR® namespace so unbound child elements are
+  refused when nested inside a bound resource, restricts XHTML elements strictly
+  to `Narrative.div` (and descendants under it), refuses unexpected or prefixed
+  non-XHTML attributes, and resolves `xsi:*` attributes by namespace URI rather
+  than prefix spelling.
+- **Fixed** (`model:R13.7b`): added `Release::json_media_type()` (`application/json+fhir`
+  for DSTU2 `1.x`, `application/fhir+json` from STU3 onward) and updated
+  `ReleaseClient` to send it in `Accept` on every request and as the sole
+  `Content-Type` header on write bodies (`create`, `create_conditional`, `put`).
+- **Added**: `Decimal::numeric_cmp` in `fhir-core` so callers can compare
+  quantities numerically without relying on `PartialOrd`/`PartialEq`
+  equivalence (see `spec/databases/audit.md`).
+- **Fixed**: removed redundant explicit rustdoc intra-doc link targets in
+  `fhir-core` (`RUSTDOCFLAGS="-D warnings" cargo doc`).
+- Bumped `serde_json` to `~1.0.157` and `serde_with` to `3.25` across `fhir`
+  and the release crates.
+
 ## 4.2.9 / 3.3.9 (fhir-core) — 2026-12-07
 
 **Fixed** (**F-158**, `R6.16`): the XML reader resolves namespace prefixes.

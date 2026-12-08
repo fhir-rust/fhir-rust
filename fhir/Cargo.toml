@@ -1,6 +1,6 @@
 [package]
 name = "fhir"
-version = "4.2.9"
+version = "4.2.10"
 edition = "2024"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fast Healthcare Interoperability Resources (FHIR®) data model for Rust: the complete FHIR R2-R6 resources, datatypes, and code systems as serde-serializable types, plus cross-release conversion and a spec-driven code generator. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -190,13 +190,13 @@ name = "convert_release"
 required-features = ["r4", "r5"]
 
 [dependencies]
-fhir-core = { path = "fhir-core", version = "3.0.0" } # Release-independent core: Decimal, Validate, Coded, temporal, XML, client.
-fhir-r2 = { path = "fhir-r2", version = "4.1.0", optional = true } # The FHIR DSTU2 model (feature `r2`).
-fhir-r3 = { path = "fhir-r3", version = "4.1.0", optional = true } # The FHIR R3 model (feature `r3`).
-fhir-r4 = { path = "fhir-r4", version = "4.1.0", optional = true } # The FHIR R4 model (feature `r4`).
-fhir-r4b = { path = "fhir-r4b", version = "4.1.0", optional = true } # The FHIR R4B model (feature `r4b`).
-fhir-r5 = { path = "fhir-r5", version = "4.1.0", optional = true } # The FHIR R5 model (feature `r5`).
-fhir-r6 = { path = "fhir-r6", version = "4.1.0", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
+fhir-core = { path = "fhir-core", version = "3.3.10" } # Release-independent core: Decimal, Validate, Coded, temporal, XML, client.
+fhir-r2 = { path = "fhir-r2", version = "4.2.6", optional = true } # The FHIR DSTU2 model (feature `r2`).
+fhir-r3 = { path = "fhir-r3", version = "4.2.6", optional = true } # The FHIR R3 model (feature `r3`).
+fhir-r4 = { path = "fhir-r4", version = "4.2.6", optional = true } # The FHIR R4 model (feature `r4`).
+fhir-r4b = { path = "fhir-r4b", version = "4.2.6", optional = true } # The FHIR R4B model (feature `r4b`).
+fhir-r5 = { path = "fhir-r5", version = "4.2.7", optional = true } # The FHIR R5 model (feature `r5`).
+fhir-r6 = { path = "fhir-r6", version = "4.2.7", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
 fhir-derive-macros = { path = "fhir-derive-macros", version = "1.2.0" } # Procedural macros for this crate (e.g. #[derive(Validate)]).
 serde = { version = "~1.0.229", features = ["derive"] } # A serialization/deserialization framework.
 # `arbitrary_precision` is not optional: FHIR treats decimal precision as
@@ -204,8 +204,8 @@ serde = { version = "~1.0.229", features = ["derive"] } # A serialization/deseri
 # Cargo features are additive, so making it a hard dependency feature is what
 # turns precision from a default into a guarantee. It is global to the built
 # binary — see `crate::decimal` for the trade.
-serde_json = { version = "~1.0.154", features = ["arbitrary_precision", "float_roundtrip"] } # Serde serialization/deserialization of JSON data.
-serde_with = { version = "3.24" } # Serde annotation helpers for serde "with" and "serde_as"
+serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] } # Serde serialization/deserialization of JSON data.
+serde_with = { version = "3.25" } # Serde annotation helpers for serde "with" and "serde_as"
 indoc = { version = "2.0" } # Indented string literal procedural macro.
 convert_case = { version = "0.12" } # Convert text case, such as from camel case to snake case.
 vec1 = { version = "1.12", features = ["serde"] } # Non-empty Vec for FHIR 1..* elements.

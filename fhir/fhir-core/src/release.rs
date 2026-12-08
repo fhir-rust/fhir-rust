@@ -35,11 +35,24 @@ pub trait Release {
 
     /// This release's per-element metadata table, sorted by FHIR path.
     ///
-    /// The same table [`meta::element`](crate::meta) queries. Exposing it here
+    /// The same table `meta::element` queries. Exposing it here
     /// is what lets release-agnostic code — the cross-release converter in
-    /// [`convert`](crate::convert) — work on a release named only as a type
+    /// [`crate::convert`] — work on a release named only as a type
     /// parameter.
     fn elements() -> &'static [crate::meta::ElementMeta];
+
+    /// The JSON media type used for requests in this release (spec R13.7b).
+    ///
+    /// DSTU2 (`1.0.2`) uses `application/json+fhir`; STU3 onward use
+    /// `application/fhir+json`.
+    #[must_use]
+    fn json_media_type() -> &'static str {
+        if Self::VERSION.starts_with("1.") {
+            "application/json+fhir"
+        } else {
+            "application/fhir+json"
+        }
+    }
 
     /// The polymorphic resource enum, tagged by `resourceType`.
     ///

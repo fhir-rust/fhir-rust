@@ -4,7 +4,7 @@
 //! `id` (and an extension's `url`) are XML attributes, complex elements nest, and
 //! repeating elements are simply repeated. This module converts between a
 //! resource and FHIR XML by way of `serde_json::Value`, driven by a release's
-//! [`meta`](crate::meta) table (to know an element's type and cardinality when
+//! [`crate::meta`] table (to know an element's type and cardinality when
 //! reading string attributes back into typed JSON).
 //!
 //! The conversion is the same in every release, so it lives here and takes the
@@ -32,6 +32,8 @@ use crate::meta::{ElementMeta, is_datatype, resolve as element_meta, resolve_con
 const FHIR_NS: &str = "http://hl7.org/fhir";
 /// The namespace of `Narrative.div`.
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+/// The XML Schema Instance namespace permitted for `xsi:*` attributes.
+const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// FHIR primitive type codes whose JSON form is a number.
 fn is_number_type(code: &str) -> bool {
@@ -425,12 +427,14 @@ pub const MAX_DEPTH: usize = 128;
 fn element_name<'n>(
     reader: &quick_xml::NsReader<&[u8]>,
     tag: quick_xml::name::QName<'n>,
-) -> Result<(&'n str, bool), XmlError> {
+    require_ns: bool,
+) -> Result<(&'n str, bool, bool), XmlError> {
     use quick_xml::name::{Namespace, ResolveResult};
     let (namespace, local) = reader.resolver().resolve_element(tag);
-    let xhtml = match namespace {
-        ResolveResult::Unbound | ResolveResult::Bound(Namespace(FHIR_NS)) => false,
-        ResolveResult::Bound(Namespace(XHTML_NS)) => true,
+    let (xhtml, bound_fhir) = match namespace {
+        ResolveResult::Bound(Namespace(FHIR_NS)) => (false, true),
+        ResolveResult::Unbound if !require_ns => (false, false),
+        ResolveResult::Bound(Namespace(XHTML_NS)) => (true, false),
         _ => {
             return Err(XmlError::Custom(format!(
                 "element <{}> is not in the FHIR namespace",
@@ -438,7 +442,7 @@ fn element_name<'n>(
             )));
         }
     };
-    Ok((local.into_inner(), xhtml))
+    Ok((local.into_inner(), xhtml, bound_fhir))
 }
 
 /// Parse a FHIR XML string into a resource.
@@ -490,7 +494,7 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
         }
     };
     let tag = root.name();
-    let (name, xhtml) = element_name(&reader, tag)?;
+    let (name, xhtml, require_ns) = element_name(&reader, tag, false)?;
     if xhtml {
         return Err(XmlError::Custom(
             "the root element is not in the FHIR namespace".into(),
@@ -498,33 +502,23 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
     }
     // Validate root attributes (malformed XML attributes must return XmlError::Xml).
     // FHIR® XML carries `id` as a child element, never as a root attribute, so
-    // an attribute other than a namespace declaration is refused rather than
-    // dropped: silently discarding a client's `id` is worse than rejecting it.
-    // Every attribute is parsed first, so malformed XML (a duplicate attribute,
-    // a bad escape) still reports as `XmlError::Xml`; only then is a well-formed
-    // but unexpected one refused.
-    let mut unexpected: Option<String> = None;
-    for attr in root.attributes() {
-        let attr = attr.map_err(quick_xml::Error::from)?;
-        attr.normalized_value(version)?;
-        let key = attr.key.as_ref();
-        if unexpected.is_none()
-            && key != "xmlns"
-            && !key.starts_with("xmlns:")
-            && !key.starts_with("xsi:")
-        {
-            unexpected = Some(key.to_owned());
-        }
-    }
-    if let Some(key) = unexpected {
-        return Err(XmlError::Custom(format!(
-            "unexpected attribute `{key}` on the root element"
-        )));
-    }
+    // an attribute other than a namespace declaration or `xsi:*` is refused
+    // rather than dropped: silently discarding a client's `id` is worse than
+    // rejecting it.
+    let _ = read_attrs(&reader, &root, version, AttrScope::Root)?;
     let mut obj = Map::new();
     obj.insert("resourceType".to_string(), Value::String(name.to_owned()));
     if !is_empty {
-        read_children(table, &mut reader, tag.as_ref(), name, &mut obj, 0, version)?;
+        read_children(
+            table,
+            &mut reader,
+            tag.as_ref(),
+            name,
+            &mut obj,
+            0,
+            version,
+            require_ns,
+        )?;
     }
     // Reject trailing roots or non-whitespace content after the root closes.
     loop {
@@ -542,6 +536,13 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
     Ok(Value::Object(obj))
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AttrScope {
+    Root,
+    Element,
+    Xhtml,
+}
+
 #[derive(Default)]
 struct ElementAttributes {
     id: Option<String>,
@@ -550,19 +551,46 @@ struct ElementAttributes {
 }
 
 fn read_attrs(
+    reader: &quick_xml::NsReader<&[u8]>,
     e: &quick_xml::events::BytesStart,
     version: XmlVersion,
-) -> quick_xml::Result<ElementAttributes> {
+    scope: AttrScope,
+) -> Result<ElementAttributes, XmlError> {
+    use quick_xml::name::{Namespace, ResolveResult};
     let mut attrs = ElementAttributes::default();
+    let mut unexpected: Option<String> = None;
+    // Normalize every attribute first so malformed XML (a duplicate attribute,
+    // a bad escape) still reports as `XmlError::Xml` before checking names.
     for attr in e.attributes() {
         let attr = attr.map_err(quick_xml::Error::from)?;
         let value = attr.normalized_value(version)?;
-        match attr.key.as_ref() {
-            "id" => attrs.id = Some(value.into_owned()),
-            "url" => attrs.url = Some(value.into_owned()),
-            "value" => attrs.value = Some(value.into_owned()),
-            _ => {}
+        if scope == AttrScope::Xhtml {
+            continue;
         }
+        let key = attr.key.as_ref();
+        match key {
+            "id" if scope == AttrScope::Element => attrs.id = Some(value.into_owned()),
+            "url" if scope == AttrScope::Element => attrs.url = Some(value.into_owned()),
+            "value" if scope == AttrScope::Element => attrs.value = Some(value.into_owned()),
+            "xmlns" => {}
+            _ if key.starts_with("xmlns:") => {}
+            _ => {
+                let (ns, _) = reader.resolver().resolve_attribute(attr.key);
+                if !matches!(ns, ResolveResult::Bound(Namespace(XSI_NS))) && unexpected.is_none() {
+                    unexpected = Some(key.to_owned());
+                }
+            }
+        }
+    }
+    if let Some(key) = unexpected {
+        let where_in = if scope == AttrScope::Root {
+            " on the root element"
+        } else {
+            ""
+        };
+        return Err(XmlError::Custom(format!(
+            "unexpected attribute `{key}`{where_in}"
+        )));
     }
     Ok(attrs)
 }
@@ -579,6 +607,7 @@ enum ReadChild {
 
 /// Read child elements of a complex element into `obj`, until the matching end
 /// tag. Returns whether any child elements were present.
+#[allow(clippy::too_many_arguments)]
 fn read_children(
     table: &'static [ElementMeta],
     reader: &mut quick_xml::NsReader<&[u8]>,
@@ -587,6 +616,7 @@ fn read_children(
     obj: &mut Map<String, Value>,
     depth: usize,
     version: XmlVersion,
+    require_ns: bool,
 ) -> Result<bool, XmlError> {
     use quick_xml::events::Event;
     if depth > MAX_DEPTH {
@@ -609,8 +639,8 @@ fn read_children(
             _ => continue,
         };
         // Resolved before the children are read, while its bindings are in scope.
-        let (child_name, xhtml) = element_name(reader, start.name())?;
-        if xhtml && child_name != "div" && context != "xhtml" {
+        let (child_name, xhtml, _) = element_name(reader, start.name(), require_ns)?;
+        if xhtml && context != "xhtml" && !(context == "Narrative" && child_name == "div") {
             return Err(XmlError::Custom(format!(
                 "XHTML element <{child_name}> outside a narrative"
             )));
@@ -624,6 +654,7 @@ fn read_children(
             is_empty,
             depth + 1,
             version,
+            require_ns,
         )?;
         match child {
             ReadChild::Complex(val) => insert_child(obj, child_name, val, multiple),
@@ -679,6 +710,7 @@ fn read_embedded_resource(
     container_name: &str,
     depth: usize,
     version: XmlVersion,
+    require_ns: bool,
 ) -> Result<Value, XmlError> {
     use quick_xml::events::Event;
     if depth > MAX_DEPTH {
@@ -708,13 +740,13 @@ fn read_embedded_resource(
         }
     };
     let tag = inner.name();
-    let (rt, xhtml) = element_name(reader, tag)?;
+    let (rt, xhtml, inner_fhir) = element_name(reader, tag, require_ns)?;
     if xhtml {
         return Err(XmlError::Custom(
             "an embedded resource is not in the FHIR namespace".into(),
         ));
     }
-    let _ = read_attrs(&inner, version)?;
+    let _ = read_attrs(reader, &inner, version, AttrScope::Root)?;
     let mut res_obj = Map::new();
     res_obj.insert("resourceType".to_string(), Value::String(rt.to_owned()));
     if !inner_empty {
@@ -726,6 +758,7 @@ fn read_embedded_resource(
             &mut res_obj,
             depth + 1,
             version,
+            require_ns || inner_fhir,
         )?;
     }
     // Consume the closing container tag (`</resource>` or `</contained>`).
@@ -751,6 +784,7 @@ fn read_embedded_resource(
 
 /// Read a single child element into a `(ReadChild, is_multiple)` pair so the caller
 /// does not repeat the metadata lookup when inserting into the parent object.
+#[allow(clippy::too_many_arguments)]
 fn read_element(
     table: &'static [ElementMeta],
     reader: &mut quick_xml::NsReader<&[u8]>,
@@ -759,12 +793,22 @@ fn read_element(
     is_empty: bool,
     depth: usize,
     version: XmlVersion,
+    require_ns: bool,
 ) -> Result<(ReadChild, bool), XmlError> {
     if depth > MAX_DEPTH {
         return Err(XmlError::TooDeep { limit: MAX_DEPTH });
     }
     let tag = start.name().into_inner();
-    let attrs = read_attrs(start, version)?;
+    let attrs = read_attrs(
+        reader,
+        start,
+        version,
+        if xhtml {
+            AttrScope::Xhtml
+        } else {
+            AttrScope::Element
+        },
+    )?;
     let path = format!("{parent_context}.{name}");
     let meta = element_meta(table, &path, parent_context, name);
     let multiple = meta.is_some_and(ElementMeta::is_multiple);
@@ -776,7 +820,7 @@ fn read_element(
                 "empty embedded resource container <{name}/>"
             )));
         }
-        let res = read_embedded_resource(table, reader, tag, depth + 1, version)?;
+        let res = read_embedded_resource(table, reader, tag, depth + 1, version, require_ns)?;
         return Ok((ReadChild::Complex(res), multiple));
     }
 
@@ -810,6 +854,7 @@ fn read_element(
             &mut obj,
             depth + 1,
             version,
+            require_ns,
         )?;
     if primitive {
         let value = attrs.value.map(|v| coerce(&v, type_code));
@@ -886,12 +931,14 @@ mod tests {
         el!("Extension.url", "1", "uri"),
         el!("Extension.valueString", "1", "string"),
         el!("HumanName.given", "*", "string"),
+        el!("Narrative.div", "1", "xhtml"),
         el!("Patient.active", "1", "boolean"),
         el!("Patient.birthDate", "1", "date"),
         el!("Patient.contained", "*", "Resource"),
         el!("Patient.count", "1", "integer"),
         el!("Patient.id", "1", "id"),
         el!("Patient.name", "*", "HumanName"),
+        el!("Patient.text", "1", "Narrative"),
     ];
 
     /// A prefix is spelling. These three documents say the same thing, and an
@@ -925,12 +972,22 @@ mod tests {
             r#"<Patient xmlns="http://hl7.org/fhir"><p:active value="false"/></Patient>"#,
             r#"<Patient xmlns="urn:other"><active value="false"/></Patient>"#,
             r#"<Patient xmlns="http://hl7.org/fhir" xmlns:h="http://www.w3.org/1999/xhtml"><h:active value="false"/></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir"><active xmlns="" value="false"/></Patient>"#,
+            r#"<f:Patient xmlns:f="http://hl7.org/fhir"><active value="false"/></f:Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir"><div xmlns="http://www.w3.org/1999/xhtml"><p>x</p></div></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir"><text><p xmlns="http://www.w3.org/1999/xhtml">x</p></text></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir"><active foo="false" value="false"/></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir" xmlns:f="http://hl7.org/fhir"><active f:value="false"/></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir" xsi:schemaLocation="urn:x"/>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir" xmlns:xsi="urn:not-xsi" xsi:schemaLocation="urn:x"/>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir"><contained><Patient id="c1"/></contained></Patient>"#,
         ] {
             assert!(xml_to_value(TABLE, xml).is_err(), "{xml}");
         }
         for xml in [
             r#"<Patient xmlns="http://hl7.org/fhir"><text><div xmlns="http://www.w3.org/1999/xhtml"><p><b>x</b></p></div></text></Patient>"#,
             r#"<Patient xmlns="http://hl7.org/fhir" xmlns:h="http://www.w3.org/1999/xhtml"><text><h:div><h:p>x</h:p></h:div></text></Patient>"#,
+            r#"<Patient xmlns="http://hl7.org/fhir" xmlns:s="http://www.w3.org/2001/XMLSchema-instance" s:schemaLocation="urn:x"><text><div xmlns="http://www.w3.org/1999/xhtml" class="narrative"><p xml:lang="en"><b>x</b></p></div></text><active value="false"/></Patient>"#,
         ] {
             assert!(xml_to_value(TABLE, xml).is_ok(), "{xml}");
         }
@@ -1111,6 +1168,7 @@ mod tests {
                 &mut m,
                 MAX_DEPTH + 1,
                 quick_xml::XmlVersion::Implicit1_0,
+                false,
             ),
             Err(XmlError::TooDeep { limit: MAX_DEPTH })
         ));

@@ -8,7 +8,7 @@
 
 use fhir::client::{Client, ClientError, ReleaseClientError};
 use fhir::r5::resources::{Patient, Resource};
-use wiremock::matchers::{body_json, method, path};
+use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -16,6 +16,7 @@ async fn read_returns_resource() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/Patient/pat-1"))
+        .and(header("accept", "application/fhir+json"))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(::serde_json::json!({
                 "resourceType": "Patient", "id": "pat-1", "active": true
@@ -366,6 +367,8 @@ async fn typed_writes_send_resource_type() {
     for (verb, at, times) in [("POST", "/Patient", 2), ("PUT", "/Patient/abc", 2)] {
         Mock::given(method(verb))
             .and(path(at))
+            .and(header("accept", "application/fhir+json"))
+            .and(header("content-type", "application/fhir+json"))
             .and(body_json(sent.clone()))
             .respond_with(reply())
             .expect(times)

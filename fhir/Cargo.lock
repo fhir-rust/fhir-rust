@@ -385,7 +385,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "4.2.9"
+version = "4.2.10"
 dependencies = [
  "convert_case",
  "fhir-core",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-core"
-version = "3.3.9"
+version = "3.3.10"
 dependencies = [
  "convert_case",
  "fhir",
@@ -443,7 +443,7 @@ version = "0.0.5"
 
 [[package]]
 name = "fhir-r2"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4b"
-version = "4.2.5"
+version = "4.2.6"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "convert_case",
  "fhir",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r6"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "convert_case",
  "fhir",
