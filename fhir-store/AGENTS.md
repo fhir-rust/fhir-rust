@@ -4,7 +4,7 @@
 tamper-evident audit chain (`chain.rs`), the attribution and disclosure
 records it commits to, and the value types every database port's operations
 return. Extracted from ~860 duplicated lines across the six ports (**F-45**).
-It is **not** the HTTP surface (that is [`fhir-loco`](../fhir-loco/)) and it
+It is **not** the HTTP surface (that is [`fhir-axum`](../fhir-axum/)) and it
 is not a database port itself — see the root [`CLAUDE.md`](../CLAUDE.md) for
 why this name has been reused twice in this repository's history and what
 that means for a reader.

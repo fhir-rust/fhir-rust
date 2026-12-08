@@ -393,18 +393,22 @@ pub enum MacCheck {
     Malformed,
 }
 
-/// Every key this process can verify with: the signing key, plus any retired
-/// keys kept so that history signed under them still checks out.
+/// Every key this process can verify with: an optional active signing key
+/// (`has_signing == true`, always at index 0 when present), plus any retired
+/// keys kept so that history signed under them still checks out without ever
+/// signing new rows under a retired key (**F-162**, `M3.16b`, `M3.16d`).
 #[derive(Clone, Debug, Default)]
 pub struct KeyRing {
     keys: Vec<ChainKey>,
+    has_signing: bool,
 }
 
 impl KeyRing {
     /// Build from an explicit ordered list: the first signs, the rest verify.
     #[must_use]
     pub fn new(keys: Vec<ChainKey>) -> Self {
-        Self { keys }
+        let has_signing = !keys.is_empty();
+        Self { keys, has_signing }
     }
 
     /// Load from files: one signing key, plus retired keys that verify.
@@ -421,13 +425,14 @@ impl KeyRing {
         retired: &[(String, std::path::PathBuf)],
     ) -> Result<Self, String> {
         let mut keys = Vec::new();
+        let has_signing = signing.is_some();
         if let Some((id, path)) = signing {
             keys.push(ChainKey::from_file(id, path)?);
         }
         for (id, path) in retired {
             keys.push(ChainKey::from_file(id, path)?);
         }
-        Ok(Self { keys })
+        Ok(Self { keys, has_signing })
     }
 
     /// Load from the environment.
@@ -448,6 +453,7 @@ impl KeyRing {
         if let Some(k) = ChainKey::from_env(prefix)? {
             keys.push(k);
         }
+        let has_signing = !keys.is_empty();
         let retired_name = format!("{prefix}_CHAIN_KEYS_RETIRED");
         let retired = match std::env::var_os(&retired_name) {
             None => None,
@@ -455,14 +461,18 @@ impl KeyRing {
                 format!("{retired_name} is set but is not valid Unicode")
             })?)),
         };
-        Self::push_retired(keys, retired.as_deref().map(String::as_str))
+        Self::push_retired(keys, has_signing, retired.as_deref().map(String::as_str))
     }
 
     /// The retired-key half of [`Self::from_env`]: `id=hex` pairs,
-    /// comma-separated, appended after the signing key so they verify but
-    /// never sign. An entry that is not `id=hex`, or whose hex is unusable,
-    /// is an error rather than a skipped key.
-    fn push_retired(mut keys: Vec<ChainKey>, retired: Option<&str>) -> Result<Self, String> {
+    /// comma-separated, appended after the optional signing key so they verify
+    /// but never sign. An entry that is not `id=hex`, or whose hex is
+    /// unusable, is an error rather than a skipped key.
+    fn push_retired(
+        mut keys: Vec<ChainKey>,
+        has_signing: bool,
+        retired: Option<&str>,
+    ) -> Result<Self, String> {
         for entry in retired
             .unwrap_or_default()
             .split(',')
@@ -476,13 +486,18 @@ impl KeyRing {
                 .ok_or_else(|| "retired key entry is not id=hex".to_string())?;
             keys.push(ChainKey::from_hex(id, hex)?);
         }
-        Ok(Self { keys })
+        Ok(Self { keys, has_signing })
     }
 
-    /// The key that signs new rows: the first loaded, if any.
+    /// The active key that signs new rows, if one was configured (`None` for
+    /// unkeyed or verify-only retired-key rings, `F-162`).
     #[must_use]
     pub fn signing(&self) -> Option<&ChainKey> {
-        self.keys.first()
+        if self.has_signing {
+            self.keys.first()
+        } else {
+            None
+        }
     }
 
     #[must_use]
@@ -839,7 +854,7 @@ mod tests {
     #[test]
     fn absent_unverifiable_and_malformed_are_not_findings() {
         let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
-        let ring = KeyRing { keys: vec![key()] };
+        let ring = KeyRing::new(vec![key()]);
         assert_eq!(ring.check(None, None, &pre), MacCheck::Absent);
         assert_eq!(
             ring.check(Some("k9:abcd"), None, &pre),
@@ -870,9 +885,7 @@ mod tests {
         let new = ChainKey::from_hex("k2", &"22".repeat(32)).expect("key");
         let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
         let signed_with_old = mac(&old, None, &pre);
-        let ring = KeyRing {
-            keys: vec![new, old],
-        };
+        let ring = KeyRing::new(vec![new, old]);
         assert_eq!(ring.signing().map(ChainKey::id), Some("k2"), "newest signs");
         assert_eq!(ring.check(Some(&signed_with_old), None, &pre), MacCheck::Ok);
     }
@@ -983,26 +996,54 @@ mod tests {
     fn retired_keys_parse_and_refuse_malformed_entries() {
         let a = "aa".repeat(32);
         let b = "bb".repeat(32);
-        let ring = KeyRing::push_retired(vec![key()], Some(&format!(" r1={a}, ,r2={b} ,")))
+        let ring = KeyRing::push_retired(vec![key()], true, Some(&format!(" r1={a}, ,r2={b} ,")))
             .expect("well-formed");
         assert_eq!(ring.signing().map(ChainKey::id), Some("kt"));
         let ids: Vec<&str> = ring.keys.iter().map(ChainKey::id).collect();
         assert_eq!(ids, ["kt", "r1", "r2"]);
 
         assert!(
-            KeyRing::push_retired(Vec::new(), None)
+            KeyRing::push_retired(Vec::new(), false, None)
                 .expect("none")
                 .keys
                 .is_empty()
         );
 
-        let err = KeyRing::push_retired(Vec::new(), Some(&a)).expect_err("no id=");
+        let err = KeyRing::push_retired(Vec::new(), false, Some(&a)).expect_err("no id=");
         assert!(err.contains("not id=hex"), "{err}");
         assert!(
             !err.contains(&a),
             "malformed retired key error must never echo raw key material: {err}"
         );
-        assert!(KeyRing::push_retired(Vec::new(), Some("r1=zz")).is_err());
+        assert!(KeyRing::push_retired(Vec::new(), false, Some("r1=zz")).is_err());
+
+        // F-162: a verify-only ring carrying retired keys must verify old rows
+        // without promoting a retired key to active signer.
+        let r1 = ChainKey::from_hex("r1", &a).expect("r1");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let old_tag = mac(&r1, None, &pre);
+        let retired_only =
+            KeyRing::push_retired(Vec::new(), false, Some(&format!("r1={a}"))).expect("retired");
+        assert!(!retired_only.is_empty());
+        assert!(retired_only.signing().is_none());
+        assert_eq!(retired_only.check(Some(&old_tag), None, &pre), MacCheck::Ok);
+
+        let dir = std::env::temp_dir().join(format!("fhir-store-f162-{}", std::process::id()));
+        let key_path = dir.join("r1.key");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(&key_path, &a).expect("write retired key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                .expect("chmod");
+        }
+        let file_ring = KeyRing::from_files(None, &[("r1".to_string(), key_path)])
+            .expect("from_files retired only");
+        assert!(file_ring.signing().is_none());
+        assert_eq!(file_ring.check(Some(&old_tag), None, &pre), MacCheck::Ok);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

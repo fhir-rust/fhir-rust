@@ -218,3 +218,86 @@ fn chain_break_carries_its_coordinates() {
         ("Patient", "p1", 3)
     );
 }
+
+/// Safe subprocess test for `KeyRing::from_env` (`tasks.md` coverage gap and
+/// **F-162** retired-only ring invariant under `#![forbid(unsafe_code)]`).
+#[test]
+fn keyring_from_env_loads_signing_and_retired_keys_in_subprocess() {
+    let prefix = "FHIR_TEST_SUB";
+    let active_hex = "22".repeat(32);
+    let retired_hex = "11".repeat(32);
+    let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+    let active_key = ChainKey::from_hex("active-2", &active_hex).expect("active key");
+    let retired_key = ChainKey::from_hex("old-1", &retired_hex).expect("retired key");
+    let active_tag = mac(&active_key, None, &pre);
+    let retired_tag = mac(&retired_key, None, &pre);
+
+    match std::env::var("FHIR_STORE_ENV_KEYRING_PHASE").as_deref() {
+        Ok("active_and_retired") => {
+            let ring = KeyRing::from_env(prefix).expect("valid env keyring");
+            assert_eq!(ring.signing().map(ChainKey::id), Some("active-2"));
+            assert_eq!(ring.check(Some(&active_tag), None, &pre), MacCheck::Ok);
+            assert_eq!(ring.check(Some(&retired_tag), None, &pre), MacCheck::Ok);
+            return;
+        }
+        Ok("retired_only") => {
+            let ring = KeyRing::from_env(prefix).expect("retired-only env keyring");
+            assert!(
+                ring.signing().is_none(),
+                "F-162: retired key must verify only and never become signer"
+            );
+            assert!(!ring.is_empty());
+            assert_eq!(ring.check(Some(&retired_tag), None, &pre), MacCheck::Ok);
+            return;
+        }
+        Ok("bad_signing_hex") => {
+            assert!(
+                KeyRing::from_env(prefix).is_err(),
+                "malformed signing hex must fail closed"
+            );
+            return;
+        }
+        Ok(other) => panic!("unknown phase {other}"),
+        Err(_) => {}
+    }
+
+    let exe = std::env::current_exe().expect("test binary path");
+    for (phase, with_active, key_val, retired_val) in [
+        (
+            "active_and_retired",
+            true,
+            Some(active_hex.as_str()),
+            Some(format!("old-1={retired_hex}")),
+        ),
+        (
+            "retired_only",
+            false,
+            None,
+            Some(format!("old-1={retired_hex}")),
+        ),
+        ("bad_signing_hex", false, Some("not-hex"), None),
+    ] {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--exact")
+            .arg("chain_integration::keyring_from_env_loads_signing_and_retired_keys_in_subprocess")
+            .arg("--nocapture")
+            .env("FHIR_STORE_ENV_KEYRING_PHASE", phase)
+            .env_remove("FHIR_TEST_SUB_CHAIN_KEY")
+            .env_remove("FHIR_TEST_SUB_CHAIN_KEY_ID")
+            .env_remove("FHIR_TEST_SUB_CHAIN_KEYS_RETIRED");
+        if with_active {
+            cmd.env("FHIR_TEST_SUB_CHAIN_KEY_ID", "active-2");
+        }
+        if let Some(k) = key_val {
+            cmd.env("FHIR_TEST_SUB_CHAIN_KEY", k);
+        }
+        if let Some(r) = retired_val {
+            cmd.env("FHIR_TEST_SUB_CHAIN_KEYS_RETIRED", r);
+        }
+        let status = cmd.status().expect("spawn subprocess");
+        assert!(
+            status.success(),
+            "subprocess phase {phase} failed: {status}"
+        );
+    }
+}

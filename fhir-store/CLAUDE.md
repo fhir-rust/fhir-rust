@@ -3,7 +3,7 @@
 Start with [`AGENTS.md`](AGENTS.md) in this directory, then
 [`../CLAUDE.md`](../CLAUDE.md) for the monorepo-wide traps — especially the
 name-collision history: this directory is **not** the HTTP surface (that is
-[`fhir-loco`](../fhir-loco/)), despite briefly having been, under a different
+[`fhir-axum`](../fhir-axum/)), despite briefly having been, under a different
 name, before **F-45**.
 
 **What it is:** a shared library — the tamper-evident audit chain and the

@@ -11,6 +11,19 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.3.9 — 2026-12-08
+
+- **Fixed** (**F-162**, `M3.16b`, `M3.16d`): `KeyRing` now tracks `has_signing`
+  separately so rings holding only retired keys (`from_files(None, &retired)` or
+  `<PREFIX>_CHAIN_KEYS_RETIRED` without `<PREFIX>_CHAIN_KEY`) verify old rows
+  while returning `None` from `signing()`, never signing new rows with a retired
+  key.
+- **Tests:** added safe subprocess `KeyRing::from_env` integration test
+  (`keyring_from_env_loads_signing_and_retired_keys_in_subprocess`) covering
+  signing + retired + malformed hex env vars (`96.40%` line coverage).
+- **Docs:** updated remaining references from `fhir-loco` to `fhir-axum` in crate
+  docs and guides.
+
 ## 0.3.8 — 2026-12-06
 
 Adds `search::split_or_escaped`, `search::split_pipes` and `search::unescape`

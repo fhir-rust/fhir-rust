@@ -33,7 +33,7 @@
 //! the types below carry attribution and the chain makes it tamper-evident.
 //!
 //! It also opens no sockets and speaks no HTTP. The RESTful surface is
-//! `fhir-loco`.
+//! `fhir-axum`.
 // Nothing here has any business dereferencing a raw pointer: this code
 // parses and reshapes untrusted clinical data, and memory safety is the
 // property that keeps a malformed resource from becoming a vulnerability.
