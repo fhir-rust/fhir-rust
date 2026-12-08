@@ -115,9 +115,6 @@ jobs:
           workspaces: fhir
           key: test-${{ matrix.name }}
       - run: cargo test ${{ matrix.flags }} ${{ matrix.scope }}
-      - name: Doctests (default model only)
-        if: matrix.name == 'r5'
-        run: cargo test --doc
       # The step above covers the root package only: this workspace has a root
       # package, so a bare `cargo test` does not descend into its members.
       # fhir-core's unit tests therefore never ran here — and they were shipped
@@ -511,7 +508,7 @@ jobs:
           toolchain: nightly
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: fhir
+          workspaces: fhir/fuzz
           key: fuzz-${{ matrix.target }}
       - run: cargo install cargo-fuzz --locked
       - name: Run ${{ matrix.target }}
@@ -558,7 +555,7 @@ jobs:
           toolchain: nightly
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: fhir
+          workspaces: fhir/fuzz
           key: fuzz-${{ matrix.kind }}-${{ matrix.release }}
       - run: cargo install cargo-fuzz --locked
       - name: Run ${{ matrix.kind }}_${{ matrix.release }}

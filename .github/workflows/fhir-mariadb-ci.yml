@@ -114,8 +114,10 @@ jobs:
           workspaces: fhir-mariadb
       - name: Install a client
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends mariadb-client
+          if ! command -v mariadb >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends mariadb-client
+          fi
           mariadb --version
       # The live tests need the FHIR definitions and an example corpus.
       - name: Fetch FHIR spec packages and example corpora
@@ -212,7 +214,7 @@ jobs:
           toolchain: nightly
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: fhir-mariadb
+          workspaces: fhir-mariadb/fuzz
           key: fuzz-${{ matrix.target }}
       # T11.9: targets that are committed but never executed prove nothing.
       #

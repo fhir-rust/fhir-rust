@@ -91,7 +91,9 @@ retrofit.
   publishing a Scaffold-era description after the port has earned Store is the
   same understatement as the reverse claim, just less dangerous.
 - All six READMEs claimed the reference port's results (**F-01**, fixed). The
-  `book/` directories still do — fix those before a release, not after.
+  per-port `book/` directories were rewritten to source-verified content on
+  2026-08-03/04 (**F-56**); keep checking new prose for the same substitution
+  trap rather than assuming it cannot recur.
 
 ## CI gates
 
@@ -111,8 +113,9 @@ fails on the other is a bug in the pipelines, not a property of the forge.
 The unit-test job passes with no database and no FHIR® packages, because those
 tests self-skip. The **live pipeline is the required gate**, not an optional
 extra — and it must provision the port's own engine (`O10.12`). `fhir-oracle`
-has no such pipeline, deliberately: it has nothing to point one at, and a gate
-against a substitute is worse than none (**F-06**).
+had no such pipeline until an Oracle Free 26ai container job was restored on
+2026-08-12 (closing **F-06**); running a port's gate against a substitute
+engine remains forbidden.
 
 The TLS gate is GitHub-only: Woodpecker starts services before workspace steps
 run, so a certificate generated in a step does not exist when the database
@@ -185,12 +188,16 @@ that exists only inside a session.
 
 ### §5. Publish
 
-Once §§1–4 pass: `cargo publish` per crate, in the dependency order
+Once §§1–4 pass: `cargo publish --locked` per crate, in the dependency order
 [`spec/publishing.md`](../spec/publishing.md#order-of-publication) fixes
 (`fhir-store` before any port; a port's `map` before its `gen` before its
 `store`; `fhir-axum` last) — then tag and, per
 [`MAINTAINERS.md`](../MAINTAINERS.md), sign both, from the machine holding
-`~/.cargo/credentials.toml`. This is still the laptop step
+`~/.cargo/credentials.toml`. When publishing multiple dependent layers on the
+same day without a 48-hour pause between them, pass
+`CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` alongside `--locked` so Cargo's
+publish verification accepts the freshly published lower layer while still
+enforcing the committed lockfile. This is still the laptop step
 [`spec/publishing.md`](../spec/publishing.md) documents, not a CI job; §5
 changes who may run it, not where it runs.
 

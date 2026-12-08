@@ -22,4 +22,39 @@ cd "$repo_root"
 git remote get-url github-pages >/dev/null 2>&1 \
 	|| git remote add github-pages "git@github.com:${name}/${name}.github.io.git"
 
-git subtree push --prefix="${name}.github.io" github-pages main
+prefix="${name}.github.io"
+split=$(git subtree split --prefix="$prefix")
+
+# When the live GitHub Pages repository has a merge commit outside linear
+# `git subtree split` history (such as `70e4701`), `git subtree push` is
+# rejected as non-fast-forward. Fetch `github-pages/main` first: skip if the
+# tree is already current and already includes `$split`, fast-forward if
+# possible, otherwise record a merge commit whose tree is `$split^{tree}` and
+# whose parents are `github-pages/main` and `$split`. Never force-push and
+# never commit directly in a separate checkout of `<name>.github.io`.
+if ! git ls-remote --exit-code --heads github-pages main >/dev/null 2>&1; then
+	git push github-pages "${split}:refs/heads/main"
+	exit 0
+fi
+
+git fetch github-pages main:refs/remotes/github-pages/main
+remote_head=$(git rev-parse refs/remotes/github-pages/main)
+remote_tree=$(git rev-parse "${remote_head}^{tree}")
+split_tree=$(git rev-parse "${split}^{tree}")
+
+if [ "$remote_tree" = "$split_tree" ] && git merge-base --is-ancestor "$split" "$remote_head"; then
+	echo "github-pages/main is already up to date ($remote_head)"
+	exit 0
+fi
+
+if git merge-base --is-ancestor "$remote_head" "$split"; then
+	git push github-pages "${split}:refs/heads/main"
+	exit 0
+fi
+
+head_short=$(git rev-parse --short HEAD)
+merge_commit=$(
+	printf 'Publish %s subtree (%s)\n' "$prefix" "$head_short" \
+		| git commit-tree "$split_tree" -p "$remote_head" -p "$split"
+)
+git push github-pages "${merge_commit}:refs/heads/main"
