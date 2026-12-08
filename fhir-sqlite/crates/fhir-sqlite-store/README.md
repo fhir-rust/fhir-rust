@@ -39,9 +39,9 @@ let hits = store.search("Patient", &[("name".into(), "aero".into())], 50, 0).awa
 
 ## What is implemented
 
-all core reads and writes, `conditional_create`/`conditional_delete`, `emit_checkpoint`, erasure and audit verification.
+all core reads and writes, `transact` / `transact_audited` (one `BEGIN IMMEDIATE` transaction across all ops), `conditional_create`/`conditional_delete`, `emit_checkpoint`, `chain_witness`, `resign_history`, erasure and audit verification.
 
-`chain_witness` and `resign_history` are absent; `transact_audited` carries a stated limitation — see the [conformance matrix](https://github.com/fhir-rust/fhir-rust/blob/main/spec/databases/conformance-matrix.md) for the operation-by-operation table.
+Store-level `export` remains unimplemented (`fhir-axum` serves async `$export`) — see the [conformance matrix](https://github.com/fhir-rust/fhir-rust/blob/main/spec/databases/conformance-matrix.md) for the operation-by-operation table.
 
 ## Operations
 
@@ -54,7 +54,7 @@ all core reads and writes, `conditional_create`/`conditional_delete`, `emit_chec
 
 ## Testing
 
-112 tests, none needing a server — which is also the caveat: most guarantees here are database guarantees.
+133 unit and integration tests, none needing a server — which is also the caveat: most guarantees here are database guarantees.
 
 `cargo test` passing means less than it looks. Most of what this layer
 guarantees is a *database* guarantee — snapshot isolation, row locks, the

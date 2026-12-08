@@ -363,7 +363,7 @@ async fn requests_the_store_cannot_serve_are_refused_by_name() {
         return;
     };
     let unknown = |e: StoreError| match e {
-        StoreError::Unsupported(m) => assert!(m.contains("unknown resource type Basic"), "{m}"),
+        StoreError::Unsupported(m) => assert_eq!(m, "unknown resource type"),
         other => panic!("{other:?}"),
     };
     let a = who();

@@ -4,7 +4,7 @@
 no server crate and no CLI binary — an earlier version of this chapter listed
 `fhir-postgresql-server` (axum) and a `fhir-postgresql` CLI as though they
 existed here; they do not (`C0.17`, `C0.18`, audit **F-56**). A FHIR® RESTful
-API over this store is [`fhir-loco`](../../../fhir-loco/), a separate crate
+API over this store is [`fhir-axum`](../../../fhir-axum/), a separate crate
 outside this workspace.
 
 - **`fhir-postgresql-map`** — the relational map model (a compact,
@@ -85,7 +85,7 @@ three FHIR versions as the specification moves.
 - [Operations](operations.md) — the `Store` methods this crate exposes for
   install, upgrade, and the audit chain.
 - `plan.md` — design decisions D1–D20, risks, and milestones (note: `plan.md`
-  predates the `fhir-loco` split and still describes an in-workspace server
+  predates the `fhir-axum` (formerly `fhir-loco`) split and still describes an in-workspace server
   in places; the [conformance matrix](../../../spec/databases/conformance-matrix.md)
   is the current status to trust, not `plan.md`).
 - [`spec/index.md`](../../spec/index.md) — this port's normative index; the

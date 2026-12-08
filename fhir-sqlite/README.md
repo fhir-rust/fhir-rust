@@ -29,11 +29,12 @@ with its own generated schema in its own database file.
 > a round trip, and nothing in 27 passing tests noticed, because every fixture
 > was built from strings.
 >
-> **Not yet:** `transact_audited` returns `Unsupported` (deliberately — see
-> below), and `resign_history`, `chain_witness`, and `export` are unimplemented;
-> each fails saying so rather than pretending. Two `T11.8`
-> gaps remain: per-algorithm independent tamper detection, and the
-> truncated-chain-versus-checkpoint case. Read the
+> **Not yet:** store-level `export` is unimplemented (`fhir-axum` serves async Bulk
+> Data `$export`). `transact` / `transact_audited` (atomic multi-operation
+> bundles inside `BEGIN IMMEDIATE`), `chain_witness` (`M3.16c`),
+> `resign_history` (`M3.16d`), and the full `T11.8` audit assertions
+> (per-algorithm tamper detection, truncated-chain-vs-witness, and key
+> retirement) are now implemented and verified. Read the
 > [conformance matrix](../spec/databases/conformance-matrix.md) before deploying.
 >
 > Normative behaviour: the shared [core spec](../spec/databases/index.md) plus this port's
@@ -124,11 +125,11 @@ even recursive — structure stays joinable.
 | `delete`, `delete_audited` | soft: history survives |
 | `search`, `search_full`, `search_page` | cursor paging |
 | `conditional_create_audited`, `conditional_delete_audited` | |
-| `verify_audit`, `log_access`, `emit_checkpoint` | |
+| `verify_audit`, `log_access`, `emit_checkpoint`, `chain_witness`, `resign_history` | |
 | `purge` | GDPR Art. 17 erasure, leaves a tombstone |
-| `transact_audited` | returns `Unsupported` — see below |
+| `transact`, `transact_audited` | atomic multi-op bundle in one `BEGIN IMMEDIATE` |
 | `upgrade`, `backfill_norm` | additive diff applies; dropping needs `--allow-destructive` |
-| `resign_history`, `chain_witness`, `export` | unimplemented |
+| `export` | unimplemented at the store layer (`fhir-axum` serves `$export`) |
 
 ## What is specific to SQLite
 
@@ -154,13 +155,15 @@ Full detail in the [dialect annex](spec/14-sqlite-dialect.md); the highlights:
   no way around it — the old map was never written down, and inferring it from
   the installed schema would be guessing where guessing wrong corrupts data.
 
-### `transact_audited` refuses, on purpose
+### `transact_audited` is atomic across every operation
 
-A FHIR transaction Bundle is atomic by definition, and a compensating unwind is
-not: readers between operations observe a half-applied bundle, and a process
-dying mid-unwind leaves partial state permanently. Returning `Unsupported` is
-the correct answer until `put` and `delete` are split so their bodies can run
-inside a caller-supplied `BEGIN IMMEDIATE`.
+A FHIR® transaction Bundle is atomic by definition, so a compensating unwind
+was never acceptable: readers between operations would observe a half-applied
+bundle, and a process dying mid-unwind would leave partial state permanently.
+`transact` and `transact_audited` prepare each entry before taking the write
+lock and then run every guard check, `put`, and `delete` sequentially inside a
+single `BEGIN IMMEDIATE` transaction — any `Conflict`, `ShredError`, or
+`Unsupported` error rolls back the entire batch on drop.
 
 ## Production posture
 

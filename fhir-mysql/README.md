@@ -138,6 +138,10 @@ Full detail in the [dialect annex](spec/14-mysql-dialect.md); the highlights:
 - **`ords` is `TEXT`**, holding the same array literal every other port stores.
   PostgreSQL's `ords[1] = 1` subscript idiom does not work here; use
   `ords LIKE '{1,%'`.
+- **TLS key exchange:** the store's `rustls`/`aws-lc-rs` client prefers hybrid
+  `X25519MLKEM768` (`O10.7a`), while tested `mysql:8.4` server images negotiate
+  classical groups; re-check server image support per deployment (see
+  [`../doc/post-quantum-cryptography.md`](../doc/post-quantum-cryptography.md)).
 
 ### Independent from fhir-mariadb
 

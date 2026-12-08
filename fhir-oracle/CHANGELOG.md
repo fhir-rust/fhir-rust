@@ -25,6 +25,23 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.8 — 2026-12-08
+
+- **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
+  for unknown resource types and shared-core `shred::shred` (`resourceType`
+  mismatch) no longer echo submitted values.
+- **Changed:** updated `jiff` to `1.1` and `fhir-store` to `0.3.9`.
+- **Tooling:** `scripts/db.sh test` sets `FHIR_ORACLE_REQUIRE_DB=1` and
+  `RUST_TEST_THREADS=1` by default under `M14.5`.
+- **Tests:** added `racing_writers_get_distinct_versions_and_a_verifiable_chain`
+  (`H5.4`, `T11.6`) in `tests/main/oracle_store.rs` and `tests/main/redaction.rs`
+  (`T11.7` / `O10.2`: offline shred/search redaction tests pass without a server;
+  live Oracle trace-capture tests await Oracle 26ai Free execution).
+- **Tests** (`F-132`, `F-103`, `L15a`): added offline unit tests (`found`,
+  `read_meta_chunked_with`, `drop_schema_with`), live error-propagation checks
+  (`put`, `read_meta_chunked`, `upgrade` re-shred `FOR UPDATE` lock), and
+  `l15a_multilingual_search_and_reconstruction` (live Oracle re-run pending).
+
 ## 0.6.7 — 2026-12-07
 
 Tests only: sub-day date searches against a date column (**F-157**). This port

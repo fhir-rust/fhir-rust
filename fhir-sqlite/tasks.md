@@ -648,12 +648,12 @@ PostgreSQL implementation, not new ground.
   deliberately a log line rather than a table row, since a checkpoint's value
   comes from living somewhere the database cannot rewrite.
 
-- [ ] **T64c Remaining store gaps.** `transact_audited` (still an explicit
-  `Unsupported`; needs one transaction across all ops), `resign_history`,
-  `chain_witness`, and `export`. Each fails saying so rather than
-  pretending. `init --upgrade` is no longer on this list:
-  `SqliteStore::upgrade` (`sqlite.rs:390`) and `backfill_norm` (`:632`)
-  exist, with 8 tests in `tests/upgrade.rs` — see T90a.
+- [~] **T64c Remaining store gaps.** Store-level `export` stays
+  unimplemented (`fhir-axum` serves async `$export`). `transact` /
+  `transact_audited` (atomic `BEGIN IMMEDIATE` across all ops, plus
+  single-snapshot `get_all` **F-163**), `chain_witness` (`M3.16c`),
+  `resign_history` (`M3.16d`), and `init --upgrade` (`SqliteStore::upgrade` +
+  `backfill_norm`, T90a) are now implemented and verified.
 
 - [x] **Accent folding does not cover Nordic letters — fixed; see T90 under
   Remaining work.** Original finding, kept for the reasoning: Found by curling the
@@ -712,16 +712,16 @@ PostgreSQL implementation, not new ground.
 
 Native SQLite store, complete enough to embed. No PostgreSQL dependencies.
 
-- [ ] **`transact_audited` (T64c)** returns an explicit `Unsupported`. A FHIR
-  transaction Bundle is atomic by definition, and the compensating version that
-  was written and deleted is not: readers between ops observe a half-applied
-  bundle, and a process dying mid-unwind leaves partial state permanently. Doing
-  it properly needs `put` and `delete` split so their bodies run inside a
-  caller-supplied `BEGIN IMMEDIATE`.
-- [ ] **`resign_history`, `chain_witness`, `export`** are unimplemented;
-  each fails saying so rather than pretending. (`init --upgrade` used to be
-  on this list; it is done — `SqliteStore::upgrade` + `backfill_norm`,
-  T90a.)
+- [x] **`transact` & `transact_audited` (T64c)** — implemented 2026-12-08
+  inside a single `BEGIN IMMEDIATE` transaction over `put_in_tx` / `delete_in_tx`
+  (never a compensating unwind) and single-snapshot `get_all` (**F-163**);
+  verified by `transact_and_transact_audited_commit_atomically_and_roll_back_on_any_failure`
+  and `transact_bundles_are_atomic_across_handles_under_concurrent_get_all`
+  (both mutation-verified under `T11.10`).
+- [~] **`export`** (store) is unimplemented (`fhir-axum` serves async `$export`).
+  `resign_history` (`M3.16d`), `chain_witness` (`M3.16c`), and
+  `init --upgrade` (`SqliteStore::upgrade` + `backfill_norm`, T90a) are now
+  implemented and verified in `tests/main/sqlite_store.rs` and `tests/main/upgrade.rs`.
 - [ ] **T65 Decimal sort columns (M14.11).** `ColTy::Numeric` needs a derived
   `<name>_sort` companion in the generated map, following the pattern `date` and
   `dateTime` already use. Until then numeric range search works via

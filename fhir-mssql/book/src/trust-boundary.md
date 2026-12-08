@@ -104,7 +104,7 @@ under a key this process does hold is a break.
 **What this port does not have:** a chain witness, a checkpoint log, or
 `resign_history`. `M3.16c`/`M3.16d` are `—` for this port in the
 conformance matrix — `chain_witness` and `resign_history` exist on
-`fhir-postgresql` only. Do not describe this crate as emitting periodic
+`fhir-postgresql` and `fhir-sqlite`. Do not describe this crate as emitting periodic
 checkpoints or off-box witnesses; it does not.
 
 ## Erasure versus append-only history

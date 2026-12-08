@@ -1020,7 +1020,7 @@ fn fixed_shape_cols(kind: TableKind) -> Vec<Column> {
 
 /// Record `U12a`'s `path_bound` on every resource map: the longest attach
 /// path reachable anywhere in the release — walking each recursion cycle at
-/// most [`CYCLE_CAP`] times, so the walk terminates and at least that many
+/// most `CYCLE_CAP` times, so the walk terminates and at least that many
 /// levels of cyclic nesting are guaranteed to fit — rounded up to the next
 /// multiple of 64, never below 128. One value per release, copied onto
 /// every resource (`model.rs` says why), so the bound is a fact of the

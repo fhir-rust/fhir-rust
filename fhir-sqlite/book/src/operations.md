@@ -3,7 +3,7 @@
 This chapter used to describe a `fhir-sqlite serve` process — health checks,
 `/metrics`, request timeouts, load shedding, TLS flags. None of that exists
 in this crate. There is no server here (`C0.17`, `C0.18`); if you are
-deploying behind [`fhir-loco`](../../../fhir-loco/), its own operations
+deploying behind [`fhir-axum`](../../../fhir-axum/), its own operations
 documentation covers that surface. This chapter covers what a `SqliteStore`
 itself does, because that is what you are actually operating when you embed
 this library.
@@ -113,25 +113,20 @@ Because the whole schema is one file, `drop_schema` detaches it and deletes
 that file — a single unlink, not `DROP SCHEMA … CASCADE` — so it cannot
 half-succeed the way a multi-statement drop can.
 
-## `transact_audited` refuses, on purpose
+## `transact` and `transact_audited` execute in one transaction
 
-`transact_audited` (applying a FHIR® transaction Bundle) returns
-`StoreError::Unsupported` unconditionally — it is not a stub someone forgot,
-it is a decision. A FHIR transaction Bundle is atomic by definition: a caller
-submitting one is saying these writes only make sense together. The tempting
-shortcut is applying each operation through the ordinary write path and
-undoing the earlier ones if a later one fails — a compensating unwind, not
-atomicity — and it is weaker in two ways that matter for a system holding
-PHI: a reader between operations can observe a half-applied bundle, and a
-process that dies mid-unwind leaves the partial state permanently. Shipping
-that under the name `transact` would claim a guarantee the code does not
-provide, in the one subsystem whose entire purpose is being trustworthy.
+A FHIR® transaction Bundle is atomic by definition: a caller submitting one is
+saying these writes only make sense together. Emulating atomicity by
+compensating unwind was rejected — readers between operations could observe a
+half-applied bundle, and a process dying mid-unwind leaves partial state
+permanently.
 
-Doing it properly needs one `BEGIN IMMEDIATE` held across every operation in
-the bundle, which needs `put` and `delete` split so their bodies can run
-inside a transaction the caller already opened rather than one they start
-themselves. That refactor is tracked (`tasks.md`, T64), not forgotten — and
-until it lands, refusing is the honest answer.
+Instead, `transact` and `transact_audited` prepare (shred and canonicalize)
+every operation before taking the write lock and then execute every version
+check, `put`, and `delete` sequentially inside one `BEGIN IMMEDIATE`
+transaction (`M14.19`, `M14.19a`). Concurrent readers under WAL see either every
+entry in the bundle or none, and any `Conflict`, `ShredError`, or `Unsupported`
+error aborts before `commit` so SQLite rolls back the entire batch on drop.
 
 ## Backup
 

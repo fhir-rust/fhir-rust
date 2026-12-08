@@ -20,7 +20,7 @@ r5 = ["fhir-oracle-map/r5"]
 [dependencies]
 # The engine-agnostic half: the audit chain and the value types every port
 # returns. One crate rather than six copies (F-45).
-fhir-store = { path = "../../../fhir-store", version = "0.3.8" }
+fhir-store = { path = "../../../fhir-store", version = "0.3.9" }
 fhir-oracle-map.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -28,7 +28,7 @@ tokio = { workspace = true, features = ["rt-multi-thread"] }
 oracle.workspace = true
 # Parses the ISO-8601 strings shred/utc_micros produce into `oracle`'s own
 # `sql_type::Timestamp` (no chrono needed).
-jiff = { version = "1.0", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 tracing.workspace = true
 sha2.workspace = true
 sha3.workspace = true

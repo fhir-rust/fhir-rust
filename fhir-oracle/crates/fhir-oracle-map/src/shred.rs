@@ -112,7 +112,7 @@ pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
     if rt != rm.name {
         return Err(ShredError::at(
             "resourceType",
-            format!("expected {:?}, found {rt:?}", rm.name),
+            format!("expected {:?}", rm.name),
         ));
     }
     let mut sh = Sh {
@@ -1085,5 +1085,20 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("U12a"), "{err}");
+    }
+
+    #[test]
+    fn resource_type_mismatch_does_not_echo_submitted_value() {
+        let mut rm = synthetic_rm();
+        rm.name = "Patient".into();
+        let err = shred(&rm, &json!({"resourceType": "zzmarkzz"})).unwrap_err();
+        match &err {
+            ShredError::At { path, msg } => {
+                assert_eq!(path, "resourceType");
+                assert_eq!(msg, "expected \"Patient\"");
+                assert!(!msg.contains("zzmarkzz"), "echoed value: {msg}");
+            }
+            other => panic!("expected ShredError::At, got {other:?}"),
+        }
     }
 }

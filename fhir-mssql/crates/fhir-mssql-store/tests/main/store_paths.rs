@@ -117,7 +117,7 @@ async fn deep_nesting_contained_resources_and_long_strings_round_trip() {
 fn assert_unknown_type<T: std::fmt::Debug>(r: Result<T, StoreError>) {
     match r {
         Err(StoreError::Unsupported(m)) => {
-            assert!(m.contains("unknown resource type Medication"), "{m}");
+            assert_eq!(m, "unknown resource type");
         }
         other => panic!("expected an unknown-type refusal, got {other:?}"),
     }

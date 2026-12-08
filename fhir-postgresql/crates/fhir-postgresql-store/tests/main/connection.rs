@@ -238,6 +238,12 @@ async fn child() {
             let err = pg_config(None).expect_err("should be refused").to_string();
             assert!(err.contains(&name), "{err}");
         }
+        "refused-sslmode" => {
+            let err = SslPolicy::from_env()
+                .expect_err("non-UTF-8 PGSSLMODE must be refused")
+                .to_string();
+            assert!(err.contains("PGSSLMODE"), "{err}");
+        }
         "refused-pool" => {
             let err = failure(connect(SslPolicy::Disable, None).await);
             assert!(err.contains("FHIR_POSTGRESQL_POOL_SIZE"), "{err}");
@@ -345,5 +351,55 @@ fn trust_anchors_come_from_pgsslrootcert_or_the_platform_or_fail() {
         "no-platform-roots",
         &[("SSL_CERT_FILE", &empty)],
         &["PGSSLROOTCERT", "SSL_CERT_DIR"],
+    );
+}
+
+/// Non-UTF-8 PG* settings must fail loudly naming the variable rather than
+/// falling back to defaults (`RCA-IN-4`, `M14.18a`).
+#[cfg(unix)]
+#[test]
+fn non_utf8_settings_are_refused_not_defaulted() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let bad = OsStr::from_bytes(b"\xff");
+    for name in ["PGUSER", "PGHOST", "PGDATABASE", "PGPASSWORD"] {
+        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                "--exact",
+                "connection::child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("FHIR_POSTGRESQL_COV_CHILD", "refused-config")
+            .env("FHIR_POSTGRESQL_COV_NAMES", name)
+            .env(name, bad)
+            .output()
+            .expect("spawn child");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name} failed:\n{stdout}\n{stderr}");
+        assert!(stdout.contains("ran child case refused-config"), "{stdout}");
+    }
+    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+        .args([
+            "--exact",
+            "connection::child",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env("FHIR_POSTGRESQL_COV_CHILD", "refused-sslmode")
+        .env("PGSSLMODE", bad)
+        .output()
+        .expect("spawn child");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "PGSSLMODE failed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains("ran child case refused-sslmode"),
+        "{stdout}"
     );
 }

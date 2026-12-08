@@ -12,6 +12,36 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.11 — 2026-12-08
+
+- **Added** (`M14.19`, `M14.19a`, `T64c`): implemented genuinely atomic
+  `SqliteStore::transact` and `SqliteStore::transact_audited` inside one
+  `BEGIN IMMEDIATE` write transaction (rolling back cleanly on any `Conflict`,
+  `Shred`, or `Unsupported` error, with intra-bundle visibility across entries).
+- **Fixed** (`db:R4.5`, **F-163**): `SqliteStore::get_all` now extracts
+  `read_current_in` and reconstructs every item inside one deferred WAL
+  snapshot rather than per-item `get_versioned` calls.
+- **Added** (`M3.16c`, `M3.16d`): implemented `SqliteStore::chain_witness`
+  (byte-compatible with PostgreSQL), `SqliteStore::resign_history` (atomic
+  verification + counter-signing in `BEGIN IMMEDIATE`), `%witness` in
+  `emit_checkpoint`, and `after-purge` checkpoints on `purge`.
+- **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
+  (unknown resource type, `history_page` `_since` / `count` bounds) and
+  shared-core `shred::shred` (`resourceType` mismatch) no longer echo submitted
+  values.
+- **Changed:** updated `fhir-store` dependency to `0.3.9` and remaining
+  `fhir-loco` documentation references to `fhir-axum`.
+- **Tests** (`T11.8`, `T11.10`): cached the narrowed R5 `RelMap` in `OnceLock`
+  across the column-type `roundtrip_types` tests; added
+  `l15a_multilingual_search_and_reconstruction` (`F-103`, `L15a`, mutation-verified),
+  `implementation_guides` (executing `doc/implementation-guides.md`),
+  `per_algorithm_tampering_is_detected_independently`,
+  `chain_witness_is_deterministic_keyed_and_detects_truncation` (mutation-verified),
+  `resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains`,
+  `transact_and_transact_audited_commit_atomically_and_roll_back_on_any_failure`,
+  and `transact_bundles_are_atomic_across_handles_under_concurrent_get_all`
+  (both mutation-verified).
+
 ## 0.6.10 — 2026-12-07
 
 **Fixed** (**F-157**, `P6.2i`): a date search with a time of day no longer cuts it

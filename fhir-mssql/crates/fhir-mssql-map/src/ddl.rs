@@ -9,12 +9,12 @@
 //! - **A "schema" is a SQL Server schema**, inside one database — closer to
 //!   PostgreSQL than to MySQL, where it would have been a whole database.
 //! - **Index keys are capped at 900 bytes** (1700 for a nonclustered index),
-//!   which is *tighter* than MySQL's 3072. [Ext] and [Deep] therefore keep the
+//!   which is *tighter* than MySQL's 3072. `Ext` and `Deep` therefore keep the
 //!   hash surrogate key the MySQL port introduced, and it matters more here.
 //! - **There is no `IF NOT EXISTS`** on `CREATE TABLE`. Idempotence is spelled
 //!   with an `IF NOT EXISTS (SELECT … FROM sys.objects)` guard around the
 //!   statement, which is why the system tables look wordier than elsewhere.
-//! - **[NVARCHAR] throughout, not [VARCHAR].** SQL Server's [VARCHAR] is a
+//! - **`NVARCHAR` throughout, not `VARCHAR`.** SQL Server's `VARCHAR` is a
 //!   single-byte code page unless the column carries a UTF-8 collation; FHIR
 //!   text is Unicode, and losing a patient name to a code page is not a trade
 //!   worth making for storage.
@@ -155,7 +155,7 @@ pub fn ddl_in(map: &RelMap, schema: &str) -> Vec<String> {
 }
 
 /// Objects that exist once per schema rather than once per resource, written
-/// idempotently so that [init] and `init --upgrade` can both apply them.
+/// idempotently so that `init` and `init --upgrade` can both apply them.
 ///
 /// The per-resource table diff in the store cannot see these — they are not
 /// in the relational map — so an upgrade applies them explicitly.
@@ -311,11 +311,11 @@ fn access_log_indexes(s: &str) -> Vec<String> {
 /// GDPR Art. 17 erasure (M3.18) — and which leaves a tombstone naming who did
 /// it. The guard is therefore not a defence against the application itself,
 /// which can set the variable; it is a defence against the far likelier
-/// accident of ordinary code, a migration, or a stray [DELETE] touching
+/// accident of ordinary code, a migration, or a stray `DELETE` touching
 /// history at all.
 ///
 /// The messages omit the table name — the trigger name in the error already
-/// identifies it — which also keeps them well inside what [THROW] carries.
+/// identifies it — which also keeps them well inside what `THROW` carries.
 #[must_use]
 pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
     let upd = index_name(table, &["append_only_upd_trg"]);
@@ -345,9 +345,9 @@ pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
 
 /// One index per distinct search-target column set (P6.4).
 ///
-/// A [NVARCHAR(MAX)] column cannot be part of an index key at all here, and the
+/// A `NVARCHAR(MAX)` column cannot be part of an index key at all here, and the
 /// whole key must fit in 900 bytes (M14.15). There is no prefix arithmetic to
-/// do — see [index_columns], which drops such columns rather than truncating
+/// do — see `index_columns`, which drops such columns rather than truncating
 /// them, and M14.16 for why that is a recorded departure and not a note.
 pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
     use crate::model::TargetKind;

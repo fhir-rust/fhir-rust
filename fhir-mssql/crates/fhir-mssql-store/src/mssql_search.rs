@@ -554,13 +554,18 @@ fn target_pred(
             }
         }
         TargetKind::Date { lo, hi } => {
-            let mut lo_c = format!("«c».{}", quote_ident(lo));
+            let base_lo = format!("«c».{}", quote_ident(lo));
+            let lo_is_date = cols
+                .iter()
+                .any(|c| c.name == *lo && c.ty == fhir_mssql_map::model::ColTy::Date);
             // Compared with a `DATE`, a value with a time is cut to a day,
             // which widens it. Compare the instant the day starts (`P6.2i`).
             // A date-only search compares the column itself, keeping its index.
-            if hi.is_none() && date_prefix(value).1.contains('T') {
-                lo_c = format!("CAST({lo_c} AS DATETIME2(6))");
-            }
+            let lo_c = if hi.is_none() && lo_is_date && date_prefix(value).1.contains('T') {
+                format!("CAST({base_lo} AS DATETIME2(6))")
+            } else {
+                base_lo.clone()
+            };
             let hi_c = hi.as_ref().map(|h| {
                 let sort = format!("«c».{}", quote_ident(h));
                 match end_text {
@@ -571,11 +576,15 @@ fn target_pred(
             // A point value covers the span of the precision it was written in
             // (F-119), so it has a last instant, read from its lexical column.
             let point_last = match (hi, end_text) {
-                (None, Some(text)) => Some(period_end_sql(
+                (None, Some(text)) => {
                     // DATEADD by microseconds is not allowed on a DATE.
-                    &format!("CAST({lo_c} AS DATETIME2(6))"),
-                    &format!("«c».{}", quote_ident(text)),
-                )),
+                    let sort = if lo_is_date {
+                        format!("CAST({base_lo} AS DATETIME2(6))")
+                    } else {
+                        base_lo
+                    };
+                    Some(period_end_sql(&sort, &format!("«c».{}", quote_ident(text))))
+                }
                 _ => None,
             };
             date_pred(&lo_c, hi_c.as_deref(), point_last.as_deref(), value, binds)
@@ -798,5 +807,53 @@ mod escape_tests {
             }
             assert!(!bound.contains(r"\\|"), "{name}={value}: {bound}");
         }
+    }
+
+    /// F-157: point timestamp (`DATETIME2(6)`) columns keep their indexable
+    /// column without a redundant `CAST`, and `DATE` columns are cast at most
+    /// once (never `CAST(CAST(...) AS DATETIME2(6))`).
+    #[test]
+    fn point_date_cast_applies_only_to_date_columns_and_never_doubles() {
+        let map = fhir_mssql_map::model::RelMap::bundled("r5").expect("bundled map");
+        let patient = &map.resources["Patient"];
+
+        // `Patient.death-date` / `deceasedDateTime` is a `Timestamptz` point column (`hi == None`).
+        let death_q = build_search_sql(
+            &map,
+            patient,
+            &[("death-date".into(), "2020-01-01T12:00:00Z".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("death-date query");
+        assert!(
+            !death_q.sql.contains("CAST("),
+            "Timestamptz point column must not be wrapped in CAST: {}",
+            death_q.sql
+        );
+
+        // `Patient.birthdate` is a `Date` point column with an `end_text` companion.
+        let bday_q = build_search_sql(
+            &map,
+            patient,
+            &[("birthdate".into(), "2020-01-01T12:00:00Z".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("birthdate query");
+        assert!(
+            bday_q.sql.contains("CAST("),
+            "DATE column with time precision should cast: {}",
+            bday_q.sql
+        );
+        assert!(
+            !bday_q.sql.contains("CAST(CAST("),
+            "DATE column must never be double-cast: {}",
+            bday_q.sql
+        );
     }
 }

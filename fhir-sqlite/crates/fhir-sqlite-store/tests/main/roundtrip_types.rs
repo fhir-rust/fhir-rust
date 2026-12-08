@@ -15,7 +15,7 @@
 //! a port may never trade it away. So these assert the value came back, not
 //! merely that the read succeeded.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fhir_sqlite_map::model::RelMap;
 use fhir_sqlite_store::{Audit, sqlite::SqliteStore};
@@ -29,6 +29,22 @@ fn relmap(version: &str) -> Option<Arc<RelMap>> {
     RelMap::from_gz_bytes(&bytes).ok().map(Arc::new)
 }
 
+fn r5_sampled_relmap() -> Option<Arc<RelMap>> {
+    static R5_SAMPLED: OnceLock<Option<Arc<RelMap>>> = OnceLock::new();
+    R5_SAMPLED
+        .get_or_init(|| {
+            let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../fhir-sqlite-map/assets")
+                .join("fhir-sqlite-relmap-r5.json.gz");
+            let bytes = std::fs::read(path).ok()?;
+            let mut map = RelMap::from_gz_bytes(&bytes).ok()?;
+            map.resources
+                .retain(|k, _| matches!(k.as_str(), "Patient" | "Observation"));
+            Some(Arc::new(map))
+        })
+        .clone()
+}
+
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/test-scratch")
@@ -39,7 +55,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 async fn fresh(name: &str) -> Option<SqliteStore> {
-    let map = relmap("r5")?;
+    let map = r5_sampled_relmap()?;
     let store = SqliteStore::open(scratch(name).join("fhir.sqlite"), map)
         .await
         .expect("open");

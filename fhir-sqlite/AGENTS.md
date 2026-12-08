@@ -25,9 +25,9 @@ Normative behaviour is the monorepo core plus this port's annex:
 ## Specific to this port
 
 Embedded engine: there is no connection to encrypt, so `O10.7` binds at rest
-instead. `transact_audited` returns `Unsupported` deliberately — a
-compensating unwind is not atomic, and pretending otherwise is worse than
-refusing. `upgrade` and `backfill_norm` exist here now (**F-15**), so the
+instead. `transact` and `transact_audited` execute every entry inside a single
+`BEGIN IMMEDIATE` transaction (with atomic rollback on any failure, never a
+compensating unwind). `upgrade` and `backfill_norm` exist here now (**F-15**), so the
 corrected fold is a migration rather than a reload — except on a database
 installed before `init` began recording the map asset (`M14.30`), which has
 nothing to diff against and must still be reloaded.

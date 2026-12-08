@@ -66,7 +66,7 @@ implements it.
   for paging past a given id. `_include`/`_revinclude` resolution is a
   separate call, `refs_of(rtype, ids, param)`, which a caller composes with a
   search rather than the search performing it inline. Turning HTTP query
-  syntax into these calls is `fhir-loco`'s job, not this crate's — see
+  syntax into these calls is `fhir-axum`'s job, not this crate's — see
   [Architecture](architecture.md).
 
   A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.

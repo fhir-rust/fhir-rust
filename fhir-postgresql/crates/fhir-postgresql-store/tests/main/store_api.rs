@@ -119,20 +119,27 @@ async fn unknown_types_and_unusable_resources_are_refused() {
             .expect_err("conditional_delete"),
     ];
     for e in errors {
-        assert!(e.to_string().contains("unknown resource type"), "{e}");
+        assert!(
+            matches!(&e, StoreError::Unsupported(m) if m == "unknown resource type"),
+            "{e}"
+        );
     }
 
     for (resource, why) in [
         (json!({"id": "x"}), "missing resourceType"),
         (json!({"resourceType": "Patient"}), "resource has no id"),
-        (
-            json!({"resourceType": "Nope", "id": "x"}),
-            "unknown resource type",
-        ),
     ] {
         let err = store.put(&resource).await.expect_err("put");
         assert!(err.to_string().contains(why), "{resource}: {err}");
     }
+    let err = store
+        .put(&json!({"resourceType": "Nope", "id": "x"}))
+        .await
+        .expect_err("put");
+    assert!(
+        matches!(&err, StoreError::Unsupported(m) if m == "unknown resource type"),
+        "{err}"
+    );
     let err = store
         .put(&json!({"resourceType": "Patient", "id": "x", "notAnElement": 1}))
         .await

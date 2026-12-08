@@ -32,9 +32,9 @@ pub struct Def {
 #[derive(Debug)]
 pub struct SpecElem {
     /// Full dotted definition path ("Patient.contact.name"); choice paths
-    /// keep the "[x]" suffix.
+    /// keep the `[x]` suffix.
     pub path: String,
-    /// Last path segment, "[x]" stripped.
+    /// Last path segment, `[x]` stripped.
     pub name: String,
     pub choice: bool,
     pub repeats: bool,

@@ -37,7 +37,10 @@ schemas `r5`, `r4`, `r3`.
 > **TLS verifies by default.** `PGSSLMODE` defaults to `require`, which
 > validates the server certificate *and* hostname — stricter than libpq, whose
 > `require` validates nothing. Set `PGSSLMODE=prefer` or `disable` only if you
-> mean it (**F-17**, `M14.27`).
+> mean it (**F-17**, `M14.27`). The client prefers hybrid post-quantum key
+> exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 18 servers must configure
+> `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (OpenSSL 3.5+) to offer it —
+> see [`../doc/post-quantum-cryptography.md`](../doc/post-quantum-cryptography.md).
 >
 > The hash-chain pre-image is now computed in Rust from the shared `canon.rs`
 > (**F-07** fixed, [`M14.12`](spec/14-postgresql-dialect.md)), so a chain
@@ -136,7 +139,7 @@ this one; `ords LIKE '{1,%'` is the portable form.
 | Operation | Notes |
 | --- | --- |
 | `Store::connect(cfg, map)` | SSL policy from `PGSSLMODE`; see `M14.27` |
-| `init`, `init --upgrade`, `drop_schema` | staged install; the only port with `upgrade` |
+| `init`, `upgrade`, `drop_schema` | staged install and schema/fold upgrade |
 | `put`, `put_audited`, `put_if` | one transaction per resource |
 | `get`, `vread`, `history`, `status` | reads run in one `REPEATABLE READ READ ONLY` snapshot |
 | `delete`, `delete_audited` | soft: history survives |
@@ -170,7 +173,7 @@ writes, version history and an audit envelope on every resource, optimistic
 locking, a tamper-evident hash chain under SHA-256 **and** SHA3-256, disclosure
 logging, append-only history enforced by a trigger, erasure that leaves a
 verifiable tombstone, structured logging with `tracing`, connection pooling,
-and a versioned `init --upgrade` migration path — the only port that has one.
+and a versioned `upgrade` migration path (**F-15**).
 
 Metrics, health endpoints, and HTTP-level concerns belong to a service layer
 that does not exist in this monorepo; the requirements for it are retained and

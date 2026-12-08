@@ -65,7 +65,7 @@ async fn writes_and_reads_that_cannot_apply_say_so() {
         (json!({"resourceType": "Patient"}), "no id"),
         (
             json!({"resourceType": "Basic", "id": "x"}),
-            "unknown resource type Basic",
+            "unknown resource type",
         ),
     ] {
         let err = store.put(&resource, &audit).await.expect_err(why);
@@ -81,7 +81,7 @@ async fn writes_and_reads_that_cannot_apply_say_so() {
     ];
     for r in unknown {
         assert!(
-            matches!(&r, Err(StoreError::Unsupported(m)) if m == "unknown resource type Basic"),
+            matches!(&r, Err(StoreError::Unsupported(m)) if m == "unknown resource type"),
             "{r:?}"
         );
     }

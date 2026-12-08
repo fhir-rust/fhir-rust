@@ -454,6 +454,9 @@ run_tests() {
   corpus_ok || corpus >/dev/null 2>&1 || true
   eval "$(dsn_line)"
   eval "$(spec_exports)"
+  # Under M14.5 every test shares one Oracle user/schema; CI runs single-threaded too.
+  export FHIR_ORACLE_REQUIRE_DB=1
+  export RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"
   cargo test --workspace "$@"
 }
 

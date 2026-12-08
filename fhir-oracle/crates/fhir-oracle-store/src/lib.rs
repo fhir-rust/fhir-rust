@@ -22,7 +22,9 @@
 //!
 //! `get` reconstructs each resource in one serializable transaction
 //! (`db:R4.5`, `M14.19`), verified with a concurrent writer on Oracle 26ai
-//! Free. Racing writers (`H5.4`) and redaction remain unverified. See the
+//! Free. Tests for racing writers (`H5.4`, in `oracle_store.rs`) and PHI
+//! redaction (`T11.7`, in `redaction.rs`; offline shred/search checks already
+//! run without a server) are written and await live Oracle execution. See the
 //! [conformance matrix](../../../spec/databases/conformance-matrix.md).
 //!
 //! See `oracle.rs`'s own module doc for the architecture decisions behind

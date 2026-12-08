@@ -10,6 +10,8 @@ mod integrity;
 mod live;
 #[path = "main/oracle_store.rs"]
 mod oracle_store;
+#[path = "main/redaction.rs"]
+mod redaction;
 #[path = "main/root_extension.rs"]
 mod root_extension;
 #[path = "main/search.rs"]

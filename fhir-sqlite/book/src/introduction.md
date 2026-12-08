@@ -13,9 +13,9 @@
 > `fhir-sqlite` is a **library**: no binary, no `serve`, no HTTP surface
 > ([`C0.17`](../../../spec/databases/00-conformance.md),
 > [`C0.18`](../../../spec/databases/00-conformance.md)). The REST server that
-> can be put in front of it is [`fhir-loco`](../../../fhir-loco/) — a separate
-> crate (Loco.rs, Axum, Tokio, Hyper). Nothing in this book describes
-> `fhir-loco`'s behaviour; if you are looking for endpoints, status codes, or
+> can be put in front of it is [`fhir-axum`](../../../fhir-axum/) — a separate
+> crate (Axum, Tokio, Hyper). Nothing in this book describes
+> `fhir-axum`'s behaviour; if you are looking for endpoints, status codes, or
 > a `serve` command, they are not here.
 
 fhir-sqlite stores [FHIR®](https://hl7.org/fhir/) resources in SQLite 3 as
@@ -79,13 +79,15 @@ before changing anything that touches SQL.
 
 **Store level, nearing Reference** (per the
 [conformance matrix](../../../spec/databases/conformance-matrix.md),
-measured 2026-08-03). 105 tests, including concurrency, redaction,
-round-trip-by-column-type, and upgrade+backfill — none of them need a server,
-because there is no server to need. `transact_audited` returns `Unsupported`
-by design; see [Operations](operations.md). Two `T11.8` gaps remain
-(per-algorithm independent tamper detection under a shared test file, and the
-truncated-chain-versus-checkpoint case), and `chain_witness` /
-`resign_history` do not exist yet.
+measured 2026-12-08). `fhir-sqlite-store` runs **133** unit and integration
+tests (221 across the `fhir-sqlite` workspace), including atomic `transact` /
+`transact_audited` bundles (`BEGIN IMMEDIATE`), concurrency (incl.
+single-snapshot `get_all`), redaction, round-trip-by-column-type,
+upgrade+backfill, and full `T11.8` audit tests (`chain_witness`,
+`resign_history`, per-algorithm tamper detection, and truncation detection) —
+none of them need a server, because there is no server to need. Store-level
+`export` stays unimplemented (`fhir-axum` serves `$export`); see
+[Operations](operations.md).
 
 Schema-scale and search-compilation figures come from the generator and are
 identical across all six ports (`X15.1`); throughput numbers specific to this

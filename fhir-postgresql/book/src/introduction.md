@@ -3,8 +3,8 @@
 > ## ⚠ Read this first
 >
 > Where this book describes a `fhir-postgresql serve` command, endpoints or HTTP
-> status codes, it means **`fhir-loco`** — a separate crate (Loco.rs, Axum,
-> Tokio, Hyper) that mounts a FHIR® REST API over a store.
+> status codes, it means **`fhir-axum`** — a separate crate (Axum, Tokio,
+> Hyper) that mounts a FHIR® REST API over a store.
 >
 > `fhir-postgresql` itself is a **library**: no binary, no `serve`, no HTTP
 > surface ([`C0.17`](../../../spec/databases/00-conformance.md),

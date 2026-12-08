@@ -4,7 +4,7 @@ Everything below is `Store` methods called from Rust
 (`crates/fhir-postgresql-store/src/lib.rs`). There is no server process, no
 health endpoint, and no metrics exporter in this crate — see the
 [introduction](introduction.md)'s banner. A deployment that wants those wraps
-`Store` in its own service, or uses [`fhir-loco`](../../../fhir-loco/).
+`Store` in its own service, or uses [`fhir-axum`](../../../fhir-axum/).
 
 ## Connection posture
 
@@ -24,7 +24,11 @@ to the caller to remember:
   certificate *and* hostname (`M14.27`, **F-17**, fixed 2026-08-03). That is
   stricter than libpq's own `require`, which encrypts without verifying
   anything. Set `PGSSLROOTCERT` if your server uses a private CA;
-  `PGSSLMODE=disable` only if you mean it.
+  `PGSSLMODE=disable` only if you mean it. The `rustls`/`aws-lc-rs` client
+  prefers hybrid key exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 18 servers
+  only negotiate it when `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (with
+  OpenSSL 3.5 or later) is set on the server — see
+  [`doc/post-quantum-cryptography.md`](../../../doc/post-quantum-cryptography.md).
 
 The connection pool (`deadpool`) defaults to 16 connections
 (`FHIR_POSTGRESQL_POOL_SIZE`, or `Store::connect_full`'s explicit

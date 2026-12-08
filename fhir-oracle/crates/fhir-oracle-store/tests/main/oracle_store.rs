@@ -189,6 +189,98 @@ async fn reads_never_tear_under_concurrent_writes() {
     );
 }
 
+/// H5.4 — racing writers serialize via `SELECT ... FOR UPDATE` and produce
+/// distinct consecutive versions with an intact history chain.
+#[tokio::test]
+async fn racing_writers_get_distinct_versions_and_a_verifiable_chain() {
+    let Some((user, password, connect)) = creds() else {
+        assert!(
+            !common::require_db(),
+            "Oracle test credentials are required"
+        );
+        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
+        return;
+    };
+    let map = sampled(&["Observation"]).expect("bundled R5 Observation map");
+    let store = Arc::new(
+        OracleStore::connect(&user, &password, &connect, map)
+            .await
+            .expect("connect"),
+    );
+    store.drop_schema().await.expect("drop");
+    store.init("conc-ver").await.expect("init");
+    let audit = fhir_oracle_store::Audit::default();
+    let id = "ver";
+    store
+        .put(&observation(id, "final"), &audit)
+        .await
+        .expect("seed");
+
+    const WRITERS: usize = 8;
+    let racers: Vec<_> = (1..=WRITERS)
+        .map(|n| {
+            let store = store.clone();
+            let audit = audit.clone();
+            tokio::spawn(async move {
+                let mut next = observation(id, if n % 2 == 0 { "final" } else { "amended" });
+                next["note"] = serde_json::json!([{"text": format!("writer {n}")}]);
+                store.put(&next, &audit).await
+            })
+        })
+        .collect();
+
+    let mut versions = Vec::new();
+    let mut refused = 0usize;
+    for r in racers {
+        match r.await.expect("join") {
+            Ok(p) => versions.push(p.version_id),
+            Err(_) => {
+                refused = refused.checked_add(1).expect("refused count");
+            }
+        }
+    }
+    versions.sort_unstable();
+
+    let distinct: std::collections::HashSet<_> = versions.iter().copied().collect();
+    assert_eq!(
+        distinct.len(),
+        versions.len(),
+        "two writers were handed the same version_id: {versions:?}"
+    );
+    assert_eq!(
+        versions.len().checked_add(refused),
+        Some(WRITERS),
+        "a write neither succeeded nor was refused"
+    );
+    assert!(
+        versions.len() > WRITERS / 2,
+        "only {} of {WRITERS} writers made progress ({refused} refused)",
+        versions.len()
+    );
+    let upper = i64::try_from(versions.len())
+        .expect("writer count fits i64")
+        .checked_add(1)
+        .expect("version upper fits i64");
+    assert_eq!(
+        versions,
+        (2..=upper).collect::<Vec<_>>(),
+        "successful versions must be consecutive from the seed: {versions:?}"
+    );
+
+    let history = store.history("Observation", id).await.expect("history");
+    assert_eq!(
+        history.len(),
+        versions.len().checked_add(1).expect("history len"),
+        "history rows must match the writes that succeeded"
+    );
+    let breaks = store.verify_audit().await.expect("verify");
+    assert!(
+        breaks.is_empty(),
+        "the chain does not verify after concurrent appends: {breaks:?}"
+    );
+    store.drop_schema().await.expect("drop");
+}
+
 #[tokio::test]
 async fn rewrite_replaces_children_and_bumps_the_version() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
@@ -469,6 +561,8 @@ async fn a_failed_read_is_an_error_not_an_absence() {
         .exec_raw("ALTER TABLE \"R5\".\"observation\" RENAME COLUMN \"id\" TO \"moved\"")
         .await
         .expect("rename id");
+    let put_locked = store.put(&observation("obs-1", "final"), &audit).await;
+    assert!(put_locked.is_err(), "put FOR UPDATE: {put_locked:?}");
     let deleted = store.delete("Observation", "obs-1", &audit).await;
     assert!(deleted.is_err(), "delete: {deleted:?}");
 
@@ -478,6 +572,8 @@ async fn a_failed_read_is_an_error_not_an_absence() {
         .expect("rename value");
     let checksum = store.installed_checksum().await;
     assert!(checksum.is_err(), "installed_checksum: {checksum:?}");
+    let upgrade_read = store.upgrade("failed-reads", false).await;
+    assert!(upgrade_read.is_err(), "read_meta_chunked: {upgrade_read:?}");
 
     store.drop_schema().await.expect("drop");
 }

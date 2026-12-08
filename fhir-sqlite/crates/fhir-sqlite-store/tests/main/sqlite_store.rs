@@ -1521,9 +1521,8 @@ async fn server_surface_preserves_reference_conditional_and_audit_semantics() {
         store
             .transact_audited(&[], &audit)
             .await
-            .expect_err("transaction Bundles are explicitly unsupported")
-            .to_string()
-            .contains("atomicity")
+            .expect("empty transaction")
+            .is_empty()
     );
     store.emit_checkpoint("server-surface").await;
 
@@ -2185,4 +2184,631 @@ async fn conditional_delete_refuses_criteria_that_narrow_nothing() {
         store.put(&patient, &audit).await.expect("restore");
     }
     assert!(deleted.is_empty(), "{deleted:#?}");
+}
+
+/// T11.8 / M3.16a / M3.16b: each cryptographic verification layer (SHA-256,
+/// SHA3-256, and HMAC-SHA-256) detects tampering independently on its own.
+#[tokio::test]
+async fn per_algorithm_tampering_is_detected_independently() {
+    let Some((dir, store)) = fresh_keyed("per-alg-tamper", "r5", test_keys("ci")).await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    store.put(&observation(), &audit).await.expect("v1");
+    let mut v2 = observation();
+    v2["status"] = serde_json::json!("amended");
+    store.put(&v2, &audit).await.expect("v2");
+    let schema = store.schema().to_string();
+    drop(store);
+
+    let att = dir.join(format!("fhir-{schema}.sqlite"));
+    let conn = rusqlite::Connection::open(&att).expect("open");
+    let trg: String = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='trigger' \
+             AND tbl_name='observation_history' AND name LIKE '%upd%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("find update trigger");
+    conn.execute_batch(&format!("DROP TRIGGER \"{trg}\""))
+        .expect("drop update trigger");
+
+    let (orig_256, orig_3, orig_mac): (Vec<u8>, Vec<u8>, String) = conn
+        .query_row(
+            "SELECT row_hash, row_hash_sha3, row_mac FROM observation_history \
+             WHERE id='obs-1' AND version_id=2",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("read original row");
+    drop(conn);
+
+    for alg in ["sha256", "sha3-256", "hmac-sha256"] {
+        let conn = rusqlite::Connection::open(&att).expect("open for tamper");
+        match alg {
+            "sha256" => {
+                let mut flipped = orig_256.clone();
+                flipped[0] ^= 0xff;
+                conn.execute(
+                    "UPDATE observation_history SET row_hash = ?1 WHERE id='obs-1' AND version_id=2",
+                    [flipped],
+                )
+                .expect("tamper sha256");
+            }
+            "sha3-256" => {
+                let mut flipped = orig_3.clone();
+                flipped[0] ^= 0xff;
+                conn.execute(
+                    "UPDATE observation_history SET row_hash_sha3 = ?1 WHERE id='obs-1' AND version_id=2",
+                    [flipped],
+                )
+                .expect("tamper sha3-256");
+            }
+            "hmac-sha256" => {
+                conn.execute(
+                    "UPDATE observation_history SET row_mac = 'ci:00' WHERE id='obs-1' AND version_id=2",
+                    [],
+                )
+                .expect("tamper mac");
+            }
+            _ => unreachable!(),
+        }
+        drop(conn);
+
+        let map = relmap("r5").expect("relmap");
+        let reopened = SqliteStore::open(dir.join("fhir.sqlite"), map)
+            .await
+            .expect("reopen")
+            .with_chain_keys(test_keys("ci"));
+        let breaks = reopened.verify_audit().await.expect("verify");
+        assert_eq!(breaks.len(), 1, "expected 1 break for {alg}: {breaks:?}");
+        assert_eq!(breaks[0].algorithm, alg, "{breaks:?}");
+        drop(reopened);
+
+        let conn = rusqlite::Connection::open(&att).expect("restore");
+        conn.execute(
+            "UPDATE observation_history \
+             SET row_hash = ?1, row_hash_sha3 = ?2, row_mac = ?3 \
+             WHERE id='obs-1' AND version_id=2",
+            rusqlite::params![&orig_256, &orig_3, &orig_mac],
+        )
+        .expect("restore row");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M3.16c / T11.8: `chain_witness` is deterministic across reads, keyed when
+/// configured, and detects tail truncation that per-row chain verification alone
+/// cannot see.
+#[tokio::test]
+async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
+    let Some((dir, store)) = fresh("witness-trunc", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    store.put(&observation(), &audit).await.expect("v1");
+    let mut v2 = observation();
+    v2["status"] = serde_json::json!("amended");
+    store.put(&v2, &audit).await.expect("v2");
+
+    let unkeyed_a = store.chain_witness().await.expect("witness a");
+    let unkeyed_b = store.chain_witness().await.expect("witness b");
+    assert_eq!(unkeyed_a, unkeyed_b, "witness must be deterministic");
+    assert!(unkeyed_a.starts_with("1:"), "{unkeyed_a}");
+
+    let schema = store.schema().to_string();
+    drop(store);
+
+    let map = relmap("r5").expect("relmap");
+    let keyed_store = SqliteStore::open(dir.join("fhir.sqlite"), map.clone())
+        .await
+        .expect("reopen keyed")
+        .with_chain_keys(test_keys("ci"));
+    let keyed_before = keyed_store.chain_witness().await.expect("keyed witness");
+    assert!(keyed_before.starts_with("ci:"), "{keyed_before}");
+    assert_ne!(keyed_before, unkeyed_a);
+    drop(keyed_store);
+
+    // Tail truncation: delete v2 directly from history (after dropping the
+    // append-only trigger). `verify_audit` still sees an intact v1 chain, while
+    // `chain_witness` notices immediately.
+    let att = dir.join(format!("fhir-{schema}.sqlite"));
+    let conn = rusqlite::Connection::open(&att).expect("open att");
+    let del_trg: String = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='trigger' \
+             AND tbl_name='observation_history' AND name LIKE '%del%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("find delete trigger");
+    conn.execute_batch(&format!("DROP TRIGGER \"{del_trg}\""))
+        .expect("drop delete trigger");
+    conn.execute(
+        "DELETE FROM observation_history WHERE id='obs-1' AND version_id=2",
+        [],
+    )
+    .expect("truncate v2");
+    drop(conn);
+
+    let after = SqliteStore::open(dir.join("fhir.sqlite"), map)
+        .await
+        .expect("reopen")
+        .with_chain_keys(test_keys("ci"));
+    assert!(
+        after.verify_audit().await.expect("verify").is_empty(),
+        "truncated v1 chain still verifies internally"
+    );
+    let keyed_after_trunc = after.chain_witness().await.expect("witness after trunc");
+    assert_ne!(keyed_after_trunc, keyed_before);
+
+    // A lawful erasure (`purge`) advances the witness cleanly too.
+    let report = after
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    assert!(report.existed);
+    assert!(
+        after
+            .verify_audit()
+            .await
+            .expect("verify after purge")
+            .is_empty()
+    );
+    assert_ne!(
+        after.chain_witness().await.expect("witness after purge"),
+        keyed_after_trunc
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M3.16d / T11.8: `resign_history` counter-signs every row atomically so a
+/// retired key can be dropped safely, catches tampered counter-signs, and
+/// refuses unkeyed or broken chains.
+#[tokio::test]
+async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
+    use fhir_sqlite_store::chain::{ChainKey, KeyRing};
+
+    let Some((dir, unkeyed)) = fresh("resign-hist", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
+    let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
+
+    // Unkeyed store refuses re-signing cleanly.
+    let err = unkeyed
+        .resign_history(&audit, "no signer")
+        .await
+        .expect_err("unkeyed resign must fail");
+    assert!(err.to_string().contains("signing key"), "{err}");
+    let schema = unkeyed.schema().to_string();
+    drop(unkeyed);
+
+    let map = relmap("r5").expect("relmap");
+    let s1 = SqliteStore::open(dir.join("fhir.sqlite"), map.clone())
+        .await
+        .expect("open k1")
+        .with_chain_keys(KeyRing::new(vec![k1.clone()]));
+    s1.put(&observation(), &audit).await.expect("v1");
+    let mut v2 = observation();
+    v2["status"] = serde_json::json!("amended");
+    s1.put(&v2, &audit).await.expect("v2");
+    s1.delete("Observation", "obs-1", &audit)
+        .await
+        .expect("v3 delete");
+    drop(s1);
+
+    // Re-sign under k2 while k1 is still held for verification, then retire k1.
+    let both = SqliteStore::open(dir.join("fhir.sqlite"), map.clone())
+        .await
+        .expect("open k2+k1")
+        .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
+    let n = both
+        .resign_history(&audit, "k1 suspected compromised")
+        .await
+        .expect("resign");
+    assert_eq!(n, 3);
+    assert_eq!(
+        both.resign_history(&audit, "idempotent replay")
+            .await
+            .expect("replay"),
+        3
+    );
+    drop(both);
+
+    // Holding k2 alone verifies all 3 rows via counter-signatures.
+    let only_k2 = SqliteStore::open(dir.join("fhir.sqlite"), map.clone())
+        .await
+        .expect("open k2")
+        .with_chain_keys(KeyRing::new(vec![k2.clone()]));
+    assert!(
+        only_k2
+            .verify_audit()
+            .await
+            .expect("verify under k2 only")
+            .is_empty()
+    );
+    drop(only_k2);
+
+    // A tampered counter-signature is caught as `hmac-sha256` tampering.
+    let att = dir.join(format!("fhir-{schema}.sqlite"));
+    let conn = rusqlite::Connection::open(&att).expect("open att");
+    let orig_cs: String = conn
+        .query_row(
+            "SELECT row_mac FROM fhir_sqlite_countersign WHERE id='obs-1' AND version_id=2",
+            [],
+            |r| r.get(0),
+        )
+        .expect("read cs");
+    conn.execute(
+        "UPDATE fhir_sqlite_countersign SET row_mac='k2:00' WHERE id='obs-1' AND version_id=2",
+        [],
+    )
+    .expect("corrupt cs");
+    drop(conn);
+
+    let check_k2 = SqliteStore::open(dir.join("fhir.sqlite"), map.clone())
+        .await
+        .expect("open check k2")
+        .with_chain_keys(KeyRing::new(vec![k2.clone()]));
+    let cs_breaks = check_k2.verify_audit().await.expect("verify bad cs");
+    assert_eq!(cs_breaks.len(), 1, "{cs_breaks:?}");
+    assert_eq!(cs_breaks[0].algorithm, "hmac-sha256");
+    drop(check_k2);
+
+    // Restore valid counter-signature, then tamper with history itself and verify
+    // `resign_history` refuses rather than laundering forged rows.
+    let conn = rusqlite::Connection::open(&att).expect("open att tamper");
+    conn.execute(
+        "UPDATE fhir_sqlite_countersign SET row_mac=?1 WHERE id='obs-1' AND version_id=2",
+        [&orig_cs],
+    )
+    .expect("restore cs");
+    let upd_trg: String = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='trigger' \
+             AND tbl_name='observation_history' AND name LIKE '%upd%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("find upd trigger");
+    conn.execute_batch(&format!("DROP TRIGGER \"{upd_trg}\""))
+        .expect("drop upd trigger");
+    conn.execute(
+        "UPDATE observation_history SET actor='forged-actor' WHERE id='obs-1' AND version_id=1",
+        [],
+    )
+    .expect("tamper actor");
+    drop(conn);
+
+    let reject = SqliteStore::open(dir.join("fhir.sqlite"), map)
+        .await
+        .expect("open reject")
+        .with_chain_keys(KeyRing::new(vec![k2, k1]));
+    let refuse = reject
+        .resign_history(&audit, "must not launder")
+        .await
+        .expect_err("tampered chain must abort resign_history");
+    assert!(
+        refuse.to_string().contains("refusing to re-sign"),
+        "{refuse}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn transact_and_transact_audited_commit_atomically_and_roll_back_on_any_failure() {
+    use fhir_sqlite_store::chain::{ChainKey, KeyRing};
+    use fhir_sqlite_store::{Audit, ResourceStatus, StoreError, TxOp, TxOutcome};
+
+    let Some(map) = relmap("r5") else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let dir = scratch("transact-atomic");
+    let key = ChainKey::from_hex("tx-k1", &"55".repeat(32)).expect("key");
+    let store = SqliteStore::open(dir.join("fhir.sqlite"), map)
+        .await
+        .expect("open")
+        .with_chain_keys(KeyRing::new(vec![key]));
+    store.init("transact-atomic").await.expect("init");
+    let schema = store.schema().to_string();
+
+    let patient = |id: &str, family: &str| {
+        serde_json::json!({
+            "resourceType": "Patient",
+            "id": id,
+            "name": [{ "family": family }],
+        })
+    };
+    let obs_for = |id: &str, pat_id: &str| {
+        serde_json::json!({
+            "resourceType": "Observation",
+            "id": id,
+            "status": "final",
+            "code": { "coding": [{ "system": "http://loinc.org", "code": "29463-7" }] },
+            "subject": { "reference": format!("Patient/{pat_id}") }
+        })
+    };
+
+    let seed = Audit::cli();
+    let v1 = store
+        .put(&patient("p", "V1"), &seed)
+        .await
+        .expect("seed v1");
+    assert_eq!(v1.version_id, 1);
+    let v2 = store
+        .put_audited(&patient("p", "V2"), Some(1), &seed)
+        .await
+        .expect("seed v2");
+    assert_eq!(v2.version_id, 2);
+
+    let witness_before = store.chain_witness().await.expect("witness before");
+
+    // 1. A Conflict in op 3 must roll back op 1 (create) and op 2 (delete).
+    let err = store
+        .transact(&[
+            TxOp::Put {
+                resource: patient("q", "Temp"),
+                expected: None,
+            },
+            TxOp::Delete {
+                rtype: "Patient".into(),
+                id: "p".into(),
+            },
+            TxOp::Put {
+                resource: patient("r", "BadVersion"),
+                expected: Some(9),
+            },
+        ])
+        .await
+        .expect_err("conflict must abort the entire bundle");
+    assert!(
+        matches!(
+            err,
+            StoreError::Conflict {
+                expected: 9,
+                found: 0
+            }
+        ),
+        "{err}"
+    );
+    assert_eq!(
+        store.status("Patient", "q").await.expect("status q"),
+        ResourceStatus::Unknown
+    );
+    assert!(
+        store
+            .history("Patient", "q")
+            .await
+            .expect("history q")
+            .is_empty()
+    );
+    assert_eq!(
+        store.status("Patient", "p").await.expect("status p"),
+        ResourceStatus::Active(2)
+    );
+    assert_eq!(
+        store
+            .history("Patient", "p")
+            .await
+            .expect("history p")
+            .len(),
+        2
+    );
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+    assert_eq!(
+        store.chain_witness().await.expect("witness after conflict"),
+        witness_before
+    );
+
+    // 2. An Unsupported op in op 2 must also roll back op 1.
+    let err = store
+        .transact(&[
+            TxOp::Put {
+                resource: patient("q", "Temp"),
+                expected: None,
+            },
+            TxOp::Delete {
+                rtype: "MissingResource".into(),
+                id: "x".into(),
+            },
+        ])
+        .await
+        .expect_err("unknown resourceType must abort the bundle");
+    assert!(matches!(err, StoreError::Unsupported(_)), "{err}");
+    assert_eq!(
+        store.status("Patient", "q").await.expect("status q"),
+        ResourceStatus::Unknown
+    );
+    assert_eq!(
+        store
+            .chain_witness()
+            .await
+            .expect("witness after unsupported"),
+        witness_before
+    );
+
+    // 3. A Shred failure in op 2 must also roll back op 1.
+    let err = store
+        .transact(&[
+            TxOp::Put {
+                resource: patient("q", "Temp"),
+                expected: None,
+            },
+            TxOp::Put {
+                resource: serde_json::json!({
+                    "resourceType": "Patient",
+                    "id": "bad-date",
+                    "birthDate": "not-a-fhir-date"
+                }),
+                expected: None,
+            },
+        ])
+        .await
+        .expect_err("shred error must abort the bundle");
+    assert!(matches!(err, StoreError::Shred(_)), "{err}");
+    assert_eq!(
+        store.status("Patient", "q").await.expect("status q"),
+        ResourceStatus::Unknown
+    );
+    assert_eq!(
+        store
+            .chain_witness()
+            .await
+            .expect("witness after shred error"),
+        witness_before
+    );
+
+    // 4. Conflict takes precedence over a malformed body on the guarded Put,
+    //    matching put_audited.
+    let err = store
+        .transact(&[TxOp::Put {
+            resource: serde_json::json!({
+                "resourceType": "Patient",
+                "id": "p",
+                "birthDate": "not-a-fhir-date"
+            }),
+            expected: Some(99),
+        }])
+        .await
+        .expect_err("stale version wins over shred error");
+    assert!(
+        matches!(
+            err,
+            StoreError::Conflict {
+                expected: 99,
+                found: 2
+            }
+        ),
+        "{err}"
+    );
+
+    // 5. Atomic commit across create + intra-bundle update + referencing resource
+    //    + delete + idempotent delete, all carrying one Audit envelope.
+    let clerk = Audit::principal("clerk-7", "header:X-Fhir-Principal")
+        .with_reason(Some("registration".into()));
+    let outcomes = store
+        .transact_audited(
+            &[
+                TxOp::Put {
+                    resource: patient("q", "First"),
+                    expected: Some(0),
+                },
+                TxOp::Put {
+                    resource: patient("q", "Second"),
+                    expected: Some(1),
+                },
+                TxOp::Put {
+                    resource: obs_for("obs-q", "q"),
+                    expected: Some(0),
+                },
+                TxOp::Delete {
+                    rtype: "Patient".into(),
+                    id: "p".into(),
+                },
+                TxOp::Delete {
+                    rtype: "Patient".into(),
+                    id: "ghost".into(),
+                },
+            ],
+            &clerk,
+        )
+        .await
+        .expect("atomic bundle commit");
+    assert_eq!(outcomes.len(), 5);
+    assert!(
+        matches!(&outcomes[0], TxOutcome::Put(p) if p.id == "q" && p.version_id == 1 && p.created),
+        "{:?}",
+        outcomes[0]
+    );
+    assert!(
+        matches!(&outcomes[1], TxOutcome::Put(p) if p.id == "q" && p.version_id == 2 && !p.created),
+        "{:?}",
+        outcomes[1]
+    );
+    assert!(
+        matches!(&outcomes[2], TxOutcome::Put(p) if p.id == "obs-q" && p.version_id == 1 && p.created),
+        "{:?}",
+        outcomes[2]
+    );
+    assert!(matches!(outcomes[3], TxOutcome::Delete(true)));
+    assert!(matches!(outcomes[4], TxOutcome::Delete(false)));
+
+    let got_q = store
+        .get_versioned("Patient", "q")
+        .await
+        .expect("get q")
+        .expect("q exists");
+    assert_eq!(got_q.version_id, 2);
+    assert_eq!(got_q.resource, patient("q", "Second"));
+
+    let got_obs = store
+        .get_versioned("Observation", "obs-q")
+        .await
+        .expect("get obs-q")
+        .expect("obs-q exists");
+    assert_eq!(got_obs.version_id, 1);
+
+    assert_eq!(
+        store.status("Patient", "p").await.expect("status p"),
+        ResourceStatus::Deleted(3)
+    );
+    assert_eq!(
+        store
+            .status("Patient", "ghost")
+            .await
+            .expect("status ghost"),
+        ResourceStatus::Unknown
+    );
+    assert!(
+        store
+            .history("Patient", "ghost")
+            .await
+            .expect("history ghost")
+            .is_empty()
+    );
+
+    let q_hist = store.history("Patient", "q").await.expect("history q");
+    assert_eq!(q_hist.len(), 2);
+    let p_v3 = store
+        .vread("Patient", "p", 3)
+        .await
+        .expect("vread p v3")
+        .expect("tombstone present");
+    assert_eq!(p_v3.op, 'D');
+
+    let att =
+        rusqlite::Connection::open(dir.join(format!("fhir-{schema}.sqlite"))).expect("open att");
+    for (rid, want_rows) in [("q", 2usize), ("p", 1usize)] {
+        let mut st = att
+            .prepare(
+                "SELECT actor, reason, version_id FROM patient_history \
+                 WHERE id = ?1 AND actor = 'clerk-7' ORDER BY version_id",
+            )
+            .expect("prep hist");
+        let rows: Vec<(String, Option<String>, i64)> = st
+            .query_map([rid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .expect("query hist")
+            .collect::<Result<_, _>>()
+            .expect("rows");
+        assert_eq!(rows.len(), want_rows, "{rid}: {rows:?}");
+        assert!(
+            rows.iter().all(|(actor, reason, _)| actor == "clerk-7"
+                && reason.as_deref() == Some("registration")),
+            "{rid}: {rows:?}"
+        );
+    }
+    drop(att);
+
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+    let witness_after = store.chain_witness().await.expect("witness after");
+    assert_ne!(witness_after, witness_before);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

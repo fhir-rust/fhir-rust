@@ -67,7 +67,7 @@ live-tested (`disclosures_are_recorded`,
 `history_vread_delete_and_verify_audit`). An optional HMAC signing key can
 be supplied via `OracleStore::with_chain_keys`, a builder method — there is
 no CLI flag for it, because there is no CLI. There is no `chain_witness` or
-`resign_history` on this port (both exist only on `fhir-postgresql`).
+`resign_history` on this port (both exist on `fhir-postgresql` and `fhir-sqlite`).
 
 ## Backup
 

@@ -1,5 +1,5 @@
 //! Type- and system-level history (`history_page`) and the mount probe
-//! (`installed_checksum`) — the store half of `fhir-loco`'s `SV2.17` and
+//! (`installed_checksum`) — the store half of `fhir-axum`'s `SV2.17` and
 //! its multi-port wiring. Needs `FHIR_POSTGRESQL_TEST_DB` (live server);
 //! `scripts/db.sh up` prints it.
 
@@ -125,10 +125,11 @@ async fn history_page_refuses_a_count_outside_one_to_the_cap() {
             .history_page(None, bad, None)
             .await
             .expect_err("refused");
-        assert_eq!(
-            err.to_string(),
-            format!("history count must be between 1 and 1000, got {bad}")
-        );
+        let msg = err.to_string();
+        assert_eq!(msg, "history count must be between 1 and 1000");
+        if bad != 0 && bad != 1 {
+            assert!(!msg.contains(&bad.to_string()), "echoed count: {msg}");
+        }
     }
     // The bounds themselves are accepted: there are four entries.
     for ok in [1_i64, 1000] {
@@ -181,12 +182,11 @@ async fn history_page_does_not_depend_on_the_session_time_zone() {
     assert!(since.iter().any(|r| r.1 == "later"));
     // Without an offset it names none, so it is refused, as `fhir-sqlite` does.
     for bad in ["2018-11-04T06:00:00", "2018-11-04", "yesterday"] {
-        assert!(
-            matches!(
-                store.history_page(None, 100, Some(bad)).await,
-                Err(StoreError::Unsupported(_))
-            ),
-            "{bad:?} must be refused"
-        );
+        let err = store
+            .history_page(None, 100, Some(bad))
+            .await
+            .expect_err("since without offset must be refused");
+        assert!(matches!(err, StoreError::Unsupported(_)), "{bad:?}: {err}");
+        assert!(!err.to_string().contains(bad), "echoed since: {err}");
     }
 }

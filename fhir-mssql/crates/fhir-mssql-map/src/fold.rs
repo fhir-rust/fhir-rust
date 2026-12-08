@@ -21,7 +21,7 @@ use unicode_normalization::char::is_combining_mark;
 /// letters that decomposition cannot reach. Lowercasing can itself introduce
 /// marks — Turkish `İ` lowercases to `i` plus a combining dot above — so marks
 /// are stripped again before the expansion. The result is idempotent:
-/// `fold(fold(s)) == fold(s)`, because nothing [`expand`] produces is itself
+/// `fold(fold(s)) == fold(s)`, because nothing `expand` produces is itself
 /// expandable.
 pub fn fold(s: &str) -> String {
     let stripped: String = s.nfd().filter(|c| !is_combining_mark(*c)).collect();

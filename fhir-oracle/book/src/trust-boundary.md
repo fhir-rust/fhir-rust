@@ -106,10 +106,10 @@ key ring and every chain link is an unkeyed hash. Construct the ring
 explicitly, as above, until this is fixed upstream — see `audit.md`
 **F-70**.
 
-**What this port does not have**, unlike `fhir-postgresql`: `chain_witness`
+**What this port does not have**, unlike `fhir-postgresql` and `fhir-sqlite`: `chain_witness`
 (an off-box, recomputable checkpoint you can compare against later) and
 `resign_history` (rotating the countersign after a key change). Both exist
-only on the reference port today.
+only on PostgreSQL and SQLite today.
 
 ## Erasure versus append-only history
 

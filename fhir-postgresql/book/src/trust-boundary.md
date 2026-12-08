@@ -63,7 +63,7 @@ is not safe to put patient data behind:
 | --- | --- |
 | **Authentication** | `Audit::principal(actor, source)` records an identity; it never establishes one. `Store` trusts whatever the caller passes. |
 | **Authorization** | There is no scope check, no compartment restriction, no `meta.security` enforcement, and no consent evaluation anywhere in this crate. Any caller with a `Store` value can read and write anything the schema holds. |
-| **A network surface at all** | This crate opens a `tokio-postgres` connection to PostgreSQL; it does not listen on a socket. TLS *to clients*, rate limiting per identity, and request-size limits belong to whatever sits in front — `fhir-loco` or your own service. |
+| **A network surface at all** | This crate opens a `tokio-postgres` connection to PostgreSQL; it does not listen on a socket. TLS *to clients*, rate limiting per identity, and request-size limits belong to whatever sits in front — `fhir-axum` or your own service. |
 | **Wiring disclosure logging to every read** | The mechanism exists (`log_access`); calling it on every `get`/`search`/`history`/`vread` is the caller's job, as above. |
 | **Backup scheduling and retention policy** | Plain PostgreSQL (`pg_dump`, PITR) applies unchanged (`M14.28`); nothing here schedules anything. |
 | **Key management and at-rest encryption** | Filesystem, volume, or cloud-provider encryption, and wherever you keep the chain-signing key file. `Store` stores no secrets itself. |

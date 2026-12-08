@@ -226,7 +226,7 @@ pub struct Column {
     pub name: String,
     pub ty: ColTy,
     /// FHIR element path this column stores, for documentation and search
-    /// compilation ("Patient.birthDate", "Observation.value[x]:Quantity.value").
+    /// compilation (`Patient.birthDate`, `Observation.value[x]:Quantity.value`).
     pub path: String,
 }
 

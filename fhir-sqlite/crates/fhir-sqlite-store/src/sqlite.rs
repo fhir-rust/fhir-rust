@@ -2749,7 +2749,7 @@ impl SqliteStore {
             .map
             .resources
             .get(&rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
 
         // `?` rather than flattening to `Other`: `StoreError::Shred` exists so a
         // caller can tell a rejected *resource* from a failed *store*. Rendering
@@ -2833,14 +2833,13 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?
             .clone();
         let schema = self.map.schema.clone();
         let id = id.to_string();
         let conn = self.conn.clone();
 
         tokio::task::spawn_blocking(move || -> Result<Option<crate::Got>, StoreError> {
-            use rusqlite::OptionalExtension as _;
             let guard = conn.blocking_lock();
 
             // R4.5: one snapshot for the whole reconstruction.
@@ -2862,38 +2861,8 @@ impl SqliteStore {
             // take a write lock, and a deferred transaction pins its snapshot
             // at the first statement — which is the one below.
             let tx = guard.unchecked_transaction().store()?;
-            let c = &*tx;
-
             let s = escape_ident(&schema);
-            let base = &rm.base_table().name;
-
-            // The version comes from the same snapshot as the body: read
-            // separately, a write between the two paired an older body with a
-            // newer version, which a caller then sends back as its `If-Match`.
-            let version_id: Option<i64> = c
-                .query_row(
-                    &format!("SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                    [&id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .store()?;
-            let Some(version_id) = version_id else {
-                return Ok(None);
-            };
-
-            let input = fetch_recon_input(c, &s, &rm, &id)?;
-            // `?` rather than flattening to `Other`, and here it matters more
-            // than on the write side: reconstruction audits row consumption and
-            // reports a residue as an integrity error (R4.7). That is the signal
-            // that says stored data went unread — exactly what F-20 produced —
-            // and a generic string makes it indistinguishable from an I/O
-            // hiccup (audit F-23).
-            let resource = fhir_sqlite_map::reconstruct::reconstruct(&rm, &input, Some(&id))?;
-            Ok(Some(crate::Got {
-                resource,
-                version_id,
-            }))
+            read_current_in(&tx, &s, &rm, &id)
         })
         .await
         .map_err(join_err)?
@@ -2915,7 +2884,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let hist = rm
             .find_table(fhir_sqlite_map::model::TableKind::History)
             .map(|(_, t)| t.name.clone())
@@ -2940,6 +2909,46 @@ impl SqliteStore {
         .await
         .map_err(join_err)?
     }
+}
+
+/// Reconstruct one resource and its `version_id` on an existing read
+/// connection or transaction so callers can share a single WAL snapshot
+/// (`db:R4.5`, F-163).
+fn read_current_in(
+    c: &rusqlite::Connection,
+    s: &str,
+    rm: &fhir_sqlite_map::model::ResourceMap,
+    id: &str,
+) -> Result<Option<crate::Got>, StoreError> {
+    use rusqlite::OptionalExtension as _;
+    let base = &rm.base_table().name;
+
+    // The version comes from the same snapshot as the body: read separately, a
+    // write between the two paired an older body with a newer version, which a
+    // caller then sends back as its `If-Match`.
+    let version_id: Option<i64> = c
+        .query_row(
+            &format!("SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .store()?;
+    let Some(version_id) = version_id else {
+        return Ok(None);
+    };
+
+    let input = fetch_recon_input(c, s, rm, id)?;
+    // `?` rather than flattening to `Other`, and here it matters more than on
+    // the write side: reconstruction audits row consumption and reports a
+    // residue as an integrity error (R4.7). That is the signal that says
+    // stored data went unread — exactly what F-20 produced — and a generic
+    // string makes it indistinguishable from an I/O hiccup (audit F-23).
+    let resource = fhir_sqlite_map::reconstruct::reconstruct(rm, &input, Some(id))?;
+    Ok(Some(crate::Got {
+        resource,
+        version_id,
+    }))
 }
 
 /// A write that has been shredded and is waiting for the write lock.
@@ -3290,7 +3299,7 @@ fn render_utc_micros(t: std::time::SystemTime) -> Option<String> {
 /// textual `>=` in [`SqliteStore::history_page`] is a chronological one.
 ///
 /// Stored stamps are `YYYY-MM-DD HH:MM:SS.ffffff` UTC ([`render_utc_micros`]);
-/// callers pass RFC 3339 (`fhir-loco`'s `_since`, `SV2.17`). Compared as
+/// callers pass RFC 3339 (`fhir-axum`'s `_since`, `SV2.17`). Compared as
 /// given, `' '` sorts below `'T'`, so every version on the cutoff's own date
 /// compared low and was dropped. An RFC 3339 instant is converted (offset
 /// applied; a fraction finer than a microsecond rounds *up*, so at-or-after
@@ -3301,9 +3310,9 @@ fn since_cutoff(v: &str) -> Result<String, StoreError> {
         return Ok(v.to_string());
     }
     let refuse = || {
-        StoreError::Unsupported(format!(
-            "history since must be an RFC 3339 instant with an offset, got {v:?}"
-        ))
+        StoreError::Unsupported(
+            "history since must be an RFC 3339 instant with an offset".to_string(),
+        )
     };
     let (secs, micros) = parse_rfc3339_micros(v).ok_or_else(refuse)?;
     // Nothing is stored before the epoch (`UTC_MICROS_FALLBACK`), so an
@@ -3749,13 +3758,13 @@ impl SqliteStore {
 
     /// History across one type, or every mapped type (`rtype` `None`),
     /// newest first — the store half of type-/system-level `_history`
-    /// (`fhir-loco`'s `SV2.17` is the HTTP slice over it).
+    /// (`fhir-axum`'s `SV2.17` is the HTTP slice over it).
     ///
     /// Returns at most `count` `(rtype, id, entry)` rows, ordered by
     /// `last_updated` then `version_id`, both descending. `since` keeps
     /// versions written **at or after** that instant (FHIR `_since`). It is
     /// an RFC 3339 instant (or the stored form), normalised by
-    /// [`since_cutoff`] to the fixed-width UTC text every stored
+    /// `since_cutoff` to the fixed-width UTC text every stored
     /// `last_updated` uses, so the textual comparison is chronological; a
     /// malformed one is `Unsupported`. There is
     /// no cursor: the result is the newest `count` entries, an honest
@@ -3782,7 +3791,7 @@ impl SqliteStore {
         // (RCA-IN-2): it is the caller's error, and the message names it.
         if !(1..=MAX_HISTORY_PAGE).contains(&count) {
             return Err(StoreError::Unsupported(format!(
-                "history count must be between 1 and {MAX_HISTORY_PAGE}, got {count}"
+                "history count must be between 1 and {MAX_HISTORY_PAGE}"
             )));
         }
         let schema = self.map.schema.clone();
@@ -3934,7 +3943,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = rm.base_table().name.clone();
         let (schema, hist) = self.hist_target(rtype)?;
         Ok(Target { schema, base, hist })
@@ -3964,81 +3973,214 @@ impl SqliteStore {
         let conn = self.conn.clone();
 
         tokio::task::spawn_blocking(move || -> Result<Vec<crate::ChainBreak>, StoreError> {
-            use fhir_sqlite_map::model::TableKind;
             let c = conn.blocking_lock();
-            let s = escape_ident(&schema);
-            let mut breaks = Vec::new();
+            verify_audit_in(&c, &map, &schema, &keys)
+        })
+        .await
+        .map_err(join_err)?
+    }
 
-            // Counter-signatures, keyed by the row they vouch for. Read up front:
-            // there is one small table for the whole schema, and querying it per
-            // history row would turn a linear walk into a quadratic one.
-            let mut st = c
-                .prepare(&format!(
-                    "SELECT \"rtype\", \"id\", \"version_id\", \"row_mac\" \
-                     FROM \"{s}\".\"fhir_sqlite_countersign\" ORDER BY \"seq\" ASC"
-                ))
-                .store()?;
-            let countersigns = query_countersigns(&mut st)?;
+    /// Compute one digest covering every active chain head across this store's
+    /// namespace (`M3.16c`).
+    ///
+    /// Record this somewhere the database cannot reach. The MAC stops a row
+    /// from being rewritten, whereas a chain missing its newest version still
+    /// verifies on its own — comparing today's witness against a retained
+    /// off-box witness makes truncation and mass deletion visible.
+    ///
+    /// Byte-compatible with PostgreSQL's `Store::chain_witness`: covers
+    /// `(resource type, id, latest version, row_hash, row_hash_sha3)` in
+    /// deterministic order, formatted as `<chains>:<sha256-hex>`, or signed via
+    /// [`crate::chain::mac`] when a signing key is configured.
+    pub async fn chain_witness(&self) -> Result<String, StoreError> {
+        self.attach().await?;
+        let map = self.map.clone();
+        let schema = self.map.schema.clone();
+        let keys = self.keys.clone();
+        let conn = self.conn.clone();
+
+        tokio::task::spawn_blocking(move || -> Result<String, StoreError> {
+            use sha2::{Digest as _, Sha256};
+
+            let c = conn.blocking_lock();
+            let tx = c.unchecked_transaction().store()?;
+            let s = escape_ident(&schema);
+            let mut acc = Sha256::new();
+            let mut chains = 0u64;
 
             for rm in map.resources.values() {
                 let Some((_, hist)) = rm.find_table(TableKind::History) else {
                     continue;
                 };
-                let mut st = c
+                let mut st = tx
                     .prepare(&format!(
-                        "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                                \"actor\", \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \
-                                \"row_hash_sha3\", \"row_mac\" \
-                         FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
-                        hist.name
+                        "SELECT h.\"id\", h.\"version_id\", h.\"row_hash\", h.\"row_hash_sha3\" \
+                         FROM \"{s}\".\"{}\" h \
+                         WHERE h.\"version_id\" = ( \
+                             SELECT MAX(h2.\"version_id\") FROM \"{s}\".\"{}\" h2 WHERE h2.\"id\" = h.\"id\" \
+                         ) \
+                         ORDER BY h.\"id\" ASC",
+                        hist.name, hist.name
                     ))
                     .store()?;
-
-                let rows = query_audit_rows(&mut st)?;
-                let mut verifier = crate::chain::ChainVerifier::new(&keys);
-
-                for (
-                    id,
-                    version_id,
-                    ts,
-                    op,
-                    resource,
-                    actor,
-                    prev_256,
-                    row_256,
-                    prev_3,
-                    row_3,
-                    row_mac,
-                ) in rows
-                {
-                    let countersign = countersigns
-                        .get(&(rm.name.clone(), id.clone(), version_id))
-                        .map(String::as_str);
-                    let verdict = verifier.check_row(
-                        &crate::chain::AuditRow {
-                            rtype: &rm.name,
-                            id: &id,
-                            version_id,
-                            last_updated: &ts,
-                            op: &op,
-                            resource: resource.as_deref(),
-                            actor: &actor,
-                            prev_sha256: prev_256.as_deref(),
-                            row_sha256: row_256.as_deref(),
-                            prev_sha3: prev_3.as_deref(),
-                            row_sha3: row_3.as_deref(),
-                            row_mac: row_mac.as_deref(),
-                            countersign,
-                        },
-                        &mut breaks,
-                    );
-                    log_mac_warning(&rm.name, &id, version_id, verdict);
+                let rows = st
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, i64>(1)?,
+                            row.get::<_, Option<Vec<u8>>>(2)?,
+                            row.get::<_, Option<Vec<u8>>>(3)?,
+                        ))
+                    })
+                    .store()?;
+                for row in rows {
+                    let (id, version, h256, h3) = row.store()?;
+                    acc.update(rm.name.as_bytes());
+                    acc.update(b"|");
+                    acc.update(id.as_bytes());
+                    acc.update(b"|");
+                    acc.update(version.to_string().as_bytes());
+                    acc.update(b"|");
+                    acc.update(h256.unwrap_or_default());
+                    acc.update(b"|");
+                    acc.update(h3.unwrap_or_default());
+                    acc.update(b"\n");
+                    chains = chains
+                        .checked_add(1)
+                        .ok_or_else(|| StoreError::Other("chain witness count overflow".into()))?;
                 }
             }
-            Ok(breaks)
+            let digest = acc.finalize();
+            let body = format!("{chains}:{}", hex_encode(&digest));
+            Ok(match keys.signing() {
+                Some(k) => crate::chain::mac(k, None, body.as_bytes()),
+                None => body,
+            })
         })
         .await
         .map_err(join_err)?
+    }
+
+    /// Counter-sign every history row under the current signing key (`M3.16d`),
+    /// returning how many rows were signed.
+    ///
+    /// Verification and counter-signing share one `BEGIN IMMEDIATE` transaction
+    /// (`M14.19a`): if any chain fails verification under this keyring, nothing
+    /// is counter-signed so forged history cannot be laundered into a new
+    /// key's authority. Counter-signatures are written to `fhir_sqlite_countersign`
+    /// without touching historical `row_mac` tags.
+    ///
+    /// # Errors
+    /// If no signing key is configured, if verification reports any break, or on
+    /// a database error.
+    pub async fn resign_history(
+        &self,
+        audit: &crate::Audit,
+        reason: &str,
+    ) -> Result<u64, StoreError> {
+        let Some(signing_key) = self.keys.signing().cloned() else {
+            return Err(StoreError::Other("re-signing needs a signing key".into()));
+        };
+        self.attach().await?;
+        let map = self.map.clone();
+        let schema = self.map.schema.clone();
+        let keys = self.keys.clone();
+        let actor = audit.actor.clone();
+        let reason_str = reason.to_string();
+        let signed_at = utc_micros(std::time::SystemTime::now());
+
+        let signed = self
+            .write_transaction(move |tx| {
+                let breaks = verify_audit_in(tx, &map, &schema, &keys)?;
+                if !breaks.is_empty() {
+                    return Err(StoreError::Other(format!(
+                        "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
+                         Re-signing unverified history would give forged rows the new key's authority.",
+                        breaks.len(),
+                        breaks[0].rtype,
+                        breaks[0].id,
+                        breaks[0].version_id,
+                        breaks[0].algorithm,
+                        breaks[0].detail
+                    )));
+                }
+                let s = escape_ident(&schema);
+                let mut total = 0u64;
+                for rm in map.resources.values() {
+                    let Some((_, hist)) = rm.find_table(TableKind::History) else {
+                        continue;
+                    };
+                    let mut st = tx
+                        .prepare(&format!(
+                            "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
+                                    \"actor\", \"prev_hash\" \
+                             FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
+                            hist.name
+                        ))
+                        .store()?;
+                    let rows = st
+                        .query_map([], |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, i64>(1)?,
+                                row.get::<_, String>(2)?,
+                                row.get::<_, String>(3)?,
+                                row.get::<_, Option<String>>(4)?,
+                                row.get::<_, String>(5)?,
+                                row.get::<_, Option<Vec<u8>>>(6)?,
+                            ))
+                        })
+                        .store()?;
+                    let mut collect = Vec::new();
+                    for row in rows {
+                        collect.push(row.store()?);
+                    }
+                    drop(st);
+                    for (id, version_id, ts, op, resource, row_actor, prev_256) in collect {
+                        let pre = crate::chain::preimage(
+                            &id,
+                            version_id,
+                            &ts,
+                            &op,
+                            resource.as_deref(),
+                            &row_actor,
+                        );
+                        let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
+                        tx.execute(
+                            &format!(
+                                "INSERT OR IGNORE INTO \"{s}\".\"fhir_sqlite_countersign\" \
+                                   (\"rtype\", \"id\", \"version_id\", \"row_mac\", \"signed_at\", \"actor\", \"reason\") \
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                            ),
+                            rusqlite::params![
+                                &rm.name,
+                                &id,
+                                version_id,
+                                &tag,
+                                &signed_at,
+                                &actor,
+                                &reason_str,
+                            ],
+                        )
+                        .store()?;
+                        total = total.checked_add(1).ok_or_else(|| {
+                            StoreError::Other("countersign row count overflow".into())
+                        })?;
+                    }
+                }
+                Ok(total)
+            })
+            .await?;
+
+        tracing::warn!(
+            key_id = self.keys.signing().map(|k| k.id()).unwrap_or(""),
+            actor = %audit.actor,
+            %reason,
+            rows = signed,
+            "counter-signed history under a new key"
+        );
+        self.emit_checkpoint("after-resign").await;
+        Ok(signed)
     }
 
     /// `(schema, history table name)` for a resource type.
@@ -4047,13 +4189,80 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let hist = rm
             .find_table(fhir_sqlite_map::model::TableKind::History)
             .map(|(_, t)| t.name.clone())
             .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?;
         Ok((self.map.schema.clone(), hist))
     }
+}
+
+fn verify_audit_in(
+    c: &rusqlite::Connection,
+    map: &RelMap,
+    schema: &str,
+    keys: &crate::chain::KeyRing,
+) -> Result<Vec<crate::ChainBreak>, StoreError> {
+    let s = escape_ident(schema);
+    let mut breaks = Vec::new();
+
+    // Counter-signatures, keyed by the row they vouch for. Read up front:
+    // there is one small table for the whole schema, and querying it per
+    // history row would turn a linear walk into a quadratic one.
+    let mut st = c
+        .prepare(&format!(
+            "SELECT \"rtype\", \"id\", \"version_id\", \"row_mac\" \
+             FROM \"{s}\".\"fhir_sqlite_countersign\" ORDER BY \"seq\" ASC"
+        ))
+        .store()?;
+    let countersigns = query_countersigns(&mut st)?;
+
+    for rm in map.resources.values() {
+        let Some((_, hist)) = rm.find_table(TableKind::History) else {
+            continue;
+        };
+        let mut st = c
+            .prepare(&format!(
+                "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
+                        \"actor\", \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \
+                        \"row_hash_sha3\", \"row_mac\" \
+                 FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
+                hist.name
+            ))
+            .store()?;
+
+        let rows = query_audit_rows(&mut st)?;
+        let mut verifier = crate::chain::ChainVerifier::new(keys);
+
+        for (id, version_id, ts, op, resource, actor, prev_256, row_256, prev_3, row_3, row_mac) in
+            rows
+        {
+            let countersign = countersigns
+                .get(&(rm.name.clone(), id.clone(), version_id))
+                .map(String::as_str);
+            let verdict = verifier.check_row(
+                &crate::chain::AuditRow {
+                    rtype: &rm.name,
+                    id: &id,
+                    version_id,
+                    last_updated: &ts,
+                    op: &op,
+                    resource: resource.as_deref(),
+                    actor: &actor,
+                    prev_sha256: prev_256.as_deref(),
+                    row_sha256: row_256.as_deref(),
+                    prev_sha3: prev_3.as_deref(),
+                    row_sha3: row_3.as_deref(),
+                    row_mac: row_mac.as_deref(),
+                    countersign,
+                },
+                &mut breaks,
+            );
+            log_mac_warning(&rm.name, &id, version_id, verdict);
+        }
+    }
+    Ok(breaks)
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -4165,7 +4374,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let q = crate::sqlite_search::build_search_sql(
             &self.map, rm, params, count, offset, sort, after_id,
         )?;
@@ -4302,7 +4511,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = rm.base_table().name.clone();
         let (schema, hist) = self.hist_target(rtype)?;
         let id = id.to_string();
@@ -4311,7 +4520,7 @@ impl SqliteStore {
         let ts = utc_micros(std::time::SystemTime::now());
         let conn = self.conn.clone();
 
-        tokio::task::spawn_blocking(move || -> Result<crate::PurgeReport, StoreError> {
+        let report = tokio::task::spawn_blocking(move || -> Result<crate::PurgeReport, StoreError> {
             let mut c = conn.blocking_lock();
             let tx = c
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4419,7 +4628,12 @@ impl SqliteStore {
             })
         })
         .await
-        .map_err(join_err)?
+        .map_err(join_err)??;
+        // M3.16c: emit a witness checkpoint immediately after a sanctioned erasure.
+        if report.existed {
+            self.emit_checkpoint("after-purge").await;
+        }
+        Ok(report)
     }
 }
 
@@ -4467,7 +4681,8 @@ impl SqliteStore {
         self.read_current(rtype, id).await
     }
 
-    /// Several resources at once, preserving order and absence.
+    /// Several resources at once, preserving order and absence inside one
+    /// deferred WAL snapshot (`db:R4.5`, F-163).
     ///
     /// Absence is `None` in place rather than a shorter list: the caller is
     /// resolving `_include` targets and needs to know *which* ones were missing.
@@ -4475,11 +4690,34 @@ impl SqliteStore {
         &self,
         items: &[(String, String)],
     ) -> Result<Vec<Option<crate::Got>>, StoreError> {
-        let mut out = Vec::with_capacity(items.len());
+        self.attach().await?;
+        let mut resolved = Vec::with_capacity(items.len());
         for (rtype, id) in items {
-            out.push(self.get_versioned(rtype, id).await?);
+            let rm = self
+                .map
+                .resources
+                .get(rtype.as_str())
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?
+                .clone();
+            resolved.push((rm, id.clone()));
         }
-        Ok(out)
+        if resolved.is_empty() {
+            return Ok(Vec::new());
+        }
+        let schema = self.map.schema.clone();
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || -> Result<Vec<Option<crate::Got>>, StoreError> {
+            let guard = conn.blocking_lock();
+            let tx = guard.unchecked_transaction().store()?;
+            let s = escape_ident(&schema);
+            let mut out = Vec::with_capacity(resolved.len());
+            for (rm, id) in &resolved {
+                out.push(read_current_in(&tx, &s, rm, id)?);
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(join_err)?
     }
 
     /// Whether a resource is live, deleted, or unknown — and at which version.
@@ -4514,6 +4752,27 @@ impl SqliteStore {
     /// two, first with nothing spanning them (audit F-22) and then with a
     /// process-local lock, which a second handle on the same file did not share:
     /// every racer was told it had won (audit F-121).
+    /// Build the optimistic-concurrency precondition for one `put` op before
+    /// acquiring the write lock.
+    fn put_guard(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
+    ) -> Result<Option<(Target, String, i64)>, StoreError> {
+        let Some(expected) = expected_version else {
+            return Ok(None);
+        };
+        let rtype = resource
+            .get("resourceType")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?;
+        let id = resource
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
+        Ok(Some((self.delete_target(rtype)?, id.to_string(), expected)))
+    }
+
     pub async fn put_audited(
         &self,
         resource: &serde_json::Value,
@@ -4521,20 +4780,7 @@ impl SqliteStore {
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
         self.attach().await?;
-        let guard = match expected_version {
-            None => None,
-            Some(expected) => {
-                let rtype = resource
-                    .get("resourceType")
-                    .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?;
-                let id = resource
-                    .get("id")
-                    .and_then(serde_json::Value::as_str)
-                    .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
-                Some((self.delete_target(rtype)?, id.to_string(), expected))
-            }
-        };
+        let guard = self.put_guard(resource, expected_version)?;
         // Not `?` yet: a stale caller is told about the conflict even when the
         // body it sent would also have been refused.
         let prepared = self.prepare_put(resource);
@@ -4627,7 +4873,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?
             .clone();
         let def = rm
             .search
@@ -4687,34 +4933,79 @@ impl SqliteStore {
         .map_err(join_err)?
     }
 
-    /// Apply a FHIR transaction Bundle.
+    /// Run several writes as one all-or-nothing `BEGIN IMMEDIATE` transaction
+    /// (FHIR transaction Bundles). Outcomes are returned in op order.
+    pub async fn transact(&self, ops: &[crate::TxOp]) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        self.transact_audited(ops, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// [`Self::transact`], attributing every entry in the bundle to one
+    /// principal — a transaction is one act by one actor (`M14.19`, `M14.19a`).
     ///
-    /// **Not implemented, deliberately.** A FHIR `transaction` Bundle is atomic
-    /// by definition — a caller submitting one is saying these writes only make
-    /// sense together — and this store cannot yet honour that.
-    ///
-    /// The tempting shortcut is to apply each op through the ordinary write path
-    /// and undo the earlier ones if a later one fails. That is a compensating
-    /// unwind, not atomicity, and it is weaker in two ways that matter here:
-    /// readers between ops observe a half-applied bundle, and a process that
-    /// dies mid-unwind leaves the partial state permanently. Shipping it under
-    /// the name `transact` would be claiming a guarantee this code does not
-    /// provide, in the one subsystem whose whole purpose is being trustworthy.
-    ///
-    /// Doing it properly means holding a single `BEGIN IMMEDIATE` across every
-    /// op, which needs `put` and `delete` split so their bodies can run inside a
-    /// caller-supplied transaction. That is the work; it is tracked, not
-    /// forgotten.
+    /// All operations are prepared (shredded and canonicalized) before taking
+    /// the write lock, then checked and applied sequentially inside one
+    /// `BEGIN IMMEDIATE` transaction. Any error aborts before commit and drops
+    /// the transaction so SQLite rolls back every write cleanly.
     pub async fn transact_audited(
         &self,
-        _ops: &[crate::TxOp],
-        _audit: &crate::Audit,
+        ops: &[crate::TxOp],
+        audit: &crate::Audit,
     ) -> Result<Vec<crate::TxOutcome>, StoreError> {
-        Err(StoreError::Unsupported(
-            "transaction Bundles are not yet supported by the SQLite store: \
-             atomicity needs one transaction across all operations (tasks.md, T64)"
-                .to_string(),
-        ))
+        enum PreparedTxOp {
+            Put {
+                guard: Result<Option<(Target, String, i64)>, StoreError>,
+                prepared: Box<Result<PreparedPut, StoreError>>,
+            },
+            Delete {
+                target: Result<Target, StoreError>,
+                id: String,
+            },
+        }
+
+        self.attach().await?;
+        let mut prepared_ops = Vec::with_capacity(ops.len());
+        for op in ops {
+            match op {
+                crate::TxOp::Put { resource, expected } => {
+                    let guard = self.put_guard(resource, *expected);
+                    let prepared = Box::new(self.prepare_put(resource));
+                    prepared_ops.push(PreparedTxOp::Put { guard, prepared });
+                }
+                crate::TxOp::Delete { rtype, id } => {
+                    prepared_ops.push(PreparedTxOp::Delete {
+                        target: self.delete_target(rtype),
+                        id: id.clone(),
+                    });
+                }
+            }
+        }
+
+        let audit = audit.clone();
+        let signing = self.keys.signing().cloned();
+        self.write_transaction(move |tx| {
+            let mut outcomes = Vec::with_capacity(prepared_ops.len());
+            for op in prepared_ops {
+                match op {
+                    PreparedTxOp::Put { guard, prepared } => {
+                        if let Some((target, id, expected)) = guard? {
+                            check_expected(&status_in(tx, &target, &id)?, expected)?;
+                        }
+                        let prepared = (*prepared)?;
+                        let put = put_in_tx(tx, &prepared, &audit, signing.as_ref())?;
+                        outcomes.push(crate::TxOutcome::Put(put_outcome(put)));
+                    }
+                    PreparedTxOp::Delete { target, id } => {
+                        let target = target?;
+                        let deleted =
+                            delete_in_tx(tx, &target, &id, &audit, signing.as_ref())?.is_some();
+                        outcomes.push(crate::TxOutcome::Delete(deleted));
+                    }
+                }
+            }
+            Ok(outcomes)
+        })
+        .await
     }
 }
 
@@ -4824,7 +5115,7 @@ impl SqliteStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         require_criteria(criteria)?;
         crate::sqlite_search::build_search_sql(&self.map, rm, criteria, 2, 0, &[], None)
     }
@@ -4911,14 +5202,24 @@ impl SqliteStore {
     /// serving, but must be loud enough to notice.
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
-            Ok(breaks) if breaks.is_empty() => tracing::info!(
-                target: "audit_checkpoint",
-                schema = %self.map.schema,
-                fhir_version = %self.map.fhir_version,
-                keyed = self.keys.signing().is_some(),
-                %reason,
-                "chain checkpoint: verified"
-            ),
+            Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
+                Ok(witness) => tracing::info!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    fhir_version = %self.map.fhir_version,
+                    keyed = self.keys.signing().is_some(),
+                    %reason,
+                    %witness,
+                    "chain checkpoint: verified"
+                ),
+                Err(e) => tracing::error!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    error = %e,
+                    %reason,
+                    "chain checkpoint failed"
+                ),
+            },
             Ok(breaks) => tracing::error!(
                 target: "audit_checkpoint",
                 schema = %self.map.schema,

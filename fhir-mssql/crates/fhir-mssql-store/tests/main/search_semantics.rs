@@ -1124,3 +1124,78 @@ async fn partial_precision_point_dates_cover_their_span() {
         .await;
     }
 }
+
+/// F-103 / L15 / L15a / L8 / L9: multilingual folding across voiced/unvoiced
+/// kana (NFC vs NFD), Latin diacritics/expansions, non-Latin scripts without
+/// romanisation, Turkish casing, literal `:exact` matching, and codepoint-exact
+/// reconstruction.
+#[tokio::test]
+async fn l15a_multilingual_search_and_reconstruction() {
+    let cases_seed: [(&str, &str); 11] = [
+        ("ga", "\u{304C}"),
+        ("ka", "\u{304B}"),
+        ("ka-comb", "\u{304B}\u{3099}"),
+        ("aero", "Ærø"),
+        ("munoz", "Muñoz"),
+        ("greek", "Όμηρος"),
+        ("cyrillic", "Йошкар"),
+        ("han", "漢字"),
+        ("hangul", "\u{AC00}"),
+        ("turkish-cap", "\u{0130}zmir"),
+        ("turkish-dotless", "\u{0131}rmak"),
+    ];
+    let docs: Vec<Value> = cases_seed
+        .iter()
+        .map(|(id, family)| json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}))
+        .collect();
+    let Some(store) = install("fhir_mssql_sem_l15a", &docs).await else {
+        return;
+    };
+
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("family", "\u{304C}", &["ga", "ka", "ka-comb"]),
+            ("family", "\u{304B}", &["ga", "ka", "ka-comb"]),
+            ("family", "\u{304B}\u{3099}", &["ga", "ka", "ka-comb"]),
+            ("family:exact", "\u{304C}", &["ga"]),
+            ("family:exact", "\u{304B}", &["ka"]),
+            ("family:exact", "\u{304B}\u{3099}", &["ka-comb"]),
+            ("family", "aero", &["aero"]),
+            ("family:exact", "aero", &[]),
+            ("family:exact", "Ærø", &["aero"]),
+            ("family", "munoz", &["munoz"]),
+            ("family:exact", "Muñoz", &["munoz"]),
+            ("family", "ομηρος", &["greek"]),
+            ("family", "omhros", &[]),
+            ("family", "иошкар", &["cyrillic"]),
+            ("family", "ioshkar", &[]),
+            ("family", "漢字", &["han"]),
+            ("family", "hanzi", &[]),
+            ("family", "\u{AC00}", &["hangul"]),
+            ("family", "\u{1100}\u{1161}", &["hangul"]),
+            ("family:exact", "\u{AC00}", &["hangul"]),
+            ("family:exact", "\u{1100}\u{1161}", &[]),
+            ("family", "izmir", &["turkish-cap"]),
+            ("family", "irmak", &["turkish-dotless"]),
+        ],
+    )
+    .await;
+    for (id, expected_family) in cases_seed {
+        let got = store
+            .get("Patient", id)
+            .await
+            .expect("get")
+            .expect("present");
+        let got_family = got["name"][0]["family"]
+            .as_str()
+            .expect("reconstructed family string");
+        assert_eq!(
+            got_family.chars().collect::<Vec<_>>(),
+            expected_family.chars().collect::<Vec<_>>(),
+            "codepoint-exact reconstruction for {id}"
+        );
+    }
+    store.drop_schema().await.expect("drop");
+}

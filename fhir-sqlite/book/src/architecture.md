@@ -3,7 +3,7 @@
 **Three crates.** Earlier text in this book described five — adding a
 `fhir-sqlite-server` (axum) and a `fhir-sqlite` CLI binary that do not exist
 in this workspace and are not planned (`C0.17`, `C0.18`). A server can be
-built over this library — [`fhir-loco`](../../../fhir-loco/) is that server —
+built over this library — [`fhir-axum`](../../../fhir-axum/) is that server —
 but it is a separate crate in a separate workspace, and none of its code
 lives here.
 

@@ -71,7 +71,7 @@ fn generation(p: &Value) -> Option<String> {
     Some(family.trim_start_matches("Family").to_string())
 }
 
-fn assert_coherent(p: &Value) {
+fn assert_coherent(p: &Value) -> usize {
     let n: usize = generation(p)
         .expect("family present")
         .parse()
@@ -84,6 +84,7 @@ fn assert_coherent(p: &Value) {
     assert_eq!(middle, Some(format!("Middle{n}").as_str()), "torn: {p}");
     assert_eq!(phone, Some(format!("{n:06}").as_str()), "torn: {p}");
     assert_eq!(active, Some(n.is_multiple_of(2)), "torn: {p}");
+    n
 }
 
 #[tokio::test]
@@ -106,7 +107,16 @@ async fn reads_never_tear_under_concurrent_writes() {
         let mut seen = 0usize;
         for _ in 0..600 {
             if let Some(got) = reader_store.get("Patient", "torn").await.expect("read") {
-                assert_coherent(&got.resource);
+                let n = assert_coherent(&got.resource);
+                let expected_version = i64::try_from(n)
+                    .expect("generation fits i64")
+                    .checked_add(1)
+                    .expect("version fits i64");
+                assert_eq!(
+                    got.version_id, expected_version,
+                    "generation {n} paired with version {} (db:R4.5, F-106)",
+                    got.version_id
+                );
                 seen += 1;
             }
         }

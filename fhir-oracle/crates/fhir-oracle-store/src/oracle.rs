@@ -276,15 +276,46 @@ fn read_meta_chunked(
     meta: &str,
     key: &str,
 ) -> Result<Option<String>, StoreError> {
-    let row = conn.query_row(
-        &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
-        &[&key],
-    );
-    let base: Option<String> = match found_meta(row)? {
-        Some(r) => col_opt(&r, 0, "value")?,
-        None => None,
+    read_meta_chunked_with(
+        key,
+        |base_key| {
+            let row = conn.query_row(
+                &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
+                &[&base_key],
+            );
+            match found_meta(row)? {
+                Some(r) => col_opt(&r, 0, "value"),
+                None => Ok(None),
+            }
+        },
+        |chunk_key| {
+            let row = conn.query_row(
+                &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
+                &[&chunk_key],
+            );
+            match found(row)? {
+                Some(r) => col_opt(&r, 0, "value"),
+                None => Ok(None),
+            }
+        },
+    )
+}
+
+/// Read a chunked metadata value given explicit base and chunk lookups so
+/// every error branch (`found_meta`, `found`, missing chunk, corrupt count)
+/// can be verified without a live database.
+fn read_meta_chunked_with<FBase, FChunk>(
+    key: &str,
+    mut query_base: FBase,
+    mut query_chunk: FChunk,
+) -> Result<Option<String>, StoreError>
+where
+    FBase: FnMut(&str) -> Result<Option<String>, StoreError>,
+    FChunk: FnMut(&str) -> Result<Option<String>, StoreError>,
+{
+    let Some(base) = query_base(key)? else {
+        return Ok(None);
     };
-    let Some(base) = base else { return Ok(None) };
     let Some(n) = base.strip_prefix("chunks:") else {
         return Ok(Some(base));
     };
@@ -294,14 +325,7 @@ fn read_meta_chunked(
     let mut out = String::new();
     for i in 0..n {
         let k = format!("{key}.{i}");
-        let chunk: Option<String> = match found(conn.query_row(
-            &format!("SELECT \"value\" FROM {meta} WHERE \"key\" = :1"),
-            &[&k.as_str()],
-        ))? {
-            Some(r) => col_opt(&r, 0, "value")?,
-            None => None,
-        };
-        let chunk = chunk.ok_or_else(|| {
+        let chunk = query_chunk(&k)?.ok_or_else(|| {
             StoreError::Other(format!("meta value {key:?} is missing chunk {i} of {n}"))
         })?;
         out.push_str(&chunk);
@@ -955,27 +979,7 @@ impl OracleStore {
             // is scoped to the connecting user; since `M14.5` puts each
             // FHIR version in its own Oracle user, this connection's own
             // constraints are exactly this schema's.
-            let fks = conn.query(
-                "SELECT constraint_name, table_name FROM user_constraints \
-                 WHERE constraint_type = 'R'",
-                &[],
-            );
-            {
-                // A listing that fails must not read as "nothing to drop".
-                for row in fks.map_err(db_err)? {
-                    let row = row.map_err(db_err)?;
-                    let cname: String = col(&row, 0, "constraint_name")?;
-                    let tname: String = col(&row, 1, "table_name")?;
-                    let _ = conn.execute(
-                        &format!(
-                            "ALTER TABLE {s}.{} DROP CONSTRAINT {}",
-                            quote_ident(&tname),
-                            quote_ident(&cname)
-                        ),
-                        &[],
-                    );
-                }
-            }
+            //
             // Catalog-driven, like `fhir-mssql`'s `sys.tables` sweep, not
             // map-driven (F-93): each FHIR version is its own Oracle user
             // (`M14.5`), so `user_tables` is exactly this store's world. A
@@ -983,23 +987,74 @@ impl OracleStore {
             // a relocated-column table from an earlier `O10.4c` upgrade,
             // say — standing with their rows but without their FKs, and a
             // later re-shred collided with that residue (ORA-00001).
-            let tables = conn.query("SELECT table_name FROM user_tables", &[]);
-            {
-                for row in tables.map_err(db_err)? {
-                    let row = row.map_err(db_err)?;
-                    let tname: String = col(&row, 0, "table_name")?;
-                    let _ = conn.execute(
-                        &format!("DROP TABLE {s}.{} CASCADE CONSTRAINTS", quote_ident(&tname)),
+            drop_schema_with(
+                &s,
+                || {
+                    let fks = conn.query(
+                        "SELECT constraint_name, table_name FROM user_constraints \
+                         WHERE constraint_type = 'R'",
                         &[],
                     );
-                }
-            }
+                    let mut out = Vec::new();
+                    for row in fks.map_err(db_err)? {
+                        let row = row.map_err(db_err)?;
+                        let cname: String = col(&row, 0, "constraint_name")?;
+                        let tname: String = col(&row, 1, "table_name")?;
+                        out.push((cname, tname));
+                    }
+                    Ok(out)
+                },
+                || {
+                    let tables = conn.query("SELECT table_name FROM user_tables", &[]);
+                    let mut out = Vec::new();
+                    for row in tables.map_err(db_err)? {
+                        let row = row.map_err(db_err)?;
+                        out.push(col(&row, 0, "table_name")?);
+                    }
+                    Ok(out)
+                },
+                |ddl| {
+                    let _ = conn.execute(ddl, &[]);
+                },
+            )?;
             conn.commit().map_err(db_err)?;
             Ok(())
         })
         .await
         .map_err(join_err)?
     }
+}
+
+/// Execute catalog-driven schema teardown over explicit FK and table listings
+/// so a failed catalog listing stops teardown instead of looking like an empty
+/// schema (`F-132`).
+fn drop_schema_with<FFks, FTables, FExec>(
+    schema_quoted: &str,
+    list_fks: FFks,
+    list_tables: FTables,
+    mut exec_ddl: FExec,
+) -> Result<(), StoreError>
+where
+    FFks: FnOnce() -> Result<Vec<(String, String)>, StoreError>,
+    FTables: FnOnce() -> Result<Vec<String>, StoreError>,
+    FExec: FnMut(&str),
+{
+    for (cname, tname) in list_fks()? {
+        let ddl = format!(
+            "ALTER TABLE {schema_quoted}.{} DROP CONSTRAINT {}",
+            quote_ident(&tname),
+            quote_ident(&cname)
+        );
+        exec_ddl(&ddl);
+    }
+    for tname in list_tables()? {
+        let ddl = format!(
+            "DROP TABLE {schema_quoted}.{} CASCADE CONSTRAINTS",
+            quote_ident(&tname)
+        );
+        exec_ddl(&ddl);
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------- put
@@ -1028,7 +1083,7 @@ impl OracleStore {
             let rm = map
                 .resources
                 .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let out = fhir_oracle_map::shred::shred(rm, &resource)?;
             let id = out
                 .id
@@ -1182,7 +1237,7 @@ impl OracleStore {
             let rm = map
                 .resources
                 .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
 
@@ -1219,7 +1274,7 @@ impl OracleStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let hist = rm
             .find_table(fhir_oracle_map::model::TableKind::History)
             .map(|(_, t)| quote_ident(&t.name))
@@ -1314,7 +1369,7 @@ impl OracleStore {
             let rm = map
                 .resources
                 .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
             let base = quote_ident(&rm.base_table().name);
@@ -1567,7 +1622,7 @@ impl OracleStore {
             let rm = map
                 .resources
                 .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
             let base = quote_ident(&rm.base_table().name);
@@ -1892,7 +1947,7 @@ impl OracleStore {
             let rm = map
                 .resources
                 .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let q = crate::oracle_search::build_search_sql(
                 &map,
                 rm,
@@ -3015,5 +3070,126 @@ mod stored_column_tests {
         assert_eq!(op_char("U").unwrap(), 'U');
         assert!(op_char("").is_err());
         assert!(op_char("UP").is_err());
+    }
+}
+
+#[cfg(test)]
+mod failed_read_tests {
+    use super::*;
+
+    #[test]
+    fn found_treats_only_no_data_as_absence_and_propagates_faults() {
+        let no_data = oracle::Error::new(oracle::ErrorKind::NoDataFound, "no data found");
+        assert!(found(Err(no_data)).unwrap().is_none());
+
+        let no_meta = oracle::Error::new(oracle::ErrorKind::NoDataFound, "no data found");
+        assert!(found_meta(Err(no_meta)).unwrap().is_none());
+
+        let lock_fault = oracle::Error::new(oracle::ErrorKind::InternalError, "lock failed");
+        assert!(found(Err(lock_fault)).is_err());
+
+        let meta_fault = oracle::Error::new(oracle::ErrorKind::InternalError, "meta read failed");
+        assert!(found_meta(Err(meta_fault)).is_err());
+    }
+
+    #[test]
+    fn chunked_meta_reassembles_and_propagates_base_or_chunk_errors() {
+        assert_eq!(
+            read_meta_chunked_with("k", |_| Ok(None), |_| unreachable!()).unwrap(),
+            None
+        );
+        assert_eq!(
+            read_meta_chunked_with("k", |_| Ok(Some("plain".into())), |_| unreachable!()).unwrap(),
+            Some("plain".into())
+        );
+
+        let two_chunks = read_meta_chunked_with(
+            "map_asset",
+            |k| {
+                assert_eq!(k, "map_asset");
+                Ok(Some("chunks:2".into()))
+            },
+            |ck| match ck {
+                "map_asset.0" => Ok(Some("alpha-".into())),
+                "map_asset.1" => Ok(Some("beta".into())),
+                other => panic!("unexpected chunk key {other}"),
+            },
+        )
+        .unwrap();
+        assert_eq!(two_chunks, Some("alpha-beta".into()));
+
+        // Base read error propagates rather than looking like "absent".
+        let base_err = read_meta_chunked_with(
+            "map_asset",
+            |_| Err(StoreError::Other("ORA-00904 invalid identifier".into())),
+            |_| unreachable!(),
+        );
+        assert!(base_err.is_err());
+
+        // Chunk read error on the second chunk propagates.
+        let chunk_err = read_meta_chunked_with(
+            "map_asset",
+            |_| Ok(Some("chunks:2".into())),
+            |ck| match ck {
+                "map_asset.0" => Ok(Some("alpha-".into())),
+                "map_asset.1" => Err(StoreError::Other("ORA-03114 disconnected".into())),
+                other => panic!("unexpected chunk key {other}"),
+            },
+        );
+        assert!(chunk_err.is_err());
+
+        // Missing chunk or malformed count is an error, not truncated metadata.
+        let missing =
+            read_meta_chunked_with("map_asset", |_| Ok(Some("chunks:1".into())), |_| Ok(None));
+        assert!(missing.is_err());
+
+        let bad_count = read_meta_chunked_with(
+            "map_asset",
+            |_| Ok(Some("chunks:nope".into())),
+            |_| unreachable!(),
+        );
+        assert!(bad_count.is_err());
+    }
+
+    #[test]
+    fn drop_schema_propagates_catalog_listing_failures_and_drops_fks_before_tables() {
+        let mut executed = Vec::new();
+        let fk_err = drop_schema_with(
+            "\"R5\"",
+            || Err(StoreError::Other("fk catalog query failed".into())),
+            || Ok(vec!["patient".into()]),
+            |sql| executed.push(sql.to_string()),
+        );
+        assert!(fk_err.is_err());
+        assert!(
+            executed.is_empty(),
+            "fk listing error must prevent table drops: {executed:?}"
+        );
+
+        let mut executed = Vec::new();
+        let table_err = drop_schema_with(
+            "\"R5\"",
+            || Ok(vec![("fk_obs".into(), "observation_ext".into())]),
+            || Err(StoreError::Other("table catalog query failed".into())),
+            |sql| executed.push(sql.to_string()),
+        );
+        assert!(table_err.is_err());
+        assert_eq!(executed.len(), 1);
+
+        let mut executed = Vec::new();
+        drop_schema_with(
+            "\"R5\"",
+            || Ok(vec![("fk_1".into(), "child".into())]),
+            || Ok(vec!["base".into()]),
+            |sql| executed.push(sql.to_string()),
+        )
+        .unwrap();
+        assert_eq!(
+            executed,
+            vec![
+                "ALTER TABLE \"R5\".\"child\" DROP CONSTRAINT \"fk_1\"",
+                "DROP TABLE \"R5\".\"base\" CASCADE CONSTRAINTS",
+            ]
+        );
     }
 }

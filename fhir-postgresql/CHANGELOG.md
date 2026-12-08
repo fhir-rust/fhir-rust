@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.10 — 2026-12-08
+
+- **Fixed** (`SV2.4`, `SV2.7`, `SV2.16`, `T11.7`, **F-138**, **F-161**):
+  `Store::rm` now returns `StoreError::Unsupported` instead of `StoreError::Other`
+  for unknown resource types; `StoreError::Unsupported` (unknown resource type,
+  `history_page` `_since` / `count` bounds) and shared-core `shred::shred`
+  (`resourceType` mismatch) no longer echo submitted values.
+- **Fixed** (`RCA-IN-3`, `RCA-IN-4`, `M14.18a`): `pg_config`,
+  `SslPolicy::from_env`, and `root_store` now distinguish absent from invalid /
+  non-UTF-8 `PG*` environment settings instead of silently substituting
+  defaults; documented PostgreSQL 18 `ssl_groups` guidance for hybrid PQC TLS
+  (`O10.7a`) and resolved remaining rustdoc intra-doc link warnings across
+  `-map`, `-gen`, and `-store`.
+- **Changed:** updated `fhir-store` dependency to `0.3.9` and remaining
+  `fhir-loco` documentation references to `fhir-axum`.
+- **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
+  `L15a`) to `search_semantics.rs` and asserted `got.version_id == n + 1`
+  under concurrent writes in `reads_never_tear_under_concurrent_writes`
+  (`db:R4.5`, **F-106**; awaits live PostgreSQL execution).
+
 ## 0.6.9 — 2026-12-07
 
 Tests only: sub-day date searches against a date column (**F-157**). This port

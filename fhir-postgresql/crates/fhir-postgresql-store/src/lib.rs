@@ -50,7 +50,7 @@ const MAX_HISTORY_PAGE: i64 = 1000;
 pub enum StoreError {
     /// A database failure.
     ///
-    /// Displayed through [`pg_detail`] rather than as `{0}`:
+    /// Displayed through `pg_detail` rather than as `{0}`:
     /// `tokio_postgres::Error`'s own `Display` is the bare string
     /// `"db error"`, and everything an operator needs — the SQLSTATE, the
     /// message, the hint — hangs off `source()`. Logging the outer error
@@ -400,7 +400,10 @@ impl SslPolicy {
     pub fn from_env() -> Result<Self, StoreError> {
         match std::env::var("PGSSLMODE") {
             Ok(v) => Self::parse(&v),
-            Err(_) => Ok(Self::default()),
+            Err(std::env::VarError::NotPresent) => Ok(Self::default()), // RCA-IN-3: absent only
+            Err(std::env::VarError::NotUnicode(_)) => Err(StoreError::Other(
+                "PGSSLMODE is set but is not valid UTF-8".into(),
+            )),
         }
     }
 
@@ -408,6 +411,19 @@ impl SslPolicy {
     #[must_use]
     pub fn is_encrypted(self) -> bool {
         self == Self::Require
+    }
+}
+
+/// A string setting from the environment. Unset is `None` (`RCA-IN-3`); a
+/// non-UTF-8 value is an error naming the variable (`RCA-IN-4`), never
+/// treated as absent.
+fn env_text(name: &str) -> Result<Option<String>, StoreError> {
+    match std::env::var(name) {
+        Ok(v) => Ok(Some(v)),
+        Err(std::env::VarError::NotPresent) => Ok(None), // RCA-IN-3: absent only
+        Err(std::env::VarError::NotUnicode(_)) => Err(StoreError::Other(format!(
+            "{name} is set but is not valid UTF-8"
+        ))),
     }
 }
 
@@ -450,7 +466,9 @@ fn pool_size(explicit: Option<usize>) -> Result<usize, StoreError> {
 /// otherwise the platform store.
 fn root_store() -> Result<rustls::RootCertStore, StoreError> {
     let mut roots = rustls::RootCertStore::empty();
-    if let Ok(path) = std::env::var("PGSSLROOTCERT") {
+    if let Some(raw_path) = std::env::var_os("PGSSLROOTCERT") {
+        let path = std::path::PathBuf::from(raw_path);
+        let shown = path.display();
         // Parsed via rustls-pki-types rather than rustls-pemfile: the latter
         // is unmaintained (RUSTSEC-2025-0134) and was only ever a thin
         // wrapper over this same code.
@@ -458,17 +476,18 @@ fn root_store() -> Result<rustls::RootCertStore, StoreError> {
         use rustls::pki_types::pem::PemObject;
         let mut added = 0usize;
         for cert in CertificateDer::pem_file_iter(&path)
-            .map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {path}: {e}")))?
+            .map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {shown}: {e}")))?
         {
-            let cert = cert.map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {path}: {e}")))?;
+            let cert =
+                cert.map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {shown}: {e}")))?;
             roots
                 .add(cert)
-                .map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {path}: {e}")))?;
+                .map_err(|e| StoreError::Other(format!("PGSSLROOTCERT {shown}: {e}")))?;
             added += 1;
         }
         if added == 0 {
             return Err(StoreError::Other(format!(
-                "PGSSLROOTCERT {path} contains no certificates"
+                "PGSSLROOTCERT {shown} contains no certificates"
             )));
         }
         return Ok(roots);
@@ -508,16 +527,20 @@ pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError
             .map_err(StoreError::Pg);
     }
     let mut cfg = tokio_postgres::Config::new();
-    let user = std::env::var("PGUSER")
-        .ok()
-        .or_else(|| std::env::var("USER").ok())
-        .unwrap_or_else(|| "postgres".into());
-    cfg.host(std::env::var("PGHOST").as_deref().unwrap_or("localhost"));
+    let user = match env_text("PGUSER")? {
+        Some(u) => u,
+        None => match env_text("USER")? {
+            Some(u) => u,
+            None => "postgres".to_string(), // RCA-IN-3: absent only (libpq default user)
+        },
+    };
+    // RCA-IN-3: absent only (libpq default host and database)
+    cfg.host(env_text("PGHOST")?.as_deref().unwrap_or("localhost"));
     cfg.port(
         env_setting::<std::num::NonZeroU16>("PGPORT")?.map_or(5432, std::num::NonZeroU16::get),
     );
-    cfg.dbname(std::env::var("PGDATABASE").as_deref().unwrap_or(&user));
-    if let Ok(pw) = std::env::var("PGPASSWORD") {
+    cfg.dbname(env_text("PGDATABASE")?.as_deref().unwrap_or(&user));
+    if let Some(pw) = env_text("PGPASSWORD")? {
         cfg.password(&pw);
     }
     cfg.user(&user);
@@ -635,7 +658,7 @@ impl Store {
         self.map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Other(format!("unknown resource type {rtype:?}")))
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))
     }
 
     /// Apply the generated DDL. Refuses to touch a schema installed from a
@@ -1656,7 +1679,7 @@ impl Store {
 
     /// The full history of one id, newest first.
     /// The stored `map_checksum`, or `None` when the schema (or its meta
-    /// table) is not installed. The mount probe `fhir-loco` uses: `Some`
+    /// table) is not installed. The mount probe `fhir-axum` uses: `Some`
     /// means "installed, serve it", `None` means "do not mount".
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreError> {
         let s = &self.map.schema;
@@ -1712,7 +1735,7 @@ impl Store {
 
     /// History across one type, or every mapped type (`rtype` `None`),
     /// newest first — the store half of type-/system-level `_history`
-    /// (`fhir-loco`'s `SV2.17`), same semantics as `fhir-sqlite`'s.
+    /// (`fhir-axum`'s `SV2.17`), same semantics as `fhir-sqlite`'s.
     ///
     /// Returns at most `count` `(rtype, id, entry)` rows, ordered by
     /// `last_updated` then `version_id`, both descending. `since` keeps
@@ -1743,16 +1766,16 @@ impl Store {
         // (RCA-IN-2): it is the caller's error, and the message names it.
         if !(1..=MAX_HISTORY_PAGE).contains(&count) {
             return Err(StoreError::Unsupported(format!(
-                "history count must be between 1 and {MAX_HISTORY_PAGE}, got {count}"
+                "history count must be between 1 and {MAX_HISTORY_PAGE}"
             )));
         }
         if let Some(v) = since {
             let has_offset =
                 v.ends_with(['Z', 'z']) || v.get(11..).is_some_and(|t| t.contains(['+', '-']));
             if !has_offset {
-                return Err(StoreError::Unsupported(format!(
-                    "history since must be an instant with an offset, got {v:?}"
-                )));
+                return Err(StoreError::Unsupported(
+                    "history since must be an RFC 3339 instant with an offset".to_string(),
+                ));
             }
         }
         let s = &self.map.schema;
@@ -2669,7 +2692,7 @@ impl Store {
     /// `(actor, interaction, outcome)`.
     ///
     /// This is how an operator answers "who has looked at this patient".
-    /// Total disclosure-log rows — the observability hook `fhir-loco`'s
+    /// Total disclosure-log rows — the observability hook `fhir-axum`'s
     /// tests use, matching `fhir-sqlite`'s method of the same name.
     pub async fn access_log_len(&self) -> Result<i64, StoreError> {
         let s = &self.map.schema;
@@ -2735,10 +2758,11 @@ impl Store {
         rtype: &str,
         params: &[(String, String)],
     ) -> Result<Vec<String>, StoreError> {
-        let rm =
-            self.map.resources.get(rtype).ok_or_else(|| {
-                StoreError::Unsupported(format!("unknown resource type {rtype:?}"))
-            })?;
+        let rm = self
+            .map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let q = crate::search::build_search_sql(&self.map, rm, params, 100, 0, &[], None)?;
         let mut client = self.pool.get().await?;
         let tx = client.transaction().await?;

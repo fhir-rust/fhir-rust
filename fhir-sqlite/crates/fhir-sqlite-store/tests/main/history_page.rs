@@ -1,5 +1,5 @@
 //! Type- and system-level history (`history_page`) — the store half of
-//! `fhir-loco`'s `SV2.17`.
+//! `fhir-axum`'s `SV2.17`.
 
 use std::sync::Arc;
 
@@ -120,7 +120,7 @@ async fn system_level_history_spans_types_and_respects_count_and_since() {
     assert!(none.is_empty());
 }
 
-/// An RFC 3339 `_since` — what `fhir-loco` passes — earlier the same day
+/// An RFC 3339 `_since` — what `fhir-axum` passes — earlier the same day
 /// as every stored version must admit them all. Stored stamps use a space
 /// where RFC 3339 has `T`, and `' ' < 'T'`, so comparing as given dropped
 /// every same-day version. Mutation-verified: binding `since` unconverted in
@@ -175,6 +175,7 @@ async fn an_rfc3339_since_earlier_the_same_day_admits_that_days_versions() {
         .await
         .expect_err("a malformed since is refused, not compared as text");
     assert!(err.to_string().contains("RFC 3339"), "{err}");
+    assert!(!err.to_string().contains("yesterday"), "{err}");
 }
 
 /// A page size outside 1..=1000 is refused, never altered (P6.3, RCA-IN-2).
@@ -189,10 +190,11 @@ async fn history_page_refuses_a_count_outside_one_to_the_cap() {
             .history_page(None, bad, None)
             .await
             .expect_err("refused");
-        assert_eq!(
-            err.to_string(),
-            format!("history count must be between 1 and 1000, got {bad}")
-        );
+        let msg = err.to_string();
+        assert_eq!(msg, "history count must be between 1 and 1000");
+        if bad != 0 && bad != 1 {
+            assert!(!msg.contains(&bad.to_string()), "echoed count: {msg}");
+        }
     }
     // The bounds themselves are accepted: there are four entries.
     for ok in [1_i64, 1000] {

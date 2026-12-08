@@ -1207,7 +1207,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(&rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let out = fhir_mssql_map::shred::shred(rm, resource)?;
         let id = out
             .id
@@ -1399,7 +1399,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let s = quote_ident(&self.map.schema);
         let base = quote_ident(&rm.base_table().name);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
@@ -1624,7 +1624,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let hist = rm
             .find_table(fhir_mssql_map::model::TableKind::History)
             .map(|(_, t)| quote_ident(&t.name))
@@ -1729,7 +1729,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = quote_ident(&rm.base_table().name);
         let (s, hist) = self.hist_target(rtype)?;
         let ts = utc_micros(std::time::SystemTime::now());
@@ -1983,7 +1983,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = quote_ident(&rm.base_table().name);
         let (s, hist) = self.hist_target(rtype)?;
         let mut conn = self.pool.get().await.map_err(pool_err)?;
@@ -2366,7 +2366,7 @@ impl MsSqlStore {
             .map
             .resources
             .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported(format!("unknown resource type {rtype}")))?;
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let q = crate::mssql_search::build_search_sql(
             &self.map, rm, params, count, offset, sort, after_id,
         )?;

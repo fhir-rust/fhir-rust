@@ -11,7 +11,7 @@ This chapter previously described a `fhir-sqlite serve` process: bind
 addresses, a trusted-proxy header scheme, `/metrics`, an `--audit-mode` flag.
 None of that exists in this crate (`C0.17`, `C0.18`). If you are building a
 server over this library, that surface belongs to it — see
-[`fhir-loco`](../../../fhir-loco/) — not to `fhir-sqlite`.
+[`fhir-axum`](../../../fhir-axum/) — not to `fhir-sqlite`.
 
 ## What `fhir-sqlite` guarantees, unconditionally
 
@@ -91,7 +91,7 @@ does not.
 | --- | --- | --- |
 | SHA-256 + SHA3-256 digests (unkeyed) | Careless or unaware modification: a migration, a stray `UPDATE`, a row restored from the wrong backup. Two unrelated design families (Merkle–Damgård vs. sponge), so one cryptanalytic advance cannot take both. | An attacker with SQL write access who knows the pre-image format — it is public and the digests are unkeyed, so they can recompute a matching one. |
 | `HMAC-SHA-256` tag (opt-in, see above) | Forgery: producing a valid tag needs the key, which is never written to the database. | A row being **deleted** outright — a tag proves nothing about a row that is simply gone. |
-| An external witness | Truncation and wholesale deletion — a chain missing its last version verifies perfectly, because nothing left behind refers to what was removed. | **Nothing here does this yet.** There is no `chain_witness` function in this port (`M3.16c`: sqlite emits a checkpoint but has no dedicated witness digest), and no `resign_history` (`M3.16d`). Both are `—` in the [conformance matrix](../../../spec/databases/conformance-matrix.md). `emit_checkpoint`'s log line is the closest thing available today, and it only helps if it ships somewhere the database cannot reach. |
+| An external witness | Truncation and wholesale deletion — a chain missing its last version verifies perfectly, because nothing left behind refers to what was removed. | Comparing `store.chain_witness()` (`M3.16c`) or shipped `emit_checkpoint` log lines (`witness=…`) against an off-box record detects truncation; `store.resign_history()` (`M3.16d`) counter-signs all history under a new key when retiring a compromised one. Both assume the witness/log destination cannot be rewritten by whoever compromised the database. |
 
 ## What this library does not do at all
 

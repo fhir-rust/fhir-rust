@@ -59,7 +59,7 @@ parameter list:
 | keyset paging | `after_id: Option<&str>` on `search_page`, with no sort, `_id` or `-_id` only; any other sort with a cursor is refused (`P6.3a`) |
 
 There is no ceiling on `count` enforced here — `search_page` binds whatever
-`i64` it is given. A caller exposing this over HTTP (`fhir-loco`, or your own
+`i64` it is given. A caller exposing this over HTTP (`fhir-axum`, or your own
 service) is where a request-size limit belongs, the same way the
 [trust boundary](trust-boundary.md) draws that line for every other
 perimeter concern.

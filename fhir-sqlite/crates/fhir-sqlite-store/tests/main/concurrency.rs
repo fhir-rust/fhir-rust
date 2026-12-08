@@ -805,3 +805,122 @@ async fn a_total_agrees_with_its_page_under_concurrent_writes() {
         torn.first()
     );
 }
+
+fn observation_for(id: &str, patient_id: &str, n: usize) -> Value {
+    json!({
+        "resourceType": "Observation",
+        "id": id,
+        "status": "final",
+        "code": { "coding": [{ "system": "http://loinc.org", "code": format!("gen-{n}") }] },
+        "subject": { "reference": format!("Patient/{patient_id}") },
+        "valueString": format!("Gen-{n}")
+    })
+}
+
+fn obs_generation(o: &Value) -> Option<usize> {
+    o.get("valueString")?
+        .as_str()?
+        .strip_prefix("Gen-")?
+        .parse()
+        .ok()
+}
+
+/// R4.5 + M14.19a + F-163: a multi-resource `transact_audited` batch commits in
+/// one `BEGIN IMMEDIATE` transaction and `get_all` reads in one deferred WAL
+/// snapshot, so a second handle racing writes never observes Patient at
+/// generation `k` beside Observation at generation `k + 1`.
+#[tokio::test]
+async fn transact_bundles_are_atomic_across_handles_under_concurrent_get_all() {
+    use fhir_sqlite_store::TxOp;
+
+    let Some((writer, db)) = fresh("tx-iso").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    writer
+        .transact(&[
+            TxOp::Put {
+                resource: patient("p", 0),
+                expected: Some(0),
+            },
+            TxOp::Put {
+                resource: observation_for("obs", "p", 0),
+                expected: Some(0),
+            },
+        ])
+        .await
+        .expect("seed bundle");
+
+    let reader = second_handle(&db).await;
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let audit = Audit::cli();
+
+    let writer_task = tokio::spawn({
+        let (writer, barrier, done, audit) =
+            (writer.clone(), barrier.clone(), done.clone(), audit.clone());
+        async move {
+            barrier.wait().await;
+            for k in 1..=60usize {
+                writer
+                    .transact_audited(
+                        &[
+                            TxOp::Put {
+                                resource: patient("p", k),
+                                expected: Some(i64::try_from(k).expect("version")),
+                            },
+                            TxOp::Put {
+                                resource: observation_for("obs", "p", k),
+                                expected: Some(i64::try_from(k).expect("version")),
+                            },
+                        ],
+                        &audit,
+                    )
+                    .await
+                    .expect("atomic bundle update");
+            }
+            done.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+
+    barrier.wait().await;
+    let mut seen_versions = std::collections::BTreeSet::new();
+    let mut skewed = Vec::new();
+    let keys = vec![
+        ("Patient".to_string(), "p".to_string()),
+        ("Observation".to_string(), "obs".to_string()),
+    ];
+    while !done.load(std::sync::atomic::Ordering::SeqCst) || seen_versions.len() < 2 {
+        let pair = reader.get_all(&keys).await.expect("get_all");
+        assert_eq!(pair.len(), 2);
+        let pat = pair[0].as_ref().expect("Patient/p present");
+        let obs = pair[1].as_ref().expect("Observation/obs present");
+        assert_coherent(&pat.resource);
+        let p_gen = generation(&pat.resource).expect("patient generation");
+        let o_gen = obs_generation(&obs.resource).expect("obs generation");
+        seen_versions.insert(pat.version_id);
+        if p_gen != o_gen || pat.version_id != obs.version_id {
+            skewed.push((p_gen, pat.version_id, o_gen, obs.version_id));
+        }
+        tokio::task::yield_now().await;
+    }
+
+    writer_task.await.expect("writer task");
+    assert!(
+        seen_versions.len() > 1,
+        "reader and writer never overlapped: {seen_versions:?}"
+    );
+    assert!(
+        skewed.is_empty(),
+        "get_all observed torn cross-resource transaction {} times: {:?}",
+        skewed.len(),
+        skewed.first()
+    );
+    assert!(
+        writer
+            .verify_audit()
+            .await
+            .expect("verify audit")
+            .is_empty()
+    );
+}

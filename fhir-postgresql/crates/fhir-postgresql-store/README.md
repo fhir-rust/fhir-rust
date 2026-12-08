@@ -38,7 +38,7 @@ let hits = store.search("Patient", &[("name".into(), "aero".into())], 50, 0).awa
 
 ## What is implemented
 
-every operation in the core, including the three no other port has: `transact_audited`, `chain_witness`, `resign_history`.
+every operation in the core, including `transact_audited`, `chain_witness`, and `resign_history` (shared with `fhir-sqlite`).
 
 ## Operations
 

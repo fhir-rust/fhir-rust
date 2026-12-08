@@ -976,3 +976,47 @@ async fn a_write_during_a_reshred_is_not_undone() {
     let got = probe.get("Patient", "zz").await.expect("get").expect("zz");
     assert_eq!(got["multipleBirthBoolean"], false, "the write was undone");
 }
+
+/// F-132: a failed `FOR UPDATE` row lock during a re-shred upgrade must fail
+/// the upgrade rather than reading like a disappeared resource.
+#[tokio::test]
+async fn a_failed_reshred_lock_stops_the_upgrade() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(store) = connect(full.clone()).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    let doc = json!({"resourceType": "Patient", "id": "lock-err", "multipleBirthBoolean": true});
+    store
+        .put(&doc, &fhir_oracle_store::Audit::default())
+        .await
+        .expect("seed");
+    store
+        .exec_raw("ALTER TABLE \"R5\".\"patient\" RENAME COLUMN \"last_updated\" TO \"moved_lu\"")
+        .await
+        .expect("rename last_updated");
+    drop(store);
+
+    let moved = connect(with_multiple_birth_moved(&full))
+        .await
+        .expect("credentials vanished mid-test");
+    let err = moved
+        .upgrade_with(
+            "moved-sum",
+            fhir_oracle_store::UpgradeOpts {
+                allow_destructive: true,
+                reshred_moved: true,
+            },
+        )
+        .await;
+    assert!(
+        err.is_err(),
+        "re-shred FOR UPDATE failure must propagate: {err:?}"
+    );
+    moved.drop_schema().await.expect("drop");
+}

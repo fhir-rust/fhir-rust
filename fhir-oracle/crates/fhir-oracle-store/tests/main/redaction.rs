@@ -1,0 +1,245 @@
+//! Redaction (spec T11.7, O10.2), ported from the PostgreSQL/SQLite suites.
+//!
+//! Two promises asserted directly: tracing logs do not carry resource content,
+//! and errors from invalid writes or searches describe the rule/parameter
+//! without echoing submitted PHI values.
+//!
+//! `offline_rejected_shreds_and_search_errors_never_echo_or_log_phi` exercises
+//! shredding and SQL query construction with no Oracle server required; the live
+//! `OracleStore` tests run when Oracle test credentials are configured.
+
+use std::sync::{Arc, Mutex};
+
+use fhir_oracle_map::model::RelMap;
+use fhir_oracle_store::StoreError;
+use fhir_oracle_store::oracle::OracleStore;
+use fhir_oracle_store::oracle_search::build_search_sql;
+use serde_json::json;
+
+use crate::common;
+
+/// A distinctive value planted in synthetic resources. If it appears in a log
+/// line or error diagnostic, something is leaking submitted content.
+const MARKER: &str = "Zzyzxbergenstein";
+
+fn relmap() -> Arc<RelMap> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-oracle-map/assets/fhir-oracle-relmap-r5.json.gz");
+    let bytes = std::fs::read(path).expect("r5 relmap asset");
+    Arc::new(RelMap::from_gz_bytes(&bytes).expect("decode r5 relmap"))
+}
+
+fn sampled(schema: &str) -> Arc<RelMap> {
+    let mut m = (*relmap()).clone();
+    m.resources.retain(|k, _| k == "Patient");
+    m.schema = schema.to_string();
+    Arc::new(m)
+}
+
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("lock").extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().expect("lock")).into_owned()
+    }
+}
+
+#[test]
+fn offline_rejected_shreds_and_search_errors_never_echo_or_log_phi() {
+    let map = relmap();
+    let rm = map.resources.get("Patient").expect("Patient in RelMap");
+
+    let sink = Captured::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    for bad in [
+        json!({
+            "resourceType": "Patient",
+            "id": "redact-offline-1",
+            "name": [{"family": MARKER, "notAnElement": MARKER}]
+        }),
+        json!({
+            "resourceType": "Patient",
+            "id": "redact-offline-2",
+            "birthDate": MARKER
+        }),
+        json!({
+            "resourceType": MARKER,
+            "id": "redact-offline-3"
+        }),
+        json!({
+            "resourceType": "Patient",
+            "id": "redact-offline-4",
+            "_name": [{"id": MARKER}]
+        }),
+    ] {
+        let err = fhir_oracle_map::shred::shred(rm, &bad)
+            .expect_err("invalid FHIR payload must be rejected");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains(MARKER),
+            "shred error echoed submitted PHI: {msg}"
+        );
+    }
+
+    for (name, val) in [
+        ("active:not", MARKER),
+        ("unknownParam", MARKER),
+        ("_lastUpdated", MARKER),
+        ("birthdate", "ap2026-01-01"),
+        ("family:bogus", MARKER),
+    ] {
+        let err = build_search_sql(
+            &map,
+            rm,
+            &[(name.to_string(), val.to_string())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .map(|_| ())
+        .expect_err("unsupported query must refuse");
+        let msg = err.to_string();
+        assert!(
+            !msg.contains(MARKER),
+            "search error for {name} echoed submitted PHI: {msg}"
+        );
+    }
+
+    const SENTINEL: &str = "oracle-offline-redaction-sink-alive";
+    tracing::info!(target: "redaction_test", "{SENTINEL}");
+    let logged = sink.text();
+    assert!(
+        logged.contains(SENTINEL),
+        "log sink captured nothing; redaction assertion would be vacuous (T11.12)"
+    );
+    assert!(
+        !logged.contains(MARKER),
+        "tracing output leaked PHI marker:\n{logged}"
+    );
+}
+
+#[tokio::test]
+async fn phi_reaches_neither_the_log_nor_the_error() {
+    let Some((user, password, connect)) = crate::live::creds() else {
+        assert!(
+            !common::require_db(),
+            "Oracle test credentials are required"
+        );
+        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
+        return;
+    };
+    let map = sampled(&user);
+    let store = OracleStore::connect(&user, &password, &connect, map)
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("redaction-checksum").await.expect("init");
+
+    let sink = Captured::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let audit = fhir_oracle_store::Audit::default();
+    let patient = json!({
+        "resourceType": "Patient",
+        "id": "redact-1",
+        "active": true,
+        "name": [{"family": MARKER, "given": [MARKER]}],
+        "telecom": [{"system": "phone", "value": "555-0100"}]
+    });
+    store.put(&patient, &audit).await.expect("create");
+    store.get("Patient", "redact-1").await.expect("read");
+    store
+        .search(
+            "Patient",
+            &[("family".to_string(), MARKER.to_string())],
+            10,
+            0,
+        )
+        .await
+        .expect("search");
+    store.history("Patient", "redact-1").await.expect("history");
+    store
+        .delete("Patient", "redact-1", &audit)
+        .await
+        .expect("delete");
+    store.drop_schema().await.expect("drop");
+
+    const SENTINEL: &str = "oracle-redaction-test-sink-alive";
+    tracing::info!(target: "redaction_test", "{SENTINEL}");
+    let logged = sink.text();
+    assert!(
+        logged.contains(SENTINEL),
+        "log sink captured nothing, so this test proves nothing (T11.12)"
+    );
+    assert!(
+        !logged.contains(MARKER),
+        "a log line carried resource content:\n{logged}"
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_write_names_the_path_without_echoing_the_value() {
+    let Some((user, password, connect)) = crate::live::creds() else {
+        assert!(
+            !common::require_db(),
+            "Oracle test credentials are required"
+        );
+        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
+        return;
+    };
+    let map = sampled(&user);
+    let store = OracleStore::connect(&user, &password, &connect, map)
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("redaction-checksum").await.expect("init");
+
+    let bad = json!({
+        "resourceType": "Patient",
+        "id": "redact-2",
+        "name": [{"family": MARKER, "notAnElement": MARKER}]
+    });
+    let err = store
+        .put(&bad, &fhir_oracle_store::Audit::default())
+        .await
+        .expect_err("an unknown element must be rejected, never silently dropped");
+    let msg = err.to_string();
+
+    assert!(
+        msg.contains("notAnElement"),
+        "the error should name the offending path: {msg}"
+    );
+    assert!(
+        !msg.contains(MARKER),
+        "the error echoed the submitted value: {msg}"
+    );
+    assert!(
+        matches!(err, StoreError::Shred(_)),
+        "a rejected resource is a shred error, not a database error: {err:?}"
+    );
+    store.drop_schema().await.expect("drop");
+}

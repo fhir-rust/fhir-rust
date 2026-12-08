@@ -12,6 +12,18 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.9 — 2026-12-08
+
+- **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
+  for unknown resource types and shared-core `shred::shred` (`resourceType`
+  mismatch) no longer echo submitted values.
+- **Fixed:** `MySqlStore::put`, `delete`, and upgrade `reshred_moved` retry
+  bounded InnoDB deadlocks (`ERROR 1213` / SQLSTATE `40001`) caused by
+  cascading child-table deletes across concurrent writers.
+- **Changed:** updated `fhir-store` dependency to `0.3.9`.
+- **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
+  `L15a`) to `search_semantics.rs` (awaits live MySQL execution).
+
 ## 0.6.8 — 2026-12-07
 
 Tests only: sub-day date searches against a date column (**F-157**). This port

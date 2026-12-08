@@ -24,6 +24,19 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.10 — 2026-12-08
+
+- **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
+  for unknown resource types and shared-core `shred::shred` (`resourceType`
+  mismatch) no longer echo submitted values; resolved remaining rustdoc
+  intra-doc link warnings across `-map` and `-gen`.
+- **Fixed** (**F-157** follow-up, `P6.2i`): point `DATETIME2(6)` (`Timestamptz`)
+  columns are no longer wrapped in redundant `CAST(... AS DATETIME2(6))`
+  expressions during sub-day searches, and `DATE` columns are cast at most once.
+- **Changed:** updated `jiff` to `1.1` and `fhir-store` to `0.3.9`.
+- **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
+  `L15a`) to `search_semantics.rs` (awaits live SQL Server execution).
+
 ## 0.6.9 — 2026-12-07
 
 **Fixed** (**F-157**, `P6.2i`): a date search with a time of day no longer cuts it

@@ -116,7 +116,7 @@ async fn rejected_requests_are_typed_and_write_nothing() {
 
     let unknown = |e: StoreError| {
         assert!(
-            matches!(&e, StoreError::Unsupported(m) if m == "unknown resource type Nope"),
+            matches!(&e, StoreError::Unsupported(m) if m == "unknown resource type"),
             "{e:?}"
         );
     };

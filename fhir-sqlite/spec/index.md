@@ -35,7 +35,7 @@ Summarized from the annex; the annex governs.
 | `ords` binding (`M3.4a`) | `TEXT` holding the shared array literal (`M14.6`–`M14.8`) |
 | Index limits (`P6.4a`) | no key-length cap; not applicable |
 | Transport (`O10.7`) | **not applicable** — embedded, no connection. The obligation is at-rest: file permissions and storage encryption |
-| Unmet core requirements | `M3.16c`/`M3.16d` (no `chain_witness`/`resign`). `O10.4a` is now met: `upgrade` + `backfill_norm` exist (**F-15** closed here) |
+| Unmet core requirements | `export` (store); `transact` / `transact_audited`, `M3.16c`/`M3.16d` (`chain_witness`, `resign_history`), and `O10.4a` (`upgrade`, `backfill_norm`, **F-15**) are now met |
 
 The annex's own account of why the port is easier than it looks is worth keeping
 in view: `gen`, `shred`, `reconstruct`, `value`, `fold`, and `model` do not
@@ -47,17 +47,11 @@ emit SQL. That is `X15.1` stated from the other direction.
 From `tasks.md`, and reflected in the
 [conformance matrix](../../spec/databases/conformance-matrix.md):
 
-- `transact_audited` returns `Unsupported`. This is the correct answer, not a
-  stub: a FHIR® transaction Bundle is atomic by definition and a compensating
-  unwind is not — readers between ops observe a half-applied bundle, and a
-  process dying mid-unwind leaves partial state permanently. Doing it properly
-  needs `put` and `delete` split so their bodies run inside a caller-supplied
-  `BEGIN IMMEDIATE`.
-- `resign_history`, `chain_witness`, and `export` are unimplemented; each
-  fails saying so rather than pretending. `init --upgrade` is no longer
-  among them: `SqliteStore::upgrade` (`sqlite.rs:390`) and `backfill_norm`
-  (`:632`) exist, live-verified by 8 tests in `tests/upgrade.rs` (`O10.4a`;
-  the matrix row is `•`).
+- Store-level `export` is unimplemented (`fhir-axum` serves `$export`).
+  `transact` / `transact_audited` (atomic `BEGIN IMMEDIATE` multi-op bundles),
+  `chain_witness` (`M3.16c`), `resign_history` (`M3.16d`), and `init --upgrade`
+  (`SqliteStore::upgrade` + `backfill_norm`, `O10.4a`) are implemented and
+  verified in `tests/upgrade.rs`, `tests/sqlite_store.rs`, and `tests/concurrency.rs`.
 - `ColTy::Numeric` has no derived `_sort` companion yet, so numeric range search
   works via `CAST(… AS REAL)` — correct, but it gives up the index.
 - The book teaches PostgreSQL's `ords[1]` subscript idiom, which a `TEXT` column

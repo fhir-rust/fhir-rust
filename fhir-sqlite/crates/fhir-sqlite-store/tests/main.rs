@@ -5,6 +5,8 @@
 mod concurrency;
 #[path = "main/history_page.rs"]
 mod history_page;
+#[path = "main/implementation_guides.rs"]
+mod implementation_guides;
 #[path = "main/redaction.rs"]
 mod redaction;
 #[path = "main/roundtrip_types.rs"]
