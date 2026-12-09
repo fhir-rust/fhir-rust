@@ -516,6 +516,7 @@ fn value_set(release: &Terminology, url: &str, expansion: &Expansion) -> Value {
         "url": url,
         "status": "active",
         "expansion": {
+            "identifier": format!("urn:uuid:{}", uuid::Uuid::new_v4()),
             "timestamp": jiff::Timestamp::now().to_string(),
             "total": expansion.total,
             "offset": expansion.offset,

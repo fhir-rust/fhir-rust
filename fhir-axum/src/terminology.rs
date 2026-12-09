@@ -9,11 +9,14 @@
 //! this is (`version`), and which language refset stands for the display
 //! language.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
 
 use jiff::civil::Date;
+use snomed::core::constants::MODULE_DEPENDENCY_REFSET;
 use snomed::core::sctid::{ComponentType, SctId};
+use snomed::core::time::EffectiveTime;
 use snomed::rf2::ReleaseType;
 use snomed::store::{SnapshotStore, SnapshotStoreBuilder};
 
@@ -31,6 +34,124 @@ pub struct Terminology {
     /// only when it equals this (`SV2.20`).
     pub version: Option<String>,
     pub language_refset: Option<SctId>,
+}
+
+/// An edition module and release date uniquely identified from RF2
+/// `ModuleDependency` (`900000000000534007`) Snapshot rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedEdition {
+    pub module_id: SctId,
+    pub effective_time: EffectiveTime,
+    pub version_uri: String,
+}
+
+/// What [`SnapshotStore`] metadata alone proves about the loaded archive's
+/// SNOMED CT edition and version URI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseIdentity {
+    Identified(DetectedEdition),
+    InsufficientEvidence(&'static str),
+}
+
+/// Comparison of an operator-supplied `FHIR_AXUM_SNOMED_VERSION` URI
+/// against the edition metadata present in [`SnapshotStore`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionEvidence {
+    Match(DetectedEdition),
+    Contradiction {
+        configured: String,
+        detected: DetectedEdition,
+    },
+    InsufficientEvidence {
+        configured: Option<String>,
+        reason: &'static str,
+    },
+}
+
+/// Inspect active `ModuleDependency` (`900000000000534007`) rows in `store`
+/// to determine whether the loaded Snapshot uniquely identifies one edition
+/// module and release date.
+pub fn detect_release_identity(store: &SnapshotStore) -> ReleaseIdentity {
+    // `SnapshotStore::module_dependency_members(MODULE_DEPENDENCY_REFSET, target)`
+    // indexes active rows by `(core.refset_id, core.referenced_component_id)` —
+    // the depended-on target module — rather than `core.module_id`, while
+    // `refset_members` yields every distinct target module in that refset.
+    let mut sources: BTreeMap<SctId, BTreeSet<EffectiveTime>> = BTreeMap::new();
+    let mut depended_on: BTreeSet<SctId> = BTreeSet::new();
+
+    for target in store.refset_members(MODULE_DEPENDENCY_REFSET) {
+        for row in store.module_dependency_members(MODULE_DEPENDENCY_REFSET, target) {
+            sources
+                .entry(row.core.module_id)
+                .or_default()
+                .insert(row.source_effective_time);
+            if row.core.module_id != row.core.referenced_component_id {
+                depended_on.insert(row.core.referenced_component_id);
+            }
+        }
+    }
+
+    if sources.is_empty() {
+        return ReleaseIdentity::InsufficientEvidence(
+            "no active ModuleDependency rows in SnapshotStore",
+        );
+    }
+
+    let top: Vec<(&SctId, &BTreeSet<EffectiveTime>)> = sources
+        .iter()
+        .filter(|(module_id, _)| !depended_on.contains(module_id))
+        .collect();
+
+    match top.as_slice() {
+        [] => ReleaseIdentity::InsufficientEvidence(
+            "cyclic ModuleDependency graph with no unreferenced top module",
+        ),
+        [(&module_id, times)] => {
+            if times.len() != 1 {
+                return ReleaseIdentity::InsufficientEvidence(
+                    "conflicting active sourceEffectiveTime values on top module",
+                );
+            }
+            let effective_time = *times.iter().next().expect("len == 1");
+            let version_uri =
+                format!("http://snomed.info/sct/{module_id}/version/{effective_time}");
+            ReleaseIdentity::Identified(DetectedEdition {
+                module_id,
+                effective_time,
+                version_uri,
+            })
+        }
+        _ => ReleaseIdentity::InsufficientEvidence(
+            "multiple independent top modules in ModuleDependency",
+        ),
+    }
+}
+
+/// Compare an optional `FHIR_AXUM_SNOMED_VERSION` URI against what
+/// [`detect_release_identity`] can prove from `store`.
+pub fn check_version_evidence(
+    store: &SnapshotStore,
+    configured_version: Option<&str>,
+) -> VersionEvidence {
+    match (detect_release_identity(store), configured_version) {
+        (ReleaseIdentity::InsufficientEvidence(reason), cfg) => {
+            VersionEvidence::InsufficientEvidence {
+                configured: cfg.map(str::to_owned),
+                reason,
+            }
+        }
+        (ReleaseIdentity::Identified(_), None) => VersionEvidence::InsufficientEvidence {
+            configured: None,
+            reason: "no FHIR_AXUM_SNOMED_VERSION configured",
+        },
+        (ReleaseIdentity::Identified(detected), Some(cfg)) if cfg == detected.version_uri => {
+            VersionEvidence::Match(detected)
+        }
+        (ReleaseIdentity::Identified(detected), Some(cfg)) => VersionEvidence::Contradiction {
+            configured: cfg.to_owned(),
+            detected,
+        },
+    }
 }
 
 static TERMINOLOGY: OnceLock<Terminology> = OnceLock::new();

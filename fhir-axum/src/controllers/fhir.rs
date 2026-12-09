@@ -1204,6 +1204,158 @@ mod page_count_tests {
         check!(r5, "fhir-sqlite-relmap-r5.json.gz");
     }
 
+    type TermOpSet = std::collections::BTreeSet<(String, String)>;
+
+    fn parse_guide_terminology_ops(markdown: &str) -> (TermOpSet, TermOpSet) {
+        let mut served = TermOpSet::new();
+        let mut unserved = TermOpSet::new();
+        let mut in_ops = false;
+        for line in markdown.lines() {
+            if let Some(h) = line.strip_prefix("## ") {
+                in_ops = h.trim() == "Operations";
+                continue;
+            }
+            if !in_ops || !line.starts_with('|') {
+                continue;
+            }
+            let cols: Vec<&str> = line.split('|').map(str::trim).collect();
+            if cols.len() < 3 || cols[1] == "Operation" || cols[1].starts_with("---") {
+                continue;
+            }
+            let status = cols[2];
+            if !matches!(status, "•" | "~" | "—") {
+                continue;
+            }
+            let mut rest = cols[1];
+            let mut row_ops = Vec::new();
+            while let Some(open) = rest.find('`') {
+                let after = &rest[open + 1..];
+                let Some(close) = after.find('`') else {
+                    break;
+                };
+                let token = &after[..close];
+                if let Some((rtype, op)) = token.split_once("/$") {
+                    if matches!(rtype, "CodeSystem" | "ValueSet" | "ConceptMap") {
+                        row_ops.push((rtype.to_string(), op.to_string()));
+                    }
+                }
+                rest = &after[close + 1..];
+            }
+            if row_ops.is_empty() {
+                continue;
+            }
+            let target = if status == "—" {
+                &mut unserved
+            } else {
+                &mut served
+            };
+            target.extend(row_ops);
+        }
+        assert!(
+            served.is_disjoint(&unserved),
+            "guide classifies the same terminology op as both served and unserved: {:?}",
+            served.intersection(&unserved).collect::<Vec<_>>()
+        );
+        (served, unserved)
+    }
+
+    #[test]
+    fn terminology_support_table_agrees_with_capability_statement_loaded_and_unloaded() {
+        use std::collections::BTreeSet;
+        let doc = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../doc/fhir-feature-support.md"),
+        )
+        .expect("doc/fhir-feature-support.md");
+        let (served, unserved) = parse_guide_terminology_ops(&doc);
+        assert!(unserved.contains(&("CodeSystem".into(), "validate-code".into())));
+        assert!(unserved.contains(&("ValueSet".into(), "validate-code".into())));
+        assert!(unserved.contains(&("ConceptMap".into(), "translate".into())));
+
+        let load_narrowed = |asset: &str| {
+            let bytes = std::fs::read(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../fhir-sqlite/crates/fhir-sqlite-map/assets")
+                    .join(asset),
+            )
+            .expect("asset");
+            let mut map = fhir_sqlite_map::model::RelMap::from_gz_bytes(&bytes).expect("relmap");
+            map.resources.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "CodeSystem" | "ValueSet" | "ConceptMap" | "Patient"
+                )
+            });
+            map
+        };
+
+        let declared_term_ops = |map: &fhir_sqlite_map::model::RelMap, loaded: bool| {
+            let stmt = capability_statement(map, loaded, "2026-12-09T00:00:00Z");
+            let mut ops = BTreeSet::new();
+            for r in stmt["rest"][0]["resource"].as_array().expect("resources") {
+                let rtype = r["type"].as_str().unwrap_or_default();
+                if matches!(rtype, "CodeSystem" | "ValueSet" | "ConceptMap") {
+                    for op in r["operation"].as_array().into_iter().flatten() {
+                        ops.insert((
+                            rtype.to_string(),
+                            op["name"].as_str().expect("op name").to_string(),
+                        ));
+                    }
+                }
+            }
+            ops
+        };
+
+        for asset in [
+            "fhir-sqlite-relmap-r4.json.gz",
+            "fhir-sqlite-relmap-r5.json.gz",
+        ] {
+            let map = load_narrowed(asset);
+            assert!(
+                declared_term_ops(&map, false).is_empty(),
+                "{asset}: unloaded server must declare zero terminology ops"
+            );
+            let declared_loaded = declared_term_ops(&map, true);
+            assert_eq!(
+                declared_loaded, served,
+                "{asset}: loaded server ops must match guide served row"
+            );
+            assert!(declared_loaded.is_disjoint(&unserved));
+        }
+
+        // STU3 hoists resource operations onto rest[0].operation as References.
+        let r3 = load_narrowed("fhir-sqlite-relmap-r3.json.gz");
+        let r3_op_names = |loaded: bool| -> BTreeSet<String> {
+            capability_statement(&r3, loaded, "2026-12-09T00:00:00Z")["rest"][0]["operation"]
+                .as_array()
+                .expect("r3 rest operations")
+                .iter()
+                .filter_map(|o| o["name"].as_str().map(str::to_string))
+                .collect()
+        };
+        assert_eq!(r3_op_names(false), BTreeSet::from(["export".to_string()]));
+        let mut want_r3: BTreeSet<String> = served.iter().map(|(_, op)| op.clone()).collect();
+        want_r3.insert("export".to_string());
+        assert_eq!(r3_op_names(true), want_r3);
+
+        // Mutation check (T11.10 / FerroTERM task 2): dropping CodeSystem/$subsumes
+        // or promoting $validate-code in the guide breaks bidirectional equality.
+        let r5 = load_narrowed("fhir-sqlite-relmap-r5.json.gz");
+        let declared_r5 = declared_term_ops(&r5, true);
+        let dropped_subsumes = doc.replace("`CodeSystem/$subsumes`, ", "");
+        assert_ne!(
+            parse_guide_terminology_ops(&dropped_subsumes).0,
+            declared_r5
+        );
+        let promoted_validate = doc.replace(
+            "| `CodeSystem/$validate-code`, `ValueSet/$validate-code`, `ConceptMap/$translate` | — |",
+            "| `CodeSystem/$validate-code`, `ValueSet/$validate-code`, `ConceptMap/$translate` | ~ |",
+        );
+        assert_ne!(
+            parse_guide_terminology_ops(&promoted_validate).0,
+            declared_r5
+        );
+    }
+
     #[test]
     fn stored_history_stamps_become_instants() {
         for (stored, wanted) in [

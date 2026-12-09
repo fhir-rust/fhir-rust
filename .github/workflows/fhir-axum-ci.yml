@@ -18,6 +18,8 @@ on:
       - 'fhir-store/**'
       # The release models /metadata is checked against (F-126).
       - 'fhir/**'
+      # Metadata is checked against this table (U11a, FerroTERM task 2).
+      - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
   pull_request:
     paths:
@@ -27,6 +29,8 @@ on:
       - 'fhir-store/**'
       # The release models /metadata is checked against (F-126).
       - 'fhir/**'
+      # Metadata is checked against this table (U11a, FerroTERM task 2).
+      - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
   workflow_dispatch:
 

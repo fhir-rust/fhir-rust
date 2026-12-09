@@ -2642,8 +2642,7 @@ async fn metadata_and_feature_support_doc_agree() {
         assert!(pat_params.contains("_id"));
         assert!(pat_params.contains("_lastUpdated"));
 
-        // 4. Operations table agrees with CapabilityStatement operations
-        //    (when terminology RF2 is unconfigured in this binary).
+        // 4. Operations table agrees with CapabilityStatement operations.
         assert_eq!(row_status("Operations", "`$export` (system", 1), "~");
         assert!(sys_ops.contains("export"));
         assert_eq!(row_status("Operations", "`Patient/$export`", 1), "—");
@@ -2652,6 +2651,23 @@ async fn metadata_and_feature_support_doc_agree() {
         assert!(!res_ops.contains(&("Patient", "everything")));
         assert_eq!(row_status("Operations", "`$validate`", 1), "—");
         assert!(!sys_ops.contains("validate"));
+        assert_eq!(row_status("Operations", "`CodeSystem/$lookup`", 1), "~");
+        assert_eq!(
+            row_status("Operations", "`CodeSystem/$validate-code`", 1),
+            "—"
+        );
+        assert!(!res_ops.contains(&("CodeSystem", "validate-code")));
+        assert!(!res_ops.contains(&("ValueSet", "validate-code")));
+        assert!(!res_ops.contains(&("ConceptMap", "translate")));
+        if fhir_axum::terminology::get().is_some() {
+            assert!(res_ops.contains(&("CodeSystem", "lookup")));
+            assert!(res_ops.contains(&("CodeSystem", "subsumes")));
+            assert!(res_ops.contains(&("ValueSet", "expand")));
+        } else {
+            assert!(!res_ops.contains(&("CodeSystem", "lookup")));
+            assert!(!res_ops.contains(&("CodeSystem", "subsumes")));
+            assert!(!res_ops.contains(&("ValueSet", "expand")));
+        }
     })
     .await;
 }

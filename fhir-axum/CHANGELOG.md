@@ -43,17 +43,31 @@ surface — it inherited the name `fhir-store` briefly before being renamed
   codes (`required`, `value`, `invariant`, `structure`) without echoing submitted
   values (`SV2.7`), verified by
   `validation_and_identity_failures_carry_fhirpath_expression_and_issue_code`.
-- **Changed:** updated `fhir` (`4.2.10`), `fhir-sqlite` (`0.6.11`), and
-  `fhir-postgresql` (`0.6.10`) dependencies, and updated the `SV2.18` `POST
-  /{version}` `501` `transaction` Bundle refusal text and spec note so it cites
-  unbuilt HTTP Bundle entry dispatch rather than claiming `SqliteStore::transact_audited`
-  is unsupported.
-- **Tests** (`SV2.15a`, `M3.18`): added multi-process `$export` orphan cleanup
-  across a real OS process restart (`tests/export_restart.rs`), end-to-end
-  HTTP `purge` boundary verification (`tests/purge_surface.rs`), the synthetic
-  clinical-safety acceptance suite (`tests/clinical_acceptance.rs`), and CLI /
-  empty-mount / export / terminology error-path tests (`tests/cli.rs`,
-  `export.rs`, `terminology.rs`).
+- **Fixed** (`SV2.20`, **F-164**): `ValueSet/$expand` now emits
+  `expansion.identifier` (`urn:uuid:…`, required `1..1` in STU3 and `0..1` in
+  R4/R5), verified against `fhir::{r3,r4,r5}::resources::ValueSet` alongside
+  R3/R4 omission of R5-only `$lookup` `definition`.
+- **Changed:** updated `jiff` (`1.1`), `serde` (`1.0.230`), `fhir` (`4.2.10`),
+  `fhir-sqlite` (`0.6.11`), and `fhir-postgresql` (`0.6.10`) dependencies, and
+  updated the `SV2.18` `POST /{version}` `501` `transaction` Bundle refusal
+  text and spec note so it cites unbuilt HTTP Bundle entry dispatch rather than
+  claiming `SqliteStore::transact_audited` is unsupported.
+- **Added** (`SV2.20`): added pure RF2 release-identity inspection
+  (`terminology::detect_release_identity` and `check_version_evidence` over
+  active `ModuleDependency` `900000000000534007` rows) without altering
+  existing `SV2.20` startup behavior.
+- **Tests** (`SV2.15a`, `M3.18`, `SV2.20`): added multi-process `$export`
+  orphan cleanup across a real OS process restart (`tests/export_restart.rs`),
+  end-to-end HTTP `purge` boundary verification (`tests/purge_surface.rs`), the
+  synthetic clinical-safety acceptance suite (`tests/clinical_acceptance.rs`),
+  loaded/unloaded bidirectional terminology support drift checks in `fhir.rs`,
+  multi-release `R3`/`R4`/`R5` terminology wire-contract tests
+  (`tests/terminology_releases.rs`, mutation-verified), three-outcome SNOMED CT®
+  release-identity fixture tests (`tests/terminology_identity.rs`,
+  mutation-verified), deterministic two-size `$expand` paging correctness and
+  release benchmark suite (`tests/terminology_bench.rs`), and CLI / empty-mount
+  / export / terminology error-path tests (`tests/cli.rs`, `export.rs`,
+  `terminology.rs`).
 
 ## 0.4.1 — 2026-12-07
 
