@@ -245,6 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-164](#f-164) | Medium | `fhir-axum` `/r3/ValueSet/$expand` omitted `ValueSet.expansion.identifier` (`1..1` required in STU3), failing `fhir::r3::resources::ValueSet` deserialization (`SV2.20`) | **fixed** 2026-12-09 (`urn:uuid:...` emitted in `terminology::value_set` + `tests/terminology_releases.rs`) |
 | [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
 | [F-162](#f-162) | Medium | `fhir-store` `KeyRing::signing` returned `&keys[0]` even when loaded from retired keys only, allowing retired verification keys to sign new history rows (`M3.16b`, `M3.16d`) | **fixed** 2026-12-08 in `fhir-store` `0.3.9` (`has_signing` flag + subprocess `KeyRing::from_env` test) |
 | [F-161](#f-161) | Medium | `fhir-postgresql` `Store::rm` returned `StoreError::Other` (`500`) instead of `StoreError::Unsupported` (`400`) on unknown resource types (`SV2.4`, `SV2.16`), and all six stores + shredder echoed unknown resource types, `history_page` `_since`/`count`, and `resourceType` (`SV2.7`, `T11.7`) | **fixed** 2026-12-08 in all six ports and `fhir-axum`; SQLite verified in-process, live server-engine suites unrun offline |
@@ -6968,6 +6969,20 @@ deferred `unchecked_transaction()` in `SqliteStore::get_all`, verified by
 `concurrency::transact_bundles_are_atomic_across_handles_under_concurrent_get_all`
 (and mutation-verified under `T11.10`: reverting `get_all` to per-item
 `get_versioned` caused 5 cross-resource torn observations).
+
+## F-164
+
+Found in `fhir-axum` (`src/controllers/terminology.rs`, 2026-12-09): while
+adding multi-release wire-contract tests (`tests/terminology_releases.rs`),
+`r3_expand_checks_members_total_offset_and_refusals` failed deserializing
+`/r3/ValueSet/$expand` into `fhir::r3::resources::ValueSet` (`missing field
+identifier`). STU3 requires `ValueSet.expansion.identifier` (`1..1` `uri`),
+whereas R4 and R5 relax it to `0..1`.
+
+Fixed by emitting `"identifier": format!("urn:uuid:{}", uuid::Uuid::new_v4())`
+in `terminology::value_set` and documenting it under `SV2.20` in
+`fhir-axum/spec/02-endpoints.md`; verified across `/r3`, `/r4`, and `/r5` via
+typed deserialization and `Validate::validate`.
 
 ---
 

@@ -166,6 +166,14 @@ versions) in the same change.
       fixed `L15a` multilingual search/reconstruction (`closes F-103`),
       non-echoing error paths (`closes F-161`), and `RCA-ENF-7`
       `scripts/check-no-input-substitution.sh`.
+- [x] **Lockfile hygiene (`2026-12-09`) & FerroTERM public-support/multi-release terminology tasks (`spec/lessons/ferrohealth/tasks.md` #1–#3):**
+      updated `serde` to `1.0.230` (`1.0.229` yanked) and pinned
+      `serde_json >= 1.0.157` across all nine workspaces; split the
+      terminology row in `doc/fhir-feature-support.md`, added loaded/unloaded
+      bidirectional drift checks in `fhir-axum` + CI path filter, added
+      `fhir-axum/tests/terminology_releases.rs` (`10` R3/R4/R5 tests,
+      mutation-verified), and fixed missing STU3 `ValueSet.expansion.identifier`
+      (`SV2.20`, **F-164**).
 
 ## Next: where work stopped, 2026-12-07
 
@@ -855,13 +863,15 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       The first stale version of this very item ("audit/redaction/
       concurrency tests only in `fhir-postgresql`") was caught and corrected
       2026-08-26 while verifying PHI.md against the tree.
-      **Re-verified 2026-12-08:** `fhir-oracle` remains the only port missing
-      `redaction.rs`/`concurrency.rs`, `fhir-postgresql` remains the only port
-      with `audit.rs`/`chain_portability.rs`, five of six sit below Reference,
-      and stale claims about commit signing ("Nothing is signed" → commits/tags
-      signed since 2026-08-27 per `MAINTAINERS.md`), `purge` Rust API spelling
-      (`store.purge`), and optional `fhir-axum` read-only terminology operations
-      (`SV2.20`) were corrected in `PHI.md`.
+      **Re-verified 2026-12-09:** updated `PHI.md`'s uneven-test-depth bullet
+      to reflect that `fhir-oracle` now carries `redaction.rs` (offline shred/
+      search redaction passing unconditionally; live driver-trace capture and
+      `H5.4` racing writers awaiting live Oracle 26ai Free execution), that
+      `fhir-sqlite` covers the full `T11.8` set (including per-algorithm tamper
+      isolation, `chain_witness`, and `resign_history`), and that `fhir-mssql`
+      covers per-algorithm tamper isolation across all three signals; five of
+      six ports still sit below Reference, and commit signing (`2026-08-27`),
+      `store.purge`, and optional `SV2.20` terminology routes match the codebase.
 
 ### Outreach
 

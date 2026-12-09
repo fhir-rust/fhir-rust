@@ -22,6 +22,34 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-09 — `serde 1.0.230` / `serde_json 1.0.157` lockfile hygiene, STU3 `$expand` fix (F-164), terminology conformance/identity/benchmarks, & PHI/matrix limits refresh
+
+- **Dependencies & Lockfiles:** moved `fhir` (`4.2.10`) from yanked `serde`
+  `1.0.229` to `1.0.230`, pinned `serde_json` to `>= 1.0.157` (`RUSTSEC-2026-0649`
+  / `-0650`) across `fhir-store` and all six database ports, and updated all
+  nine workspace `Cargo.lock` files (`jiff` `1.1.0` in `fhir-axum`, `serde`
+  `1.0.230` and `serde_json` `1.0.157` everywhere).
+- **Terminology Conformance (`SV2.20`, F-164):** split the `Operations`
+  terminology row in [`doc/fhir-feature-support.md`](doc/fhir-feature-support.md)
+  between optional SNOMED CT® `GET` routes and unserved operations
+  (`$validate-code`, `$translate`), gated bidirectional loaded/unloaded
+  `CapabilityStatement` parity (`terminology_support_table_agrees_with_capability_statement_loaded_and_unloaded`)
+  with `.github/workflows/fhir-axum-ci.yml` path coverage, added multi-release
+  `R3`/`R4`/`R5` HTTP contract tests (`fhir-axum/tests/terminology_releases.rs`,
+  mutation-verified), and fixed missing STU3 `ValueSet.expansion.identifier`
+  (`urn:uuid:…`, **F-164**).
+- **Release Identity, Expansion Benchmarks, & Limits Refresh (`SV2.20`, `W16.10`):**
+  added pure RF2 `ModuleDependency` (`900000000000534007`) inspection
+  (`detect_release_identity`, `check_version_evidence`) with reproducible
+  `Match` / `Contradiction` / `InsufficientEvidence` fixtures
+  ([`terminology_identity.rs`](fhir-axum/tests/terminology_identity.rs),
+  mutation-verified) and [release-identity decision](spec/lessons/ferrohealth/release-identity.md);
+  measured deterministic two-size `$expand` (`count=10`) paging in
+  [`terminology_bench.rs`](fhir-axum/tests/terminology_bench.rs) ([`BENCHMARKS.md`](BENCHMARKS.md),
+  [`expansion-benchmark.md`](spec/lessons/ferrohealth/expansion-benchmark.md));
+  and refreshed dated test-depth claims in [`PHI.md`](PHI.md), [`tasks.md`](tasks.md),
+  and [`conformance-matrix.md`](spec/databases/conformance-matrix.md).
+
 ## 2026-12-08 — audit findings 4–8, F-157/F-158 follow-ups, SV4.2 load shedding, and CI/port fixes
 
 - **Model (`fhir` 4.2.10, `fhir-core` 3.3.10):** tightened XML namespace

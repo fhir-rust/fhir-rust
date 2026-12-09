@@ -455,9 +455,11 @@
     server computes no classification at boot. Per `SV2.7`, these
     `OperationOutcome`s name the parameter, never the submitted value.
   - **Responses.** `$lookup` and `$subsumes` answer a `Parameters`
-    resource; `$expand` answers a `ValueSet` with `expansion.total`,
-    `offset`, `timestamp` and `contains` (each entry carrying
-    `inactive`). Content is `snomed-fhir`'s, translated, not recomputed.
+    resource (with R5-only `definition` emitted on `r5` `$lookup` and omitted on
+    `r3`/`r4`); `$expand` answers a `ValueSet` with `expansion.identifier`
+    (a `urn:uuid:…` URI, required `1..1` in STU3 — **F-164**), `total`,
+    `offset`, `timestamp` and `contains` (each entry carrying `inactive`).
+    Content is `snomed-fhir`'s, translated, not recomputed.
   - **Trust.** The routes sit behind the same credential gate as every
     FHIR route (`SV3.1`). They read no stored resource, so they write no
     disclosure record (`PR12.5` covers stored data); terminology content

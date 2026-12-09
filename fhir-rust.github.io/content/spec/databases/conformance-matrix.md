@@ -295,9 +295,9 @@ mariadb turned eleven `?` cells into `•` and found five defects doing it
 (**F-20** to **F-24**), four of them High.
 
 The `?` cells that remain outside `fhir-postgresql` are now concentrated in
-`T11.8` and `T11.9`, and in `fhir-oracle`'s concurrency rows (`H5.4`,
-`T11.6`) — no port remains at Scaffold; `fhir-oracle` reached Store the same
-way mssql did, by connecting a store and running it (**F-68**).
+`T11.9`, `T11.1`/`T11.15`, and `fhir-oracle`'s `H5.4` concurrency cell — no
+port remains at Scaffold; `fhir-oracle` reached Store the same way mssql did,
+by connecting a store and running it (**F-68**).
 
 ## What would move each port up a level
 
@@ -315,7 +315,8 @@ way mssql did, by connecting a store and running it (**F-68**).
   rather than unverified ones: no `put_audited` and no `expected_version`
   anywhere in either crate, so there is no optimistic concurrency to test;
   likewise no `transact_audited`, no conditional create/delete, no
-  `emit_checkpoint`. Also the `T11.8` gaps shared with sqlite.
+  `emit_checkpoint`. Also the `T11.8` gaps (per-algorithm tamper isolation,
+  `chain_witness`, and `resign_history`, which `fhir-sqlite` now covers).
 - **`fhir-mssql` → Reference.** Reached Store this pass (**F-65**): a real
   store with search, live-tested, including `R4.5` — fixed in a
   same-day follow-up once the first attempt (`READ_COMMITTED_SNAPSHOT` alone)
@@ -351,9 +352,7 @@ way mssql did, by connecting a store and running it (**F-68**).
   (**F-18** fixed), and the TLS default verifies (**F-17** fixed 2026-08-03,
   `tests/ssl_default.rs` — an earlier revision of this bullet still called it
   an open owner decision while the `O10.7` row above said it was fixed,
-  **F-74**). What is left: the shared `T11.8` gaps (truncated-chain-vs-
-  checkpoint is the one pg itself lacks a direct test for) and deeper chained
-  reference search.
+  **F-74**). What is left: deeper chained reference search.
 
 ---
 

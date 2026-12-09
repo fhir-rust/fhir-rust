@@ -183,14 +183,19 @@ Stated here so you find them from this page rather than from an audit:
 - **No Inferno run has ever been performed** against `fhir-axum`, so
   ONC/HTI FHIR conformance and Bulk Data are recorded as *partly* satisfied in
   §13 rather than as met.
-- **Test depth is uneven.** Redaction and concurrency tests exist in five of
-  the six ports; `fhir-oracle` has verified `R4.5` snapshot reads (`M14.19`),
-  while racing writers and redaction tests remain unverified. The dedicated
-  audit-chain suites (`audit.rs`,
-  `chain_portability.rs`) exist only in `fhir-postgresql`, though every
-  port's live suite exercises `verify_audit`. Where the conformance matrix
-  shows `?`, the code is shared from a port where it passes and nothing
-  tests it there.
+- **Test depth is uneven.** Redaction and concurrency suites now exist across
+  all six ports: five are live-verified, while `fhir-oracle` runs offline
+  shred/search redaction tests unconditionally, has live-verified `R4.5`
+  snapshot reads (`M14.19`), and awaits a live Oracle 26ai Free run for its
+  `H5.4` racing-writer concurrency test (`oracle_store.rs`) and live
+  driver-trace redaction test (`redaction.rs`). Standalone `audit.rs` and
+  `chain_portability.rs` suites live in `fhir-postgresql`, while
+  `fhir-sqlite` (`sqlite_store.rs`) also exercises the full `T11.8` suite
+  (per-algorithm tamper isolation, `chain_witness` truncation detection, and
+  `resign_history`), `fhir-mssql` (`store_paths.rs`) asserts per-algorithm
+  tamper isolation across all three signals, and every port's live suite
+  exercises `verify_audit`. Where the conformance matrix shows `?`, the code is
+  shared from a port where it passes and nothing tests it live there yet.
 - **Verification depth varies by port.** Five of six sit below Reference level
   (`C0.8`). The [conformance matrix](spec/databases/conformance-matrix.md) is
   the only document in this repository that distinguishes them, and step 4 of

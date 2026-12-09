@@ -126,7 +126,8 @@ to broaden the match set):
 | `Patient/$export`, `Group/$export` | — | no compartment machinery |
 | `$everything` | — | no compartment machinery |
 | `$validate` | — | out of scope by decision (`SV1.4`) |
-| `CodeSystem/$lookup`, `CodeSystem/$subsumes`, `ValueSet/$expand` | ~ | SNOMED CT® by `GET` when `FHIR_AXUM_SNOMED_RF2` is configured (`SV1.11`, `SV2.20`); `$translate`, `$validate-code`, and `POST` `Parameters` bodies are not served |
+| `CodeSystem/$lookup`, `CodeSystem/$subsumes`, `ValueSet/$expand` | ~ | Optional SNOMED CT® `GET` operations (`SV1.11`, `SV2.20`): absent (`404` `OperationOutcome`, omitted from `GET /{version}/metadata`) on a default deployment; served and declared on `CodeSystem` and `ValueSet` in `GET /{version}/metadata` when `FHIR_AXUM_SNOMED_RF2` loads an RF2 Snapshot. Neither configuration validates arbitrary coded resources on write (`V9.4` checks only literal required bindings) |
+| `CodeSystem/$validate-code`, `ValueSet/$validate-code`, `ConceptMap/$translate` | — | Outside the current HTTP contract (`SV1.11`, `SV2.20`); `POST` `Parameters` bodies and non-SNOMED code systems are not served |
 | Subscriptions | — | absent from the spec; needs a scope decision |
 
 ## Storage semantics beneath the API (database ports)

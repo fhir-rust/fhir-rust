@@ -38,6 +38,38 @@ Not produced by hosted CI. Reproduce with `make test-benchmarks`.
 Verifying a history (link + tag per 1 KiB row) runs at roughly 200,000 rows/s
 (1,000 rows in about 4.6 ms) — far below any store's own per-row cost.
 
+## Measured — `fhir-axum` SNOMED CT® expansion paging
+
+**Apple M4 Max (`arm64`, macOS 27.2.1), `rustc 1.100.1`, release profile,
+2026-12-09 (built on `e1863fb`).** Deterministic 10-ary inferred `IS_A`
+hierarchies loaded from extracted RF2 Snapshots (FSN + Preferred US English
+Synonym + `ModuleDependency` per concept) via `terminology_bench`. Not
+produced by hosted CI. Reproduce with:
+
+```sh
+cargo test --manifest-path fhir-axum/Cargo.toml --release --locked \
+  --test terminology_bench measure_ten_member_expansion_across_two_hierarchy_sizes \
+  -- --ignored --nocapture
+```
+
+Measured `GET /r4/ValueSet/$expand?url=http://snomed.info/sct?fhir_vs=isa/138875005&count=10`
+over `fhir-sqlite` + PASETO v4 + `fhir::r4::resources::ValueSet` validation (`n = 60`
+warmed calls per offset after `10` warmups; cold load `n = 5`; RSS measured by
+`/usr/bin/time -l` above `8.05 MiB` binary baseline):
+
+| Hierarchy size | Cold load (median) | Load RSS delta | Offset | Direct `snomed::fhir::expand` (median / p95) | Full HTTP `oneshot` (median / p95) |
+| --- | --- | --- | --- | --- | --- |
+| `2,000` concepts | `4.96 ms` | `+4.75 MiB` | `0` | `103.4 µs` / `121.5 µs` | `158.5 µs` / `181.4 µs` |
+| `2,000` concepts | `4.96 ms` | `+4.75 MiB` | `1990` | `99.2 µs` / `117.3 µs` | `164.8 µs` / `201.0 µs` |
+| `20,000` concepts | `45.05 ms` | `+32.77 MiB` | `0` | `1,061.6 µs` / `1,141.8 µs` | `1,164.9 µs` / `1,353.2 µs` |
+| `20,000` concepts | `45.05 ms` | `+32.77 MiB` | `19990` | `1,061.1 µs` / `1,176.7 µs` | `1,181.9 µs` / `1,268.9 µs` |
+
+Latency is invariant between `offset=0` and the final page and scales linearly
+with match-set size inside `snomed::fhir::expand` (from ~65 % of total request
+time at 2,000 concepts to ~90 % at 20,000 concepts), while the HTTP/auth/JSON
+wrapper adds roughly `55–120 µs`. See
+[expansion-benchmark.md](spec/lessons/ferrohealth/expansion-benchmark.md).
+
 ## Measured — line coverage
 
 **Apple Silicon development machine, live databases for the server ports.**
@@ -156,3 +188,9 @@ Stated as a list rather than left for a reader to infer:
    it is not done.
 4. A number that came from a port other than the one it is written under is a
    defect, not an estimate.
+
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven
+International and their use of these trademarks does not constitute an
+endorsement by HL7.
