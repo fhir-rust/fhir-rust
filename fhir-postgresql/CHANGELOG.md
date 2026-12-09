@@ -13,8 +13,10 @@
   defaults; documented PostgreSQL 18 `ssl_groups` guidance for hybrid PQC TLS
   (`O10.7a`) and resolved remaining rustdoc intra-doc link warnings across
   `-map`, `-gen`, and `-store`.
-- **Changed:** updated `fhir-store` dependency to `0.3.9` and remaining
-  `fhir-loco` documentation references to `fhir-axum`.
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`), updated `serde` to `1.0.230`, updated
+  `fhir-store` dependency to `0.3.9`, and updated remaining `fhir-loco`
+  documentation references to `fhir-axum`.
 - **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
   `L15a`) to `search_semantics.rs` and asserted `got.version_id == n + 1`
   under concurrent writes in `reads_never_tear_under_concurrent_writes`

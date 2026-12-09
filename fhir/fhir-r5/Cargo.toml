@@ -21,7 +21,7 @@ xml = ["fhir-core/xml"]
 [dependencies]
 fhir-core = { path = "../fhir-core", version = "3.3.10" }
 fhir-derive-macros = { path = "../fhir-derive-macros", version = "1.2.0" }
-serde = { version = "~1.0.229", features = ["derive"] }
+serde = { version = "~1.0.230", features = ["derive"] }
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 serde_with = { version = "3.25" }
 vec1 = { version = "1.12", features = ["serde"] }

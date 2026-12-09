@@ -198,7 +198,7 @@ fhir-r4b = { path = "fhir-r4b", version = "4.2.6", optional = true } # The FHIR 
 fhir-r5 = { path = "fhir-r5", version = "4.2.7", optional = true } # The FHIR R5 model (feature `r5`).
 fhir-r6 = { path = "fhir-r6", version = "4.2.7", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
 fhir-derive-macros = { path = "fhir-derive-macros", version = "1.2.0" } # Procedural macros for this crate (e.g. #[derive(Validate)]).
-serde = { version = "~1.0.229", features = ["derive"] } # A serialization/deserialization framework.
+serde = { version = "~1.0.230", features = ["derive"] } # A serialization/deserialization framework.
 # `arbitrary_precision` is not optional: FHIR treats decimal precision as
 # clinical data (spec R2.2), and without it `0.50` serializes back as `0.5`.
 # Cargo features are additive, so making it a hard dependency feature is what

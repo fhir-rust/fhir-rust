@@ -21,6 +21,8 @@ would be guessing at dates this crate itself has no record of.
 - **Tests:** added safe subprocess `KeyRing::from_env` integration test
   (`keyring_from_env_loads_signing_and_retired_keys_in_subprocess`) covering
   signing + retired + malformed hex env vars (`96.40%` line coverage).
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`) and updated lockfile to `serde 1.0.230`.
 - **Docs:** updated remaining references from `fhir-loco` to `fhir-axum` in crate
   docs and guides.
 

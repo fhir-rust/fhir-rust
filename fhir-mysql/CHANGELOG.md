@@ -20,7 +20,9 @@
 - **Fixed:** `MySqlStore::put`, `delete`, and upgrade `reshred_moved` retry
   bounded InnoDB deadlocks (`ERROR 1213` / SQLSTATE `40001`) caused by
   cascading child-table deletes across concurrent writers.
-- **Changed:** updated `fhir-store` dependency to `0.3.9`.
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`), updated `serde` to `1.0.230`, and updated
+  `fhir-store` dependency to `0.3.9`.
 - **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
   `L15a`) to `search_semantics.rs` (awaits live MySQL execution).
 

@@ -30,7 +30,9 @@
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
   for unknown resource types and shared-core `shred::shred` (`resourceType`
   mismatch) no longer echo submitted values.
-- **Changed:** updated `jiff` to `1.1` and `fhir-store` to `0.3.9`.
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`) and updated `jiff` (`1.1`), `serde`
+  (`1.0.230`), and `fhir-store` (`0.3.9`).
 - **Tooling:** `scripts/db.sh test` sets `FHIR_ORACLE_REQUIRE_DB=1` and
   `RUST_TEST_THREADS=1` by default under `M14.5`.
 - **Tests:** added `racing_writers_get_distinct_versions_and_a_verifiable_chain`

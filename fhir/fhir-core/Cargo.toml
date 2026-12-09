@@ -23,7 +23,7 @@ precise-decimal = []
 # Decimal exponents have no fixed width. Compare their adjusted values without
 # expanding a number like 1e1000000 into a million digits.
 num-bigint = "0.5"
-serde = { version = "~1.0.229", features = ["derive"] }
+serde = { version = "~1.0.230", features = ["derive"] }
 # Not optional, for the same reason as in the parent crate: FHIR treats
 # decimal precision as clinical data, and without `arbitrary_precision`
 # `0.50` serializes back as `0.5`.

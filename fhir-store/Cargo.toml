@@ -24,7 +24,7 @@ rust-version = "1.98"
 # started as rather than the nearest short form. `preserve_order` keeps object
 # key order stable, which the canonical form the chain commits to depends on.
 # See spec/serde-json-float-roundtrip-arbitrary-precision/.
-serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 # The chain is SHA-256 + SHA3-256 with an optional HMAC (M3.16).
 sha2 = "0.11"
 sha3 = "0.12"

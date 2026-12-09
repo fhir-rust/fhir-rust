@@ -29,8 +29,10 @@
   (unknown resource type, `history_page` `_since` / `count` bounds) and
   shared-core `shred::shred` (`resourceType` mismatch) no longer echo submitted
   values.
-- **Changed:** updated `fhir-store` dependency to `0.3.9` and remaining
-  `fhir-loco` documentation references to `fhir-axum`.
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`), updated `serde` to `1.0.230`, updated
+  `fhir-store` dependency to `0.3.9`, and updated remaining `fhir-loco`
+  documentation references to `fhir-axum`.
 - **Tests** (`T11.8`, `T11.10`): cached the narrowed R5 `RelMap` in `OnceLock`
   across the column-type `roundtrip_types` tests; added
   `l15a_multilingual_search_and_reconstruction` (`F-103`, `L15a`, mutation-verified),

@@ -22,7 +22,7 @@ rust-version = "1.98"
 fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.6.10" }
 fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.6.10" }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"
 flate2 = "1"
 unicode-normalization = "0.1"

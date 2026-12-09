@@ -33,7 +33,9 @@
 - **Fixed** (**F-157** follow-up, `P6.2i`): point `DATETIME2(6)` (`Timestamptz`)
   columns are no longer wrapped in redundant `CAST(... AS DATETIME2(6))`
   expressions during sub-day searches, and `DATE` columns are cast at most once.
-- **Changed:** updated `jiff` to `1.1` and `fhir-store` to `0.3.9`.
+- **Changed:** pinned `serde_json` dependency floor to `1.0.157`
+  (`RUSTSEC-2026-0649` / `-0650`) and updated `jiff` (`1.1`), `serde`
+  (`1.0.230`), and `fhir-store` (`0.3.9`).
 - **Tests:** added `l15a_multilingual_search_and_reconstruction` (`F-103`,
   `L15a`) to `search_semantics.rs` (awaits live SQL Server execution).
 

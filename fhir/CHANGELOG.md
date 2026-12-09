@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   equivalence (see `spec/databases/audit.md`).
 - **Fixed**: removed redundant explicit rustdoc intra-doc link targets in
   `fhir-core` (`RUSTDOCFLAGS="-D warnings" cargo doc`).
-- Bumped `serde_json` to `~1.0.157` and `serde_with` to `3.25` across `fhir`
-  and the release crates.
+- Bumped `serde` to `~1.0.230` (after `1.0.229` was yanked), `serde_json` to
+  `~1.0.157`, and `serde_with` to `3.25` across `fhir` and the release crates.
 
 ## 4.2.9 / 3.3.9 (fhir-core) — 2026-12-07
 
