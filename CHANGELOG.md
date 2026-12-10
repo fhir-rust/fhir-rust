@@ -29,8 +29,8 @@ Unreleased: none of the versions below is on crates.io.
 - **Database ports (`G2.5`, F-166):** `init` no-ops on the installed checksum
   and refuses a different one, in `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10,
   `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11 and `fhir-oracle` 0.6.9. A
-  second call used to fail. Live-tested on SQLite, MySQL 8.4 and MariaDB 11.4;
-  SQL Server and Oracle are compile-checked only.
+  second call used to fail. Live-tested on SQLite, MySQL 8.4 and MariaDB 11.4
+  locally, and on SQL Server 2022 and Oracle by the hosted jobs at `32e46cc`.
 - **`fhir-axum` (0.4.3, `SV2.6`):** `405`, `413`, the unrouted `404` and the
   cross-site `403` carry an `OperationOutcome` in place of
   `application/problem+json`.

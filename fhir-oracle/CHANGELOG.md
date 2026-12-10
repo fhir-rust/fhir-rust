@@ -33,7 +33,7 @@
   runs. Until now a second call failed on the first `CREATE TABLE` whatever
   the checksum, so a program that called `init` at every start stopped at its
   second run. An install that failed before recording its checksum is still
-  reported as before. The second-`init` assertions in `integrity.rs` (`writes_and_reads_that_cannot_apply_say_so`) now expect the no-op and the refusal. **Compile-checked only: not run against Oracle** (2026-12-10).
+  reported as before. The second-`init` assertions in `integrity.rs` (`writes_and_reads_that_cannot_apply_say_so`) now expect the no-op and the refusal. Passed against `gvenzl/oracle-free` in the hosted run on `32e46cc` (2026-12-10); not run locally.
 
 ## 0.6.8 — 2026-12-10
 

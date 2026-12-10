@@ -31,8 +31,11 @@ here is pushed or published.
       Live: SQLite (`sqlite_store` 41/41), MySQL 8.4 (`mysql_store` 16/16),
       MariaDB 11.4 (`mariadb_store` 15/15). See
       [F-166](spec/databases/audit.md#f-166).
-      - [ ] **SQL Server and Oracle: compile-checked only.** Confirm on the
-            hosted live jobs after the next push.
+      - [x] **SQL Server and Oracle** were compile-checked only at commit
+            time. Both rewritten tests passed in the hosted live jobs on
+            `32e46cc` (pushed 2026-12-10; `fhir-mssql`, `fhir-oracle`,
+            `fhir-mysql`, `fhir-mariadb`, `fhir-axum`, gates and the security
+            audit green). Codeberg refused the SSH key again and is behind.
       - [ ] `fhir-mssql`: the "statement N of M" report of a failed install
             has no test now. It needs a raw connection in that suite to remove
             the checksum row, as the MySQL and MariaDB tests do.
@@ -48,10 +51,23 @@ here is pushed or published.
       `refusals_outside_the_handlers_carry_an_operation_outcome`, which fails
       with the layer removed (`T11.10`). Full suite, clippy and rustdoc clean
       on 1.100.1. A request timeout takes the same path and is not tested.
+- [x] **A `fhir-sqlite` concurrency test could hang instead of fail.** The
+      hosted "Store suite" step of `fhir-sqlite` CI on `32e46cc` ran for over
+      an hour where it had taken 13 minutes, and the same command hung locally
+      at `transact_bundles_are_atomic_across_handles_under_concurrent_get_all`
+      (once in three runs; alone it passed four of four). Its read loop
+      waited for two versions to be seen and a late reader saw one. Not
+      caused by F-166: the test does not call `init` twice and the file was
+      last changed in `35cab25`. Fixed in the test; see
+      `fhir-sqlite/CHANGELOG.md` 0.6.12. The hosted logs of that step were
+      not readable while it ran, so that it stopped at the same test is
+      inferred, not seen.
 - [ ] **`fhir-sqlite` on Rust 1.98 and 1.99.1** (the ninth workspace):
-      `cargo check --workspace --all-targets --locked` passed on 1.98. The
-      tests on 1.98, and both steps on 1.99.1, were still running when this was
-      written (load average about 50), so they are not recorded as passed.
+      `cargo check --workspace --all-targets --locked` passed on 1.98
+      locally, and the hosted "Minimum supported Rust version" job passed on
+      `32e46cc`. The local test run on 1.98 was stopped unfinished after 90
+      minutes (load average about 50), so tests on the two old toolchains
+      are still not recorded as passed.
 - [ ] **Run tutorials 2 to 5 as written** the same way. Only tutorial 1 has
       been; its blocks compiled under `check-doc-examples.sh` throughout, and
       compiling did not find any of the five defects above.

@@ -32,7 +32,7 @@
   runs. Until now a second call failed on the first `CREATE TABLE` whatever
   the checksum, so a program that called `init` at every start stopped at its
   second run. An install that failed before recording its checksum is still
-  reported as before. Test `init_is_a_no_op_for_the_same_artifact_and_refuses_another` replaces `a_failed_install_reports_how_far_it_got`, whose collision no longer happens; the "statement N of M" report is therefore no longer reached by a test in this port. **Compile-checked only: not run against SQL Server** (2026-12-10).
+  reported as before. Test `init_is_a_no_op_for_the_same_artifact_and_refuses_another` replaces `a_failed_install_reports_how_far_it_got`, whose collision no longer happens; the "statement N of M" report is therefore no longer reached by a test in this port. Passed against SQL Server 2022 in the hosted run on `32e46cc` (2026-12-10); not run locally.
 
 ## 0.6.10 — 2026-12-10
 

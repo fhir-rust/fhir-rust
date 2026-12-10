@@ -22,6 +22,15 @@
   second run. An install that failed before recording its checksum is still
   reported as before. Tests `init_is_a_no_op_for_the_same_artifact_and_refuses_another` (also through a second handle, as a restarted program is) and a reworked `init_is_all_or_nothing`, which now arranges its collision by removing the recorded checksum. Run locally: `sqlite_store` 41 of 41.
 
+- **Tests** (`db:R4.5`, `T11.12`):
+  `transact_bundles_are_atomic_across_handles_under_concurrent_get_all` could
+  run for ever. Its read loop went on until the reader had seen two versions,
+  and a reader whose first read came after the last write saw one. It now
+  reads until the writer ends and fails on the assertion written for that
+  case; the reader attaches its schema file before the race. Found
+  2026-12-10 when the store suite hung under CI's flags (`--release`,
+  `--test-threads=1`).
+
 ## 0.6.11 — 2026-12-10
 
 - **Fixed** (`P6.4`, `M14.21`, **F-165**): search no longer scans tables for

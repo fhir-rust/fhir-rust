@@ -853,12 +853,24 @@ async fn transact_bundles_are_atomic_across_handles_under_concurrent_get_all() {
 
     let reader = second_handle(&db).await;
     let barrier = Arc::new(tokio::sync::Barrier::new(2));
-    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let audit = Audit::cli();
+    let keys = vec![
+        ("Patient".to_string(), "p".to_string()),
+        ("Observation".to_string(), "obs".to_string()),
+    ];
+    // A handle attaches its schema file on first use, and that can wait for a
+    // writer. Do it before the race: otherwise the first read can land after
+    // the last write, and the reader has overlapped nothing.
+    // Its version is not counted as seen: only reads made during the race are.
+    let warm = reader.get_all(&keys).await.expect("first get_all");
+    assert!(
+        warm.iter().all(Option::is_some),
+        "the seed bundle is readable"
+    );
+    let mut seen_versions = std::collections::BTreeSet::new();
 
     let writer_task = tokio::spawn({
-        let (writer, barrier, done, audit) =
-            (writer.clone(), barrier.clone(), done.clone(), audit.clone());
+        let (writer, barrier, audit) = (writer.clone(), barrier.clone(), audit.clone());
         async move {
             barrier.wait().await;
             for k in 1..=60usize {
@@ -879,18 +891,19 @@ async fn transact_bundles_are_atomic_across_handles_under_concurrent_get_all() {
                     .await
                     .expect("atomic bundle update");
             }
-            done.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     });
 
     barrier.wait().await;
-    let mut seen_versions = std::collections::BTreeSet::new();
     let mut skewed = Vec::new();
-    let keys = vec![
-        ("Patient".to_string(), "p".to_string()),
-        ("Observation".to_string(), "obs".to_string()),
-    ];
-    while !done.load(std::sync::atomic::Ordering::SeqCst) || seen_versions.len() < 2 {
+    // Until the writer ends, however it ends, and then once more. This loop
+    // used to go on until two versions had been seen. A reader that saw one
+    // then never stopped, where the assertion below was written to fail
+    // (2026-12-10: the store suite hung here under CI's flags, release and
+    // `--test-threads=1`, once in three local runs).
+    let mut last = false;
+    while !last {
+        last = writer_task.is_finished();
         let pair = reader.get_all(&keys).await.expect("get_all");
         assert_eq!(pair.len(), 2);
         let pat = pair[0].as_ref().expect("Patient/p present");

@@ -208,7 +208,7 @@ live-confirmed.
 | `S1.4` engine floor declared | • | • | • | • | • | • | mssql 2016 (`M14.3`), oracle 12.2 (`M14.2`) — F-09 fixed |
 | `G2.1`–`G2.3` generation | • | • | • | • | • | • | `gen/src` identical across ports |
 | `G2.4` identifier budget | • | • | • | • | • | • | 63 everywhere; now justified on Oracle by the 12.2 floor |
-| `G2.5` idempotent install | • | • | • | • | ? | ? | staged-schema on pg. The `•` for sqlite, mysql and mariadb was false until 2026-12-10: a second `init` failed (**F-166**). Fixed in five ports; live-tested on those three, compile-checked only on mssql and oracle |
+| `G2.5` idempotent install | • | • | • | • | ? | ? | staged-schema on pg. The `•` for sqlite, mysql and mariadb was false until 2026-12-10: a second `init` failed (**F-166**). Fixed in five ports and live-tested in all five (mssql and oracle by the hosted jobs at `32e46cc`); their `?` is for atomicity at scale (`M14.27`, `M14.18`) |
 | `M3.4a` `ords` domain | • | • | • | • | ? | ? | text image on the non-array engines |
 | `M3.6a` `Numeric` not fixed-scale | • | • | • | • | • | • | Oracle binds `VARCHAR2(64 CHAR)`, not `NUMBER` (`M14.7`) — `NUMBER` would normalize `1.50` to `1.5` and break `M3.6` |
 | `M3.6b` `TextC` binary NO PAD | • | • | • | • | • | • | Oracle binds `VARCHAR2`, not `CHAR` — `CHAR` is blank-padded (`M14.10`); the AL32UTF8 default collation is already byte-exact |

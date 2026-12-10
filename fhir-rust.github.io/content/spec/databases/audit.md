@@ -245,7 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
-| [F-166](#f-166) | Medium | `init` was not idempotent in five of six ports: a second call with the installed checksum failed on the first `CREATE TABLE` (`G2.5`), while the matrix gave `fhir-sqlite`, `fhir-mysql` and `fhir-mariadb` `•` and the tutorial, a README and a guide said "idempotent" | **fixed** 2026-12-10 in all five (`installed_checksum` consulted first); live-tested on SQLite, MySQL 8.4 and MariaDB 11.4; **SQL Server and Oracle compile-checked only** |
+| [F-166](#f-166) | Medium | `init` was not idempotent in five of six ports: a second call with the installed checksum failed on the first `CREATE TABLE` (`G2.5`), while the matrix gave `fhir-sqlite`, `fhir-mysql` and `fhir-mariadb` `•` and the tutorial, a README and a guide said "idempotent" | **fixed** 2026-12-10 in all five (`installed_checksum` consulted first); live-tested on SQLite, MySQL 8.4 and MariaDB 11.4 locally, and on SQL Server 2022 and Oracle by the hosted jobs at `32e46cc` |
 | [F-165](#f-165) | Medium | `fhir-sqlite` `sqlite_search.rs` emitted correlated `EXISTS` subqueries for child-table and chained-reference targets and an unindexed top-level `OR` for `F-119` `ge`/`gt` point-date bounds, causing SQLite to scan base tables (`SCAN p`) instead of driving search indexes (`P6.4`, `M14.21`) | **fixed** 2026-12-09 (`IN (SELECT ...)` subqueries + sound year-floor bound on `PointDate` + unconditional `EXPLAIN QUERY PLAN` gate in `tests/main/bench.rs`, mutation-verified `T11.10`) |
 | [F-164](#f-164) | Medium | `fhir-axum` `/r3/ValueSet/$expand` omitted `ValueSet.expansion.identifier` (`1..1` required in STU3), failing `fhir::r3::resources::ValueSet` deserialization (`SV2.20`) | **fixed** 2026-12-09 (`urn:uuid:...` emitted in `terminology::value_set` + `tests/terminology_releases.rs`) |
 | [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
@@ -7067,14 +7067,15 @@ before (`M14.22` on MySQL and MariaDB).
 | `fhir-sqlite` | `init_is_a_no_op_for_the_same_artifact_and_refuses_another` (also through a second handle) and the reworked `init_is_all_or_nothing`; `sqlite_store` 41 of 41. The published 0.6.11 fails the tutorial's second run and the tree passes it |
 | `fhir-mysql` | the same two tests, live on MySQL 8.4; `mysql_store` 16 of 16 |
 | `fhir-mariadb` | the same two tests, live on MariaDB 11.4; `mariadb_store` 15 of 15 |
-| `fhir-mssql` | **compile-checked only.** The test is rewritten and has not run against SQL Server |
-| `fhir-oracle` | **compile-checked only.** The assertions are rewritten and have not run against Oracle |
+| `fhir-mssql` | `init_is_a_no_op_for_the_same_artifact_and_refuses_another` passed against SQL Server 2022 in the hosted run on `32e46cc`, 2026-12-10 (`mssql_store` binary 68 of 68). Not run locally |
+| `fhir-oracle` | `integrity::writes_and_reads_that_cannot_apply_say_so`, which holds the rewritten assertions, passed against `gvenzl/oracle-free` in the hosted run on `32e46cc`, 2026-12-10 (73 of 73). Not run locally |
 
-**What remains.** The two live runs above, which the hosted jobs will supply
-on the next push. In `fhir-mssql` the "statement N of M" report of a failed
+**What remains.** In `fhir-mssql` the "statement N of M" report of a failed
 install lost its only test, because the collision that reached it no longer
 happens and that suite has no raw connection to arrange a schema without a
-checksum row. The matrix keeps `?` for both ports.
+checksum row. The matrix keeps `?` for both ports' `G2.5`: the no-op and the
+refusal are now tested there, and "effectively atomic" at full scale is not
+(`M14.27`, `M14.18`).
 
 ---
 

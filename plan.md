@@ -25,7 +25,7 @@ tried. The answer was "once".
 
 | Priority | Finding | Deployment decision |
 | --- | --- | --- |
-| First, start-up | `init` is specified as idempotent (`G2.5`) and was documented so. In every port but PostgreSQL a second call failed, so a service that installs at start-up stopped at its second start. Fixed in the tree in five ports; live-tested on SQLite, MySQL and MariaDB. | On a published release of those five ports, call `installed_checksum` before `init`. SQL Server and Oracle are not yet verified live. [F-166](spec/databases/audit.md#f-166) |
+| First, start-up | `init` is specified as idempotent (`G2.5`) and was documented so. In every port but PostgreSQL a second call failed, so a service that installs at start-up stopped at its second start. Fixed in five ports and live-tested in all five (SQL Server and Oracle by the hosted jobs), unpublished. | On a published release of those five ports, call `installed_checksum` before `init`. [F-166](spec/databases/audit.md#f-166) |
 | Before FHIR® clients | Four refusals made outside the handlers (`405`, `413`, an unrouted `404`, a cross-site `403`) answered `application/problem+json`, which a FHIR® client does not parse. Fixed in `fhir-axum` 0.4.3, unpublished. | A client of 0.4.2 must accept a non-FHIR error body for those four statuses. [`SV2.6`](fhir-axum/spec/02-endpoints.md) |
 | For the documents | The tutorial's examples compiled in CI throughout. Compiling found none of its five defects; running it found all of them, and F-166. | Treat a `doc/` page as verified only when it names the version and date it was last run against. Tutorials 2 to 5 have not been run. [Tasks](tasks.md#improvement-pass--2026-12-10-second-session) |
 
@@ -63,7 +63,7 @@ that day's release (28 published, `check-published-match` 34/34, hosted CI
 green at `b6a3545`). Six workspaces have since been bumped in the tree and are
 **not** published: `fhir-axum` 0.4.3 and the five non-PostgreSQL ports
 (F-166). The audit register's open findings are F-103, F-104 and F-160, plus
-the two unverified ports of F-166. The paragraph below is the 2026-08-26
+the untested failed-install report in `fhir-mssql` (F-166). The paragraph below is the 2026-08-26
 baseline and is kept as the record of that day.
 
 ### Verified 2026-08-26, end of day
