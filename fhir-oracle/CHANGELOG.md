@@ -25,7 +25,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.8 — 2026-12-08
+## 0.6.8 — 2026-12-10
 
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
   for unknown resource types and shared-core `shred::shred` (`resourceType`

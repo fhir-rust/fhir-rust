@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.10 — 2026-12-08
+## 0.6.10 — 2026-12-10
 
 - **Changed** (`M14.3`): the engine floor and the tested engine are now
   **PostgreSQL 19** (CI, `scripts/db.sh`, Woodpecker). The full live suite

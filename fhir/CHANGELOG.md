@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 4.2.10 / 3.3.10 (fhir-core) / 4.2.6 (fhir-r2, r3, r4, r4b) / 4.2.7 (fhir-r5, fhir-r6) — 2026-12-08
+## 4.2.10 / 3.3.10 (fhir-core) / 4.2.6 (fhir-r2, r3, r4, r4b) / 4.2.7 (fhir-r5, fhir-r6) — 2026-12-10
 
 - **Fixed** (**F-158** follow-up, `R6.16`): `fhir-core::xml` tracks whether the
   root resource declared the FHIR® namespace so unbound child elements are

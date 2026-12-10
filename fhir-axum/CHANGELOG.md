@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.2 — 2026-12-08
+## 0.4.2 — 2026-12-10
 
 - **Fixed** (`SV2.20`): `$expand` with an `offset` past the end returned `500`
   after the upgrade to `snomed` 0.59, which refuses it itself as

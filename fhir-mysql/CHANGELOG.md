@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.9 — 2026-12-08
+## 0.6.9 — 2026-12-10
 
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`
   for unknown resource types and shared-core `shred::shred` (`resourceType`

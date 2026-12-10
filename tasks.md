@@ -90,6 +90,14 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
       run), and drop the disk-cleanup step from the lightweight
       `fhir-security.yml` matrix (19m 24s of 23m 05s runner time). Both need a
       hosted measurement before and after.
+- [x] **Release of 2026-12-10** (`agents/release.md` §§1–4 judged met by Claude under
+      the 2026-09-02 delegation): hosted CI green on `e8d56c6`/`b6a3545` (every
+      port's live job against its own engine, PostgreSQL on 19); §1 regen-assets
+      `--check` ok in all six ports, `check-published-match` and doc-example gates
+      green hosted; §2 fmt/clippy clean; §3 `cargo deny` ok in all nine workspaces,
+      `cargo audit` only allowed warnings (`chrono` via `axum-test`, `paste`);
+      §4 changelog entries present, no open High finding. Published from a clean
+      worktree, 33 crates (see the publish record below).
 - [ ] **PR #142** (an outside contributor's 401-OperationOutcome change against
       the old `fhir-loco` path) is still open; `fhir-axum` already returns an
       `OperationOutcome` on `401` (`SV2.6`). Owner to reply and close.

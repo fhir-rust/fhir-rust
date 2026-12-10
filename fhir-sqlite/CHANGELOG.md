@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.11 — 2026-12-08
+## 0.6.11 — 2026-12-10
 
 - **Fixed** (`P6.4`, `M14.21`, **F-165**): search no longer scans tables for
   child-table targets, chained references and `F-119` partial-precision

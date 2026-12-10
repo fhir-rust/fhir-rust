@@ -11,7 +11,7 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
-## 0.3.9 — 2026-12-08
+## 0.3.9 — 2026-12-10
 
 - **Fixed** (**F-162**, `M3.16b`, `M3.16d`): `KeyRing` now tracks `has_signing`
   separately so rings holding only retired keys (`from_files(None, &retired)` or
