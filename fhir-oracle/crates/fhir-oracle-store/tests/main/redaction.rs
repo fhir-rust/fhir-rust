@@ -32,7 +32,9 @@ fn relmap() -> Arc<RelMap> {
 fn sampled(schema: &str) -> Arc<RelMap> {
     let mut m = (*relmap()).clone();
     m.resources.retain(|k, _| k == "Patient");
-    m.schema = schema.to_string();
+    // Oracle folds an unquoted username to uppercase, and the schema is the
+    // user (M14.5): `FHIR_ORACLE_TEST_USER=r5` names schema `R5`.
+    m.schema = schema.to_ascii_uppercase();
     Arc::new(m)
 }
 

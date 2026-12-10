@@ -443,7 +443,13 @@ fn expand_response(version: &str, params: Params) -> Result<AxumResponse, Refusa
         offset: params.whole("offset")?.unwrap_or(0), // RCA-IN-3: absent only
     };
     let expansion =
-        snomed::fhir::expand(&release.store, &canonical, &options).map_err(|e| fhir_error(&e))?;
+        snomed::fhir::expand(&release.store, &canonical, &options).map_err(|e| match e {
+            // snomed-fhir 0.59 reports a non-SNOMED value set URL as an
+            // unsupported *system*; for `$expand` the client sent a value set,
+            // so name what it got wrong in those terms (SV2.20).
+            FhirError::UnsupportedSystem(url) => fhir_error(&FhirError::UnsupportedValueSet(url)),
+            e => fhir_error(&e),
+        })?;
     check_expand_bounds(
         count_given,
         expansion.total,
