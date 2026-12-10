@@ -41,6 +41,14 @@ Still open from the handoff:
 
 ## Update pass — 2026-12-10
 
+**Where work stopped (2026-12-10, end of session):** released and pushed; hosted
+CI green at `b6a3545`/`e8d56c6`. Codeberg refused the SSH key late in the
+session, so it may lag the other three mirrors until the next push (`git push
+origin main` re-syncs it). Next, in order: `make ci-minimum-supported-rust-version`
+(Rust 1.98/1.99, all nine workspaces), `make test-benchmarks`, `make
+test-coverage`, the `fhir-sqlite` `T11.15` triple run, then the open items
+below.
+
 Run of the standing update prompt. Evidence is local unless it says hosted.
 
 - [x] **External audits deleted from `docs/audits/`.** Both
