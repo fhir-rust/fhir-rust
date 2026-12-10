@@ -25,8 +25,8 @@ tried. The answer was "once".
 
 | Priority | Finding | Deployment decision |
 | --- | --- | --- |
-| First, start-up | `init` is specified as idempotent (`G2.5`) and was documented so. In every port but PostgreSQL a second call failed, so a service that installs at start-up stopped at its second start. Fixed in five ports and live-tested in all five (SQL Server and Oracle by the hosted jobs), unpublished. | On a published release of those five ports, call `installed_checksum` before `init`. [F-166](spec/databases/audit.md#f-166) |
-| Before FHIR® clients | Four refusals made outside the handlers (`405`, `413`, an unrouted `404`, a cross-site `403`) answered `application/problem+json`, which a FHIR® client does not parse. Fixed in `fhir-axum` 0.4.3, unpublished. | A client of 0.4.2 must accept a non-FHIR error body for those four statuses. [`SV2.6`](fhir-axum/spec/02-endpoints.md) |
+| First, start-up | `init` is specified as idempotent (`G2.5`) and was documented so. In every port but PostgreSQL a second call failed, so a service that installs at start-up stopped at its second start. Fixed in five ports and live-tested in all five (SQL Server and Oracle by the hosted jobs), and published 2026-12-10. | Use `fhir-sqlite` 0.6.12, `fhir-mysql` or `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11, `fhir-oracle` 0.6.9 or later. On an older release, call `installed_checksum` before `init`. [F-166](spec/databases/audit.md#f-166) |
+| Before FHIR® clients | Four refusals made outside the handlers (`405`, `413`, an unrouted `404`, a cross-site `403`) answered `application/problem+json`, which a FHIR® client does not parse. Fixed in `fhir-axum` 0.4.3. | A client of 0.4.2 or earlier must accept a non-FHIR error body for those four statuses. [`SV2.6`](fhir-axum/spec/02-endpoints.md) |
 | For the documents | The tutorial's examples compiled in CI throughout. Compiling found none of its five defects; running it found all of them, and F-166. | Treat a `doc/` page as verified only when it names the version and date it was last run against. Tutorials 2 to 5 have not been run. [Tasks](tasks.md#improvement-pass--2026-12-10-second-session) |
 
 What this changes in the method: the audit culture here checks claims against
@@ -60,9 +60,8 @@ The port matrix remains the source for cross-engine comparisons.
 
 *As of 2026-12-10:* 34 crates were on crates.io matching their source after
 that day's release (28 published, `check-published-match` 34/34, hosted CI
-green at `b6a3545`). Six workspaces have since been bumped in the tree and are
-**not** published: `fhir-axum` 0.4.3 and the five non-PostgreSQL ports
-(F-166). The audit register's open findings are F-103, F-104 and F-160, plus
+green at `b6a3545`). Six workspaces were bumped and published later the same day:
+`fhir-axum` 0.4.3 and the five non-PostgreSQL ports (F-166); 34 of 34 again. The audit register's open findings are F-103, F-104 and F-160, plus
 the untested failed-install report in `fhir-mssql` (F-166). The paragraph below is the 2026-08-26
 baseline and is kept as the record of that day.
 

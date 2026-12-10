@@ -38,8 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 (That block is marked `ignore` because it is a frame for the others, which the
 documentation gate compiles one by one.) This page was last run as written,
-against `fhir-sqlite-store` 0.6.11 from crates.io, on 2026-12-10, and a second
-time against this repository's 0.6.12.
+twice in the same directory, against `fhir-sqlite-store` 0.6.12 from
+crates.io, on 2026-12-10.
 
 Two crates, and you only ever call the second. `-map` gives you the relational
 map type; `-store` gives you the store. (`-gen` is the third crate in the
@@ -82,12 +82,10 @@ Three properties worth knowing now:
 - **`init` is idempotent** (`G2.5`). It records the checksum you passed, does
   nothing and returns `0` if you run it again with the same one, and refuses a
   *different* one against an installed schema rather than half-migrating.
-  **This is true from `fhir-sqlite-store` 0.6.12, which is not yet on
-  crates.io.** In 0.6.11 and earlier a second `init` fails with
-  `table "fhir_sqlite_meta" already exists` (**F-166**, found by running this
-  page twice). Until 0.6.12 is published, either delete `clinic.sqlite` and
-  `clinic-r5.sqlite` between runs, or install only when nothing is installed:
-  `if store.installed_checksum().await?.is_none() { store.init("r5-baseline").await?; }`
+  This is true from `fhir-sqlite-store` 0.6.12 (2026-12-10). In 0.6.11 and
+  earlier a second `init` fails with `table "fhir_sqlite_meta" already exists`
+  (**F-166**, found by running this page twice); if you see that, run
+  `cargo update`.
 - **It is all-or-nothing.** SQLite's DDL is transactional, so a failed install
   leaves the schema exactly as it was. (PostgreSQL cannot do this in one
   transaction — 7,355 tables exhaust its lock budget — so it stages the install
@@ -231,9 +229,9 @@ example|{1,2}|Marie
 `active` is `0` because step 6 updated it. The schema file is about 77 MB
 before it holds any data: that is the 7,500 empty tables and their indexes.
 
-Run the program a second time and, from 0.6.12, it still works: `init` does
-nothing, and each `put` adds a version, so the history grows by two. With
-0.6.11 see the note under step 2.
+Run the program a second time and it still works: `init` does nothing
+(`installed 0 statements`), and each `put` adds a version, so the history grows
+by two.
 
 Those are ordinary tables with ordinary columns. That is the product.
 

@@ -44,9 +44,9 @@ match store.installed_checksum().await? {
 
 `init` does this itself (`G2.5`) — it no-ops on a matching checksum and refuses
 on a mismatch rather than half-migrating. The explicit form is for when you want
-to report the state rather than act on it. It is also what you need on a
-published release of any port but `fhir-postgresql`: there `init` gained this
-behaviour on 2026-12-10 (**F-166**; `fhir-sqlite` 0.6.12, `fhir-mysql` and
+to report the state rather than act on it. It is also what you need on an older
+release of any port but `fhir-postgresql`: there `init` gained this behaviour
+on 2026-12-10 (**F-166**; `fhir-sqlite` 0.6.12, `fhir-mysql` and
 `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11, `fhir-oracle` 0.6.9), and before
 those versions a second `init` fails.
 

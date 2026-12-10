@@ -39,8 +39,17 @@ here is pushed or published.
       - [ ] `fhir-mssql`: the "statement N of M" report of a failed install
             has no test now. It needs a raw connection in that suite to remove
             the checksum row, as the MySQL and MariaDB tests do.
-      - [ ] **Publish the five ports**, so that the tutorial's second run works
-            from crates.io. *Release decision, 2026-12-10 (`agents/release.md`
+      - [x] **Publish the five ports**, so that the tutorial's second run works
+            from crates.io. *Done 2026-12-10: 16 crates published from a clean
+            worktree at `ac70aa4`, in dependency order, none failed;
+            `check-published-match` 34 matched, 0 mismatched; six signed tags
+            pushed (`fhir-sqlite-v0.6.12`, `fhir-mysql-v0.6.10`,
+            `fhir-mariadb-v0.6.10`, `fhir-mssql-v0.6.11`, `fhir-oracle-v0.6.9`,
+            `fhir-axum-v0.4.3`). Tutorial 1 then ran twice in one directory
+            from crates.io 0.6.12 (`installed 9645 statements`, then
+            `installed 0 statements`). No GitHub Releases were created for
+            these tags, nor for the first 2026-12-10 release's. Codeberg is
+            behind (SSH key refused).* *Release decision, 2026-12-10 (`agents/release.md`
             §§1–4 judged met by Claude under the 2026-09-02 delegation, at the
             owner's go-ahead for this release):* §1 `check-published-match`
             18 matched, 0 mismatched, 16 skipped as unpublished;
