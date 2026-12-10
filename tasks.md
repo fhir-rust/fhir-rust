@@ -40,9 +40,24 @@ here is pushed or published.
             has no test now. It needs a raw connection in that suite to remove
             the checksum row, as the MySQL and MariaDB tests do.
       - [ ] **Publish the five ports**, so that the tutorial's second run works
-            from crates.io. Until then the page carries a note and a
-            workaround. Needs a push and hosted green first
-            (`agents/release.md` §§1–4).
+            from crates.io. *Release decision, 2026-12-10 (`agents/release.md`
+            §§1–4 judged met by Claude under the 2026-09-02 delegation, at the
+            owner's go-ahead for this release):* §1 `check-published-match`
+            18 matched, 0 mismatched, 16 skipped as unpublished;
+            `regen-assets --check` ok in the five ports; doc examples compile
+            (31 blocks; hosted gates green). §2 fmt and clippy clean; hosted
+            CI green on `7525826` for `fhir-sqlite`, `fhir-mssql`,
+            `fhir-oracle`, `fhir-axum`, gates and the security audit, and on
+            `32e46cc` for `fhir-mysql` and `fhir-mariadb`, each live job
+            against its own engine. §3 `cargo deny` ok in the six workspaces;
+            `cargo audit` only the allowed warnings (`paste` in
+            `fhir-oracle`, `chrono` through `axum-test` in `fhir-axum`).
+            §4 changelog entries are this port's own and dated; the matrix and
+            F-166 state the evidence; no open High finding; no open `P-`
+            blocker. Scope: `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10,
+            `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11, `fhir-oracle` 0.6.9,
+            `fhir-axum` 0.4.3 (16 crates). `fhir-postgresql`, `fhir-store`
+            and `fhir` are unchanged and not republished.
 - [x] **`fhir-axum` 0.4.3: `405`, `413`, the unrouted `404` and the
       cross-site `403` now carry an `OperationOutcome`** (`SV2.6`). They
       answered `application/problem+json`. Closes the "`405` and `413` have

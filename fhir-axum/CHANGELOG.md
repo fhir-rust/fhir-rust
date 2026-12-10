@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.3 — unreleased
+## 0.4.3 — 2026-12-10
 
 - **Fixed** (`SV2.6`): the refusals that come from the layers around the
   handlers now carry an `application/fhir+json` `OperationOutcome`. A method

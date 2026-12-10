@@ -25,7 +25,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.9 — unreleased
+## 0.6.9 — 2026-12-10
 
 - **Fixed** (`G2.5`, **F-166**): `OracleStore::init` is idempotent. A second
   call with the checksum already installed does nothing and returns `0`, and a

@@ -24,7 +24,7 @@ assembled from, and lives in the per-family changelogs above.
 
 ## 2026-12-10 — idempotent `init` in five ports (F-166), `OperationOutcome` on every `fhir-axum` refusal, and tutorial 1 run as written
 
-Unreleased: none of the versions below is on crates.io.
+Released 2026-12-10 (second release of the day): the versions below.
 
 - **Database ports (`G2.5`, F-166):** `init` no-ops on the installed checksum
   and refuses a different one, in `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10,
