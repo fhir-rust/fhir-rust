@@ -97,7 +97,9 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
       green hosted; §2 fmt/clippy clean; §3 `cargo deny` ok in all nine workspaces,
       `cargo audit` only allowed warnings (`chrono` via `axum-test`, `paste`);
       §4 changelog entries present, no open High finding. Published from a clean
-      worktree, 33 crates (see the publish record below).
+      worktree at `a13cbe5`: 28 crates, all in dependency order, none failed;
+      16 signed tags pushed. `fhir-r1`/`r7`–`r10` 0.0.5 were already published
+      and remain untagged (TG1.11 reports them).
 - [ ] **PR #142** (an outside contributor's 401-OperationOutcome change against
       the old `fhir-loco` path) is still open; `fhir-axum` already returns an
       `OperationOutcome` on `401` (`SV2.6`). Owner to reply and close.
