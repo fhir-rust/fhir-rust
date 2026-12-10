@@ -90,10 +90,12 @@ jobs:
         run: ./scripts/check-forbid-unsafe.sh
 
   saturation:
-    name: RCA-ENF-5 — no saturating, wrapping or overflowing arithmetic
+    name: RCA-ENF-5 — no saturating, wrapping, overflowing or unwrapped checked arithmetic
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Self-test
+        run: ./scripts/test-check-no-saturation.sh
       - name: Check
         run: ./scripts/check-no-saturation.sh
 

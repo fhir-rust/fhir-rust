@@ -27,6 +27,11 @@
 //!   only, but that is not what carries correctness here: every non-exact string
 //!   comparison runs against the folded column, whose value came from Rust's
 //!   `fold::fold` (M14.4). The engine's collation is not load-bearing.
+//! - **Child-table and chained subqueries use `IN`, not correlated `EXISTS`
+//!   (F-165, P6.4, M14.21).** SQLite evaluates correlated `EXISTS` by scanning
+//!   the outer base table and probing child primary keys per row, bypassing
+//!   search indexes on multi-target `OR` queries; `IN (SELECT …)` drives
+//!   indexed `LIST SUBQUERY` / `MULTI-INDEX OR` plans instead.
 
 use fhir_sqlite_map::fold::{fold, prefix_upper};
 use fhir_sqlite_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
@@ -272,27 +277,22 @@ fn param_predicate(
                 continue;
             }
             let d = depth;
-            let (ref_alias, wrap) = if t.table == 0 {
-                (alias.to_string(), None)
-            } else {
-                let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
-                (
-                    format!("c{d}"),
-                    Some(format!(
-                        "EXISTS (SELECT 1 FROM \"{schema}\".\"{tname}\" c{d}                          WHERE c{d}.\"rid\" = {alias}.\"id\" AND "
-                    )),
-                )
-            };
             binds.push(target_type.to_string());
             let ty_bind = binds.len();
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
-            let core = format!(
-                "({ref_alias}.\"{c_type}\" = ?{ty_bind} AND EXISTS (SELECT 1 FROM                  \"{schema}\".\"{tbase}\" {t_alias} WHERE {t_alias}.\"id\" =                  {ref_alias}.\"{c_id}\" AND {inner}))"
-            );
-            match wrap {
-                Some(w) => ors.push(format!("{w}{core})")),
-                None => ors.push(core),
+            if t.table == 0 {
+                ors.push(format!(
+                    "({alias}.\"{c_type}\" = ?{ty_bind} AND {alias}.\"{c_id}\" IN \
+                     (SELECT {t_alias}.\"id\" FROM \"{schema}\".\"{tbase}\" {t_alias} WHERE {inner}))"
+                ));
+            } else {
+                let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
+                ors.push(format!(
+                    "{alias}.\"id\" IN (SELECT c{d}.\"rid\" FROM \"{schema}\".\"{tname}\" c{d} \
+                     WHERE c{d}.\"{c_type}\" = ?{ty_bind} AND c{d}.\"{c_id}\" IN \
+                     (SELECT {t_alias}.\"id\" FROM \"{schema}\".\"{tbase}\" {t_alias} WHERE {inner}))"
+                ));
             }
         }
         if !found_ref {
@@ -333,7 +333,7 @@ fn param_predicate(
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
-                    "EXISTS (SELECT 1 FROM \"{schema}\".\"{tname}\" {ca} WHERE {ca}.\"rid\" = {alias}.\"id\" AND {})",
+                    "{alias}.\"id\" IN (SELECT {ca}.\"rid\" FROM \"{schema}\".\"{tname}\" {ca} WHERE {})",
                     pred.replace("«c»", &ca)
                 ));
             }
@@ -494,7 +494,8 @@ fn target_pred(
             }
         }
         TargetKind::Date { lo, hi } => {
-            let mut lo_c = format!("«c».\"{lo}\"");
+            let raw_lo_c = format!("«c».\"{lo}\"");
+            let mut lo_c = raw_lo_c.clone();
             // The generator names a Period's sort column after the column
             // holding the submitted text, which keeps the stated precision.
             let end = hi.as_ref().map(|h| PeriodEnd {
@@ -504,11 +505,12 @@ fn target_pred(
                     .filter(|raw| cols.iter().any(|c| c.name == *raw && c.ty == ColTy::Text))
                     .map(|raw| format!("«c».\"{raw}\"")),
             });
-            let mut storage = if cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date) {
+            let col_storage = if cols.iter().any(|c| c.name == *lo && c.ty == ColTy::Date) {
                 DateStorage::Date
             } else {
                 DateStorage::Timestamptz
             };
+            let mut storage = col_storage;
             // A search value with a time is narrower than a day, so the stored
             // day is compared as the instant it starts (`P6.2i`). Cutting the
             // value to a day would widen it. Date-only searches compare the
@@ -523,11 +525,15 @@ fn target_pred(
             let point = if end.is_none() {
                 lo.strip_suffix("_sort")
                     .filter(|raw| cols.iter().any(|c| c.name == *raw && c.ty == ColTy::Text))
-                    .map(|raw| format!("«c».\"{raw}\""))
+                    .map(|raw| PointDate {
+                        index_col: raw_lo_c,
+                        col_storage,
+                        text: format!("«c».\"{raw}\""),
+                    })
             } else {
                 None
             };
-            date_pred_with(&lo_c, end.as_ref(), value, storage, point.as_deref(), binds)
+            date_pred_with(&lo_c, end.as_ref(), value, storage, point.as_ref(), binds)
         }
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
@@ -618,6 +624,27 @@ enum DateStorage {
     LastUpdated,
 }
 
+/// A partial-precision point-date column pair (indexed sort column + verbatim
+/// text column) used to preserve F-119 containment while keeping a sound
+/// year-floor lower bound on the index (`F-165`).
+struct PointDate {
+    /// Raw indexed sort column (`«c»."birth_date_sort"`), without any runtime `|| 'T...'` cast.
+    index_col: String,
+    /// Storage kind of `index_col` (`Date` or `Timestamptz`).
+    col_storage: DateStorage,
+    /// Verbatim text column (`«c»."birth_date"`).
+    text: String,
+}
+
+fn year_floor_for(bound_val: &str, col_storage: DateStorage) -> String {
+    let year = &bound_val[..4];
+    match col_storage {
+        DateStorage::Date => format!("{year}-01-01"),
+        DateStorage::Timestamptz => format!("{year}-01-01T00:00:00.000000Z"),
+        DateStorage::LastUpdated => format!("{year}-01-01 00:00:00.000000"),
+    }
+}
+
 /// The end of a Period-capable date target.
 struct PeriodEnd {
     /// Derived sort column: the *first* instant of the stated end.
@@ -684,16 +711,19 @@ fn date_pred_with(
     end: Option<&PeriodEnd>,
     value: &str,
     storage: DateStorage,
-    point_text: Option<&str>,
+    point_date: Option<&PointDate>,
     binds: &mut Vec<String>,
 ) -> Result<String, StoreError> {
     // A point value with year, month or day precision covers all of that span,
     // not only its first instant (F-119). `eq` means contained in the range.
-    let point = match (end, point_text) {
-        (None, Some(t)) => Some(PeriodEnd {
-            sort: lo_col.to_string(),
-            text: Some(t.to_string()),
-        }),
+    let point = match (end, point_date) {
+        (None, Some(pd)) => Some((
+            pd,
+            PeriodEnd {
+                sort: lo_col.to_string(),
+                text: Some(pd.text.clone()),
+            },
+        )),
         _ => None,
     };
     let (prefix, v) = date_prefix(value);
@@ -718,15 +748,27 @@ fn date_pred_with(
         None => format!("{lo_col} < {x}"),
     };
     // Reaches `x`; a Period with only a start runs into the open future.
-    let ends_at_or_after = |x: &str| match end {
-        Some(e) => format!(
-            "({} OR ({} IS NULL AND {lo_col} IS NOT NULL))",
-            e.reaches(x),
-            e.sort
-        ),
+    let ends_at_or_after = |raw_val: &str, binds: &mut Vec<String>| match end {
+        Some(e) => {
+            let x = bind(binds, raw_val);
+            format!(
+                "({} OR ({} IS NULL AND {lo_col} IS NOT NULL))",
+                e.reaches(&x),
+                e.sort
+            )
+        }
         None => match &point {
-            Some(p) => p.reaches(x),
-            None => format!("{lo_col} >= {x}"),
+            Some((pd, pe)) => {
+                // Every partial date storing `YYYY...` starts at `>= YYYY-01-01`, so
+                // conjoining the year floor preserves F-119 while exposing a sargable lower bound.
+                let floor_b = bind(binds, &year_floor_for(raw_val, pd.col_storage));
+                let x = bind(binds, raw_val);
+                format!("({} >= {floor_b} AND {})", pd.index_col, pe.reaches(&x))
+            }
+            None => {
+                let x = bind(binds, raw_val);
+                format!("{lo_col} >= {x}")
+            }
         },
     };
     Ok(match prefix {
@@ -748,7 +790,7 @@ fn date_pred_with(
                 None => {
                     let lo_b = bind(binds, &lo_val);
                     let hi_b = bind(binds, &hi_val);
-                    match point.as_ref().and_then(|p| p.text.as_deref()) {
+                    match point.as_ref().map(|(pd, _)| pd.text.as_str()) {
                         // Contained: it starts in the range and nothing it
                         // covers reaches the end of the range.
                         Some(t) => format!(
@@ -767,14 +809,14 @@ fn date_pred_with(
         }
         "lt" => starts_before(&bind(binds, &lo_val)),
         "le" => starts_before(&bind(binds, &hi_val)),
-        "gt" => ends_at_or_after(&bind(binds, &hi_val)),
-        "ge" => ends_at_or_after(&bind(binds, &lo_val)),
+        "gt" => ends_at_or_after(&hi_val, binds),
+        "ge" => ends_at_or_after(&lo_val, binds),
         "eb" => {
             let lo_b = bind(binds, &lo_val);
             match end {
                 Some(e) => e.before(&lo_b),
                 None => match &point {
-                    Some(p) => p.before(&lo_b),
+                    Some((_, pe)) => pe.before(&lo_b),
                     None => format!("{lo_col} < {lo_b}"),
                 },
             }
@@ -1413,7 +1455,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(practitioner_chain.sql.contains("EXISTS (SELECT 1"));
+        assert!(practitioner_chain.sql.contains("IN (SELECT c0.\"rid\""));
+        assert!(!practitioner_chain.sql.contains("EXISTS"));
 
         assert!(
             build_search_sql(

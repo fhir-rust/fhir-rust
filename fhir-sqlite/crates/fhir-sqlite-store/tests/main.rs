@@ -1,6 +1,8 @@
 //! Single integration-test binary: every file under `tests/main/` is a module here.
 //! Run one with `cargo test --test main <module>::`.
 
+#[path = "main/bench.rs"]
+mod bench;
 #[path = "main/concurrency.rs"]
 mod concurrency;
 #[path = "main/history_page.rs"]

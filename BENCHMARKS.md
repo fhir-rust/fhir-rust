@@ -2,8 +2,9 @@
 
 **Read this section before any number below.**
 
-One port has been measured: `fhir-postgresql`, on a development machine, on
-2026-07-24. The other five have not. Numbers derived from the *generator* —
+Two ports have been measured: `fhir-postgresql`, on a development machine, on
+2026-07-24, and `fhir-sqlite`, on 2026-12-09. The other four have not. Numbers
+derived from the *generator* —
 schema scale and search-parameter compilation — are legitimately shared across
 all six, because the generator is byte-identical in all of them (`X15.1`);
 numbers derived from a *store* are not, and are not presented here for any port
@@ -154,28 +155,60 @@ FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… \
 
 *Generator-derived; holds for all six ports.*
 
+## Measured — `fhir-sqlite`
+
+**Apple M4 Max (`arm64`, macOS 27.2.1), `rustc 1.100.1`, bundled SQLite 3.54.1,
+release profile, 2026-12-09 (base `b633f92`).** Not produced by hosted CI.
+Reproduce with:
+
+```sh
+FHIR_SQLITE_BENCH=10000 cargo test --manifest-path fhir-sqlite/Cargo.toml \
+  --release --locked -p fhir-sqlite-store --test main bench:: -- --nocapture
+```
+
+- **Full R5 install / drop (`158` resources, `7,520` tables):** **`6.174 s`**
+  `init`, **`0.015 s`** `drop_schema`.
+- **Bulk load (WAL + `synchronous=FULL` + dual-hash chain):** `1,000` single
+  `store.put` commits in **`0.221 s`** (**`4,533.1 resources/s`**, `median 0.18 ms`,
+  `p95 0.26 ms`); `9,000` resources in `100`-row `store.transact` batches in
+  **`0.416 s`** (**`21,636 resources/s`**).
+- **Multi-table read (`500` `store.get`):** `min 189.5 µs`, **`median 474.3 µs`**,
+  **`p95 573.5 µs`**, `mean 374.4 µs`.
+- **`verify_audit` (`10,000` history rows):** **`15.7 ms`** (**`636,563 rows/s`**, `0` breaks).
+- **`EXPLAIN QUERY PLAN` gate:** runs unconditionally on `10` canonical search
+  shapes (`bench::explain_query_plan_uses_search_indexes_without_table_scans`),
+  zero `SCAN` steps (**F-165**).
+- **Same-engine Normalized Relational vs SQLite `jsonb()` (`10,000` resources, `50` warmed runs):**
+  normalized queries ran in **`29.0–70.0 µs` median** (`62.9–110.2 µs` p95)
+  versus **`952.0–2,946.3 µs` median** (`1,089.9–3,096.2 µs` p95) on native
+  `jsonb()` (`22.5×–97.0×` faster across repeating tokens, scalar reference,
+  and folded Unicode prefix; see [fhir-sqlite/doc/benchmarks.md](fhir-sqlite/doc/benchmarks.md)).
+  Conversely, raw unvalidated `jsonb` batch inserts ran at `346,172 resources/s`
+  versus `21,636 resources/s` for full shredded, validated, hash-chained
+  transactions.
+
 ## Not measured
 
 Stated as a list rather than left for a reader to infer:
 
-- **Five of the six ports have no store benchmark at all** — sqlite, mysql,
+- **Four of the six ports have no store benchmark at all** — mysql,
   mariadb, mssql, oracle. None has a `bench.rs`. Building a shared harness is a
   recorded gap from F-64's fix, not an oversight discovered here.
-- **The comparison this project's argument rests on has never been run.** The
-  case for relational storage is that JSON storage makes writing easy and
-  querying painful. Nothing here measures a normalized query against the *same
-  data in a JSONB column in the same database on the same hardware*, which is
-  the only measurement that tests the claim. Until it exists, "SQL that reads
-  like the domain" is an argument from ergonomics, not from performance.
-- **Scale beyond 100k resources.** The harness extends by environment variable;
-  nobody has run it further.
+- **PostgreSQL relational vs JSONB+GIN comparison remains unmeasured.** While
+  `fhir-sqlite` now includes a `10,000`-resource same-engine normalized vs
+  SQLite `jsonb()` benchmark (showing `22.5×–97.0×` query speedups against a
+  `16×` write-validation/shredding/hash-chain cost), PostgreSQL's `jsonb` +
+  GIN comparison on matching hardware has not been run yet.
+- **Scale beyond 100k resources (PostgreSQL) / 10k resources (SQLite).** Both
+  harnesses extend by environment variable; neither has been run further here.
 - **Latency distribution under mixed read/write load**, and **search throughput
-  under concurrency**. Averages are reported above; percentiles are not, and an
-  average read latency is a weak number for a clinical workload.
+  under concurrency**. Per-operation percentiles are reported for `fhir-sqlite`,
+  not mixed-concurrency read/write contention throughput or PostgreSQL percentiles.
 - **Any number from hosted CI.** Every figure on this page comes from one
   developer machine.
-- **`T11.5`'s regression gate** is unmet in five ports, since a regression gate
-  needs a baseline to compare against.
+- **`T11.5`'s throughput regression gate** is unmet in five ports (`fhir-sqlite`
+  now gates `EXPLAIN QUERY PLAN` without scans and records a `2026-12-09`
+  baseline, without a CI wall-clock threshold).
 
 ## Methodology, if you want to reproduce or extend this
 

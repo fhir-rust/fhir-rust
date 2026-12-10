@@ -210,11 +210,15 @@ work, it is in `fhir-axum`.
   guard) work; the server is [fhir-axum](../fhir-axum/) (**F-27**). A SQLite
   file has no connection to encrypt, so `O10.7` is vacuous here — see T32
   for the honest statement of what displaces it.
-- [ ] **T28 Benchmarks + regression gate.** Unticked 2026-08-06: the "gated
-  bench harness" and the measured numbers (6,146 res/s; 1.18 ms reads) this
-  entry carried were `fhir-postgresql`'s (**F-64**) — there is no `bench.rs`
-  in this workspace. A real SQLite harness is the recorded gap; a CI
-  regression gate would follow it.
+- [~] **T28 Benchmarks + regression gate.** Fixed **F-64** and **F-165**
+  on 2026-12-09: added `tests/main/bench.rs` with an unconditional `EXPLAIN QUERY PLAN`
+  gate (`explain_query_plan_uses_search_indexes_without_table_scans`, zero `SCAN`s
+  across `10` canonical shapes, mutation-verified under `T11.10`) plus the
+  `FHIR_SQLITE_BENCH`-gated release benchmark measuring full R5 install/drop,
+  `put` vs batched `transact`, `500` multi-table reads, `verify_audit`, and
+  same-engine `10,000`-resource normalized vs SQLite `jsonb()` search queries,
+  recorded in [`doc/benchmarks.md`](doc/benchmarks.md). *Remaining:* optional
+  automated throughput CI threshold.
 - [x] **T29 Book + generated schema docs.** mdBook (9 chapters:
   introduction, getting started, storage model, querying, search,
   FHIR® versions, operations, architecture, trust boundary — the REST

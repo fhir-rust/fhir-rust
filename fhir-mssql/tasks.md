@@ -83,8 +83,10 @@ Not "planned and unstarted" — **absent**.
   Live-verified: `tests/upgrade.rs` 12 tests incl. the three conversion
   tests, mutation-checked (disabling the conversion fails the pre-U12a
   test). `U12` holds for `path` here; matrix flipped, **F-47 closed**.
-- [ ] **Verification against full SQL Server.** Only `azure-sql-edge`
-  (`M14.31`) — an arm64 subset of the product.
+- [x] **Verification against full SQL Server.** `.github/workflows/fhir-mssql-ci.yml`
+  runs the live suite against `mcr.microsoft.com/mssql/server:2022-latest` on
+  hosted x86_64 runners (`M14.31`, green at `e924fff`), while local arm64
+  hosts use `azure-sql-edge`.
 - [x] **`O10.7`.** The mechanism is confirmed live (`tests/ssl_live.rs`):
   `TrustServerCertificate=false` reproducibly rejects `azure-sql-edge`'s
   self-signed certificate. Was diagnosed but not claimed from 2026-08-04:

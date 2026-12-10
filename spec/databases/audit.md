@@ -245,6 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-165](#f-165) | Medium | `fhir-sqlite` `sqlite_search.rs` emitted correlated `EXISTS` subqueries for child-table and chained-reference targets and an unindexed top-level `OR` for `F-119` `ge`/`gt` point-date bounds, causing SQLite to scan base tables (`SCAN p`) instead of driving search indexes (`P6.4`, `M14.21`) | **fixed** 2026-12-09 (`IN (SELECT ...)` subqueries + sound year-floor bound on `PointDate` + unconditional `EXPLAIN QUERY PLAN` gate in `tests/main/bench.rs`, mutation-verified `T11.10`) |
 | [F-164](#f-164) | Medium | `fhir-axum` `/r3/ValueSet/$expand` omitted `ValueSet.expansion.identifier` (`1..1` required in STU3), failing `fhir::r3::resources::ValueSet` deserialization (`SV2.20`) | **fixed** 2026-12-09 (`urn:uuid:...` emitted in `terminology::value_set` + `tests/terminology_releases.rs`) |
 | [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
 | [F-162](#f-162) | Medium | `fhir-store` `KeyRing::signing` returned `&keys[0]` even when loaded from retired keys only, allowing retired verification keys to sign new history rows (`M3.16b`, `M3.16d`) | **fixed** 2026-12-08 in `fhir-store` `0.3.9` (`has_signing` flag + subprocess `KeyRing::from_env` test) |
@@ -6983,6 +6984,36 @@ Fixed by emitting `"identifier": format!("urn:uuid:{}", uuid::Uuid::new_v4())`
 in `terminology::value_set` and documenting it under `SV2.20` in
 `fhir-axum/spec/02-endpoints.md`; verified across `/r3`, `/r4`, and `/r5` via
 typed deserialization and `Validate::validate`.
+
+## F-165
+
+Found in `fhir-sqlite` (`crates/fhir-sqlite-store/src/sqlite_search.rs`,
+2026-12-09) while implementing the port's `tests/main/bench.rs` and
+unconditional `EXPLAIN QUERY PLAN` gate (`P6.4`, `M14.21`):
+
+1. Child-table targets (`line 336`) and single-hop chained references
+   (`lines 282`, `291`) emitted correlated `EXISTS (SELECT 1 …)` subqueries
+   inherited from `fhir-postgresql`. Whereas PostgreSQL flattens correlated
+   `EXISTS` into a semi-join, SQLite 3.54.1 planned `SCAN p USING COVERING
+   INDEX sqlite_autoindex_patient_1` with per-row correlated child primary-key
+   probes — bypassing the search indexes completely on multi-target `OR`
+   searches (`Patient?name=…`).
+2. `F-119` partial-precision point-date containment (`ge`/`gt` on `birthdate`)
+   emitted a top-level `OR (length(birth_date) <= 10 AND …)` against the
+   unindexed text column, hiding the lower bound from SQLite's B-tree planner
+   and leaving only `< hi` (`SCAN p`).
+
+Fixed by switching child-table and chained-reference subqueries to
+`IN (SELECT …)` (driving indexed `LIST SUBQUERY` and `MULTI-INDEX OR` plans)
+and conjoining a mathematically equivalent year-floor lower bound on the indexed
+sort column (`PointDate`: `{year}-01-01` / `{year}-01-01T00:00:00.000000Z`)
+for `ge`/`gt` point-date queries. Verified by all `10` canonical queries in
+`bench::explain_query_plan_uses_search_indexes_without_table_scans` (plus
+`DROP INDEX` vacuity detection), all `12` `search_defects` tests, and `T11.10`
+mutation check (reverting child-table `IN` back to `EXISTS` fails with `SCAN p`).
+PostgreSQL's semi-join plan was already covered by `fhir-postgresql`'s
+`bench.rs`; `EXPLAIN` plan gates on MySQL, MariaDB, SQL Server, and Oracle
+remain part of their unbuilt `bench.rs` suites.
 
 ---
 

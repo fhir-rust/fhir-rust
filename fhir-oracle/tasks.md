@@ -53,10 +53,14 @@ not because this port did them.
 
 Not "planned and unstarted" — **absent**.
 
-- [ ] **A racing-writer test.** `H5.4` (serialized `version_id`) is implemented
-  via `SELECT … FOR UPDATE`, but no test races concurrent writers against it
-  the way `fhir-mssql`'s and `fhir-mysql`'s `concurrency.rs` do.
-- [ ] **A redaction test**, or benchmarks.
+- [~] **A racing-writer test.** `H5.4` (serialized `version_id`) is implemented
+  via `SELECT … FOR UPDATE`; `racing_writers_get_distinct_versions_and_a_verifiable_chain`
+  was added in `tests/main/oracle_store.rs` (2026-12-08) and awaits live Oracle
+  26ai Free execution.
+- [~] **A redaction test**, or benchmarks: `tests/main/redaction.rs` was
+  added on 2026-12-08 (offline shred/search redaction passes unconditionally;
+  live driver-trace capture awaits live Oracle 26ai Free execution); `bench.rs`
+  remains unbuilt.
 - [x] **`path` to `VARCHAR2(path_bound CHAR)`** (`M14.38`, `U12a`) —
   *done 2026-08-10* (**F-47** steps 3 and 5). Fresh installs bounded by
   `create_table`; existing installs converted by `upgrade`
@@ -76,9 +80,10 @@ Not "planned and unstarted" — **absent**.
   (skipping the backfill fails the seeded-patient search).
 - [ ] **A transport-security decision** (`O10.7`, `M14.22`) — the live tests
   connect over a plain local port with no encryption configured either way.
-- [ ] **A live CI gate.** The Oracle job was removed rather than faked
-  (**F-06**); nothing in CI runs this port's tests. `scripts/db.sh`
-  (`gvenzl/oracle-free:23-slim-faststart`) is the local gate.
+- [x] **A live CI gate.** `.github/workflows/fhir-oracle-ci.yml` runs the store
+  suite live against `gvenzl/oracle-free:23-slim-faststart` with
+  `FHIR_ORACLE_REQUIRE_DB=1` (green on hosted CI at `e924fff`, `O10.12`), and
+  `scripts/db.sh` provides the local gate.
 
 ## Not decided, not merely undone
 

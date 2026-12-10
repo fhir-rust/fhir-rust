@@ -14,6 +14,15 @@
 
 ## 0.6.11 — 2026-12-08
 
+- **Fixed** (`P6.4`, `M14.21`, **F-165**): search no longer scans tables for
+  child-table targets, chained references and `F-119` partial-precision
+  `ge`/`gt` point-date bounds: correlated `EXISTS` became `IN (SELECT …)`,
+  and a sound year-floor lower bound is conjoined on the indexed sort column.
+- **Tests** (`T11.5`, `T11.10`, `PM-72`): `tests/main/bench.rs` adds an
+  `EXPLAIN QUERY PLAN` gate (10 canonical R5 queries with no `SCAN` step,
+  plus a `DROP INDEX` vacuity check) and a 10,000-resource release benchmark
+  against SQLite's native `jsonb()` (figures in `doc/benchmarks.md`).
+
 - **Added** (`M14.19`, `M14.19a`, `T64c`): implemented genuinely atomic
   `SqliteStore::transact` and `SqliteStore::transact_audited` inside one
   `BEGIN IMMEDIATE` write transaction (rolling back cleanly on any `Conflict`,

@@ -10,6 +10,35 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Antigravity handoff of 2026-12-09, integrated 2026-12-10
+
+Uncommitted work in progress on `main` ahead of `b633f92` (`HEAD == origin/main` across all 4 mirrors; `github-pages/main` at `5c902e3`). **14 files in working tree** (`12` modified: `.github/workflows/fhir-ci.yml`, `.github/workflows/gates.yml`, `BENCHMARKS.md`, `fhir-mssql/tasks.md`, `fhir-oracle/tasks.md`, `fhir-sqlite/crates/fhir-sqlite-store/src/sqlite_search.rs`, `fhir-sqlite/crates/fhir-sqlite-store/tests/main.rs`, `fhir-sqlite/doc/benchmarks.md`, `fhir-sqlite/tasks.md`, `scripts/check-no-saturation.sh`, `spec/databases/audit.md`, `tasks.md`; `2` untracked: `fhir-sqlite/crates/fhir-sqlite-store/tests/main/bench.rs`, `scripts/test-check-no-saturation.sh`). All modified crate versions (`fhir-sqlite` `0.6.11`, etc.) are already bumped and untagged ahead of `a4027c9` (`O10.11`).
+
+### Completed & verified in working tree
+
+- [x] **F-165 (`fhir-sqlite-store`, `P6.4`, `M14.21`):** `fhir-sqlite/crates/fhir-sqlite-store/src/sqlite_search.rs` replaces PostgreSQL-inherited correlated `EXISTS (SELECT 1 …)` subqueries on child-table targets and single-hop chained references with `IN (SELECT …)` (`LIST SUBQUERY`, `MULTI-INDEX OR`, `CREATE BLOOM FILTER`) and adds `PointDate` + `year_floor_for` so **F-119** partial-precision `ge`/`gt` point-date bounds conjoin a sound year-floor bound on raw `_sort`, restoring two-sided index range scans while preserving **F-119** / **F-157** semantics (`11/11` `sqlite_search` unit tests and `12/12` `search_defects` integration tests passing; recorded in [`spec/databases/audit.md`](spec/databases/audit.md)).
+- [x] **`fhir-sqlite` `EXPLAIN QUERY PLAN` gate & `10,000`-resource release benchmark (`M14.21`, `T11.5`, `T28`, `PM-72`):** `fhir-sqlite/crates/fhir-sqlite-store/tests/main/bench.rs` (wired in `tests/main.rs`) adds `explain_query_plan_uses_search_indexes_without_table_scans` (`10/10` canonical FHIR® R5 `build_search_sql` shapes with zero `SCAN` steps + `DROP INDEX` vacuity check; mutation-verified per `T11.10`) and `bench_full_r5_install_load_reads_and_jsonb_comparison` (`FHIR_SQLITE_BENCH=10000 --release --locked` measured on Apple M4 Max, `rustc 1.100.1`, bundled SQLite 3.54.1: full R5 install `6.174 s`, `drop_schema` `0.015 s`, `1,000` single `store.put` `4,533.1 res/s` / `0.18 ms` median / `0.26 ms` p95, `9,000` batched `store.transact` `21,636 res/s`, `500` `store.get` `474.3 µs` median / `573.5 µs` p95, `10,000`-row `verify_audit` `15.7 ms` [`636,563 rows/s`], and `29.0–70.0 µs` median normalized search vs `952.0–2,946.3 µs` native SQLite `jsonb()` [`22.5×–97.0×` speedup] with exact sorted ID-set parity; figures recorded in [`BENCHMARKS.md`](BENCHMARKS.md), `fhir-sqlite/doc/benchmarks.md`, `fhir-sqlite/tasks.md`, `fhir-oracle/tasks.md`, `fhir-mssql/tasks.md`, and `PM-72`).
+- [x] **Full `RCA-ENF-5` checked-arithmetic gate:** `scripts/check-no-saturation.sh` strips comments/string literals and enforces both halves of `RCA-ENF-5` in production code (banning `(saturating|wrapping|overflowing)_*` and balanced-parenthesis unwrapped `checked_*(...).unwrap/expect/unwrap_unchecked/unwrap_or_default`), tested by `scripts/test-check-no-saturation.sh` (`7/7` cases passing) and wired into `.github/workflows/gates.yml`; `scripts/check-no-saturation.sh` passes repo-wide.
+- [x] **Dynamic `fhir-ci.yml` MSRV alignment (`RV1.5`) & `Rust 1.98` / `1.99.1` verification (8 of 9 workspaces):** `.github/workflows/fhir-ci.yml` `msrv` job now reads `rust-version` dynamically from `fhir/Cargo.toml`, keys `Swatinem/rust-cache` on `msrv-${{ steps.msrv.outputs.version }}`, and passes `--locked` (single-release default features to stay under the 7 GB runner memory ceiling). Verified `RUSTUP_TOOLCHAIN=1.98` and `1.99.1` `--locked` checks + lib/unit tests passing across `fhir` (`fhir-core` `55/55`, `fhir` `202/202`), `fhir-store` (`--workspace`), `fhir-axum` (`50/50`), and `fhir-postgresql`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle` (`--workspace --all-targets` check + `fhir-<port>-map` lib tests).
+
+### Integration, 2026-12-10
+
+Committed with the owner's say-so. Done on integration: `F-165` and
+`bench.rs` in `fhir-sqlite/CHANGELOG.md` under 0.6.11; two clippy errors in
+`bench.rs` fixed (`manual_saturating_arithmetic`, `type_complexity`);
+`fhir-sqlite` fmt, clippy `-D warnings` and `cargo doc -D warnings` clean; the full
+`fhir-sqlite` workspace suite green on 1.100.1 with these changes in the tree,
+and `bench::` re-run green after the clippy fixes; site synced.
+
+Still open from the handoff:
+
+- [ ] `fhir-sqlite` on Rust 1.98 and 1.99.1 (`make ci-minimum-supported-rust-version`),
+      the ninth workspace.
+- [ ] Three consecutive full-parallelism `fhir-sqlite` runs (`T11.15`) before
+      flipping it from `?` to `•` in the conformance matrix.
+- [ ] Optional: non-UTC process time-zone invariance subprocess test
+      (`TZ=Pacific/Kiritimati`, `TZ=Pacific/Niue`) in `search_defects.rs`.
+
 ## Update pass — 2026-12-10
 
 Run of the standing update prompt. Evidence is local unless it says hosted.
@@ -64,9 +93,9 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
 - [ ] **PR #142** (an outside contributor's 401-OperationOutcome change against
       the old `fhir-loco` path) is still open; `fhir-axum` already returns an
       `OperationOutcome` on `401` (`SV2.6`). Owner to reply and close.
-- [ ] **Antigravity's 2026-12-09 handoff** (F-165, `bench.rs`, the
-      `check-no-saturation.sh` extension) is still uncommitted in the working
-      tree and was left out of this pass's commits; owner to review.
+- [x] **Antigravity's 2026-12-09 handoff** (F-165, `bench.rs`, the
+      `check-no-saturation.sh` extension): integrated 2026-12-10 at the owner's
+      request; see the section above.
 
 ## `fhir-loco` became `fhir-axum` — 2026-12-06
 
@@ -497,10 +526,10 @@ The server, port, model and supply-chain items follow.
         `fhir-sqlite` and 82 in `fhir-loco` (others not measured), so they
         cannot be set to `deny` yet; adopt by module (`RCA-ENF-3`).
       - [x] `RCA-ENF-5`: the three saturating calls are rewritten with
-        `checked_*`, and `scripts/check-no-saturation.sh` runs in
-        `gates.yml` (2026-12-05). Its optional second search, for unwrapped
-        checked results, is not gated: its two hits are test code and a false
-        match.
+        `checked_*`, and `scripts/check-no-saturation.sh` +
+        `scripts/test-check-no-saturation.sh` now enforce both halves in
+        `gates.yml` (saturating/wrapping/overflowing and balanced-parenthesis
+        unwrapped `checked_*` calls, updated 2026-12-09).
       - [x] `RCA-ENF-7`: hardened `pg_config`, `SslPolicy::from_env`, and
             `root_store` in `fhir-postgresql` (`RCA-IN-3`/`RCA-IN-4`, `M14.18a`),
             annotated genuine absent-only defaults, and gated CI via
@@ -586,7 +615,12 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
       and write-safety fixes.
 - [ ] **Run tests, not only checks, on Rust 1.98 and 1.99**
-      (`make ci-minimum-supported-rust-version`).
+      (`make ci-minimum-supported-rust-version`). *Partial 2026-12-09: verified
+      `RUSTUP_TOOLCHAIN=1.98` and `1.99.1` `--locked` checks + lib/unit tests
+      passing across 8 of 9 workspaces (`fhir`, `fhir-store`, `fhir-axum`,
+      `fhir-postgresql`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`,
+      `fhir-oracle`); `fhir-sqlite` remaining (see the `2026-12-09` handoff
+      above).*
 
 - [x] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`):
       fixed 2026-12-05; existing files convert on first use.
@@ -937,11 +971,14 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       decision, the GPL-scanner note, and the licensing fixes are all now
       done — F-67 itself resolved outright 2026-08-29 (driver switch, see
       above), not merely accepted.
-      **Still genuinely incomplete: `PM-72` benchmarks** — one port of six has
-      a real harness, and the JSONB-vs-relational comparison the whole pitch
-      rests on has never been run. That is what remains before
-      `help/outreach/index.md` phase 1 executes. The claims register governs
-      every public sentence regardless.
+      **Still genuinely incomplete: `PM-72` benchmarks** — two of six ports
+      (`fhir-postgresql` and `fhir-sqlite`) now have `bench.rs` harnesses and
+      SQLite 3.54.1 now has a measured `10,000`-resource normalized vs
+      `jsonb()` comparison (`BENCHMARKS.md`), while four ports (`mysql`,
+      `mariadb`, `mssql`, `oracle`) lack `bench.rs` and PostgreSQL's
+      relational vs `jsonb`+GIN comparison has not been run yet. That is what
+      remains before `help/outreach/index.md` phase 1 executes. The claims
+      register governs every public sentence regardless.
 
 ### Audit and harmonization
 
@@ -1090,9 +1127,11 @@ already exists rather than from nothing.
       refuses. Needs a spec section first (`C0.19`–`C0.22`); decide whether it
       is a library function, a `fhir-loco` operation, or a new CLI crate
       (there is no CLI crate today).
-- [ ] **Performance comparison against other FHIR implementations.** Blocked
-      on `PM-72`: only `fhir-postgresql` has a measured harness and the
-      JSONB-vs-relational comparison has never been run. `BENCHMARKS.md`
+- [ ] **Performance comparison against other FHIR implementations.** Partially
+      addressed on `PM-72`: `fhir-postgresql` (`2026-07-24`) and `fhir-sqlite`
+      (`2026-12-09`, including a `10,000`-resource same-engine normalized vs
+      SQLite `jsonb()` benchmark) have measured harnesses, while four ports lack
+      `bench.rs` and PostgreSQL's `jsonb`+GIN comparison remains unrun. `BENCHMARKS.md`
       (`W16.10`: numbers name what measured them and when) and
       `COMPARISONS.md` (qualitative) are the homes; no number may be
       presented for a port that has not produced it.
@@ -1125,8 +1164,10 @@ Second batch (same date; item 1 of this list was not supplied). Each entry
 says what already exists, so none is re-derived from scratch:
 
 - [ ] **Performance benchmarks for each database backend.** This is `PM-72`
-      (see Outreach above), not new work: one port of six has a harness.
-      Extending it to the other five must respect `W16.10` — dialect-specific
+      (see Outreach above), not new work: `fhir-postgresql` and `fhir-sqlite`
+      now have `bench.rs` harnesses (`2026-12-09`), while four ports (`mysql`,
+      `mariadb`, `mssql`, `oracle`) remain unmeasured. Extending it to the other
+      four must respect `W16.10` — dialect-specific
       numbers per engine, never the PostgreSQL figures with a name swapped
       (**F-64**).
 - [ ] **Regular security audit.** `SECURITY.md` and the `fhir-security.yml`
