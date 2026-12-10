@@ -10,6 +10,64 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Update pass — 2026-12-10
+
+Run of the standing update prompt. Evidence is local unless it says hosted.
+
+- [x] **External audits deleted from `docs/audits/`.** Both
+      `docs/audits/codex/2026-12-07.md` and `docs/audits/codex/testing.md` had
+      already been assessed and recorded (see "Review and plan — 2026-12-08"
+      and "Next: where work stopped, 2026-12-07"); every finding is fixed, filed
+      (**F-157**–**F-160**) or listed as open below. Deleted; they remain in git
+      history (last at `b633f92`).
+- [x] **PostgreSQL 19** (`M14.3`): CI (`fhir-postgresql-ci.yml`,
+      `fhir-axum-ci.yml`), `scripts/db.sh`, Woodpecker and current-state docs
+      moved from 18 to 19. Live suite 82/82 on PostgreSQL 19.0, twice (before
+      and after `deadpool-postgres` 0.15). PostgreSQL 19 still defaults
+      `ssl_groups` to `X25519:prime256v1` (checked), so the hybrid must still be
+      configured. Historical records that name 18 (audit entries, benchmarks
+      measured on 18.4/18.7) are left as measured.
+- [x] **Dependencies:** all nine lockfiles refreshed under the 2-day publish-age
+      cooldown (crates younger than that held at their current version; `serde`
+      kept at 1.0.230, not downgraded to 1.0.228); `snomed` 0.59.0 in
+      `fhir-axum`, `deadpool-postgres` 0.15 in `fhir-postgresql`;
+      `actions/checkout` v7.0.1 and `actions/upload-artifact` v7.0.2 pinned by
+      SHA in every workflow. This supersedes Dependabot PRs #156–#158 and
+      #166–#176.
+- [x] **`snomed` 0.59 regression fixed** in `fhir-axum`: `$expand` past the end
+      was `500`, now `400` (`SV2.20`), caught by `tests/in_process.rs`.
+- [x] **Post-quantum CI steps ran hosted:** "Offer only the post-quantum hybrid",
+      "The store negotiates the post-quantum hybrid" and the PQC inventory gate
+      were green at `b633f92`. (Closes the open item in the PQC section.)
+- [x] **Licence:** already `CC-BY-SA-4.0` (in the `OR` expression) since
+      2026-11-24; no `CC-BY-NC-SA-4.0` remains outside the changelog's record
+      and HL7®'s own value sets. No `mimalloc`, `chrono` (only via
+      `axum-test`, dev), `cron` or `tarpaulin` in use; `ring` only through
+      `fhir-mssql`'s driver (tracked in the PQC section).
+- [ ] **Fold `fhir-axum`'s 14 integration test binaries into `tests/main.rs`.**
+      Not done on purpose: `in_process`, `overload`, `terminology_releases`
+      and `pg_backend` mutate process-wide environment variables (for example
+      `FHIR_AXUM_EXPORT_MAX_JOBS=0`), and `export_restart` re-executes its own
+      binary by test name. In one process they race. First make each
+      env-mutating test `#[serial]` and restore the environment it changed,
+      then fold, then update `fhir-axum-ci.yml`'s `--test pg_backend`.
+- [ ] **`fhir-mssql` live suite not re-run locally this pass**: port 11433 is
+      held by an unrelated SSH tunnel on the development machine (so the suite
+      dials the wrong server), and an Azure SQL Edge container on 11434 timed
+      out in the login handshake at load average ~74. Changes to this port
+      are lockfile-only; rely on the hosted SQL Server 2022 job.
+- [ ] **`docs/audits/codex/testing.md` §2 and §4, still open:** trial a cheaper
+      profile for the four-release model corpus job (27m 51s build vs 2.4 s
+      run), and drop the disk-cleanup step from the lightweight
+      `fhir-security.yml` matrix (19m 24s of 23m 05s runner time). Both need a
+      hosted measurement before and after.
+- [ ] **PR #142** (an outside contributor's 401-OperationOutcome change against
+      the old `fhir-loco` path) is still open; `fhir-axum` already returns an
+      `OperationOutcome` on `401` (`SV2.6`). Owner to reply and close.
+- [ ] **Antigravity's 2026-12-09 handoff** (F-165, `bench.rs`, the
+      `check-no-saturation.sh` extension) is still uncommitted in the working
+      tree and was left out of this pass's commits; owner to review.
+
 ## `fhir-loco` became `fhir-axum` — 2026-12-06
 
 - [x] Rename and move from Loco to Axum with `axa` 0.25 (cooldown overridden for
@@ -77,7 +135,7 @@ versions) in the same change.
       `mariadb` in `.github/workflows/fhir-mariadb-ci.yml:115–119`). Not executed
       locally; awaits GitHub Actions runner verification.
 - [x] **Audit findings 4 to 8 of
-      [`docs/audits/codex/2026-12-07.md`](docs/audits/codex/2026-12-07.md) — all
+      `docs/audits/codex/2026-12-07.md` (deleted 2026-12-10; in git history) — all
       five addressed:**
       - [x] **Finding 4 (`fhir-axum/src/controllers/fhir.rs`, `SV2.5`,
             `SV2.5a`, also closes "If-Match accepts unbalanced quotes" below):**
@@ -119,7 +177,7 @@ versions) in the same change.
       `RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}"` (`sh -n` checked; live
       Oracle engine unrun locally).
 - [x] **Assessment of
-      [`docs/audits/codex/testing.md`](docs/audits/codex/testing.md)**
+      `docs/audits/codex/testing.md` (deleted 2026-12-10; in git history)**
       (committed 2026-12-08):
       - [x] **§1 (`roundtrip_types.rs`):** cached narrowed R5 `RelMap` (`Patient`,
             `Observation`) in `OnceLock` (7/7 `roundtrip_types` tests pass in
@@ -186,7 +244,7 @@ suggested:
       2026-12-08 in `.github/workflows/fhir-mysql-ci.yml` (and
       `fhir-mariadb-ci.yml`) by checking `command -v` first (awaits CI run).
 - [x] **Audit findings 4 to 8** of
-      [2026-12-07](docs/audits/codex/2026-12-07.md): all five addressed
+      2026-12-07 (`docs/audits/codex/2026-12-07.md`, deleted 2026-12-10): all five addressed
       2026-12-08 (Findings 4, 5, 7, 8 fixed; Finding 6 mitigated via
       `Decimal::numeric_cmp` and filed as [**F-160**](spec/databases/audit.md#f-160)).
 - [x] **MySQL: a write during an upgrade re-shred can fail with a deadlock**
@@ -217,7 +275,7 @@ stored text instead. They pass their live suites with 1.0.154. With 1.0.156
       `check-published-match.sh` found 34 matched, 0 mismatched.
 - [x] **RUSTSEC-2026-0649 and -0650:** every lockfile holds `serde_json` 1.0.157.
 - [x] **Audit of 2026-12-07, the three high findings**
-      ([findings](docs/audits/codex/2026-12-07.md)): all held; fixed as F-157,
+      (`docs/audits/codex/2026-12-07.md`, deleted 2026-12-10): all held; fixed as F-157,
       F-158 and F-159. Date searches were wrong on SQL Server too.
 - [x] **Publish** the six ports, `fhir-core` 3.3.9, `fhir` 4.2.9 and
       `fhir-axum` 0.4.1 with those fixes: done 2026-12-07 with the publish-age
@@ -470,8 +528,8 @@ Inventory and status:
       PostgreSQL measured against a server offering only the hybrid.
 - [x] **`ring` banned** by `deny.toml` everywhere but `fhir-mssql`; inventory
       gate `scripts/check-crypto-inventory.sh` in `gates.yml`.
-- [ ] **Run the new CI steps once** (hybrid-only PostgreSQL, inventory gate):
-      rehearsed locally, never run on a hosted runner.
+- [x] **Run the new CI steps once** (hybrid-only PostgreSQL, inventory gate):
+      both green on hosted runners at `b633f92` (2026-12-10).
 - [x] **Release the changed crates:** done 2026-12-06. All published, tagged and
       signed at `a1c5509`; `check-published-match.sh` says 34 matched. The
       owner approved `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` (with

@@ -3,7 +3,7 @@
 Start with [`AGENTS.md`](AGENTS.md) in this directory, then
 [`../CLAUDE.md`](../CLAUDE.md) for the monorepo-wide traps.
 
-**Engine:** PostgreSQL 18 · **Level:** Reference
+**Engine:** PostgreSQL 19 · **Level:** Reference
 
 Three things to know before editing anything here:
 

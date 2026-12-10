@@ -15,7 +15,7 @@ variables:
 
 services:
   - name: postgres
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     environment:
       POSTGRES_USER: fhir-postgresql
       POSTGRES_PASSWORD: fhir-postgresql
@@ -34,7 +34,7 @@ services:
 
 steps:
   - name: wait-for-postgres
-    image: docker.io/library/postgres:18
+    image: docker.io/library/postgres:19
     commands:
       - until pg_isready -h postgres -U fhir-postgresql -t 2; do sleep 1; done
       - echo "postgres is accepting connections"

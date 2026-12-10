@@ -1,6 +1,6 @@
 # fhir-postgresql specification
 
-**Engine:** PostgreSQL 18 · **Conformance level:** Reference (`C0.8`)
+**Engine:** PostgreSQL 19 · **Conformance level:** Reference (`C0.8`)
 
 Normative behaviour for this port is the monorepo core, plus this port's
 departures.

@@ -39,7 +39,7 @@ jobs:
     name: Build, lint, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -64,11 +64,11 @@ jobs:
           ./mdbook build book
 
   database:
-    name: Live-database tests (PostgreSQL 18)
+    name: Live-database tests (PostgreSQL 19)
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_USER: fhir-postgresql
           POSTGRES_PASSWORD: fhir-postgresql
@@ -105,7 +105,7 @@ jobs:
       # refuses the plaintext link, exactly as the default promises.
       PGSSLMODE: disable
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -192,7 +192,7 @@ jobs:
     name: TLS-only PostgreSQL
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -235,7 +235,7 @@ jobs:
           sudo podman run -d --name pgtls --shm-size=1g \
             -e POSTGRES_USER=fhir-postgresql -e POSTGRES_PASSWORD=fhir-postgresql \
             -e POSTGRES_DB=fhir-postgresql \
-            -v "$PWD/pgtls:/certs" -p 5432:5432 docker.io/library/postgres:18 \
+            -v "$PWD/pgtls:/certs" -p 5432:5432 docker.io/library/postgres:19 \
             -c ssl=on -c ssl_cert_file=/certs/server.crt \
             -c ssl_key_file=/certs/server.key \
             -c hba_file=/certs/pg_hba.conf
@@ -293,7 +293,7 @@ jobs:
           FHIR_POSTGRESQL_REQUIRE_DB: "1"
           FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
         run: 'cargo test -p fhir-postgresql-store --test main -- live:: --nocapture'
-      # PostgreSQL 18 does not offer the hybrid post-quantum group until
+      # PostgreSQL 19 (like 18) does not offer the hybrid post-quantum group until
       # `ssl_groups` names it. Offering *only* that group makes a successful
       # connection proof that the store negotiated it
       # (doc/post-quantum-cryptography.md). Set after the steps above so that
@@ -329,7 +329,7 @@ jobs:
     name: Minimum supported Rust version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `rust-version` in Cargo.toml is a promise to downstream users. Without
       # a job that builds on exactly that toolchain it is only a claim, and it
       # breaks silently the first time anyone uses a newer language feature.
@@ -356,7 +356,7 @@ jobs:
       matrix:
         target: [search_sql, shred]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -389,7 +389,7 @@ jobs:
             -max_total_time=120 -rss_limit_mb=4096
       - name: Upload any crash artifacts
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fhir-postgresql/fuzz/artifacts/
@@ -398,7 +398,7 @@ jobs:
     name: No version diverges from crates.io
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -425,7 +425,7 @@ jobs:
     name: Advisories, licenses, SBOM
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
@@ -453,7 +453,7 @@ jobs:
         run: |
           cargo install cargo-cyclonedx --locked
           cargo cyclonedx --format json --all
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: "fhir-postgresql/**/*.cdx.json"

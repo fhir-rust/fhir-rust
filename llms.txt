@@ -39,7 +39,7 @@ by the file it appears in.
 - [spec/databases/conformance-matrix.md](spec/databases/conformance-matrix.md): what is actually verified per port today — trust this over any README if they disagree
 - [spec/databases/audit.md](spec/databases/audit.md): tracked findings; a change may already be a known issue here
 - [spec/databases/15-portability-and-dialects.md](spec/databases/15-portability-and-dialects.md): how the shared Rust core and per-engine dialect annexes relate
-- [fhir-postgresql](fhir-postgresql/): PostgreSQL 18 — Reference level, full store, full test suite
+- [fhir-postgresql](fhir-postgresql/): PostgreSQL 19 — Reference level, full store, full test suite
 - [fhir-sqlite](fhir-sqlite/): SQLite 3 — Store level, embeddable, no server
 - [fhir-mysql](fhir-mysql/): MySQL 8.4 — Store level
 - [fhir-mariadb](fhir-mariadb/): MariaDB 11.4 — Store level

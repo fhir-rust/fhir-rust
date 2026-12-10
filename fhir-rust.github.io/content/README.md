@@ -40,7 +40,7 @@ Six ports, one specification, one engine.
 
 | Port | Database | Status |
 | --- | --- | --- |
-| [`fhir-postgresql`](fhir-postgresql/) | PostgreSQL 18 | **Reference** — full store, full test suite |
+| [`fhir-postgresql`](fhir-postgresql/) | PostgreSQL 19 | **Reference** — full store, full test suite |
 | [`fhir-sqlite`](fhir-sqlite/) | SQLite 3 | **Store** — native, embeddable, no server |
 | [`fhir-mysql`](fhir-mysql/) | MySQL 8.4 | **Store** |
 | [`fhir-mariadb`](fhir-mariadb/) | MariaDB 11.4 | **Store** |

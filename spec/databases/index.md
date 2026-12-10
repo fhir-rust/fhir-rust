@@ -128,7 +128,7 @@ still means what it meant. Several retired ids are still cited from §11 and §1
 
 | Port | Engine | Store status |
 | --- | --- | --- |
-| [`fhir-postgresql`](../../fhir-postgresql/spec/index.md) | PostgreSQL 18 | reference implementation |
+| [`fhir-postgresql`](../../fhir-postgresql/spec/index.md) | PostgreSQL 19 | reference implementation |
 | [`fhir-sqlite`](../../fhir-sqlite/spec/index.md) | SQLite 3 | native store, embeddable |
 | [`fhir-mysql`](../../fhir-mysql/spec/index.md) | MySQL 8.4 | native store |
 | [`fhir-mariadb`](../../fhir-mariadb/spec/index.md) | MariaDB 11.4 | native store |

@@ -65,7 +65,7 @@ attribute every endpoint to `fhir-axum`.
 ## Can I use it in production?
 
 `fhir-postgresql`: it is the reference port, its full test suite runs against
-live PostgreSQL 18 in CI, and its measured results are its own. Check the
+live PostgreSQL 19 in CI, and its measured results are its own. Check the
 [audit register](../spec/databases/audit.md) and
 [conformance matrix](../spec/databases/conformance-matrix.md) for current open
 items and live-verification status before deploying.

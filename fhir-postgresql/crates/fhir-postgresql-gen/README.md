@@ -2,7 +2,7 @@
 
 Reads the FHIR® specification packages and emits the relational map and the DDL.
 
-Part of **`fhir-postgresql`**, which stores FHIR R3, R4 and R5 resources in PostgreSQL 18 as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
+Part of **`fhir-postgresql`**, which stores FHIR R3, R4 and R5 resources in PostgreSQL 19 as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
 
 ## Install
 
@@ -70,7 +70,7 @@ drives, over in the `map` crate, differs.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Reference** level: full store; 8 test files including concurrency, audit, redaction, upgrade and a benchmark; live PostgreSQL 18 gate in CI.
+**Reference** level: full store; 8 test files including concurrency, audit, redaction, upgrade and a benchmark; live PostgreSQL 19 gate in CI.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

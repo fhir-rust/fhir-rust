@@ -20,7 +20,7 @@
 set -euo pipefail
 
 ENGINE="postgresql"
-IMAGE="docker.io/library/postgres:18"
+IMAGE="docker.io/library/postgres:19"
 PORT="15432"
 ENV_VAR="FHIR_POSTGRESQL_TEST_DB"
 NAME="fhir-postgresql-db"

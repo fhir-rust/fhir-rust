@@ -36,7 +36,7 @@
         { "title": "spec/databases/conformance-matrix.md", "path": "spec/databases/conformance-matrix.md", "description": "What is actually verified per port today; trust this over any README if they disagree." },
         { "title": "spec/databases/audit.md", "path": "spec/databases/audit.md", "description": "Tracked findings; a change may already be a known issue here." },
         { "title": "spec/databases/15-portability-and-dialects.md", "path": "spec/databases/15-portability-and-dialects.md", "description": "How the shared Rust core and per-engine dialect annexes relate." },
-        { "title": "fhir-postgresql", "path": "fhir-postgresql/", "description": "PostgreSQL 18 — Reference level, full store, full test suite." },
+        { "title": "fhir-postgresql", "path": "fhir-postgresql/", "description": "PostgreSQL 19 — Reference level, full store, full test suite." },
         { "title": "fhir-sqlite", "path": "fhir-sqlite/", "description": "SQLite 3 — Store level, embeddable, no server." },
         { "title": "fhir-mysql", "path": "fhir-mysql/", "description": "MySQL 8.4 — Store level." },
         { "title": "fhir-mariadb", "path": "fhir-mariadb/", "description": "MariaDB 11.4 — Store level." },

@@ -25,7 +25,7 @@ to the caller to remember:
   stricter than libpq's own `require`, which encrypts without verifying
   anything. Set `PGSSLROOTCERT` if your server uses a private CA;
   `PGSSLMODE=disable` only if you mean it. The `rustls`/`aws-lc-rs` client
-  prefers hybrid key exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 18 servers
+  prefers hybrid key exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 19 servers
   only negotiate it when `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (with
   OpenSSL 3.5 or later) is set on the server — see
   [`doc/post-quantum-cryptography.md`](../../../doc/post-quantum-cryptography.md).

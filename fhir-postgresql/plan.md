@@ -9,7 +9,7 @@
 > document (audit **F-61**).
 
 Ground-up rewrite of fhir-postgresql: fully normalized relational storage of FHIR®
-R3/R4/R5 in PostgreSQL 18, as an embeddable library — the REST server is a
+R3/R4/R5 in PostgreSQL 19, as an embeddable library — the REST server is a
 separate crate, `fhir-axum`, and there is no CLI. The prior
 fhirbase-style implementation (jsonb bodies) remains in git history and is a
 reference, not a base. Normative behaviour: [`spec/index.md`](spec/index.md).

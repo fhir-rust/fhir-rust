@@ -2,6 +2,13 @@
 
 ## 0.6.10 — 2026-12-08
 
+- **Changed** (`M14.3`): the engine floor and the tested engine are now
+  **PostgreSQL 19** (CI, `scripts/db.sh`, Woodpecker). The full live suite
+  (82 tests, including the 1,200-resource corpus round-trip) passed on
+  PostgreSQL 19.0 on 2026-12-10. PostgreSQL 19 still defaults `ssl_groups`
+  to `X25519:prime256v1`, so the `O10.7a` guidance is unchanged.
+- **Changed:** `deadpool-postgres` 0.14 → 0.15 (live suite re-run green).
+
 - **Fixed** (`SV2.4`, `SV2.7`, `SV2.16`, `T11.7`, **F-138**, **F-161**):
   `Store::rm` now returns `StoreError::Unsupported` instead of `StoreError::Other`
   for unknown resource types; `StoreError::Unsupported` (unknown resource type,

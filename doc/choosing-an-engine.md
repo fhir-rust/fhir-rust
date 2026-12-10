@@ -65,7 +65,7 @@ The `ColTy` bindings, which is where the engines actually differ:
 
 **The reference.** Everything is implemented and the test suite proves it:
 `concurrency.rs`, `audit.rs`, `redaction.rs`, `upgrade.rs`, `live.rs`,
-`m2_semantics.rs`, `search_semantics.rs`, `bench.rs`, against live PostgreSQL 18
+`m2_semantics.rs`, `search_semantics.rs`, `bench.rs`, against live PostgreSQL 19
 in CI. Measured: 7,399 example resources round-trip losslessly, 94.8% of R5
 search parameters compile, 6,146 resources/sec bulk load, 1.18 ms reads.
 

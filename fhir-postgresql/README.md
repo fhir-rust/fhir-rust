@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-postgresql-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-postgresql-ci.yml)
 
-Store [FHIR](https://hl7.org/fhir/) resources in PostgreSQL 18 as **real
+Store [FHIR](https://hl7.org/fhir/) resources in PostgreSQL 19 as **real
 relational tables** — typed columns, child tables, foreign keys, and check
 constraints — not JSON or JSONB blobs. Get them back losslessly.
 
@@ -38,7 +38,7 @@ schemas `r5`, `r4`, `r3`.
 > validates the server certificate *and* hostname — stricter than libpq, whose
 > `require` validates nothing. Set `PGSSLMODE=prefer` or `disable` only if you
 > mean it (**F-17**, `M14.27`). The client prefers hybrid post-quantum key
-> exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 18 servers must configure
+> exchange `X25519MLKEM768` (`O10.7a`); PostgreSQL 19 servers (like 18) must configure
 > `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'` (OpenSSL 3.5+) to offer it —
 > see [`../doc/post-quantum-cryptography.md`](../doc/post-quantum-cryptography.md).
 >

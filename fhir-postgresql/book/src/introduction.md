@@ -13,7 +13,7 @@
 > status document to trust.
 
 fhir-postgresql is a **Rust library** that stores [FHIR](https://hl7.org/fhir/)
-resources in PostgreSQL 18 as **real relational tables** — typed columns,
+resources in PostgreSQL 19 as **real relational tables** — typed columns,
 child tables, primary and foreign keys — not JSON or JSONB blobs. It gives
 them back losslessly through an `async` API (`Store::put`, `::get`,
 `::search`, …); it does not speak HTTP. A FHIR RESTful API over this crate is

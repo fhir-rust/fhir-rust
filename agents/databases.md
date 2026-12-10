@@ -4,7 +4,7 @@
 
 | Port | Engine | Floor | Driver | Level |
 | --- | --- | --- | --- | --- |
-| `fhir-postgresql` | PostgreSQL 18 | 18 | `tokio-postgres` + `deadpool` | Reference |
+| `fhir-postgresql` | PostgreSQL 19 | 19 | `tokio-postgres` + `deadpool` | Reference |
 | `fhir-sqlite` | SQLite 3 | bundled | `rusqlite` (`bundled`) | Store |
 | `fhir-mysql` | MySQL 8.4 | 8.0 | `mysql_async` | Store |
 | `fhir-mariadb` | MariaDB 11.4 | 10.6 | `mysql_async` | Store |

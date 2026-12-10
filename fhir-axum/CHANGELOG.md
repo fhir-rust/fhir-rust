@@ -11,6 +11,14 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.4.2 — 2026-12-08
 
+- **Fixed** (`SV2.20`): `$expand` with an `offset` past the end returned `500`
+  after the upgrade to `snomed` 0.59, which refuses it itself as
+  `FhirError::InvalidPaging`; it is a `400` `OperationOutcome` again. Caught by
+  `tests/in_process.rs` (2026-12-10).
+- **Changed:** `snomed` 0.56.1 → 0.59.0; lockfile refreshed (`rustls` 0.23.48,
+  `tokio-postgres` 0.7.19, `deadpool-postgres` 0.15.0); the live
+  PostgreSQL CI job now runs PostgreSQL 19.
+
 - **Added** (`SV3.12`, `PR12.5`): specified fail-closed disclosure logging
   (and `FHIR_AXUM_DISCLOSURE_FAIL_OPEN` opt-out) across all clinical disclosure
   sites (`read` incl. `304`/`404`/`410`, `vread`, conditional create, `search`,

@@ -38,8 +38,9 @@ were invisible while this port defined the spec.
 
 ## Engine floor and namespaces
 
-- **M14.3** The engine floor is **PostgreSQL 18** (`S1.4`). Older servers are
-  unsupported.
+- **M14.3** The engine floor is **PostgreSQL 19** (`S1.4`), the version CI and
+  `scripts/db.sh` test. It was PostgreSQL 18 until 2026-12-10; 18 is no
+  longer tested, and older servers are unsupported.
 - **M14.4** Each FHIR® version installs into its own **schema** — `r5`, `r4`,
   `r3` (`S1.2`) — created by `CREATE SCHEMA`. A database MAY host any subset.
 

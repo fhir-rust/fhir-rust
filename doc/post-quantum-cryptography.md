@@ -22,7 +22,7 @@ measured on 2026-12-04.
 
 | Link | Code | Our end | The other end |
 | --- | --- | --- | --- |
-| Store to PostgreSQL | `fhir-postgresql-store` | Hybrid preferred | PostgreSQL 18 **does not offer it until set**: `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`, with OpenSSL 3.5 or later. Measured: against a server offering only the hybrid, the store completed a live round-trip; a store restricted to X25519 did not connect |
+| Store to PostgreSQL | `fhir-postgresql-store` | Hybrid preferred | PostgreSQL 19, like 18, **does not offer it until set** (default `X25519:prime256v1`, checked on 19.0 2026-12-10): `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`, with OpenSSL 3.5 or later. Measured: against a server offering only the hybrid, the store completed a live round-trip; a store restricted to X25519 did not connect |
 | Store to MySQL | `fhir-mysql-store` | Hybrid preferred | **Classical.** `mysql:8.4` (8.4.13, OpenSSL 3.5.8) refused both the hybrid and X25519 and accepted P-256 |
 | Store to MariaDB | `fhir-mariadb-store` | Hybrid preferred | **Classical.** `mariadb:11.4` as tested links OpenSSL 3.0.13, which has no hybrid |
 | Store to SQL Server | `fhir-mssql-store` | **Only with `Encrypt=strict`** (`M14.40`) | Not measured |

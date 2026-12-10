@@ -13,7 +13,7 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/postgres:18` |
+| Image | `docker.io/library/postgres:19` |
 | Host port | `15432` |
 | Container | `fhir-postgresql-db` |
 

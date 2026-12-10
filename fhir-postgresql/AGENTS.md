@@ -1,6 +1,6 @@
 # Working in fhir-postgresql
 
-**Engine:** PostgreSQL 18 · **Conformance level:** Reference (`C0.8`)
+**Engine:** PostgreSQL 19 · **Conformance level:** Reference (`C0.8`)
 
 This port is one of six in a monorepo. Operational guidance is shared and lives
 at the root:

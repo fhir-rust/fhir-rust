@@ -28,7 +28,7 @@ count elsewhere in this file differs, it is as of the date beside it.
 
 | Port | Engine in CI | Store tests passed | Run |
 | --- | --- | --- | --- |
-| `fhir-postgresql` | PostgreSQL 18 | 70 | 47320716130 |
+| `fhir-postgresql` | PostgreSQL 19 | 70 | 47320716130 |
 | `fhir-sqlite` | bundled SQLite | 80 | 47320716109 |
 | `fhir-mysql` | MySQL 8.4 | 75 | 47320716019 |
 | `fhir-mariadb` | MariaDB 11.4 | 73 | 47320716051 |

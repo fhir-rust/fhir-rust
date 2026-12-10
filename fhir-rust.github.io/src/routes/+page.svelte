@@ -17,7 +17,7 @@
 	const ports = [
 		{
 			name: 'fhir-postgresql',
-			engine: 'PostgreSQL 18',
+			engine: 'PostgreSQL 19',
 			level: 'Reference',
 			note: 'full store, full test suite'
 		},

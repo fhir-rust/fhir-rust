@@ -43,7 +43,7 @@ tables** — typed columns, child tables, constraints — generated from the FHI
 specification itself, and gives them back losslessly.
 
 ```
-fhir-postgresql   PostgreSQL 18    Reference — full store, full test suite
+fhir-postgresql   PostgreSQL 19    Reference — full store, full test suite
 fhir-sqlite       SQLite 3         Store
 fhir-mysql        MySQL 8.4        Store
 fhir-mariadb      MariaDB 11.4     Store

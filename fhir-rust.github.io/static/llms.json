@@ -94,7 +94,7 @@
 				},
 				{
 					"title": "fhir-postgresql",
-					"description": "PostgreSQL 18 — Reference level, full store, full test suite.",
+					"description": "PostgreSQL 19 — Reference level, full store, full test suite.",
 					"url": "https://github.com/fhir-rust/fhir-rust/tree/main/fhir-postgresql"
 				},
 				{

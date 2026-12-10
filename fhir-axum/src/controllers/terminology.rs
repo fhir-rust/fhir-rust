@@ -182,6 +182,10 @@ fn fhir_error(e: &FhirError) -> Refusal {
             bad_request("the `url` has malformed percent-encoding")
         }
         FhirError::InvalidEcl(_) => bad_request("the ECL in the `url` does not parse"),
+        // snomed-fhir 0.59 refuses an `offset` past the end (or an overflowing
+        // `offset + count`) itself, before `check_expand_bounds` sees it. Same
+        // refusal, same status: a client error, never a 500 (SV2.20).
+        FhirError::InvalidPaging(_) => bad_request("the `offset` is past the end of the expansion"),
         other => {
             tracing::error!(error = %other, "unexpected snomed-fhir error");
             outcome(
