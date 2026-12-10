@@ -17,6 +17,23 @@ annexes — never from a checklist. This file holds only what no spec does: the
 repository-level professionalization plan. Execution items live in
 [`tasks.md`](tasks.md), where a `[x]` means verified, not intended.
 
+## Production readiness review, 2026-12-10
+
+One question, asked the way an adopter would ask it: does the first page a
+newcomer follows work, as written, from the published crates? It had not been
+tried. The answer was "once".
+
+| Priority | Finding | Deployment decision |
+| --- | --- | --- |
+| First, start-up | `init` is specified as idempotent (`G2.5`) and was documented so. In every port but PostgreSQL a second call failed, so a service that installs at start-up stopped at its second start. Fixed in the tree in five ports; live-tested on SQLite, MySQL and MariaDB. | On a published release of those five ports, call `installed_checksum` before `init`. SQL Server and Oracle are not yet verified live. [F-166](spec/databases/audit.md#f-166) |
+| Before FHIR® clients | Four refusals made outside the handlers (`405`, `413`, an unrouted `404`, a cross-site `403`) answered `application/problem+json`, which a FHIR® client does not parse. Fixed in `fhir-axum` 0.4.3, unpublished. | A client of 0.4.2 must accept a non-FHIR error body for those four statuses. [`SV2.6`](fhir-axum/spec/02-endpoints.md) |
+| For the documents | The tutorial's examples compiled in CI throughout. Compiling found none of its five defects; running it found all of them, and F-166. | Treat a `doc/` page as verified only when it names the version and date it was last run against. Tutorials 2 to 5 have not been run. [Tasks](tasks.md#improvement-pass--2026-12-10-second-session) |
+
+What this changes in the method: the audit culture here checks claims against
+source. This pass checked one against a running program, from the outside, and
+that was the cheaper test. The next ones to run that way are in
+[`tasks.md`](tasks.md#improvement-pass--2026-12-10-second-session).
+
 ## Production readiness review, 2026-11-18
 
 For an initial deployment evaluation, choose the base release required by
@@ -39,7 +56,17 @@ The [deployment tasks](tasks.md#deployment-verification) give the acceptance
 criteria. A successful local exercise supplies evidence for that configuration.
 The port matrix remains the source for cross-engine comparisons.
 
-## Where the repository stands (verified 2026-08-26, end of day)
+## Where the repository stands
+
+*As of 2026-12-10:* 34 crates were on crates.io matching their source after
+that day's release (28 published, `check-published-match` 34/34, hosted CI
+green at `b6a3545`). Six workspaces have since been bumped in the tree and are
+**not** published: `fhir-axum` 0.4.3 and the five non-PostgreSQL ports
+(F-166). The audit register's open findings are F-103, F-104 and F-160, plus
+the two unverified ports of F-166. The paragraph below is the 2026-08-26
+baseline and is kept as the record of that day.
+
+### Verified 2026-08-26, end of day
 
 All 34 publishable crates are on crates.io at their current source versions
 (republished in full 2026-08-26; `check-published-match.sh`: 34 matched,

@@ -846,7 +846,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-axum"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "async-trait",
  "axa",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "flate2",
  "fnv",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.6.11"
+version = "0.6.12"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",
@@ -2470,7 +2470,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3035,7 +3035,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

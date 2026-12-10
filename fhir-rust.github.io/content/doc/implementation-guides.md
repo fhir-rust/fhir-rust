@@ -15,8 +15,8 @@ workflow below is executed end to end by `implementation_guides` in
 
 ## 1. Store and search a `Patient`
 
-Install the bundled R5 relational schema (idempotent for the same checksum,
-`G2.5`), write a resource, read it back losslessly (`db:R4.2`, `M3.6`), and
+Install the bundled R5 relational schema (idempotent for the same checksum
+from `fhir-sqlite-store` 0.6.12, `G2.5`, **F-166**), write a resource, read it back losslessly (`db:R4.2`, `M3.6`), and
 query by folded prefix, exact text (`:exact`), and `system|code` token (`P6.2`,
 `P6.6`, `L1`–`L15`).
 

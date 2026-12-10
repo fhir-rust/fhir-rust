@@ -9,14 +9,37 @@ search.
 
 ## Setup
 
+You need Rust 1.98 or later and nothing else. The first build compiles the
+bundled SQLite, so no SQLite needs to be installed.
+
+```sh
+cargo new first-store && cd first-store
+```
+
 ```toml
 # Cargo.toml
 [dependencies]
-fhir-sqlite-map   = { path = "…/fhir-databases/fhir-sqlite/crates/fhir-sqlite-map" }
-fhir-sqlite-store = { path = "…/fhir-databases/fhir-sqlite/crates/fhir-sqlite-store" }
+fhir-sqlite-map   = "0.6"
+fhir-sqlite-store = "0.6"
 tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
+
+The steps below are statements, shown one at a time. They go inside an async
+`main`, in the order they appear:
+
+```rust,ignore
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // steps 1 to 6 go here
+    Ok(())
+}
+```
+
+(That block is marked `ignore` because it is a frame for the others, which the
+documentation gate compiles one by one.) This page was last run as written,
+against `fhir-sqlite-store` 0.6.11 from crates.io, on 2026-12-10, and a second
+time against this repository's 0.6.12.
 
 Two crates, and you only ever call the second. `-map` gives you the relational
 map type; `-store` gives you the store. (`-gen` is the third crate in the
@@ -56,9 +79,15 @@ JSON paths. Tutorial 2 explains the shape.
 
 Three properties worth knowing now:
 
-- **`init` is idempotent** (`G2.5`). It records the checksum you passed and
-  no-ops if you run it again with the same one. Run it with a *different* one
-  against an installed schema and it refuses, rather than half-migrating.
+- **`init` is idempotent** (`G2.5`). It records the checksum you passed, does
+  nothing and returns `0` if you run it again with the same one, and refuses a
+  *different* one against an installed schema rather than half-migrating.
+  **This is true from `fhir-sqlite-store` 0.6.12, which is not yet on
+  crates.io.** In 0.6.11 and earlier a second `init` fails with
+  `table "fhir_sqlite_meta" already exists` (**F-166**, found by running this
+  page twice). Until 0.6.12 is published, either delete `clinic.sqlite` and
+  `clinic-r5.sqlite` between runs, or install only when nothing is installed:
+  `if store.installed_checksum().await?.is_none() { store.init("r5-baseline").await?; }`
 - **It is all-or-nothing.** SQLite's DDL is transactional, so a failed install
   leaves the schema exactly as it was. (PostgreSQL cannot do this in one
   transaction — 7,355 tables exhaust its lock budget — so it stages the install
@@ -165,12 +194,13 @@ store.put(&updated, &Audit::cli()).await?;
 for entry in store.history("Patient", "example").await? {
     println!("v{} {} at {}", entry.version_id, entry.op, entry.last_updated);
 }
-// v1 C at …
-// v2 U at …
+// v2 U at 2026-12-10 18:28:00.481694
+// v1 C at 2026-12-10 18:28:00.377723
 ```
 
 Every write appends a history row carrying the whole resource, who did it, and a
-hash chained to the previous version's (`H5.1`, `M3.15`, `M3.16`). Delete is
+hash chained to the previous version's (`H5.1`, `M3.15`, `M3.16`). The newest
+version comes first, and the times are UTC. Delete is
 soft: the base rows go, the history stays readable.
 
 Tutorial 5 covers what that chain does and does not protect against — the honest
@@ -180,16 +210,30 @@ version, which is narrower than it first sounds.
 
 ```
 clinic.sqlite            ← what you opened
-fhir-r5.sqlite           ← the actual schema, one file per FHIR version
+clinic-r5.sqlite         ← the actual schema, one file per FHIR version
 ```
 
 Inspect it with any SQLite client:
 
 ```sh
-sqlite3 fhir-r5.sqlite "SELECT id, birth_date, active FROM patient;"
-sqlite3 fhir-r5.sqlite "SELECT rid, ords, family FROM patient_name;"
-sqlite3 fhir-r5.sqlite "SELECT rid, ords, value FROM patient_name_given;"
+sqlite3 clinic-r5.sqlite "SELECT id, birth_date, active FROM patient;"
+sqlite3 clinic-r5.sqlite "SELECT rid, ords, family FROM patient_name;"
+sqlite3 clinic-r5.sqlite "SELECT rid, ords, value FROM patient_name_given;"
 ```
+
+```text
+example|1974-12|0
+example|{1}|Ærø
+example|{1,1}|Anna
+example|{1,2}|Marie
+```
+
+`active` is `0` because step 6 updated it. The schema file is about 77 MB
+before it holds any data: that is the 7,500 empty tables and their indexes.
+
+Run the program a second time and, from 0.6.12, it still works: `init` does
+nothing, and each `put` adds a version, so the history grows by two. With
+0.6.11 see the note under step 2.
 
 Those are ordinary tables with ordinary columns. That is the product.
 

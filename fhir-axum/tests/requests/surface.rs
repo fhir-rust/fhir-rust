@@ -7,6 +7,75 @@ use super::{
     request,
 };
 
+/// `SV2.6`: the response is an `OperationOutcome` with this issue code.
+fn assert_outcome(res: &axum_test::TestResponse, code: &str, what: &str) {
+    assert_eq!(
+        res.headers()["content-type"],
+        "application/fhir+json",
+        "{what}"
+    );
+    let body: serde_json::Value = res.json();
+    assert_eq!(body["resourceType"], "OperationOutcome", "{what}");
+    assert_eq!(body["issue"][0]["severity"], "error", "{what}");
+    assert_eq!(body["issue"][0]["code"], code, "{what}");
+    assert!(body.get("title").is_none(), "{what}: problem+json members");
+}
+
+/// `SV2.6`: the refusals that come from the layers around the handlers carry
+/// an `OperationOutcome` too, and keep their status and headers.
+#[tokio::test]
+#[serial]
+async fn refusals_outside_the_handlers_carry_an_operation_outcome() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        // A method the path does not serve.
+        for (path, allow) in [
+            ("/r5/Patient/x", "GET,HEAD,PUT,DELETE"),
+            ("/r5/metadata", "GET,HEAD"),
+        ] {
+            let res = request
+                .patch(path)
+                .add_header("authorization", bearer("dr-who"))
+                .expect_failure()
+                .await;
+            assert_eq!(res.status_code(), 405, "{path}");
+            assert_eq!(res.headers()["allow"], allow, "{path}");
+            assert!(res.headers().contains_key("x-request-id"), "{path}");
+            assert_outcome(&res, "not-supported", path);
+        }
+
+        // A body over the 32 MB limit (`SV4.2`). The text is the kind of
+        // refusal, not the body (`SV2.7`).
+        let big = format!(
+            r#"{{"resourceType":"Patient","id":"big","text":{{"status":"generated","div":"{}"}}}}"#,
+            "x".repeat(33 * 1024 * 1024)
+        );
+        let res = request
+            .put("/r5/Patient/big")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("content-type", "application/fhir+json")
+            .text(big)
+            .expect_failure()
+            .await;
+        assert_eq!(res.status_code(), 413);
+        assert_outcome(&res, "too-long", "413");
+        assert!(res.text().len() < 400, "the body is not echoed");
+
+        // A cross-site write.
+        let res = request
+            .post("/r5/Patient")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("sec-fetch-site", "cross-site")
+            .add_header("content-type", "application/fhir+json")
+            .text(r#"{"resourceType":"Patient"}"#)
+            .expect_failure()
+            .await;
+        assert_eq!(res.status_code(), 403);
+        assert_outcome(&res, "forbidden", "403");
+    })
+    .await;
+}
+
 /// The credential check sits inside the standard middleware, so its refusal
 /// has a request id and the security headers.
 #[tokio::test]
@@ -38,11 +107,7 @@ async fn unrouted_paths_are_plain_404s() {
             let res = request.get(path).expect_failure().await;
             assert_eq!(res.status_code(), 404, "{path}");
             assert!(!res.headers().contains_key("location"), "{path}");
-            assert_eq!(
-                res.headers()["content-type"],
-                "application/problem+json",
-                "{path}"
-            );
+            assert_outcome(&res, "not-found", path);
         }
         // These look like `/{version}/{rtype}`, so they need a credential.
         for path in ["/_health/live", "/_health/ready"] {

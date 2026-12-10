@@ -248,6 +248,65 @@ pub async fn shed_overload(
     next.run(req).await
 }
 
+/// The issue code and text for an error some layer answered without an
+/// `OperationOutcome`. The text names the kind of refusal only (`SV2.7`).
+fn issue_for(status: StatusCode) -> (&'static str, &'static str) {
+    match status {
+        StatusCode::FORBIDDEN => ("forbidden", "the request was refused"),
+        StatusCode::NOT_FOUND => ("not-found", "no such path"),
+        StatusCode::METHOD_NOT_ALLOWED => (
+            "not-supported",
+            "the method is not supported at this path; see the Allow header",
+        ),
+        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
+            ("timeout", "the request took too long")
+        }
+        StatusCode::PAYLOAD_TOO_LARGE => ("too-long", "the request body is over the size limit"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+            ("not-supported", "the request media type is not supported")
+        }
+        StatusCode::TOO_MANY_REQUESTS => ("throttled", "too many requests"),
+        StatusCode::SERVICE_UNAVAILABLE => ("transient", "the service is unavailable"),
+        s if s.is_server_error() => ("exception", "the server could not complete the request"),
+        _ => ("processing", "the request was refused"),
+    }
+}
+
+/// Middleware that gives every error an `OperationOutcome` (`SV2.6`).
+///
+/// The handlers already answer with one. The layers around them do not: a
+/// method the path does not serve, a body over the limit, an unrouted path and
+/// a refused cross-site write came back as `application/problem+json`, which a
+/// FHIR client cannot read. The status and every other header (`Allow`,
+/// `Retry-After`, the request id) are kept; only the body is replaced, and the
+/// replaced body is never copied into the new one (`SV2.7`).
+pub async fn fhir_errors(req: Request<Body>, next: Next) -> Response {
+    let res = next.run(req).await;
+    let status = res.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return res;
+    }
+    let is_fhir = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/fhir+json"));
+    if is_fhir {
+        return res;
+    }
+    let (code, text) = issue_for(status);
+    let (out_parts, body) = controllers::fhir::outcome(status, "error", code, text).into_parts();
+    let (mut parts, _) = res.into_parts();
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.remove(header::CONTENT_ENCODING);
+    if let Some(content_type) = out_parts.headers.get(header::CONTENT_TYPE) {
+        parts
+            .headers
+            .insert(header::CONTENT_TYPE, content_type.clone());
+    }
+    Response::from_parts(parts, body)
+}
+
 /// Every route, with edge load shedding (`SV4.2`) and request timing inside the
 /// standard middleware.
 ///
@@ -287,6 +346,9 @@ pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Resu
                 // Time every request into the admin plane's histogram (SV4.3).
                 .layer(axum::middleware::from_fn(crate::admin::record)))
         })
+        // Outside `axa`'s own middleware, whose refusals are among those it
+        // rewrites (SV2.6).
+        .map(|router| router.layer(axum::middleware::from_fn(fhir_errors)))
 }
 
 /// A prepared context and its router, as `start` builds them, without listening.

@@ -9,6 +9,19 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.3 — unreleased
+
+- **Fixed** (`SV2.6`): the refusals that come from the layers around the
+  handlers now carry an `application/fhir+json` `OperationOutcome`. A method
+  the path does not serve (`405`), a body over the limit (`413`), an unrouted
+  path (`404`) and a refused cross-site write (`403`) answered
+  `application/problem+json`, which a FHIR® client cannot read. The status and
+  the other headers (`Allow`, the request id) are unchanged, and the text names
+  the kind of refusal only (`SV2.7`). New middleware `app::fhir_errors`; test
+  `refusals_outside_the_handlers_carry_an_operation_outcome`, which fails on
+  all three statuses with the layer removed (`T11.10`). A request timeout is
+  mapped the same way and is not tested.
+
 ## 0.4.2 — 2026-12-10
 
 - **Fixed** (`SV2.20`): `$expand` with an `offset` past the end returned `500`

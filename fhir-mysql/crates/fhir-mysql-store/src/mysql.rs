@@ -207,12 +207,28 @@ impl MySqlStore {
 
     /// Install the schema.
     ///
+    /// Idempotent (`G2.5`): when the schema is already installed from the same
+    /// `checksum` this does nothing and returns `0`; when it was installed from
+    /// a different one it refuses. Until 0.6.10 a second call failed on the
+    /// first `CREATE TABLE` whatever the checksum (**F-166**).
+    ///
     /// Returns the number of statements applied. **Not atomic** — MySQL commits
     /// DDL implicitly, so a failure part-way leaves the statements that already
     /// ran (M14.22). The error names how many succeeded, because an operator
     /// cleaning up needs to know whether the database is empty or half-built;
     /// "install failed" alone leaves them guessing.
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
+        // G2.5: installing the same artifact again does nothing, and a schema
+        // installed from another artifact is refused before any statement runs.
+        if let Some(installed) = self.installed_checksum().await? {
+            if installed == checksum {
+                return Ok(0);
+            }
+            return Err(StoreError::Other(format!(
+                "schema {} was installed from a different map (checksum {installed}); refusing",
+                self.map.schema
+            )));
+        }
         let statements = fhir_mysql_map::ddl::ddl(&self.map);
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
         let mut applied = 0usize;

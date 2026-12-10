@@ -85,6 +85,12 @@
 
 - **SV2.6** An error response MUST carry an `OperationOutcome`.
 
+  This includes a refusal made before any handler runs: a method the path does
+  not serve (`405`, with its `Allow` header kept), a body over the limit
+  (`413`, `SV4.2`), an unrouted path (`404`) and a refused cross-site write
+  (`403`). Until 0.4.3 those four answered `application/problem+json`
+  (found 2026-12-10 by request; `tests/requests/surface.rs`).
+
   Element-level write validation failures (`422`, `V9.3`) and body-identity
   refusals (`400`) MUST include the failing FHIRPath location in
   `OperationOutcome.issue[0].expression` (such as `["Observation.code"]` or

@@ -99,9 +99,11 @@ async fn init_installs_the_full_r5_schema() {
 #[tokio::test]
 async fn init_is_all_or_nothing() {
     // SQLite's DDL is transactional, which is why the staged-schema install
-    // PostgreSQL needs is not carried over (M14.16). A second `init` collides on
-    // an existing table, and the failure must leave the schema as it was rather
-    // than half-modified.
+    // PostgreSQL needs is not carried over (M14.16). An install that collides
+    // on an existing table must leave the schema as it was rather than
+    // half-modified. The collision is arranged by removing the recorded
+    // checksum, so the schema looks like an install that never finished: with
+    // it recorded, a second `init` is answered before any statement (G2.5).
     let Some(map) = relmap("r3") else {
         eprintln!("skipping: no r3 relmap asset");
         return;
@@ -113,14 +115,23 @@ async fn init_is_all_or_nothing() {
 
     store.init("first").await.expect("first init");
     let before = store.table_count().await.expect("count");
+    let schema = store.schema().to_string();
+    rusqlite::Connection::open(dir.join(format!("fhir-{schema}.sqlite")))
+        .expect("open the schema file")
+        .execute(
+            "DELETE FROM fhir_sqlite_meta WHERE key = 'map_checksum'",
+            [],
+        )
+        .expect("forget the checksum");
+    assert_eq!(store.installed_checksum().await.expect("checksum"), None);
 
     let err = store
         .init("second")
         .await
-        .expect_err("installing over an existing schema must fail");
+        .expect_err("installing over existing tables must fail");
     let msg = err.to_string();
     assert!(
-        msg.contains("already exists") || msg.contains("installing schema"),
+        msg.contains("already exists") && msg.contains("installing schema"),
         "unhelpful error: {msg}"
     );
 
@@ -129,7 +140,43 @@ async fn init_is_all_or_nothing() {
         before, after,
         "a failed init changed the schema — the transaction did not roll back"
     );
-    // And the original checksum is intact, not the one that failed.
+    // And the checksum of the install that failed was not recorded.
+    assert_eq!(store.installed_checksum().await.expect("checksum"), None);
+
+    store.drop_schema().await.expect("drop");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `G2.5`: `init` no-ops when the installed checksum matches and refuses a
+/// schema installed from a different artifact (**F-166**). A program that
+/// calls `init` at every start, as tutorial 1 does, must work the second time.
+#[tokio::test]
+async fn init_is_a_no_op_for_the_same_artifact_and_refuses_another() {
+    let Some(map) = relmap("r3") else {
+        eprintln!("skipping: no r3 relmap asset");
+        return;
+    };
+    let dir = scratch("idempotent-r3");
+    let db = dir.join("fhir.sqlite");
+    let store = SqliteStore::open(&db, map.clone()).await.expect("open");
+
+    assert!(store.init("first").await.expect("first init") > 0);
+    let before = store.table_count().await.expect("count");
+
+    assert_eq!(store.init("first").await.expect("the same artifact"), 0);
+    // A second process, as a restarted program is.
+    let reopened = SqliteStore::open(&db, map).await.expect("reopen");
+    assert_eq!(reopened.init("first").await.expect("after a restart"), 0);
+
+    let err = store
+        .init("second")
+        .await
+        .expect_err("a different artifact must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("different map"), "unhelpful error: {msg}");
+    assert!(!msg.contains("already exists"), "no statement ran: {msg}");
+
+    assert_eq!(store.table_count().await.expect("count"), before);
     assert_eq!(
         store.installed_checksum().await.expect("checksum"),
         Some("first".to_string())

@@ -22,6 +22,22 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-10 — idempotent `init` in five ports (F-166), `OperationOutcome` on every `fhir-axum` refusal, and tutorial 1 run as written
+
+Unreleased: none of the versions below is on crates.io.
+
+- **Database ports (`G2.5`, F-166):** `init` no-ops on the installed checksum
+  and refuses a different one, in `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10,
+  `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11 and `fhir-oracle` 0.6.9. A
+  second call used to fail. Live-tested on SQLite, MySQL 8.4 and MariaDB 11.4;
+  SQL Server and Oracle are compile-checked only.
+- **`fhir-axum` (0.4.3, `SV2.6`):** `405`, `413`, the unrouted `404` and the
+  cross-site `403` carry an `OperationOutcome` in place of
+  `application/problem+json`.
+- **Documents:** `doc/tutorial-01-getting-started.md` was run as written
+  against crates.io and corrected in five places; `plan.md` and `tasks.md`
+  record the pass; the conformance matrix's `G2.5` row says what was false.
+
 ## 2026-12-09 — `serde 1.0.230` / `serde_json 1.0.157` lockfile hygiene, STU3 `$expand` fix (F-164), terminology conformance/identity/benchmarks, & PHI/matrix limits refresh
 
 - **Dependencies & Lockfiles:** moved `fhir` (`4.2.10`) from yanked `serde`

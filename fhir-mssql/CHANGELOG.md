@@ -24,6 +24,16 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.11 — unreleased
+
+- **Fixed** (`G2.5`, **F-166**): `MsSqlStore::init` is idempotent. A second
+  call with the checksum already installed does nothing and returns `0`, and a
+  schema installed from a different checksum is refused before any statement
+  runs. Until now a second call failed on the first `CREATE TABLE` whatever
+  the checksum, so a program that called `init` at every start stopped at its
+  second run. An install that failed before recording its checksum is still
+  reported as before. Test `init_is_a_no_op_for_the_same_artifact_and_refuses_another` replaces `a_failed_install_reports_how_far_it_got`, whose collision no longer happens; the "statement N of M" report is therefore no longer reached by a test in this port. **Compile-checked only: not run against SQL Server** (2026-12-10).
+
 ## 0.6.10 — 2026-12-10
 
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`

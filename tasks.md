@@ -10,6 +10,56 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Improvement pass — 2026-12-10, second session
+
+Prompt: improve the project for production use; the plan, tasks and spec; the
+newcomer path; code quality. Evidence is local unless it says hosted. Nothing
+here is pushed or published.
+
+- [x] **Ran [tutorial 1](doc/tutorial-01-getting-started.md) as a newcomer
+      would, against crates.io, twice.** It had not been run as written. Fixed
+      in the page: the dependency lines pointed at a path in an ancestor
+      project (`…/fhir-databases/…`) and are now crates.io versions; the page
+      now says where the statements go (`#[tokio::main]`); history prints
+      newest first, not oldest first as the sample output showed; the schema
+      file is `clinic-r5.sqlite`, not `fhir-r5.sqlite`; the `sqlite3` output
+      is shown as measured.
+- [x] **F-166: `init` failed on its second call in five of six ports**
+      (`G2.5`), found by the second run above. The matrix gave three of them
+      `•`. Fixed in `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10,
+      `fhir-mariadb` 0.6.10, `fhir-mssql` 0.6.11, `fhir-oracle` 0.6.9.
+      Live: SQLite (`sqlite_store` 41/41), MySQL 8.4 (`mysql_store` 16/16),
+      MariaDB 11.4 (`mariadb_store` 15/15). See
+      [F-166](spec/databases/audit.md#f-166).
+      - [ ] **SQL Server and Oracle: compile-checked only.** Confirm on the
+            hosted live jobs after the next push.
+      - [ ] `fhir-mssql`: the "statement N of M" report of a failed install
+            has no test now. It needs a raw connection in that suite to remove
+            the checksum row, as the MySQL and MariaDB tests do.
+      - [ ] **Publish the five ports**, so that the tutorial's second run works
+            from crates.io. Until then the page carries a note and a
+            workaround. Needs a push and hosted green first
+            (`agents/release.md` §§1–4).
+- [x] **`fhir-axum` 0.4.3: `405`, `413`, the unrouted `404` and the
+      cross-site `403` now carry an `OperationOutcome`** (`SV2.6`). They
+      answered `application/problem+json`. Closes the "`405` and `413` have
+      no `OperationOutcome`" item below, which had not been tried against a
+      running router. `app::fhir_errors`; test
+      `refusals_outside_the_handlers_carry_an_operation_outcome`, which fails
+      with the layer removed (`T11.10`). Full suite, clippy and rustdoc clean
+      on 1.100.1. A request timeout takes the same path and is not tested.
+- [ ] **`fhir-sqlite` on Rust 1.98 and 1.99.1** (the ninth workspace):
+      `cargo check --workspace --all-targets --locked` passed on 1.98. The
+      tests on 1.98, and both steps on 1.99.1, were still running when this was
+      written (load average about 50), so they are not recorded as passed.
+- [ ] **Run tutorials 2 to 5 as written** the same way. Only tutorial 1 has
+      been; its blocks compiled under `check-doc-examples.sh` throughout, and
+      compiling did not find any of the five defects above.
+- [ ] **Make the tutorial a test.** A `doc/` page that is executed, not only
+      compiled, would have caught F-166 on the day `init` was written. Smallest
+      form: one `fhir-sqlite-store` integration test that runs the tutorial's
+      statements twice in one scratch directory.
+
 ## Antigravity handoff of 2026-12-09, integrated 2026-12-10
 
 Uncommitted work in progress on `main` ahead of `b633f92` (`HEAD == origin/main` across all 4 mirrors; `github-pages/main` at `5c902e3`). **14 files in working tree** (`12` modified: `.github/workflows/fhir-ci.yml`, `.github/workflows/gates.yml`, `BENCHMARKS.md`, `fhir-mssql/tasks.md`, `fhir-oracle/tasks.md`, `fhir-sqlite/crates/fhir-sqlite-store/src/sqlite_search.rs`, `fhir-sqlite/crates/fhir-sqlite-store/tests/main.rs`, `fhir-sqlite/doc/benchmarks.md`, `fhir-sqlite/tasks.md`, `scripts/check-no-saturation.sh`, `spec/databases/audit.md`, `tasks.md`; `2` untracked: `fhir-sqlite/crates/fhir-sqlite-store/tests/main/bench.rs`, `scripts/test-check-no-saturation.sh`). All modified crate versions (`fhir-sqlite` `0.6.11`, etc.) are already bumped and untagged ahead of `a4027c9` (`O10.11`).
@@ -489,8 +539,9 @@ The server, port, model and supply-chain items follow.
 - [ ] **No rate limit on refused requests (A-08b):** each `401` writes an
       access-log row.
 - [ ] Smaller, each a decision:
-      - [ ] `405` and `413` have no `OperationOutcome` (no handler found; not
-            tried against a running server).
+      - [x] `405` and `413` have no `OperationOutcome`. Fixed 2026-12-10 in
+            `fhir-axum` 0.4.3 (`SV2.6`), with the unrouted `404` and the
+            cross-site `403`, which had the same defect.
       - [x] `If-Match` accepts unbalanced quotes (fixed 2026-12-08 in `fhir-axum`
             `0.4.2`, Finding 4).
       - [ ] `$export` kick-off and status write no access record (file fetches

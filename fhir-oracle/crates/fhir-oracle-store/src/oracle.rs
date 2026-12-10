@@ -421,12 +421,27 @@ impl OracleStore {
     /// trigger is already idempotent (`M14.15`, `M14.31` — a PL/SQL block
     /// swallowing `ORA-00955`/`ORA-01408`), **except** the per-resource table
     /// and index statements from `create_table`/`ddl_in`'s main loop, which
-    /// are not wrapped the same way there — mirroring `fhir-mssql`'s `init`,
-    /// a second call is documented as `init --upgrade`'s job, not this one's.
+    /// are not wrapped the same way there. So a completed install is detected
+    /// by its recorded checksum instead (`G2.5`): a second call with the same
+    /// `checksum` does nothing and returns `0`, and a schema installed from a
+    /// different one is refused. Until 0.6.9 a second call failed whatever the
+    /// checksum (**F-166**).
     ///
     /// # Errors
-    /// On the first statement that fails to apply.
+    /// On the first statement that fails to apply, or a schema installed from
+    /// a different map.
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
+        // G2.5: installing the same artifact again does nothing, and a schema
+        // installed from another artifact is refused before any statement runs.
+        if let Some(installed) = self.installed_checksum().await? {
+            if installed == checksum {
+                return Ok(0);
+            }
+            return Err(StoreError::Other(format!(
+                "schema {} was installed from a different map (checksum {installed}); refusing",
+                self.map.schema
+            )));
+        }
         let pool = self.pool.clone();
         let map = self.map.clone();
         let checksum = checksum.to_string();

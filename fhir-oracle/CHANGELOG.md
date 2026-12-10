@@ -25,6 +25,16 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.9 — unreleased
+
+- **Fixed** (`G2.5`, **F-166**): `OracleStore::init` is idempotent. A second
+  call with the checksum already installed does nothing and returns `0`, and a
+  schema installed from a different checksum is refused before any statement
+  runs. Until now a second call failed on the first `CREATE TABLE` whatever
+  the checksum, so a program that called `init` at every start stopped at its
+  second run. An install that failed before recording its checksum is still
+  reported as before. The second-`init` assertions in `integrity.rs` (`writes_and_reads_that_cannot_apply_say_so`) now expect the no-op and the refusal. **Compile-checked only: not run against Oracle** (2026-12-10).
+
 ## 0.6.8 — 2026-12-10
 
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`

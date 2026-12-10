@@ -253,19 +253,35 @@ impl MsSqlStore {
     /// `checksum` is recorded so a later run can tell "already installed this
     /// exact map" from "installed a different one".
     ///
+    /// A second call with the same `checksum` does nothing and returns `0`, and
+    /// a schema installed from a different one is refused (`G2.5`). Until
+    /// 0.6.11 a second call failed on the DDL's own `CREATE TABLE` whatever the
+    /// checksum (**F-166**).
+    ///
     /// # Errors
-    /// On the first statement that fails to apply.
+    /// On the first statement that fails to apply, or a schema installed from
+    /// a different map.
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
+        // G2.5: installing the same artifact again does nothing, and a schema
+        // installed from another artifact is refused before any statement runs.
+        if let Some(installed) = self.installed_checksum().await? {
+            if installed == checksum {
+                return Ok(0);
+            }
+            return Err(StoreError::Other(format!(
+                "schema {} was installed from a different map (checksum {installed}); refusing",
+                self.map.schema
+            )));
+        }
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let meta = qualified(&self.map.schema, "fhir_mssql_meta");
 
         // `ddl::ddl` already opens with `IF SCHEMA_ID(..) IS NULL CREATE
         // SCHEMA` and an unconditional `CREATE TABLE fhir_mssql_meta` — this
         // function's first version pre-created both by hand and collided with
-        // the DDL's own creation on statement 2. `init` is documented (and
-        // used, by every other port) as a fresh install; a second call is
-        // `init --upgrade`'s job, not this one's, so there is nothing to
-        // guard here beyond what the generated statements already do.
+        // the DDL's own creation on statement 2. A schema that is already
+        // installed was answered above (G2.5), so what runs here is a fresh
+        // install, or the rest of one that failed part-way.
         let statements = fhir_mssql_map::ddl::ddl(&self.map);
         let mut applied = 0usize;
         for stmt in &statements {

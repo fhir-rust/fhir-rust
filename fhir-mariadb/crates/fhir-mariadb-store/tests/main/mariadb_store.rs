@@ -112,6 +112,37 @@ async fn init_installs_tables_and_triggers() {
     store.close().await.expect("close");
 }
 
+/// `G2.5`: `init` no-ops when the installed checksum matches and refuses a
+/// schema installed from a different artifact (**F-166**).
+#[tokio::test]
+async fn init_is_a_no_op_for_the_same_artifact_and_refuses_another() {
+    let Some(store) = fresh("fhir_mariadb_store_idem").await else {
+        eprintln!("skipping: set FHIR_MARIADB_TEST_DSN to run");
+        return;
+    };
+    assert!(store.init("first").await.expect("first install") > 0);
+    let before = store.table_count().await.expect("count");
+
+    assert_eq!(store.init("first").await.expect("the same artifact"), 0);
+
+    let err = store
+        .init("second")
+        .await
+        .expect_err("a different artifact must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("different map"), "unhelpful error: {msg}");
+    assert!(!msg.contains("partial"), "no statement ran: {msg}");
+
+    assert_eq!(store.table_count().await.expect("count"), before);
+    assert_eq!(
+        store.installed_checksum().await.expect("probe"),
+        Some("first".to_string())
+    );
+
+    store.drop_schema().await.expect("drop");
+    store.close().await.expect("close");
+}
+
 #[tokio::test]
 async fn a_failed_install_reports_how_far_it_got() {
     // MySQL commits DDL implicitly, so a failed install leaves a partial schema
@@ -124,11 +155,28 @@ async fn a_failed_install_reports_how_far_it_got() {
     };
     store.init("first").await.expect("first install");
     let before = store.table_count().await.expect("count");
+    // Make the schema look like an install that stopped before it recorded
+    // its checksum: with one recorded, a second `init` is answered before any
+    // statement runs (G2.5). Over a separate connection, because the store
+    // deliberately exposes no raw exec.
+    {
+        use mysql_async::prelude::Queryable;
+        let pool = mysql_async::Pool::new(dsn().expect("dsn").as_str());
+        let mut c = pool.get_conn().await.expect("conn");
+        c.query_drop(
+            "DELETE FROM `fhir_mariadb_store_partial`.`fhir_mariadb_meta` WHERE `key` = 'map_checksum'",
+        )
+        .await
+        .expect("forget the checksum");
+        drop(c);
+        pool.disconnect().await.expect("disconnect");
+    }
+    assert_eq!(store.installed_checksum().await.expect("probe"), None);
 
     let err = store
         .init("second")
         .await
-        .expect_err("installing over an existing schema must fail");
+        .expect_err("installing over existing tables must fail");
     let msg = err.to_string();
     assert!(
         msg.contains("already exists") || msg.contains("installing schema"),

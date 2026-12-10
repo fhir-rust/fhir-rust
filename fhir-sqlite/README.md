@@ -119,7 +119,7 @@ even recursive — structure stays joinable.
 | Operation | Notes |
 | --- | --- |
 | `SqliteStore::open(path, map)` | one file per FHIR version |
-| `init(checksum)` | idempotent; refuses a different artifact |
+| `init(checksum)` | idempotent from 0.6.12 (**F-166**); refuses a different artifact |
 | `put`, `put_audited` | one transaction per resource |
 | `get`, `vread`, `history` | |
 | `delete`, `delete_audited` | soft: history survives |

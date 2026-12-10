@@ -12,6 +12,16 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.10 — unreleased
+
+- **Fixed** (`G2.5`, **F-166**): `MariaDbStore::init` is idempotent. A second
+  call with the checksum already installed does nothing and returns `0`, and a
+  schema installed from a different checksum is refused before any statement
+  runs. Until now a second call failed on the first `CREATE TABLE` whatever
+  the checksum, so a program that called `init` at every start stopped at its
+  second run. An install that failed before recording its checksum is still
+  reported as before. Tests `init_is_a_no_op_for_the_same_artifact_and_refuses_another` and a reworked `a_failed_install_reports_how_far_it_got`, which now arranges its collision by removing the recorded checksum. Run live against MariaDB 11.4 (`scripts/db.sh`): `mariadb_store` 15 of 15.
+
 ## 0.6.9 — 2026-12-10
 
 - **Fixed** (`SV2.7`, `T11.7`, **F-138**, **F-161**): `StoreError::Unsupported`

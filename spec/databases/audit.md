@@ -245,6 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-166](#f-166) | Medium | `init` was not idempotent in five of six ports: a second call with the installed checksum failed on the first `CREATE TABLE` (`G2.5`), while the matrix gave `fhir-sqlite`, `fhir-mysql` and `fhir-mariadb` `•` and the tutorial, a README and a guide said "idempotent" | **fixed** 2026-12-10 in all five (`installed_checksum` consulted first); live-tested on SQLite, MySQL 8.4 and MariaDB 11.4; **SQL Server and Oracle compile-checked only** |
 | [F-165](#f-165) | Medium | `fhir-sqlite` `sqlite_search.rs` emitted correlated `EXISTS` subqueries for child-table and chained-reference targets and an unindexed top-level `OR` for `F-119` `ge`/`gt` point-date bounds, causing SQLite to scan base tables (`SCAN p`) instead of driving search indexes (`P6.4`, `M14.21`) | **fixed** 2026-12-09 (`IN (SELECT ...)` subqueries + sound year-floor bound on `PointDate` + unconditional `EXPLAIN QUERY PLAN` gate in `tests/main/bench.rs`, mutation-verified `T11.10`) |
 | [F-164](#f-164) | Medium | `fhir-axum` `/r3/ValueSet/$expand` omitted `ValueSet.expansion.identifier` (`1..1` required in STU3), failing `fhir::r3::resources::ValueSet` deserialization (`SV2.20`) | **fixed** 2026-12-09 (`urn:uuid:...` emitted in `terminology::value_set` + `tests/terminology_releases.rs`) |
 | [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
@@ -7014,6 +7015,66 @@ mutation check (reverting child-table `IN` back to `EXISTS` fails with `SCAN p`)
 PostgreSQL's semi-join plan was already covered by `fhir-postgresql`'s
 `bench.rs`; `EXPLAIN` plan gates on MySQL, MariaDB, SQL Server, and Oracle
 remain part of their unbuilt `bench.rs` suites.
+
+## F-166
+
+**`init` failed the second time it was called, in every port but
+PostgreSQL.** Severity: Medium. Violates `G2.5`, `C0.11`, `W16.9`.
+*Found 2026-12-10 by running [tutorial 1](../../doc/tutorial-01-getting-started.md)
+as written against the published crates, twice.*
+
+`G2.5` says `init` "MUST no-op when the installed checksum matches, and MUST
+refuse to run against a namespace created from a different artifact".
+`fhir-postgresql` does both. The other five stores ran the generated DDL
+unconditionally:
+
+```text
+$ cargo run        # fhir-sqlite-store 0.6.11, second run of the tutorial program
+Error: Other("installing schema: table \"fhir_sqlite_meta\" already exists in
+CREATE TABLE \"r5\".\"fhir_sqlite_meta\" …")
+```
+
+So a program that calls `init` at start-up, which is what the tutorial
+teaches, stopped at its second start. A different checksum was "refused" only
+by the same collision, with a message about a table rather than about the
+artifact; on MySQL and MariaDB that message went on to call the installed
+schema "partial", which it was not.
+
+The claims around it were wrong in three places a newcomer reads first:
+the tutorial ("`init` is idempotent (`G2.5`) … no-ops if you run it again"),
+`fhir-sqlite/README.md` ("idempotent; refuses a different artifact") and
+`doc/implementation-guides.md`. The conformance matrix gave `G2.5` a `•` for
+`fhir-sqlite`, `fhir-mysql` and `fhir-mariadb`. The tests said the opposite
+and were right about the code: `init_is_all_or_nothing` (sqlite),
+`a_failed_install_reports_how_far_it_got` (mysql, mariadb, mssql) and
+`integrity.rs` (oracle) each *expected* the second `init` to fail. Two of the
+code comments said so too ("a second call is `init --upgrade`'s job"). The
+spec, the matrix and the documents agreed with each other and not with the
+code, which is the pattern this register exists for.
+
+`fhir-axum` was not affected: it never calls `init`, and refuses to mount a
+store whose `installed_checksum` is absent.
+
+**Fixed** in `fhir-sqlite` 0.6.12, `fhir-mysql` 0.6.10, `fhir-mariadb`
+0.6.10, `fhir-mssql` 0.6.11 and `fhir-oracle` 0.6.9: `init` reads
+`installed_checksum` first, returns `0` when it matches, and refuses a
+different one before any statement runs. An install that failed before it
+recorded a checksum has none, so it still reaches the DDL and is reported as
+before (`M14.22` on MySQL and MariaDB).
+
+| Port | Evidence, 2026-12-10 |
+| --- | --- |
+| `fhir-sqlite` | `init_is_a_no_op_for_the_same_artifact_and_refuses_another` (also through a second handle) and the reworked `init_is_all_or_nothing`; `sqlite_store` 41 of 41. The published 0.6.11 fails the tutorial's second run and the tree passes it |
+| `fhir-mysql` | the same two tests, live on MySQL 8.4; `mysql_store` 16 of 16 |
+| `fhir-mariadb` | the same two tests, live on MariaDB 11.4; `mariadb_store` 15 of 15 |
+| `fhir-mssql` | **compile-checked only.** The test is rewritten and has not run against SQL Server |
+| `fhir-oracle` | **compile-checked only.** The assertions are rewritten and have not run against Oracle |
+
+**What remains.** The two live runs above, which the hosted jobs will supply
+on the next push. In `fhir-mssql` the "statement N of M" report of a failed
+install lost its only test, because the collision that reached it no longer
+happens and that suite has no raw connection to arrange a schema without a
+checksum row. The matrix keeps `?` for both ports.
 
 ---
 

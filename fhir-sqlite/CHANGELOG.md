@@ -12,6 +12,16 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.12 — unreleased
+
+- **Fixed** (`G2.5`, **F-166**): `SqliteStore::init` is idempotent. A second
+  call with the checksum already installed does nothing and returns `0`, and a
+  schema installed from a different checksum is refused before any statement
+  runs. Until now a second call failed on the first `CREATE TABLE` whatever
+  the checksum, so a program that called `init` at every start stopped at its
+  second run. An install that failed before recording its checksum is still
+  reported as before. Tests `init_is_a_no_op_for_the_same_artifact_and_refuses_another` (also through a second handle, as a restarted program is) and a reworked `init_is_all_or_nothing`, which now arranges its collision by removing the recorded checksum. Run locally: `sqlite_store` 41 of 41.
+
 ## 0.6.11 — 2026-12-10
 
 - **Fixed** (`P6.4`, `M14.21`, **F-165**): search no longer scans tables for

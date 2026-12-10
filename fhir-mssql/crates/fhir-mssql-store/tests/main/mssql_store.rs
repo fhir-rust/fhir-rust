@@ -125,36 +125,38 @@ async fn init_installs_tables_and_triggers() {
 }
 
 #[tokio::test]
-async fn a_failed_install_reports_how_far_it_got() {
-    // Per-resource `CREATE TABLE` carries no `IF NOT EXISTS` guard (M14.17
-    // notes T-SQL has none to spell one with beyond wrapping the statement,
-    // which only the schema/meta system objects do) — `init` is documented as
-    // a fresh install, so a second call over an existing schema fails at
-    // whatever statement collides first, and has to say so rather than leave
-    // an operator guessing whether the database is empty or half-built.
+async fn init_is_a_no_op_for_the_same_artifact_and_refuses_another() {
+    // `G2.5` (**F-166**). Until 0.6.11 this test was
+    // `a_failed_install_reports_how_far_it_got`: a second `init` collided on
+    // the first unguarded `CREATE TABLE` and the test checked the "statement
+    // N of M" report. A recorded checksum now answers before any statement
+    // runs. The report itself is no longer reached by a test in this port:
+    // doing so needs a schema whose checksum row is missing, and this suite
+    // has no raw connection to arrange one.
     let Some(store) = fresh("fhir_mssql_store_partial").await else {
         eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
         return;
     };
-    store.init("first").await.expect("first install");
+    assert!(store.init("first").await.expect("first install") > 0);
     let before = store.table_count().await.expect("count");
+
+    assert_eq!(store.init("first").await.expect("the same artifact"), 0);
 
     let err = store
         .init("second")
         .await
-        .expect_err("installing over an existing schema must fail");
+        .expect_err("a different artifact must be refused");
     let msg = err.to_string();
-    assert!(
-        msg.contains("statement") && msg.contains("of"),
-        "the error should say how far the install got: {msg}"
-    );
+    assert!(msg.contains("different map"), "unhelpful error: {msg}");
 
-    // And the tables really are still there — the claim in the message is
-    // true, and a failed second install did not tear down the first.
     assert_eq!(
         store.table_count().await.expect("count"),
         before,
-        "table count changed after a failed install"
+        "table count changed after a refused install"
+    );
+    assert_eq!(
+        store.installed_checksum().await.expect("probe"),
+        Some("first".to_string())
     );
 
     store.drop_schema().await.expect("drop");

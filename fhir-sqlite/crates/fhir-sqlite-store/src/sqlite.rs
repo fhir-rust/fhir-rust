@@ -276,11 +276,26 @@ impl SqliteStore {
     /// copy of what was installed there is nothing to diff against — only the
     /// checksum, which says *that* something changed and never *what*.
     ///
-    /// Fails if the schema is already installed — this is `init`, not `upgrade`.
+    /// Idempotent (`G2.5`): when the schema is already installed from the same
+    /// `checksum` this does nothing and returns `0`; when it was installed from
+    /// a different one it refuses, and `upgrade` is the way forward. Until
+    /// 0.6.12 a second call failed on the first `CREATE TABLE` whatever the
+    /// checksum (**F-166**).
     /// Because SQLite's DDL is transactional, a failure part-way leaves the
     /// database exactly as it was, which is the guarantee PostgreSQL needed a
     /// staging schema to fake (M14.16).
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
+        // G2.5: installing the same artifact again does nothing, and a schema
+        // installed from another artifact is refused before any statement runs.
+        if let Some(installed) = self.installed_checksum().await? {
+            if installed == checksum {
+                return Ok(0);
+            }
+            return Err(StoreError::Other(format!(
+                "schema {} was installed from a different map (checksum {installed}); refusing",
+                self.map.schema
+            )));
+        }
         self.attach().await?;
         let statements = fhir_sqlite_map::ddl::ddl(&self.map);
         let schema = self.map.schema.clone();

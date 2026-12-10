@@ -133,9 +133,16 @@ async fn writes_and_reads_that_cannot_apply_say_so() {
     assert_eq!(ops, [(3, 'C'), (2, 'D'), (1, 'C')]);
     assert!(breaks(&store).await.is_empty());
 
-    // A second `init` is not an upgrade.
-    let err = store.init("sum").await.expect_err("already installed");
-    assert!(err.to_string().contains("init: statement"), "{err}");
+    // `G2.5` (**F-166**): the same artifact again is a no-op, and a different
+    // one is refused before any statement runs. A second `init` is not an
+    // upgrade either way.
+    assert_eq!(store.init("sum").await.expect("the same artifact"), 0);
+    let err = store.init("other").await.expect_err("a different artifact");
+    assert!(err.to_string().contains("different map"), "{err}");
+    assert_eq!(
+        store.installed_checksum().await.expect("installed"),
+        Some("sum".to_string())
+    );
 
     store.drop_schema().await.expect("drop");
     assert_eq!(store.installed_checksum().await.expect("uninstalled"), None);
