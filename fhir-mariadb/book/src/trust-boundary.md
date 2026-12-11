@@ -5,10 +5,10 @@ versions of this chapter described HTTP status codes, request headers, and a
 `fhir-mariadb serve` command — none of which exist in this crate (`C0.17`,
 `C0.18`; audit **F-56**). If a deployment wants an HTTP surface with
 authentication, authorization, and a proxy-facing perimeter, that is
-[`fhir-loco`](../../../fhir-loco/), a separate crate. This chapter states, in
+[`fhir-axum`](../../../fhir-axum/), a separate crate. This chapter states, in
 one place, what calling `fhir-mariadb-store` directly actually guarantees —
 verified against `crates/fhir-mariadb-store/src/mariadb.rs` — and what any
-caller (`fhir-loco` or your own code) still has to provide, because a
+caller (`fhir-axum` or your own code) still has to provide, because a
 boundary nobody can point at is not a boundary (spec `PR12.8`).
 
 ## What fhir-mariadb guarantees
@@ -66,7 +66,7 @@ to put patient data behind:
 
 Stated rather than implied, so nobody discovers it during an audit:
 
-- **Terminology validation.** Required-binding `CHECK` constraints only. No
+- **Terminology validation.** None. No `CHECK` constraint and no check in the write path enforces a required value-set binding: `gender: "banana"` is stored (`M3.7`, `V9.1`, **F-172**). No
   value-set expansion, no SNOMED/LOINC/ICD membership checks.
 - **Profile conformance.** Base-specification structure only — not US Core,
   IPS, or any implementation guide.

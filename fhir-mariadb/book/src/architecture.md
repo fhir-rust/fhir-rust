@@ -3,7 +3,7 @@
 Three crates, and no more — there is no server crate and no CLI crate in this
 workspace (`C0.17`, `C0.18`; the earlier version of this page listed a fourth
 and fifth that were never built here, audit **F-56**). The REST surface, if a
-deployment wants one, is a separate crate, [`fhir-loco`](../../../fhir-loco/),
+deployment wants one, is a separate crate, [`fhir-axum`](../../../fhir-axum/),
 mounted over a store.
 
 - **fhir-mariadb-map** — the relational map model (a compact, serialized

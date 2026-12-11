@@ -10,11 +10,318 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Tutorials 2 to 5 run as written — 2026-12-10, third session
+
+Local, uncommitted, unpushed. Each page was run against a `fhir-sqlite` 0.6.12
+store built from crates.io; each now ends with a "What was run" section saying
+what was and was not. No other engine was used.
+
+### Remaining work, written when the session stopped (2026-12-11 07:01 UTC)
+
+The loop was set to run until 06:30 UTC. Work stopped at about 02:23, when a
+usage limit was reached, and resumed at 07:01 only to write this list. All of its work is in
+the working tree, **not committed, pushed or published** (96 files). The
+items below are what is left, in the order to take them; each is detailed in
+the entries that follow.
+
+**Needs the owner first**
+
+1. **Commit and push the tree.** Then watch the first hosted run of the three
+   new or changed gates in `gates.yml`: `check-doc-links.sh` (new),
+   `check-tutorial-runs.sh` (now also tutorials 3, 4, 5 and the example),
+   `check-tutorial-server.sh` (new; needs port 5150 free and adds an
+   `fhir-axum` build to the `doc-examples` job). None has run hosted.
+2. **Publish six unreleased bumps** by `agents/release.md` §§1–4, after the
+   hosted run is green: `fhir-sqlite` 0.6.13 (F-170, F-171, the quiet
+   `installed_checksum`, the quickstart example), and `fhir-postgresql`,
+   `fhir-mysql`, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle`
+   0.6.10 (`P6.3c`, README wording). The five need their live suites run
+   hosted first; only offline tests ran here.
+3. **Owner decisions on open findings** — each changes behaviour that clients
+   or stored data rely on today, so none was made in this session:
+   - **F-173** (High): refuse ids outside `[A-Za-z0-9\-\.]{1,64}`. Smallest
+     step `fhir-axum`'s `PUT`; complete step the shared shredder.
+   - **F-172** (High): enforce `required` bindings in the stores.
+   - **F-169** (Medium): build `PR12.6`'s `async`/`off` modes and counters,
+     or reduce the requirement to what exists.
+   - **F-174** (Low): `406`/`415`/`400` for content negotiation in
+     `fhir-axum`, or state that it is lenient.
+   - **F-167**, **F-168** (Low): the `M3.8` `CHECK`, and `P6.5` against
+     `SV2.13`.
+   - **A deleted id under `expected_version = 0`**, and so under a
+     conditional create: PostgreSQL writes a new version, SQLite refuses.
+     Pick one; then `H5.4e` can say it and one port changes.
+   - **F-175** (Low), **`fhir/` T50**: the SQLite decimal sort columns, and
+     typing or checking `Resource.id` in the model.
+
+**Can proceed without a decision**
+
+4. ~~`P6.3c` in the five other ports~~ — done 2026-12-11 (offline unit test
+   each, mutation-checked; then fmt, pedantic clippy and every lib test clean
+   in all five: 71, 97, 97, 92, 98 passed; shared core identical).
+5. ~~`fhir-postgresql`: a test for the deleted-id case of `H5.4e`~~ — run
+   live 2026-12-11: PostgreSQL writes over a deleted id and answers
+   `Created`. The "deleted id" clause of `H5.4e` was my own wording and had
+   decided the open `expected_version = 0` question; it is withdrawn. The
+   decision is now item 3's sixth bullet.
+6. ~~Crate READMEs saying "check constraints"~~ — done 2026-12-11, all
+   eighteen, in the same unreleased bumps.
+7. ~~Whether `M14.11` covers `v_num`~~ — answered: it does not, as written,
+   and `M14.11` is unmet for every column. Filed as **F-175** (Low, open).
+8. ~~Raise the model-side half of F-173 in `fhir/`~~ — done: `fhir/tasks.md`
+   **T50** (open, owner decision: retype `id` in a major version, or a
+   non-breaking check in the derive).
+9. Runnable examples for the five server ports (each skips without a DSN).
+10. ~~Execute the typed-model recipe in `doc/examples.md`~~ — done
+    2026-12-11: `check-tutorial-runs.sh` now runs both blocks against a fresh
+    store and compares the printed `validate()` issue. Passed locally; not
+    mutation-checked (each full run takes about five minutes).
+11. Probe over HTTP with the PostgreSQL backend mounted (concurrency,
+    `$export`, slow clients were probed on SQLite only). *Partly, 2026-12-11:*
+    `fhir-axum`'s `pg_backend` test (create, read, update, search, over
+    HTTP) passed live against the port's own `scripts/db.sh` container with
+    the unreleased `fhir-postgresql` 0.6.11 mounted. The concurrency,
+    `$export` and slow-client probes are still SQLite-only.
+12. Continue the requirement sweep: 120 core ids have no matrix row; next are
+    `O10.4`, `P6.2d`–`P6.2i`, `M3.12`–`M3.14`, `PR12.4`, `X15.10`.
+13. ~~Measure `fhir-axum`'s start-up in a release build~~ — 2026-12-11: 1.59,
+    1.35 and 1.36 s from launch to the first `/metadata` answer, SQLite
+    backend, tutorial 1's database, this machine; binary 19.2 MB. The 45 s
+    seen in debug was the unoptimized build, so tutorial 7's wait is a
+    debug-build cost, not the server's.
+14. Site: contrast, keyboard order and a screen-reader pass (the static
+    checks found one skipped heading level, fixed).
+15. Deploy the site (`make github-pages`) once the synced copies are
+    committed; `check-site-sync.sh` fails until then, by design.
+
+**What held, for the record:** tutorials 1, 3, 4, 5 and 7, the README program
+and the new example run under gates; 2,146 relative links and anchors resolve;
+22 awkward resources round-tripped equal; 47 searches matched FHIR® but for
+one known case; three full-parallelism SQLite suite runs passed; over HTTP,
+racing writes produced gapless versions and exactly one winner per
+`If-Match` and per conditional create, `$export` and the 30 s request limit
+behaved as specified; 227 `fhir-sqlite` and 128 `fhir-axum` tests passed
+on the final tree.
+
+- [x] **Tutorial 2**: named an `observation_value_quantity` table that does
+      not exist (`valueQuantity` is flattened columns), and a `CHECK` no port
+      generates (**F-167**, open).
+- [x] **Tutorial 3**: `DATE '…'` literals are a syntax error on SQLite; and
+      `v_num > 100` answered wrongly there (`v_num` is `TEXT`, so `'99' >
+      '100'`). Both statements corrected and re-run.
+- [x] **Tutorial 4**: "smi" does not match Smythe-Jones; `_count`, `_sort`,
+      `_total` are arguments, not pairs; unsupported parameters are refused,
+      not ignored with a warning (**F-168**, open: `P6.5` against `SV2.13`).
+- [x] **Tutorial 5**: described `async`/`off` access-log modes and four
+      counters that exist nowhere, and said every read appends an access
+      record when no library read does (**F-169**, open, Medium); named a
+      `chain-key-new` command and `init --upgrade` that no crate has.
+- [x] **The 94.8% search-compilation figure** was still in eleven pages, two
+      of them saying the shipped assets were not regenerated. Counted in all
+      six bundled R5 maps: 1,823 of 1,972 (92.4%). Pages and the `P6.1`
+      matrix note corrected.
+- [ ] Owner decisions: **F-167** (add the `CHECK`, a six-port migration, or
+      amend `M3.8`), **F-168** (amend `P6.5` or build lenient handling),
+      **F-169** (build the modes and counters or reduce `PR12.6`).
+- [ ] `v_num` as `TEXT` on SQLite makes hand-written numeric comparisons on
+      extension values wrong without a `CAST`. Documented in tutorial 3; not
+      yet checked whether `M14.11` covers `v_num` or only named columns.
+- [x] **New [tutorial 7](doc/tutorial-07-http-server.md)**: no page took a
+      newcomer from nothing to a first HTTP request, and none said how to get
+      a token. Written from a run against `fhir-axum` 0.4.3, then re-run as
+      written from a fresh tutorial 1 database.
+- [x] `fhir-axum` on SQLite left empty `<stem>-r3.sqlite` and
+      `<stem>-r4.sqlite` files when it looked for versions that are not
+      installed (seen in the run above). Fixed in the library, in the
+      unreleased `fhir-sqlite` 0.6.13: `installed_checksum` answers
+      `Ok(None)` without creating the file. Mutation-verified test.
+- [ ] `fhir-axum` took about 45 s from start to listening in a debug build
+      with one version installed (three maps loaded). Not measured in release.
+- [x] `fhir-sqlite` on Rust 1.98: `cargo test --workspace --locked` passed
+      locally 2026-12-10 (store crate 35 unit + 101 integration, 0 failed).
+      See 1.99.1 below.
+- [x] **Tutorial 1 is an executed gate**: `scripts/check-tutorial-runs.sh`
+      assembles the page's six blocks into the program it describes and runs
+      it twice. Mutation-verified: with the `G2.5` guard disabled in
+      `sqlite.rs` the script fails on the second run. Added to the
+      documentation job of `gates.yml`; not yet run hosted.
+- [x] `fhir-sqlite` on Rust 1.99.1: same result as 1.98 (35 + 101, 0 failed).
+- [x] **The README quick start is in the same gate** and runs twice.
+- [x] **`doc/examples.md` recipes run in sequence** against 0.6.12. Fixed in
+      the page: the optimistic-concurrency recipe read `meta.versionId` from
+      `get`, which does not carry one, and would panic (now `get_versioned`);
+      `Ambiguous` is `Multiple`; the page said the monorepo has no server
+      crate; the multi-version recipe did not say it needs features.
+- [x] **F-170 (High): on SQLite a conditional create could replace another
+      record and answer `Created`**, found by that run. Fixed in
+      `fhir-sqlite` 0.6.13 (bumped, **not published**), new requirement
+      `H5.4e`, mutation-verified test. PostgreSQL already refused.
+      - [ ] Publish `fhir-sqlite` 0.6.13 (release checklist, then tag).
+            Local evidence on the final tree, 2026-12-11: fmt and clippy
+            clean; `fhir-sqlite-store` 35 unit + 104 integration, 0 failed;
+            `fhir-axum` full suite, 0 failed (PostgreSQL backend test
+            ignored). Not run hosted.
+- [x] **F-171 (Low): a negative `count` meant "no limit" on SQLite.** Found
+      by probing SQLite with the cases PostgreSQL's `store_api` suite
+      asserts. Fixed in the same unreleased 0.6.13; new requirement `P6.3c`.
+      - [ ] The other five ports are `?` for `P6.3c`: they hand a negative
+            value to the engine. Refuse it in each store, with a live test.
+      - [ ] The rest of that probe matched PostgreSQL's assertions: guarded
+            writes, a failed transaction leaving no trace, status, `vread`
+            of a deletion, unknown types. An empty id and an id containing
+            `/` are accepted on write, which is the open owner decision on
+            FHIR® id syntax.
+      - [ ] `fhir-postgresql` asserts the live-id refusal already
+            (`store_api`), but not the deleted-id case of `H5.4e`.
+- [x] **Tutorial 6 read against the tree.** Seven "what skipping this looks
+      like" boxes described defects in the present tense that are fixed
+      (F-01, F-02, F-06, F-08, F-16); now past tense, with a note at the top.
+      "Only `fhir-postgresql` has them today" was false: five ports have
+      `redaction.rs`, four `concurrency.rs`.
+- [x] **F-172 (High, open): required value-set bindings are enforced
+      nowhere**, and `PHI.md`, the trust-boundary page, the FAQ, the root
+      README and four port READMEs and books said they were.
+      `"gender": "banana"` is stored. Documents corrected; matrix `!` in all
+      six columns.
+      - [ ] **Owner decision:** build enforcement (generator carries the code
+            lists, shredder checks, all assets regenerated, six ports) and
+            decide what happens to data already stored.
+      - [ ] The crate READMEs of `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`
+            and `fhir-oracle` still say "check constraints"; they are
+            packaged, so fix them with each port's next release.
+- [x] **F-173 (High, open): `db:R4.6` id syntax is enforced by no port and
+      not by `fhir-axum`.** `PUT /r5/Patient/a%2Fb` answers `201` (run
+      against 0.4.3). Known since F-151 as a note; now a finding with a
+      matrix row (`!`).
+      - [ ] **Owner decision, now more pressing:** refuse such ids. The
+            smallest step is `fhir-axum`'s `PUT` handler; the complete one is
+            the shared shredder. Either refuses rewrites of rows stored under
+            such ids today.
+- [x] Swept the core specification for requirements with no matrix row: 120
+      of 179 ids have none. Most are conventions or `[service]` items. Probed
+      or read so far: `M3.7`/`V9.1` (F-172), `db:R4.6` (F-173), `M3.8`
+      (F-167), `P6.5` (F-168), `PR12.6` (F-169), `M3.16e` (met:
+      `ChainKey::generate_to_file` creates `0600` and refuses to overwrite).
+      - Round trip probed on SQLite with 22 awkward resources (`M3.12`–
+        `M3.14`, `M3.6`): primitive extensions with and without a value,
+        null-padded primitive arrays, contained resources, nested
+        extensions, the Identifier–Reference cycle three deep, decimals
+        (`1.50`, `1.0E3`, 48 digits, `-0.0`), narrative, `meta`, a Bundle
+        holding resources. Every accepted resource came back equal and the
+        chain verified. Refused, naming the path: an empty array, an empty
+        object, an integer past 32 bits. Accepted though FHIR® forbids it: an
+        empty string (`"family": ""`).
+      - Search probed on SQLite with 47 queries (`P6.2`–`P6.2i`): folded
+        prefix, `:exact`, `:contains` with literal `%` and `_`, escaped
+        comma and pipe, comma as OR, the four token forms, date prefixes
+        over partial dates and Periods, reference forms (relative, bare,
+        typed, absolute, `urn:uuid`), quantity with unit and exponent, a
+        SQL-injection string. All matched FHIR®; `:not`, `:missing`, token
+        `:text`, `ap`, `_has` and an untyped chain were refused by name, as
+        the feature page says. Only the known empty-value case was wrong.
+      - [ ] The rest of that list is unprobed. Worth a row each, in order:
+            ~~`P6.7`~~ (row added: met by `fhir-axum`, which refuses past
+            1,000 includes rather than truncating), `O10.2`
+            (correlation id), `O10.4` family, `P6.2d`–`P6.2i`, `M3.12`–
+            `M3.14`, `PR12.4`, `X15.10`.
+- [x] `doc/trust-boundary.md` and `PHI.md` overstated three controls and
+      carried two stale caveats. Now: disclosure logging is `log_access`,
+      called by `fhir-axum` and otherwise by the caller (F-169); structural
+      validation excepts bound codes and id syntax (F-172, F-173); Oracle
+      transport is undecided (`M14.22`); the per-port caveats no longer say
+      the tests exist only in PostgreSQL or that its chain is not portable.
+- [x] `doc/choosing-an-engine.md`: mssql and oracle test counts were 41 and
+      7; now the hosted figures of 2026-12-10 (68 and 73).
+- [x] **New gate `scripts/check-doc-links.sh`** (wired into `gates.yml`):
+      every relative link in Markdown names a file that exists. It found 8
+      broken links, all to `fhir-loco/`, renamed 2026-12-06. Fixed, and the
+      five non-PostgreSQL books no longer call the server `fhir-loco` or say
+      it is built on Loco (23 mentions). Heading anchors are checked too (3 were
+      broken: one in the SQL Server book, two in `plan.md` because this
+      file's "second session" heading had been overwritten earlier in the
+      session; restored). Mutation-checked. Not checked: URLs, the site's
+      synced copies.
+- [x] Site checked after a rebuild: 3,368 internal links in the 97 built
+      pages resolve. A static accessibility pass (language, title, one `h1`,
+      `main`, skip link, image text, table headers, named links and buttons,
+      heading order) found one page that skipped a heading level,
+      `spec/databases/03-storage-model.md`, now fixed. `404.html` is the
+      client-rendered fallback and has none of these until it loads. Not
+      checked: contrast, keyboard order, a screen reader.
+- [x] **First runnable example in a database port** (`fhir/` already has
+      its own under `fhir/examples/`):
+      `fhir-sqlite/crates/fhir-sqlite-store/examples/quickstart.rs`
+      (`cargo run -p fhir-sqlite-store --example quickstart`). Asserts each
+      step; fmt and pedantic clippy clean; packaged with the crate (0.6.13,
+      unreleased); linked from the root README, the port and crate READMEs
+      and `doc/index.md`; run by `check-tutorial-runs.sh`.
+      - [ ] The other five ports have no example. Theirs need
+            a server, so each would skip without a DSN.
+- [x] **The two families together.** No page showed a typed `fhir`
+      resource going into a store. New recipe in `doc/examples.md`, compiled
+      by `check-doc-examples.sh` (which now also depends on `fhir/`) and run
+      by hand: typed round trip equal; decimals unchanged with
+      `arbitrary_precision` unified in; the model's `validate()` reports the
+      bound code the store accepts, which is the working mitigation for
+      F-172 and is now linked from the FAQ and the trust boundary.
+      - [ ] The model does not check the id syntax either: `Patient.id` is a
+            plain string, so `a/b` validates (F-173, and a question for
+            `fhir/`'s own register).
+      - [ ] The recipe is compiled, not executed, in CI.
+- [x] **`fhir-axum` probed with 45 awkward requests** (0.4.3, running).
+      All answered as specified with an `OperationOutcome`, except three
+      leniencies no `SV` requirement covers: XML asked for and JSON
+      returned with `200`; a `text/plain` body accepted; a `PUT` body
+      without an id accepted. **F-174** (Low, open), and a row in the
+      feature page.
+      - [ ] **Owner decision:** require `406`/`415`/`400` there, or say the
+            server is lenient.
+      - [x] Concurrency over HTTP, SQLite backend: 40 simultaneous `PUT`s
+            to one id gave one `201`, 39 `200` and versions 1 to 40 with no
+            gap; 20 with the same `If-Match` gave one `200` and 19 `412`;
+            20 conditional creates on one identifier gave one `201`, 19
+            `200` and one resource; 30 reads during 10 writes all `200`; no
+            error in the server log; the chain verified afterwards.
+      - [x] `$export` (`SV2.15`): refused without `Prefer: respond-async`;
+            `202` with `Content-Location`; status `202` then `200` with a
+            manifest; the NDJSON file held the 13 patients; status and file
+            `401` without a token; unknown job `404`; `DELETE` `202` and
+            both `404` afterwards; `_since` refused by name; the job
+            directory is mode `0700`. All as specified.
+      - [x] Slow clients (`SV4.2`): headers left unfinished and an idle
+            connection were closed at 30 s; a body left unfinished got
+            `408` at 30 s, as the production configuration states.
+      - [ ] Not probed over HTTP: the PostgreSQL backend.
+- [x] **Tree verified as it stands, 2026-12-11 02:21 UTC, local:**
+      `fhir-sqlite` fmt, pedantic clippy, `cargo test --workspace --locked`
+      (227 passed, 0 failed) and rustdoc with `-D warnings`; `fhir-axum` fmt,
+      clippy and tests (128 passed, 0 failed, 2 ignored: the PostgreSQL
+      backend); shared core identical in six ports. Not hosted.
+- [x] FAQ: "four of six ports have no `upgrade`" was stale (F-15 closed).
+- [x] Tutorial 3 is an executed test: `check-tutorial-runs.sh` runs its 11
+      SQLite statements against the store tutorial 1 writes, checks the
+      history rows and that the trigger refuses an `UPDATE`. Mutation-checked
+      (restoring `DATE '…'` fails the gate).
+- [x] Tutorials 4 and 5 are executed: the gate runs their six blocks in page
+      order after tutorial 1's setup. It checks that they run, not what they
+      print. Mutation-checked (a misspelt search parameter fails it).
+- [x] Tutorial 7 is executed by a new gate, `scripts/check-tutorial-server.sh`
+      (wired into `gates.yml`): the page's `mint.rs`, a started `fhir-axum`,
+      the page's six `curl` commands, then the access log and the history
+      row. Passed locally; not yet run hosted, where port 5150 and build time
+      in the `doc-examples` job are the things to watch. Tutorials 2 and 6
+      have no runnable blocks.
+- [x] `O10.2` "every operation gets a correlation id": checked on the
+      tutorial 7 database. Every history row and access-log row written
+      through `fhir-axum` carries a server-generated UUID in `request_id`
+      although the client sent no `X-Request-Id`; only rows written by the
+      library directly are `NULL`. (An earlier note here said the server
+      generated none. That was read from `auth.rs` alone and was wrong.)
 ## Improvement pass — 2026-12-10, second session
 
 Prompt: improve the project for production use; the plan, tasks and spec; the
-newcomer path; code quality. Evidence is local unless it says hosted. Nothing
-here is pushed or published.
+newcomer path; code quality. Evidence is local unless it says hosted. This
+session's work was pushed and published on 2026-12-10 (`8a5099e`).
 
 - [x] **Ran [tutorial 1](doc/tutorial-01-getting-started.md) as a newcomer
       would, against crates.io, twice.** It had not been run as written. Fixed
@@ -86,16 +393,21 @@ here is pushed or published.
       `fhir-sqlite/CHANGELOG.md` 0.6.12. The hosted logs of that step were
       not readable while it ran, so that it stopped at the same test is
       inferred, not seen.
-- [ ] **`fhir-sqlite` on Rust 1.98 and 1.99.1** (the ninth workspace):
+- [x] **`fhir-sqlite` on Rust 1.98 and 1.99.1** (the ninth workspace).
+      Done 2026-12-10, third session: `cargo test --workspace --locked
+      --no-fail-fast` passed on both, store crate 35 unit + 101 integration,
+      0 failed. Before that:
       `cargo check --workspace --all-targets --locked` passed on 1.98
       locally, and the hosted "Minimum supported Rust version" job passed on
       `32e46cc`. The local test run on 1.98 was stopped unfinished after 90
       minutes (load average about 50), so tests on the two old toolchains
       are still not recorded as passed.
-- [ ] **Run tutorials 2 to 5 as written** the same way. Only tutorial 1 has
+- [x] **Run tutorials 2 to 5 as written** the same way (done, third session,
+      above). Only tutorial 1 has
       been; its blocks compiled under `check-doc-examples.sh` throughout, and
       compiling did not find any of the five defects above.
-- [ ] **Make the tutorial a test.** A `doc/` page that is executed, not only
+- [x] **Make the tutorial a test** (done as `scripts/check-tutorial-runs.sh`,
+      a gate, not an integration test, so that it reads the page itself). A `doc/` page that is executed, not only
       compiled, would have caught F-166 on the day `init` was written. Smallest
       form: one `fhir-sqlite-store` integration test that runs the tutorial's
       statements twice in one scratch directory.
@@ -122,9 +434,11 @@ and `bench::` re-run green after the clippy fixes; site synced.
 
 Still open from the handoff:
 
-- [ ] `fhir-sqlite` on Rust 1.98 and 1.99.1 (`make ci-minimum-supported-rust-version`),
-      the ninth workspace.
-- [ ] Three consecutive full-parallelism `fhir-sqlite` runs (`T11.15`) before
+- [x] `fhir-sqlite` on Rust 1.98 and 1.99.1 (`make ci-minimum-supported-rust-version`),
+      the ninth workspace. Tests passed on both, 2026-12-10.
+- [x] *(Done 2026-12-11: three runs of the store crate passed, 957 s, 1012 s
+      and 396 s, 0 failed each, under heavy load; matrix cell is now `•`.)*
+      Three consecutive full-parallelism `fhir-sqlite` runs (`T11.15`) before
       flipping it from `?` to `•` in the conformance matrix.
 - [ ] Optional: non-UTC process time-zone invariance subprocess test
       (`TZ=Pacific/Kiritimati`, `TZ=Pacific/Niue`) in `search_defects.rs`.

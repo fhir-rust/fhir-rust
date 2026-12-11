@@ -188,6 +188,11 @@
 					"url": "https://fhir-rust.github.io/docs/tutorial-06-porting/"
 				},
 				{
+					"title": "doc/tutorial-07-http-server.md",
+					"description": "Minting a token, starting fhir-axum, the first HTTP request.",
+					"url": "https://fhir-rust.github.io/docs/tutorial-07-http-server/"
+				},
+				{
 					"title": "doc/choosing-an-engine.md",
 					"description": "The six ports compared: status, type bindings, costs.",
 					"url": "https://fhir-rust.github.io/docs/choosing-an-engine/"

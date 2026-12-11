@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.11"
+version = "0.6.12"
 keywords = ["fhir", "healthcare", "sqlserver", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
@@ -19,8 +19,8 @@ repository = "https://github.com/fhir-rust/fhir-rust/"
 rust-version = "1.98"
 
 [workspace.dependencies]
-fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.6.11" }
-fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.6.11" }
+fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.6.12" }
+fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.6.12" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"

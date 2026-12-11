@@ -184,6 +184,10 @@ let _ = std::fs::remove_dir_all(&dir);
 
 ## 4. Running `fhir-axum`
 
+New to the server? [Tutorial 7](tutorial-07-http-server.md) goes from nothing to
+a first request on loopback, including how to mint the token this section
+assumes you have.
+
 `fhir-axum` mounts `fhir-sqlite` (default) or `fhir-postgresql` behind a
 fail-closed PASETO `v4.public` verifier (`SV3.1`–`SV3.6`). Install the relational
 schema via the library first — `fhir-axum` deliberately refuses to start against

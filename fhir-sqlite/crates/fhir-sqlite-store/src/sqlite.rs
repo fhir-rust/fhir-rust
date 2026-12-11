@@ -339,7 +339,15 @@ impl SqliteStore {
     ///
     /// `Ok(None)` means "not installed", which callers must distinguish from
     /// "installed but stale" — the two need different remedies.
+    ///
+    /// Asking does not create anything: when the schema's file is not there,
+    /// the answer is `Ok(None)` and no file is left behind. A caller that
+    /// looks for several versions, as a server does at start, would otherwise
+    /// leave an empty database file for each one it did not find.
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreError> {
+        if !self.attached_path(&self.map.schema).exists() {
+            return Ok(None);
+        }
         self.attach().await?;
         let schema = self.map.schema.clone();
         let conn = self.conn.clone();
@@ -5137,6 +5145,12 @@ impl SqliteStore {
 
     /// Create only if nothing matches the criteria (`If-None-Exist`).
     ///
+    /// It never replaces: when nothing matches but the body's id is already
+    /// stored, the result is `StoreError::Conflict` with `expected: 0` and
+    /// nothing is written (H5.4e). A deleted id is refused the same way here;
+    /// `fhir-postgresql` writes a new version instead, and which is right is
+    /// not yet decided, so do not rely on either.
+    ///
     /// The race this has to survive is two callers submitting the same
     /// `If-None-Exist` at once: both search, both find nothing, and both create.
     /// The search and the create share one `BEGIN IMMEDIATE` transaction
@@ -5152,6 +5166,11 @@ impl SqliteStore {
     ) -> Result<crate::CondCreate, StoreError> {
         self.attach().await?;
         let q = self.criteria_query(rtype, criteria)?;
+        // H5.4e: a create must not replace. With no match, the body's id must
+        // be one that has never been written, which is expected version 0.
+        // A body without an id is refused by `prepare_put`, so the guard is
+        // not `?` yet either.
+        let guard = self.put_guard(resource, Some(0));
         // Not `?` yet: a body that would be refused only matters if it is
         // about to be written.
         let prepared = self.prepare_put(resource);
@@ -5160,12 +5179,18 @@ impl SqliteStore {
         self.write_transaction(move |tx| {
             let mut ids = matching_in(tx, &q)?;
             Ok(match ids.len() {
-                0 => crate::CondCreate::Created(put_outcome(put_in_tx(
-                    tx,
-                    &prepared?,
-                    &audit,
-                    signing.as_ref(),
-                )?)),
+                0 => {
+                    let prepared = prepared?;
+                    if let Some((target, id, expected)) = guard? {
+                        check_expected(&status_in(tx, &target, &id)?, expected)?;
+                    }
+                    crate::CondCreate::Created(put_outcome(put_in_tx(
+                        tx,
+                        &prepared,
+                        &audit,
+                        signing.as_ref(),
+                    )?))
+                }
                 1 => crate::CondCreate::Existing(ids.remove(0)),
                 _ => crate::CondCreate::Multiple,
             })

@@ -2,7 +2,7 @@
 
 Reads the FHIR® specification packages and emits the relational map and the DDL.
 
-Part of **`fhir-oracle`**, which stores FHIR R3, R4 and R5 resources in Oracle Database as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
+Part of **`fhir-oracle`**, which stores FHIR R3, R4 and R5 resources in Oracle Database as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
 > **This port has no store. Its DDL is Oracle and has been executed** — the full R5 schema, 9,636 statements, installs on Oracle 26ai with 0 invalid objects (**F-08** closed, 2026-08-03). What is missing is the runtime: no driver, no store, so nothing has been written through the schema.
 

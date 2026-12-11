@@ -6,7 +6,7 @@ builder rather than parameterizing a shared one (`M14.0a`) — the dialects
 diverge at enough points that a shared builder would be more coupling than
 any engine gains. All three take raw `(name, value)` pairs; there is no
 HTTP query-string parsing here — that belongs to a caller such as
-`fhir-loco`, not this crate.
+`fhir-axum`, not this crate.
 
 ```rust,ignore
 let ids: Vec<String> = store.search("Patient", &[("family".into(), "Aero".into())], 10, 0).await?;
@@ -16,17 +16,13 @@ let page: SearchOutcome = store.search_page("Patient", &params, 10, 0, &sort, tr
 
 The generator compiles the official SearchParameter definitions against the
 generated schema at asset-build time — shared code (`gen/`), so the same
-figure holds in every port: **1,870 of R5's 1,972 parameters (94.8%)**
-resolve to concrete `(table, column)` targets (`doc/benchmarks.md`). The
-remainder (composites, specials, `exists()`-style expressions) are recorded
-with the reason and reported unsupported rather than guessed. That figure
-predates a correction the conformance matrix records under `P6.1`: **F-38**
-found 51 of those compiled parameters had silently dropped a `where()`
-value restriction, narrowing the true figure to 92.4% — fixed in the
-generator, but the map assets bundled with this crate have not been
-regenerated since, so what actually ships today is still the 94.8%
-compilation, uncorrected. Do not cite 92.4% as this port's shipped
-behaviour until the assets catch up.
+figure holds in every port: **1,823 of R5's 1,972 parameters (92.4%)**
+resolve to concrete `(table, column)` targets. The remainder (composites,
+specials, `exists()`-style expressions) are recorded with the reason and
+reported unsupported rather than guessed. An earlier 94.8% counted 51
+parameters that had silently dropped a `where()` value restriction
+(**F-38**). The map asset bundled with this crate has been regenerated since:
+counted on 2026-12-10, it holds 1,823 compiled parameters.
 
 Supported semantics, checked against `target_pred` in `mssql_search.rs`:
 

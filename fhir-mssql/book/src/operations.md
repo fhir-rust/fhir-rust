@@ -5,7 +5,7 @@ CLI flag anywhere in this workspace (`C0.17`, `C0.18`). Everything below
 describes what `MsSqlStore` itself does when a caller embeds it in their own
 process — deployment posture, HTTP timeouts, and load shedding are a
 server's job, and the server is a separate crate,
-[`fhir-loco`](../../../fhir-loco), out of scope for this book.
+[`fhir-axum`](../../../fhir-axum/), out of scope for this book.
 
 ## Connecting and pooling
 

@@ -62,43 +62,35 @@ missing one does not.
 ## Disclosure logging
 
 Regulators audit reads before writes. A store that records only mutations cannot
-answer "who looked at this patient", so every read appends an access record
-(`PR12.5`):
+answer "who looked at this patient", so every read must append an access record
+(`PR12.5`).
+
+**The library does not do this for you.** `get`, `vread`, `history` and
+`search` write nothing to the access log; after the reads in this tutorial the
+log table is empty. The caller records the disclosure, with `log_access`, and
+decides what to do when that fails. `fhir-axum` does both: it logs every
+disclosure before it answers and refuses the read (`503`) when the record cannot
+be written (`SV3.12`).
 
 <!-- not compiled: `AccessRecord`'s fields are elided with `/* … */`; see the struct for the seven it needs. -->
 ```rust,ignore
 store.log_access(&AccessRecord { /* … */ }).await?;
 ```
 
-Three modes (`PR12.6`), and the default is the slow one on purpose:
+`log_access` is synchronous: the record is committed when the call returns.
+That is the mode `PR12.6` calls `sync` and makes the default, because the
+failure it prevents cannot be repaired afterwards: a disclosure with no record
+is indistinguishable, later, from a disclosure that never happened.
 
-| Mode | Behaviour |
-| --- | --- |
-| `sync` | the record commits before the result is returned — **the default** |
-| `async` | batched through a bounded queue with a flush interval |
-| `off` | permitted only when explicitly allowed, and logged loudly at startup |
+**A disclosure that cannot be recorded must fail closed.** The read is refused,
+never served unlogged. In the library that is the caller's `?` on
+`log_access`; in `fhir-axum` it is the default, with
+`FHIR_AXUM_DISCLOSURE_FAIL_OPEN` as the explicit opt-out.
 
-`sync` is the default because the failure it prevents cannot be repaired
-afterwards: a disclosure with no record is indistinguishable, later, from a
-disclosure that never happened. A deployment that needs the throughput opts into
-`async` knowingly; the reverse default would make every deployment silently
-accept a loss window it never chose.
-
-**In every mode, a disclosure that cannot be recorded fails closed.** The read
-is refused, never served unlogged. A saturated queue is an error to the caller,
-not a dropped record.
-
-Four counters, and the distinction between them is the point:
-
-| Counter | Means |
-| --- | --- |
-| `enqueued`, `written` | the healthy path |
-| `refused` | reads turned away to keep the log honest — the system working under strain |
-| `lost` | records the writer could not commit *after* the data was served — **an incident** |
-
-Non-zero `lost` means disclosures happened that the log does not show. Queue
-depth is derived from these rather than tracked separately, so it can never
-report a value the counters contradict.
+`PR12.6` also specifies an `async` mode (a bounded queue), an `off` mode, and
+four counters (`enqueued`, `written`, `refused`, `lost`). **None of those
+exists in any port or in `fhir-axum`** (**F-169**). An earlier revision of this
+page described them as if they did.
 
 ## The hash chain
 
@@ -152,8 +144,8 @@ Rules that are easy to get wrong:
 - **A key file readable by group or other is refused**, not warned about. A
   warning is read once at startup; the file stays readable for the life of the
   deployment.
-- **Generate with `chain-key-new`**, never `openssl rand -hex 32 > key` — the
-  shell applies the umask (commonly `022`, producing a file that must be
+- **Generate with `ChainKey::generate_to_file`**, never
+  `openssl rand -hex 32 > key` — the shell applies the umask (commonly `022`, producing a file that must be
   refused) and leaves the secret world-readable in the window before `chmod`.
 - **The key id travels with the tag**, so rotation is additive. Retired keys stay
   loadable. Without the id, rotating would invalidate all history at once —
@@ -189,7 +181,7 @@ enforce that, and does not pretend to.
 
 ### Never backfill a chain
 
-`init --upgrade` adds new digest columns but does **not** backfill them
+`upgrade` adds new digest columns but does **not** backfill them
 (`M3.16e`). The rows are recoverable and the digests could be computed — but a
 chain assembled after the fact attests only that the rows look consistent *now*,
 which is exactly what an attacker who rewrote them would produce. Verification
@@ -220,10 +212,11 @@ store.purge("Patient", "example", &audit).await?;
 
 History rows are removed and replaced by a **tombstone** recording who purged
 what, when, why, and the chain it terminated — so an erased record leaves a
-*verifiable hole* rather than a silent one. It requires an explicit erasure
-acknowledgement, logs at warn level, and emits a checkpoint immediately
-afterwards, which is what separates a recorded intentional removal from the
-unrecorded kind.
+*verifiable hole* rather than a silent one. Run on SQLite, the three history
+rows of the example above were erased (`versions_erased: 3`), one tombstone row
+with `op = X` and the reason remained, and `verify_audit` still reported no
+break. The library call takes no separate acknowledgement: the `Audit` and its
+reason are the record, and who may call it is the caller's decision.
 
 ## Availability by port
 
@@ -242,6 +235,14 @@ using the shared canonical serializer (`canon.rs`, closing **F-07**). For which
 guarantees are live-tested versus unverified on each engine, consult the
 [conformance matrix](../spec/databases/conformance-matrix.md) — shared code is
 not evidence that a port has been exercised against its live engine.
+
+## What was run
+
+The `put`, `delete`, `get`, `vread`, `history`, `verify_audit`,
+`chain_witness` and `purge` calls on this page were run in that order on
+2026-12-10 against a `fhir-sqlite` 0.6.12 store, and the results stated are
+what came back. Not run for this check: the keyed tag and key files,
+`log_access`, `upgrade`, the grants, and any other engine.
 
 ## Next
 

@@ -202,6 +202,9 @@ family you changed:
 | Docs (**zero** warnings) | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` |
 | Shared core | `./scripts/check-shared-core.sh` |
 | Doc examples | `./scripts/check-doc-examples.sh` |
+| Tutorials 1, 3, 4, 5, the example and the typed recipe run | `./scripts/check-tutorial-runs.sh` |
+| Tutorial 7 runs against the server | `./scripts/check-tutorial-server.sh` |
+| Relative links resolve | `./scripts/check-doc-links.sh` |
 
 Most of this project's guarantees are *database* guarantees, so the tests that
 matter need a real engine. Each port ships a container script pinned to the same

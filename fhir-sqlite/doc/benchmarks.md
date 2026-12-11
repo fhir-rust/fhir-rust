@@ -30,7 +30,9 @@ that is byte-identical across all six ports (`X15.1`) — is kept.
 
 ## Search compilation (M3)
 
-- R5: **1,870 of 1,972 SearchParameters compiled (94.8%)**; every
+- R5: **1,823 of 1,972 SearchParameters compiled (92.4%)**, counted in the
+  shipped map asset on 2026-12-10 (an earlier 94.8% included 51 that dropped a
+  `where()` restriction, **F-38**); every
   uncompiled parameter records its reason in the map asset (composites,
   specials, exists()-style expressions).
 

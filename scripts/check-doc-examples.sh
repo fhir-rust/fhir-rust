@@ -41,6 +41,7 @@ edition = "2024"
 fhir-sqlite-map = { path = "$REPO/fhir-sqlite/crates/fhir-sqlite-map", features = ["r5"] }
 fhir-sqlite-store = { path = "$REPO/fhir-sqlite/crates/fhir-sqlite-store" }
 fhir-store = { path = "$REPO/fhir-store" }
+fhir = { path = "$REPO/fhir" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 anyhow = "1"

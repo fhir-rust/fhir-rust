@@ -23,7 +23,7 @@ schemas `r5`, `r4`, `r3`.
 > all work. All **7,399 official FHIR example resources** (R3 + R4 + R5)
 > round-trip **losslessly** through the fully normalized schema — in memory,
 > through live PostgreSQL 18, and 10,000 generated property-test cases besides.
-> 94.8% of R5 search parameters compile to indexed SQL. Bulk load runs at 6,146
+> 92.4% of R5 search parameters compile to indexed SQL. Bulk load runs at 6,146
 > resources/sec with 1.18 ms reads. Concurrency, audit, redaction, and upgrade
 > suites run against a live server in CI.
 >
@@ -62,8 +62,8 @@ right:
   columns that can be joined and (optionally) constrained. Not (yet)
   enforced at the schema level: no `CREATE TYPE` enums backed by FHIR value
   sets, no `CHECK` constraints on choice elements — `gender`, `status`, and
-  every other bound code is plain `text`, validated only in application
-  code (`ddl.rs`'s `col_sql` emits no such constraint; corrected here after
+  every other bound code is plain `text`, and the library does not check it
+  on write either (**F-172**; `ddl.rs`'s `col_sql` emits no such constraint; corrected here after
   it was found to overclaim during a documentation-accuracy pass, 2026-08-04).
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`,
   no `->>'…'` path spelunking, and the query planner sees real column

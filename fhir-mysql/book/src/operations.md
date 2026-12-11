@@ -3,7 +3,7 @@
 This chapter used to describe a `fhir-mysql serve` binary — flags, `/health`,
 `/metrics`, request shedding. None of that exists in this workspace (`C0.17`,
 `C0.18`; audit **F-56**): `fhir-mysql` is a library with three crates and no
-server. If you are running behind `fhir-loco` or a binary you wrote yourself,
+server. If you are running behind `fhir-axum` or a binary you wrote yourself,
 health checks, metrics, request timeouts, and load shedding are that
 process's concerns, not this crate's. What follows is what `fhir-mysql-store`
 itself actually does.

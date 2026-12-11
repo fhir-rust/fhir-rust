@@ -36,6 +36,7 @@ says which one governs which code.
 | [Tutorial 4 — FHIR search](doc/tutorial-04-search.md) | search parameters, modifiers, the fold |
 | [Tutorial 5 — history and audit](doc/tutorial-05-history-and-audit.md) | versions, attribution, the hash chain |
 | [Tutorial 6 — porting](doc/tutorial-06-porting.md) | adding a seventh database |
+| [Tutorial 7 — HTTP](doc/tutorial-07-http-server.md) | a token, `fhir-axum`, and the first request |
 | [Implementation guides](doc/implementation-guides.md) | end-to-end tasks: Patient search, history and `If-Match`, audit and `purge`, running `fhir-axum` |
 | [Examples](doc/examples.md) | short, runnable recipes |
 

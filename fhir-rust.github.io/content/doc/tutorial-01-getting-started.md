@@ -72,7 +72,8 @@ let statements = store.init("r5-baseline").await?;
 println!("installed {statements} statements");
 ```
 
-`init` creates the schema — around **7,400 tables** for R5. That number is not a
+`init` creates the schema — about **7,500 tables** for R5 (7,525 on SQLite,
+counting the system tables). That number is not a
 typo and not a design accident: every repeating element of every resource type
 gets its own table, which is what makes the data queryable as SQL rather than as
 JSON paths. Tutorial 2 explains the shape.
@@ -179,8 +180,9 @@ Doing it in Rust rather than in SQL also means it works identically on all six
 engines, with no extension to install and no dependence on the database's
 collation tables or Unicode version (`X15.4`).
 
-The two extra arguments are `count` and `offset`. `count` defaults to 50 and
-caps at 1000 (`P6.3`).
+The two extra arguments are `count` and `offset`. The library applies the count
+you give it, with no default and no maximum, so choose a bound; the default of
+50 and the cap of 1000 in `P6.3` are what the HTTP server applies to `_count`.
 
 ## Step 6 — see the history
 

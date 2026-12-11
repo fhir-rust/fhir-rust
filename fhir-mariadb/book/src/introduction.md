@@ -6,13 +6,13 @@
 > engine-specific text is now corrected throughout.
 >
 > What several chapters still call `fhir-mariadb serve` is really
-> **`fhir-loco`** — a separate crate (Loco.rs, Axum, Tokio, Hyper) that mounts
+> **`fhir-axum`** — a separate crate (Axum, Tokio, Hyper) that mounts
 > a FHIR® REST API over a store. `fhir-mariadb` itself is a **library**: no binary,
 > no `serve`, no HTTP surface
 > ([`C0.17`](../../../spec/databases/00-conformance.md),
 > [`C0.18`](../../../spec/databases/00-conformance.md); audit **F-56**).
 >
-> Read any endpoint, status code or `serve` command below as `fhir-loco`'s
+> Read any endpoint, status code or `serve` command below as `fhir-axum`'s
 > behaviour, not this crate's. The
 > [conformance matrix](../../../spec/databases/conformance-matrix.md) is the
 > status document to trust.

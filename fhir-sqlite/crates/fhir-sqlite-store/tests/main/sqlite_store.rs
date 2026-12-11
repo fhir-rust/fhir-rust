@@ -1986,6 +1986,146 @@ async fn vread_distinguishes_a_deleted_version_from_a_missing_one() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Asking whether a schema is installed must not create its file. A server
+/// probing r3, r4 and r5 left two empty databases beside the real one.
+#[tokio::test]
+async fn asking_for_the_installed_checksum_creates_no_file() {
+    let Some(map) = relmap("r5") else {
+        return;
+    };
+    let dir = scratch("probe-no-file");
+    let store = SqliteStore::open(dir.join("fhir.sqlite"), map)
+        .await
+        .expect("open");
+    let before: Vec<_> = std::fs::read_dir(&dir).expect("dir").flatten().collect();
+    assert_eq!(store.installed_checksum().await.expect("probe"), None);
+    let after: Vec<_> = std::fs::read_dir(&dir)
+        .expect("dir")
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(
+        after.len(),
+        before.len(),
+        "the probe left a file: {after:?}"
+    );
+    assert!(
+        !after
+            .iter()
+            .any(|n| n.to_string_lossy().contains("-r5.sqlite")),
+        "{after:?}"
+    );
+    // And the store still installs afterwards.
+    assert!(store.init("probe").await.expect("init") > 0);
+    assert_eq!(
+        store.installed_checksum().await.expect("probe").as_deref(),
+        Some("probe")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// P6.3c, audit F-171. SQLite reads `LIMIT -1` as "no limit", so a caller
+/// passing an unchecked count through got every row of the type.
+#[tokio::test]
+async fn search_refuses_a_negative_count_or_offset() {
+    use fhir_sqlite_store::StoreError;
+    let Some((dir, store)) = fresh("negative-page", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    for id in ["a", "b", "c"] {
+        let p = serde_json::json!({"resourceType": "Patient", "id": id});
+        store.put(&p, &audit).await.expect("put");
+    }
+    for (count, offset) in [(-1, 0), (10, -1), (i64::MIN, 0)] {
+        let err = store
+            .search("Patient", &[], count, offset)
+            .await
+            .expect_err("negative paging is refused");
+        assert!(
+            matches!(&err, StoreError::Unsupported(m) if m.contains("must not be negative")),
+            "{count} {offset}: {err:?}"
+        );
+    }
+    // Zero is a valid count: it asks for no ids, and gets none.
+    assert!(
+        store
+            .search("Patient", &[], 0, 0)
+            .await
+            .expect("zero")
+            .is_empty()
+    );
+    assert_eq!(
+        store.search("Patient", &[], 2, 1).await.expect("page"),
+        ["b", "c"]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// H5.4e, audit F-170. Nothing matches the criteria, but the body carries an
+/// id that is already someone's record. Until 0.6.13 this replaced that record
+/// and answered `Created`.
+#[tokio::test]
+async fn conditional_create_never_replaces_an_existing_id() {
+    use fhir_sqlite_store::{CondCreate, StoreError};
+    let Some((dir, store)) = fresh("conditional-id", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    let first = serde_json::json!({
+        "resourceType": "Patient", "id": "p1", "name": [{"family": "Okafor"}]
+    });
+    store.put(&first, &audit).await.expect("first");
+
+    let other = serde_json::json!({
+        "resourceType": "Patient", "id": "p1", "name": [{"family": "Lindqvist"}]
+    });
+    let criteria = vec![("family".to_string(), "lindqvist".to_string())];
+    let err = store
+        .conditional_create_audited("Patient", &criteria, &other, &audit)
+        .await
+        .expect_err("a create must not replace p1");
+    assert!(
+        matches!(
+            err,
+            StoreError::Conflict {
+                expected: 0,
+                found: 1
+            }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(store.get("Patient", "p1").await.expect("get"), Some(first));
+    assert_eq!(
+        store.history("Patient", "p1").await.expect("history").len(),
+        1
+    );
+
+    // A deleted id is not free either: its history is still that record's.
+    store.delete("Patient", "p1", &audit).await.expect("delete");
+    let err = store
+        .conditional_create_audited("Patient", &criteria, &other, &audit)
+        .await
+        .expect_err("nor reuse a deleted id");
+    assert!(
+        matches!(err, StoreError::Conflict { expected: 0, .. }),
+        "{err:?}"
+    );
+
+    // A new id with the same criteria is created.
+    let mut fresh_id = other.clone();
+    fresh_id["id"] = serde_json::json!("p2");
+    match store
+        .conditional_create_audited("Patient", &criteria, &fresh_id, &audit)
+        .await
+        .expect("p2")
+    {
+        CondCreate::Created(p) => assert_eq!(p.version_id, 1),
+        other => panic!("expected Created, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn conditional_create_is_idempotent_and_refuses_ambiguity() {
     use fhir_sqlite_store::{CondCreate, CondDelete};

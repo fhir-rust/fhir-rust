@@ -56,7 +56,7 @@ Supported semantics:
 Everything above is store-level search: `Vec<String>` of matching ids (plus
 an optional total), not a FHIR `Bundle`. Turning that into `Bundle.entry`,
 `link` relations, and an `_include`d resource's own entry is presentation
-work this library does not do — `fhir-loco`'s job, not this crate's
+work this library does not do — `fhir-axum`'s job, not this crate's
 (`C0.17`).
 
 Everything a query sends is bound as a SQL parameter — user input is

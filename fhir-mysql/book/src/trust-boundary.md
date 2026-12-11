@@ -4,7 +4,7 @@ fhir-mysql is a **library**, not a system, and not a server (`C0.17`,
 `C0.18`). It cannot make a deployment compliant, and it must not be the reason
 a deployment cannot be. This chapter states what the `fhir-mysql-store` crate
 itself guarantees through its Rust API, and what anything built on top of it —
-your own binary, or [`fhir-loco`](../../../fhir-loco/) — has to provide
+your own binary, or [`fhir-axum`](../../../fhir-axum/) — has to provide
 instead. Earlier versions of this chapter described HTTP endpoints, CLI
 commands, and flags that do not exist in this crate; those are corrected below
 rather than merely flagged (audit **F-56**).
@@ -31,7 +31,7 @@ search expansion, an external chain witness or checkpoint (`M3.16c` is `—` for
 this port — unlike `fhir-postgresql`, which has one, and `fhir-sqlite`, which
 emits one but has no witness to compare it against), and `resign_history`
 (`M3.16d` is likewise `—` here). None of these are HTTP concerns this book can
-wave at a future `fhir-loco` chapter — they are gaps in the library itself.
+wave at a future `fhir-axum` chapter — they are gaps in the library itself.
 
 ## What the deployment must provide
 
@@ -40,7 +40,7 @@ otherwise:
 
 | Obligation | Why it is not here |
 | --- | --- |
-| **Authentication** | This crate never sees a request; whatever sits in front of it (your own code, or `fhir-loco`) must establish identity and pass an `Audit` describing it. |
+| **Authentication** | This crate never sees a request; whatever sits in front of it (your own code, or `fhir-axum`) must establish identity and pass an `Audit` describing it. |
 | **Authorization** | There is no scope check, no compartment restriction, no `meta.security` label enforcement, and no consent evaluation anywhere in `fhir-mysql-store`. Any caller with a `MySqlStore` handle can read and write anything the map describes. |
 | **TLS to clients** | Out of scope entirely — this crate only speaks to MySQL, never to an HTTP client. |
 | **Rate limiting, request shedding** | Not implemented here at any layer. A caller issuing unbounded concurrent `put`s gets unbounded concurrent connections up to the pool's own limit, then queues. |
@@ -51,7 +51,7 @@ otherwise:
 
 Stated rather than implied, so nobody discovers it during an audit:
 
-- **Terminology validation.** Required-binding `CHECK` constraints only. No
+- **Terminology validation.** None. No `CHECK` constraint and no check in the write path enforces a required value-set binding: `gender: "banana"` is stored (`M3.7`, `V9.1`, **F-172**). No
   value-set expansion, no SNOMED/LOINC/ICD membership checks.
 - **Profile conformance.** Base-specification structure only — not US Core,
   IPS, or any implementation guide.

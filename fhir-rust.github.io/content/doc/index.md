@@ -17,6 +17,10 @@ routes between all three.
 
 Read in order the first time; each builds on the last.
 
+In a hurry? `cd fhir-sqlite && cargo run -p fhir-sqlite-store --example
+quickstart` runs the whole of tutorial 1, and a little more, with nothing to
+set up.
+
 1. **[Your first store](tutorial-01-getting-started.md)** — install a schema,
    write a resource, read it back, search for it. About 15 minutes, no server
    required.
@@ -31,6 +35,9 @@ Read in order the first time; each builds on the last.
    attribution, the tamper-evident chain, keys, and erasure.
 6. **[Porting to a new database](tutorial-06-porting.md)** — what changes, what
    must not, and the order to do it in.
+7. **[Your first request over HTTP](tutorial-07-http-server.md)** — a key pair,
+   a token, `fhir-axum` over the tutorial 1 database, and what it records
+   about each request. Follows tutorial 1; skip 6 unless you are porting.
 
 ## Reference
 
@@ -91,7 +98,8 @@ Where a port differs materially, the page says so.
 ## Conventions in these pages
 
 - Code is Rust against the crates as they exist, and
-  `scripts/check-doc-examples.sh` compiles every one of them (**F-60**). If an
+  `scripts/check-doc-examples.sh` compiles every one of them (**F-60**).
+  Tutorial 1 is also run, twice, by `scripts/check-tutorial-runs.sh`. If an
   example does not compile, that is a bug in the page (`W16.9`). No example here
   describes a database-port CLI, because none exists; the REST server does exist,
   as the separate crate [`fhir-axum`](../fhir-axum/), and these pages focus on

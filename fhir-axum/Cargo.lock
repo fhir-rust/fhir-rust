@@ -974,7 +974,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-map"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "flate2",
  "fnv",
@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-store"
-version = "0.6.10"
+version = "0.6.11"
 dependencies = [
  "deadpool-postgres",
  "fhir-postgresql-map",
@@ -1048,7 +1048,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "flate2",
  "fnv",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",

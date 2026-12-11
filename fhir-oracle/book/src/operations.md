@@ -4,7 +4,7 @@ This chapter used to describe an HTTP server — health/ready endpoints,
 Prometheus metrics, request timeouts, graceful shutdown. **None of that
 exists in this crate.** fhir-oracle is a library (`C0.17`, `C0.18`); if you
 want those concerns, they belong to whatever process embeds this store, or
-to [`fhir-loco`](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-loco)
+to [`fhir-axum`](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum)
 if you mount a store behind HTTP. What follows is what the library itself
 actually does.
 

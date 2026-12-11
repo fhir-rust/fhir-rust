@@ -126,6 +126,14 @@ pub fn build_search_sql(
     sort: &[SortKey],
     after_id: Option<&str>,
 ) -> Result<CompiledQuery, StoreError> {
+    // P6.3c: to SQLite a negative LIMIT means no limit at all, and a negative
+    // OFFSET means zero. Every other engine refuses both, so here they are
+    // refused before the engine can read them as "everything".
+    if count < 0 || offset < 0 {
+        return Err(StoreError::Unsupported(
+            "search count and offset must not be negative".to_string(),
+        ));
+    }
     let schema = map.schema.as_str();
     let base = &rm.base_table().name;
     let from = format!("FROM \"{schema}\".\"{base}\" p");

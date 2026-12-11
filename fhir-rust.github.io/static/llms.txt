@@ -64,6 +64,7 @@ by the file it appears in.
 - [doc/tutorial-04-search.md](https://fhir-rust.github.io/docs/tutorial-04-search/): FHIR® search parameters, modifiers, paging
 - [doc/tutorial-05-history-and-audit.md](https://fhir-rust.github.io/docs/tutorial-05-history-and-audit/): versions, attribution, the tamper-evident chain, erasure
 - [doc/tutorial-06-porting.md](https://fhir-rust.github.io/docs/tutorial-06-porting/): porting the core to a new database engine
+- [doc/tutorial-07-http-server.md](https://fhir-rust.github.io/docs/tutorial-07-http-server/): minting a token, starting fhir-axum, the first HTTP request
 - [doc/choosing-an-engine.md](https://fhir-rust.github.io/docs/choosing-an-engine/): the six ports compared — status, type bindings, costs
 - [doc/storage-model.md](https://fhir-rust.github.io/docs/storage-model/): conceptual reference for the storage model, for lookup rather than reading through
 - [doc/trust-boundary.md](https://fhir-rust.github.io/docs/trust-boundary/): what these libraries guarantee about PHI, and what a deployment must provide

@@ -951,6 +951,30 @@ above.
 
 ---
 
+### T50. `Resource.id` is a plain `String`, so `validate()` accepts any id — **P1** — *open* (**breaking**)
+- *Found 2026-12-11*, from the database family's **F-173**
+  ([`../spec/databases/audit.md`](../spec/databases/audit.md#f-173)): stores
+  accept ids the FHIR® id syntax forbids, and the documented mitigation is
+  to validate with this crate first. That mitigation does not cover ids:
+  `serde_json::from_str::<Patient>(r#"{"resourceType":"Patient","id":"a/b"}"#)`
+  then `validate()` reports no issue. `Id("a/b")` would (spec 02, case 4).
+- **Why:** every resource's `id` field is `Option<types::String>` in every
+  release crate. The definitions disagree by release. In
+  `hl7.fhir.r5.core#5.0.0`, `Resource.id` is `System.String` with
+  `structuredefinition-fhir-type` = `id`; in `hl7.fhir.r4.core#4.0.1` the
+  same extension says `string`. The generator reads the FHIRPath code and
+  the R4 marking, and the R5 tree inherited the result.
+- **Do (owner decision first):** either (a) type `id` as `types::Id` where
+  the release's definitions say `id` — a public-type change in every
+  resource, so a major version, with a migration note; or (b) keep the type
+  and add the `[A-Za-z0-9\-\.]{1,64}` check to the derive for a field
+  named `id` at resource level — not breaking, and a deserialized resource
+  still holds the bad id until validated. (b) is the smaller step and closes
+  the gap the database family relies on.
+- **Not checked:** `Element.id` (the `id` inside datatypes), which FHIR
+  also constrains, and whether any example in the round-trip corpus carries
+  an id the check would refuse.
+
 ## Suggested execution order (first five sessions) — *historical*
 
 This block described the plan before any of it ran. It was executed; the

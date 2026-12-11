@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.11 — unreleased
+
+- **Fixed** (`P6.3c`, F-171): `search` refuses a negative `count` or
+  `offset` with `StoreError::Unsupported` instead of handing it to the engine.
+  An offline unit test covers it, mutation-checked; not run against a live
+  server.
+- **Fixed** (docs): the three crate READMEs said the schema has check
+  constraints. It has none (F-167); they now say what the foreign keys are:
+  each child table tied to its resource row, never one resource to another
+  (`M3.10`).
+
 ## 0.6.10 — 2026-12-10
 
 - **Changed** (`M14.3`): the engine floor and the tested engine are now

@@ -67,6 +67,7 @@
         { "title": "doc/tutorial-04-search.md", "path": "doc/tutorial-04-search.md", "description": "FHIR search parameters, modifiers, paging." },
         { "title": "doc/tutorial-05-history-and-audit.md", "path": "doc/tutorial-05-history-and-audit.md", "description": "Versions, attribution, the tamper-evident chain, erasure." },
         { "title": "doc/tutorial-06-porting.md", "path": "doc/tutorial-06-porting.md", "description": "Porting the core to a new database engine." },
+        { "title": "doc/tutorial-07-http-server.md", "path": "doc/tutorial-07-http-server.md", "description": "Minting a token, starting fhir-axum, the first HTTP request." },
         { "title": "doc/choosing-an-engine.md", "path": "doc/choosing-an-engine.md", "description": "The six ports compared: status, type bindings, costs." },
         { "title": "doc/storage-model.md", "path": "doc/storage-model.md", "description": "Conceptual reference for the storage model, for lookup rather than reading through." },
         { "title": "doc/trust-boundary.md", "path": "doc/trust-boundary.md", "description": "What these libraries guarantee about PHI, and what a deployment must provide." },

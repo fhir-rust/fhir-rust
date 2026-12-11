@@ -30,7 +30,7 @@ they belong to whatever process embeds this store.
 | Authentication | Identity belongs to whatever calls this library. `Audit::from_principal(...)` records who the caller says did something; it verifies nothing. |
 | Authorization | There is no scope check, no compartment restriction, no `meta.security` label enforcement, and no consent evaluation. |
 | Transport encryption to the database | Undecided on this engine (`O10.7`, `M14.22`) — the live test suite connects over a plain local port with no encryption configured either way. |
-| Terminology validation | Required-binding `CHECK` constraints only. No value-set expansion, no SNOMED/LOINC/ICD membership checks. |
+| Terminology validation | None. No `CHECK` constraint and no check in the write path enforces a required value-set binding: `gender: "banana"` is stored (`M3.7`, `V9.1`, **F-172**). No value-set expansion, no SNOMED/LOINC/ICD membership checks. |
 | Profile conformance | Base-specification structure only — not US Core, IPS, or any implementation guide. |
 | Referential integrity across resources | FHIR® permits dangling references and so does this store (`M3.10`). |
 

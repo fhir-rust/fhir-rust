@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-gen"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "fhir-oracle-map",
  "flate2",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-map"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "flate2",
  "fnv",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-store"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "fhir-oracle-gen",
  "fhir-oracle-map",

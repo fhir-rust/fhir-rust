@@ -3,8 +3,8 @@
 [![CI](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml)
 
 The intent: store [FHIR](https://hl7.org/fhir/) resources in Oracle Database as
-**real relational tables** — typed columns, child tables, foreign keys, and
-check constraints — not JSON blobs.
+**real relational tables** — typed columns, child tables, and foreign keys —
+not JSON blobs.
 
 > ## Status: Store. The schema is real and executed; the store now connects and its full surface is live-tested — with one confirmed gap.
 >

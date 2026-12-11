@@ -6,7 +6,7 @@ in one function (`ddl::col_sql`), and that binding is the only place engine
 types appear. Everything above it — the map, the shredder, the reconstructor —
 is engine-independent by construction.
 
-### Base tables
+## Base tables
 
 - **M3.1** Every resource type gets a base table named for the resource
   (`r5.patient`). Its primary key is `id`, of type `Text`.
@@ -17,7 +17,7 @@ is engine-independent by construction.
 - **M3.3** Every scalar (non-repeating, primitive-typed) element of the resource
   becomes a typed column on the base table.
 
-### Child tables
+## Child tables
 
 - **M3.4** Every **repeating** element becomes a child table. A child table
   carries:
@@ -71,7 +71,7 @@ is engine-independent by construction.
   (`ImplementationGuide.definition.page`). There are no shared "coding" tables;
   each usage site owns its rows.
 
-### Type mapping
+## Type mapping
 
 - **M3.6** FHIR® primitive → abstract column type:
 
@@ -115,13 +115,13 @@ is engine-independent by construction.
   say so in its annex rather than emit a constraint that is accepted and
   ignored.
 
-### Choice elements
+## Choice elements
 
 - **M3.8** A choice element `value[x]` becomes one column (or child table, for
   complex types) per allowed type — `value_boolean`, `value_quantity_…` — plus a
   generated `CHECK` that at most one alternative is populated.
 
-### References
+## References
 
 - **M3.9** A Reference element stores: `<name>_ref_type Text`, `<name>_ref_id
   Text` (parsed from relative literal references), `<name>_ref_url Text`
@@ -132,7 +132,7 @@ is engine-independent by construction.
   keys (FHIR permits dangling references). A port MAY offer an advisory
   integrity report; it MUST NOT reject writes for dangling refs.
 
-### Extensions and primitive extensions
+## Extensions and primitive extensions
 
 - **M3.11** Extensions are stored relationally as **typed leaf rows** in one
   generated table per resource type: `<resource>_ext(rid, path, ords, modifier,
@@ -167,7 +167,7 @@ is engine-independent by construction.
   `<resource>_deep(rid, path, ords, leaf, v_kind, v_text, v_num, v_bool)` table
   — lossless, relational, and vanishingly rare in real data.
 
-### Audit columns
+## Audit columns
 
 - **M3.15** Every `<resource>_history` table carries, besides `H5.1`'s columns,
   an **audit envelope**: `actor Text` (the authenticated principal responsible

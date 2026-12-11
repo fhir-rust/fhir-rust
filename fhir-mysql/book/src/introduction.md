@@ -6,13 +6,13 @@
 > engine-specific text is now corrected throughout.
 >
 > What several chapters still call `fhir-mysql serve` is really
-> **`fhir-loco`** — a separate crate (Loco.rs, Axum, Tokio, Hyper) that mounts
+> **`fhir-axum`** — a separate crate (Axum, Tokio, Hyper) that mounts
 > a FHIR® REST API over a store. `fhir-mysql` itself is a **library**: no binary,
 > no `serve`, no HTTP surface
 > ([`C0.17`](../../../spec/databases/00-conformance.md),
 > [`C0.18`](../../../spec/databases/00-conformance.md); audit **F-56**).
 >
-> Read any endpoint, status code or `serve` command below as `fhir-loco`'s
+> Read any endpoint, status code or `serve` command below as `fhir-axum`'s
 > behaviour, not this crate's. The
 > [conformance matrix](../../../spec/databases/conformance-matrix.md) is the
 > status document to trust.
@@ -67,8 +67,8 @@ actually been measured on this engine versus what that page still owes
 here — the previous version of this page carried `fhir-postgresql`'s own
 figures with the crate name substituted, including a `bench.rs` harness this
 port does not have. What *is* measured: schema scale (7,355 tables for R5),
-search-parameter compilation (94.8% of R5's SearchParameters, corrected to
-92.4% pending a regenerated asset — see [Search](search.md)), and full-corpus
+search-parameter compilation (92.4% of R5's SearchParameters, 1,823 of 1,972
+in the shipped asset — see [Search](search.md)), and full-corpus
 round-trip (7,399/7,399 official examples, lossless, at the map layer).
 
 ## Trademarks

@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.10"
+version = "0.6.11"
 keywords = ["fhir", "healthcare", "mysql", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
@@ -19,8 +19,8 @@ repository = "https://github.com/fhir-rust/fhir-rust/"
 rust-version = "1.98"
 
 [workspace.dependencies]
-fhir-mysql-map = { path = "crates/fhir-mysql-map", version = "0.6.10" }
-fhir-mysql-gen = { path = "crates/fhir-mysql-gen", version = "0.6.10" }
+fhir-mysql-map = { path = "crates/fhir-mysql-map", version = "0.6.11" }
+fhir-mysql-gen = { path = "crates/fhir-mysql-gen", version = "0.6.11" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"

@@ -94,8 +94,10 @@ must provide every one of these:
   it asked for. This includes SMART on FHIR scopes, compartments, consent
   evaluation, and `meta.security` label enforcement. The store records that a
   read happened; it does not decide whether it should have.
-- **Terminology validation.** A `required` binding is checked against the
-  literal list of codes the generator extracted (`M3.7`). No value set is
+- **Terminology validation.** None at write. `M3.7` requires a `required`
+  binding to be checked against the literal list of codes the generator
+  extracted; that is not implemented in any port, so a code outside the bound
+  value set is stored as written (**F-172**, open). No value set is
   expanded, no subsumption computed, no `$validate-code` performed at write
   validation (`V9.4`). Separately, [`fhir-axum`](fhir-axum/) optionally serves
   read-only `$lookup`, `$subsumes`, and `$expand` terminology operations when
@@ -111,7 +113,10 @@ must provide every one of these:
 §164.312(b), and it has a privacy consequence worth stating plainly:
 
 - **Attribution on every write** (`M3.15`, `PR12.4`) — who acted.
-- **Disclosure logging on every read** (`PR12.5`, `PR12.6`) — who saw what.
+- **Disclosure logging** (`PR12.5`) — who saw what. `fhir-axum` logs every
+  read before it answers. A program that uses a library directly must call
+  `log_access` itself: `get`, `search`, `history` and `vread` do not log on
+  their own (**F-169**).
 
 So the audit tables contain identifiers for the *users* of the system, alongside
 references to the resources they touched. Treat those tables as sensitive: they

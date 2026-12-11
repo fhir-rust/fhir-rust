@@ -2,7 +2,7 @@
 
 The storage layer for `fhir-oracle` — live-verified at Store level.
 
-Part of **`fhir-oracle`**, which stores FHIR® R3, R4 and R5 resources in Oracle Database as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
+Part of **`fhir-oracle`**, which stores FHIR® R3, R4 and R5 resources in Oracle Database as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
 > **This port has a store, and it connects.** `connect`/`init`/`put`/`get`/
 > `delete`/`history`/`vread`/`verify_audit`/`purge`/`log_access`/`search` —

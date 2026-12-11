@@ -7,8 +7,10 @@ system does far more querying than writing.
 
 With normalized storage you get:
 
-- **Integrity the database enforces** — enum columns from FHIR value sets,
-  `CHECK` constraints on choice elements, typed dates and decimals.
+- **Integrity the database enforces** — typed dates and decimals, keys between
+  a resource and its child rows, reference columns that can be joined. (The
+  schema has no `CHECK` constraints for choice elements or required value-set
+  bindings, though the specification asks for both: **F-167**, **F-172**.)
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`
   rather than `->>'…'` path spelunking, and a planner that sees real column
   statistics rather than guessing at a document.
@@ -96,8 +98,8 @@ println!("{} vs {}", fold("Ærø"), fold("aero"));
 
 String search compares folded values (`P6.6`). If those two do not agree, the
 stored `_norm` value may predate a fold change — which is a **migration**, not a
-code change (`L12`), and needs a backfill (`L13`, `O10.4a`). Four of the six
-ports have no `upgrade` path, so for them it is a reload (**F-15**).
+code change (`L12`), and needs a backfill (`L13`, `O10.4a`). All six ports
+have `upgrade` and `backfill_norm` (**F-15**, closed 2026-08-09).
 
 If you are writing SQL by hand, remember to compare against `family_norm` rather
 than `family`, and to use a range rather than `LIKE` for prefixes (`P6.6a`).
@@ -155,15 +157,22 @@ begins and never backfilled (`M3.16e`).
 
 ## Does it validate resources?
 
-Structurally, always — element existence, cardinality, primitive lexical rules,
-choice exclusivity, and required bindings, because that is inherent to shredding
+Structurally, always — element existence, cardinality, primitive types and
+lexical rules, and choice exclusivity, because that is inherent to shredding
 against the map (`V9.1`). Unknown elements are rejected naming the path
 (`R4.3`), never silently dropped.
 
-Terminology validation is **out of scope** (`V9.4`). A `required` binding is
-checked against the literal set of codes the generator extracted; no code system
-is expanded, no subsumption computed, no `$validate-code` performed. Put a
-terminology service in front if you need it.
+**Bound codes are not checked.** `V9.1` and `M3.7` say a `required` binding is
+enforced against the codes the generator extracted, and nothing does that
+today: `"gender": "banana"` and an Observation with `"status": "bogus"` are
+both stored (**F-172**, found by trying it on 2026-12-10). Validate codes
+before you write. The `fhir` model crate does it: its `validate()` reports
+`gender.code: code "banana" is not in the required value set`
+([recipe](examples.md#typed-resources-the-model-and-a-store-together)).
+
+Terminology validation in the wider sense is **out of scope** (`V9.4`): no
+code system is expanded, no subsumption computed, no `$validate-code`
+performed. Put a terminology service in front if you need it.
 
 Profile and implementation-guide validation beyond the base specification is
 also out of scope.

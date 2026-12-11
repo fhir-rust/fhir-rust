@@ -143,16 +143,28 @@ differ from `'Smith '`, and prefix search needs codepoint ordering to be sound.
 
 ## Choices
 
-`value[x]` becomes one column per allowed type, plus a `CHECK` that at most one
-is populated (`M3.8`):
+`value[x]` becomes one column per allowed primitive type (`M3.8`):
 
 ```
 observation
   value_boolean   value_string   value_integer   …
 ```
 
-Complex alternatives get child tables instead — `observation_value_quantity`.
-For the widest choices this is what trips the 150-column split rule.
+A complex alternative flattens under its own prefix, by the same rule as any
+other non-repeating complex element: `valueQuantity` is the columns
+`value_quantity_value`, `value_quantity_unit`, `value_quantity_system`,
+`value_quantity_code` and `value_quantity_comparator` on `observation`, and
+there is no `observation_value_quantity` table. Only its repeating descendants
+open tables, such as `observation_value_codeable_concept_coding`. For the widest
+choices this is what trips the 150-column split rule.
+
+A write that populates two alternatives is refused before any row is written
+(`valueBoolean: choice element also present as "valueString"`). That check is
+made by the library. `M3.8` also asks for a `CHECK` constraint in the schema,
+and no port generates one (**F-167**), so SQL you write yourself against these
+tables is not held to it.
+
+*Checked against a real `fhir-sqlite` 0.6.12 store, 2026-12-10.*
 
 ## Extensions
 

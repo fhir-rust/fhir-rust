@@ -4,6 +4,12 @@ What it takes to add a seventh engine, in the order that works, with the steps
 that get skipped called out — because two of the six existing ports skipped them
 and the results are in the [audit register](../spec/databases/audit.md).
 
+Every "what skipping this looks like" box below describes a defect that **was
+found in this repository and has since been fixed**. They are kept, in the past
+tense, because they are what the shortcut looks like from the inside. For what
+is true of a port today, read the
+[conformance matrix](../spec/databases/conformance-matrix.md).
+
 Normative reference:
 [`spec/15-portability-and-dialects.md`](../spec/databases/15-portability-and-dialects.md).
 
@@ -33,10 +39,10 @@ unmodified.
 `fhir-mysql` for a client/server SQL engine, `fhir-sqlite` for an embedded one.
 Rename directories and crates to `fhir-<engine>-{map,gen,store}` (`W16.2`).
 
-**Fix every crate `description` while you are there** (`W16.3`). All six current
-ports say "PostgreSQL storage layer for fhir-\<engine\>" — a string published to
+**Fix every crate `description` while you are there** (`W16.3`). All six ports
+once said "PostgreSQL storage layer for fhir-\<engine\>" — a string published to
 crates.io and rendered on docs.rs, read by exactly the person who has not looked
-at the code yet (**F-02**).
+at the code yet (**F-02**, fixed).
 
 ## Step 2 — write the annex, before the code
 
@@ -71,14 +77,14 @@ unchanged core requirements (`X15.8`):
   unbounded because the encoding is variable-length.
 ```
 
-> **What skipping this looks like.** `fhir-mssql/spec/14-mssql-dialect.md` and
-> `fhir-oracle/spec/14-oracle-dialect.md` are the MySQL annex with three lines
-> changed. Both are titled "14. MySQL dialect" and declare the target as "MySQL
-> 8.0 or later, InnoDB, `utf8mb4`". The MSSQL one is worse than useless: the
-> port's `ddl.rs` is genuine, deliberate T-SQL, so its own specification
-> contradicts its own working code, and a reader following the annex would
-> reject correct code. Every `M14.x` id in both files is wrong, permanently,
-> because ids are never reused (`C0.5`). Tracked as **F-16**.
+> **What skipping this looked like.** `fhir-mssql/spec/14-mssql-dialect.md` and
+> `fhir-oracle/spec/14-oracle-dialect.md` were the MySQL annex with three lines
+> changed. Both were titled "14. MySQL dialect" and declared the target as
+> "MySQL 8.0 or later, InnoDB, `utf8mb4`". The MSSQL one was worse than useless:
+> the port's `ddl.rs` was genuine, deliberate T-SQL, so its own specification
+> contradicted its own working code, and a reader following the annex would
+> have rejected correct code. The ids those drafts used could not be reused
+> (`C0.5`). **F-16**, fixed: both annexes are now written for their engine.
 
 ## Step 3 — `ddl.rs`
 
@@ -105,23 +111,25 @@ Then the rest: `IF NOT EXISTS` support (Oracle has none, so idempotence means a
 PL/SQL block swallowing ORA-00955), trigger syntax for append-only, index key
 limits, and reserved words.
 
-> **What skipping this looks like.** `fhir-oracle`'s `ddl.rs` is still the MySQL
+> **What skipping this looked like.** `fhir-oracle`'s `ddl.rs` was the MySQL
 > emitter — `TEXT`, `TINYINT(1)`, `DATETIME(6)`, `utf8mb4_0900_bin`, none of
-> which exist in Oracle. Its eleven MySQL-asserting tests are `#[ignore]`d,
-> which is the right call and the reason the code is honest even though the
-> README is not (**F-08**).
+> which exist in Oracle. Its eleven MySQL-asserting tests were `#[ignore]`d,
+> which was the right call and the reason the code was honest when the README
+> was not. **F-08**, fixed 2026-08-03: the emitter is Oracle's and the full R5
+> schema installs on a live engine.
 
 ## Step 4 — point CI at the real engine
 
 Before writing the store, make `scripts/db.sh` and both CI configs provision
 **your** engine at the version your annex declares (`O10.12`).
 
-> **What skipping this looks like.** `fhir-mssql` and `fhir-oracle` both start
-> `mysql:8.4`, in `scripts/db.sh`, in `.github/workflows/ci.yml`, and in
-> `.woodpecker/database.yaml`. Compounding it, `fhir-mssql`'s only live test
-> needs `FHIR_MSSQL_TEST_DSN` and **skips silently** without it, which that
-> pipeline never sets. So the T-SQL DDL has never run in CI, the build is green,
-> and the summary reports a passing database gate (**F-06**).
+> **What skipping this looked like.** `fhir-mssql` and `fhir-oracle` both
+> started `mysql:8.4`, in `scripts/db.sh`, in `.github/workflows/ci.yml`, and
+> in `.woodpecker/database.yaml`. Compounding it, `fhir-mssql`'s only live test
+> needed `FHIR_MSSQL_TEST_DSN` and **skipped silently** without it, which that
+> pipeline never set. So the T-SQL DDL had never run in CI, the build was green,
+> and the summary reported a passing database gate. **F-06**, fixed: each port's
+> live job now provisions its own engine and fails without one.
 >
 > A test that skips is indistinguishable from a test that passes, in a summary
 > (`T11.12`). That is a rule about tests, and here it reappeared one level up,
@@ -169,9 +177,11 @@ Port `concurrency.rs`, `redaction.rs`, and `audit.rs` from `fhir-postgresql`.
 These are the tests behind `T11.6`, `T11.7`, and `T11.8` — the concurrency and
 audit guarantees, which are the ones §13 maps to HIPAA §164.312(b) and (c).
 
-Only `fhir-postgresql` has them today, which is why four ports carry `?` rather
-than `•` in the matrix. Sharing a correct implementation is not evidence that
-this port runs it.
+For a long time only `fhir-postgresql` had them, which is why other ports
+carried `?` rather than `•` in the matrix. Five ports now have a
+`redaction.rs` and four of those a `concurrency.rs`; `fhir-oracle` has no
+concurrency suite, and the matrix says so. Sharing a correct implementation is
+not evidence that this port runs it.
 
 And verify each test by **mutation** (`T11.10`): break what it guards, watch it
 go red. This matters most for tamper evidence, where a control that cannot fail
@@ -181,13 +191,13 @@ is indistinguishable from one that works.
 
 Not substitute it (`W16.8`).
 
-> **What skipping this looks like.** Every port's README carries the PostgreSQL
+> **What skipping this looked like.** Every port's README carried the PostgreSQL
 > reference's paragraph — "all 7,399 official FHIR® example resources round-trip
 > losslessly", "94.8% of R5 search parameters compile", "`fhir-<engine> serve`
 > mounts every installed version" — with the engine name swapped. Two of those
-> ports have no store. None has a CLI crate. That is a claim about clinical
-> software, in a product's own name, that nothing substantiates (**F-01**), and
-> it is the most serious finding in the register.
+> ports had no store. None had a CLI crate. That was a claim about clinical
+> software, in a product's own name, that nothing substantiated. **F-01**, the
+> most serious finding in the register, fixed: all six READMEs were rewritten.
 
 State the port's conformance level (`C0.8`) and do not claim above it
 (`C0.11`). A Scaffold port's README says it is a scaffold.
@@ -212,7 +222,7 @@ proves it".
 [ ] every test verified by mutation                 T11.10
 [ ] documentation written, not substituted          W16.8
 [ ] conformance matrix column added, honestly       C0.9
-[ ] git remote set to the new repository            W16.15
+[ ] the port is a directory in this monorepo        W16.15
 ```
 
 The two lines that decide whether the port is trustworthy are the annex and the

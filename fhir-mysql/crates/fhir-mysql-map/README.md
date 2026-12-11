@@ -2,7 +2,7 @@
 
 The relational map, and the engine that shreds FHIR® resources into rows and reconstructs them back.
 
-Part of **`fhir-mysql`**, which stores FHIR R3, R4 and R5 resources in MySQL 8.4 as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
+Part of **`fhir-mysql`**, which stores FHIR R3, R4 and R5 resources in MySQL 8.4 as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
 ## Install
 

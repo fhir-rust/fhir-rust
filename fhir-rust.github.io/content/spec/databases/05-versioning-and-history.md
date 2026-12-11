@@ -40,6 +40,15 @@
   or that hold a value, or one alternative of a value, that is empty once folded.
   Such criteria match every resource, so the operation would act on whichever
   one happened to be alone. *Added 2026-12-06 (audit **F-156**).*
+- **H5.4e** A conditional create MUST NOT replace. When its criteria match
+  nothing and the id it would write under has a current row, it MUST fail
+  with the version conflict for expected version `0` (`H5.4a`) and write
+  nothing. Whether an id that is deleted, with a history but no current row,
+  counts as existing is the open decision on `expected_version = 0` for a
+  deleted id, and is not settled here: SQLite refuses it, PostgreSQL writes a
+  new version (2026-12-11, `store_api`). A create that answers "created" after writing over another
+  record has destroyed the current state of that record and told the caller
+  the opposite. *Added 2026-12-10 (audit **F-170**).*
 - **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
   guarded delete (`delete_expected_audited`) on the same terms: the expected
   version is checked inside the deleting transaction, a mismatch is the same

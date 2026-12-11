@@ -159,6 +159,9 @@ that exists only inside a session.
    `README.md` compiles. It found six real defects on its first run, including a
    block that could not parse (**F-60**). A block that cannot compile must be
    marked ```` ```rust,ignore ```` **with a reason**, not silently.
+0e. `scripts/check-tutorial-runs.sh` — tutorial 1, assembled from the page, runs
+   twice in one directory. A second run that fails is what a newcomer meets
+   first (**F-166**, `G2.5`).
 
 ### §2. Build, lint, and tests
 

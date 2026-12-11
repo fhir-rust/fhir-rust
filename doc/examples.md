@@ -3,8 +3,10 @@
 Short recipes against the API as it exists. Mostly `fhir-sqlite`, because it
 needs no server; the shape is the same on every port.
 
-There is **no CLI and no server crate** in this monorepo (`C0.18`), so every
-example here is library code.
+The database ports have **no CLI and no server** (`C0.17`, `C0.18`), so every
+example here is library code. The REST server is the separate crate
+[`fhir-axum`](../fhir-axum/); [tutorial 7](tutorial-07-http-server.md) starts
+it.
 
 ## Open a store
 
@@ -128,16 +130,86 @@ Useful when a round-trip fails: the residue reported by reconstruction
 (`R4.7`) tells you a row went unconsumed, and this tells you which table it
 was in.
 
+## Typed resources: the model and a store together
+
+The stores take and return `serde_json::Value`. The [`fhir`](../fhir/) crate
+is the same resources as Rust types. They meet at JSON:
+
+```toml
+fhir = "4"   # the R5 model by default
+```
+
+```rust
+use fhir::r5::coded::Coded;
+use fhir::r5::codes::AdministrativeGender;
+use fhir::r5::resources::{Patient, Resource};
+use fhir::r5::types::{HumanName, String as FhirString};
+use fhir::r5::validate::Validate;
+
+let typed = Patient {
+    id: Some(FhirString("pat-1".to_string())),
+    gender: Some(Coded::Known(AdministrativeGender::Female)),
+    name: vec![HumanName {
+        family: Some(FhirString("Ærø".to_string())),
+        ..Default::default()
+    }],
+    ..Default::default()
+};
+
+// Check it before it is written. This catches what the store does not:
+// a code outside a required value set (see below).
+assert!(typed.is_valid());
+
+// Serialize through `Resource`, which writes "resourceType". A bare
+// `Patient` has none, and the store refuses it.
+let resource = Resource::Patient(Box::new(typed));
+store.put(&serde_json::to_value(&resource)?, &Audit::cli()).await?;
+
+// And back to a type.
+let json = store.get("Patient", "pat-1").await?.expect("just stored");
+let back: Resource = serde_json::from_value(json)?;
+assert_eq!(back, resource);
+```
+
+**Use the model to check bound codes.** A store accepts
+`"gender": "banana"` (**F-172**). The model reports it:
+
+```rust
+use fhir::r5::resources::Patient;
+use fhir::r5::validate::Validate;
+
+let incoming: Patient = serde_json::from_str(
+    r#"{"resourceType":"Patient","id":"b","gender":"banana"}"#,
+)?;
+for issue in incoming.validate() {
+    println!("{}: {}", issue.path, issue.message);
+}
+// gender.code: code "banana" is not in the required value set
+```
+
+It does not report an id the FHIR® id syntax forbids, such as `a/b`
+(**F-173**): `Patient.id` is a plain string in the model (`fhir/tasks.md`
+T50). Check ids yourself.
+
+Decimals keep their digits through both: `1.50` and a 48-digit value were
+stored, read and re-typed unchanged. An exponent is respelled by the JSON
+parser, not the store: `1.0E3` comes back as `1.0e+3`.
+
+Run on 2026-12-11 against the crates in this repository (`fhir` 4.2.10,
+`fhir-sqlite` 0.6.13 unreleased), and on every change since by
+`scripts/check-tutorial-runs.sh`.
+
 ## Optimistic concurrency
 
 ```rust
-let got = store.get("Patient", "example").await?.expect("exists");
-let current = got["meta"]["versionId"].as_str().unwrap().parse::<i64>()?;
+// `get` returns the resource as it was written, with no `meta.versionId`
+// added, so the version is read with the body, from one snapshot (`db:R4.5`).
+let held = store.get_versioned("Patient", "example").await?.expect("exists");
 
-let mut updated = got.clone();
+let mut updated = held.resource.clone();
 updated["active"] = serde_json::json!(false);
 
-match store.put_audited(&updated, Some(current), &audit).await {
+match store.put_audited(&updated, Some(held.version_id), &audit).await {
     Ok(out) => println!("now v{}", out.version_id),
     // There is no `is_conflict()`; the variant is matched directly.
     Err(StoreError::Conflict { expected, found }) => {
@@ -169,8 +241,14 @@ match store
 }
 ```
 
+A conditional create never replaces (`H5.4e`). If nothing matches the criteria
+but the id in the body is already stored, the call fails with
+`StoreError::Conflict { expected: 0, found }` and writes nothing, so give each
+new resource an id of its own. `fhir-sqlite` 0.6.12 and earlier wrote over
+the stored resource in that case and answered `Created` (**F-170**).
+
 N racing conditional creates with identical criteria must produce exactly one
-resource. `Ambiguous` is not an error to swallow: it means the criteria do not
+resource. `Multiple` is not an error to swallow: it means the criteria do not
 identify a single record, and creating anyway would duplicate a patient.
 
 Available on `fhir-postgresql` and `fhir-sqlite` only.
@@ -283,6 +361,10 @@ async fn open(version: &str) -> anyhow::Result<SqliteStore> {
 
 let (r5, r4, r3) = (open("r5").await?, open("r4").await?, open("r3").await?);
 ```
+
+Only `r5` is compiled in by default. For the others, enable the crate's
+features (`fhir-sqlite-store = { version = "0.6", features = ["r3", "r4"] }`);
+without them `RelMap::bundled("r4")` returns an error naming the feature.
 
 Versions are independent and never share a table (`S1.2`). SQLite gives each its
 own file; PostgreSQL and SQL Server use schemas; MySQL and MariaDB use

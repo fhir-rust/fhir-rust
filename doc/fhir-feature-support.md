@@ -126,6 +126,8 @@ to broaden the match set):
 | `Patient/$export`, `Group/$export` | — | no compartment machinery |
 | `$everything` | — | no compartment machinery |
 | `$validate` | — | out of scope by decision (`SV1.4`) |
+| Content negotiation | — | JSON only (`application/fhir+json`), as the CapabilityStatement declares. `Accept: application/fhir+xml` and `_format=xml` are answered with JSON and `200`, not `406`; a body of another `Content-Type` is read as JSON, not refused `415` (**F-174**) |
+| Validation on write | ~ | Structure is checked: unknown elements, cardinality, primitive types and lexical rules, choice exclusivity (`V9.1`). **Not checked:** codes bound `required`, so `"gender":"banana"` is stored (**F-172**); and the id syntax, so `PUT …/Patient/a%2Fb` is accepted (**F-173**). Validate both before writing |
 | `CodeSystem/$lookup`, `CodeSystem/$subsumes`, `ValueSet/$expand` | ~ | Optional SNOMED CT® `GET` operations (`SV1.11`, `SV2.20`): absent (`404` `OperationOutcome`, omitted from `GET /{version}/metadata`) on a default deployment; served and declared on `CodeSystem` and `ValueSet` in `GET /{version}/metadata` when `FHIR_AXUM_SNOMED_RF2` loads an RF2 Snapshot. Neither configuration validates arbitrary coded resources on write (`V9.4` checks only literal required bindings) |
 | `CodeSystem/$validate-code`, `ValueSet/$validate-code`, `ConceptMap/$translate` | — | Outside the current HTTP contract (`SV1.11`, `SV2.20`); `POST` `Parameters` bodies and non-SNOMED code systems are not served |
 | Subscriptions | — | absent from the spec; needs a scope decision |

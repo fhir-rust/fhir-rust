@@ -12,6 +12,35 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.13 — unreleased
+
+- **Fixed** (docs): the three crate READMEs said the schema has check
+  constraints. It has none (F-167); they now say what the foreign keys are:
+  each child table tied to its resource row, never one resource to another
+  (`M3.10`).
+- **Added:** `examples/quickstart.rs` in `fhir-sqlite-store`, the first
+  runnable example in any database port: `cargo run -p fhir-sqlite-store --example
+  quickstart`. It stores, reads, logs the read, searches, is refused an
+  invalid date, updates, and verifies the chain, asserting each step. Run in
+  CI by `scripts/check-tutorial-runs.sh`.
+- **Fixed** (`H5.4e`, **F-170**): `SqliteStore::conditional_create_audited`
+  never replaces. When the criteria matched nothing and the body's id was
+  already stored, it wrote the body over that resource as a new version and
+  returned `CondCreate::Created`. It now returns
+  `StoreError::Conflict { expected: 0, found }` and writes nothing, as
+  `fhir-postgresql` already did. A deleted id is refused too, which
+  `fhir-postgresql` does not do (it writes a new version); which is right is
+  an open decision, so do not rely on either.
+  `fhir-axum` was not affected, because it assigns a new id to every create.
+- **Changed**: `SqliteStore::installed_checksum` no longer creates the
+  schema's database file when it is not there; it answers `Ok(None)`. A
+  caller that looks for several versions, as `fhir-axum` does at start, left
+  an empty `<stem>-<version>.sqlite` for each version it did not find.
+- **Fixed** (`P6.3c`, **F-171**): `search`, `search_full` and `search_page`
+  refuse a negative `count` or `offset` with `StoreError::Unsupported`. SQLite
+  reads `LIMIT -1` as no limit, so a negative count returned every id of the
+  type. `fhir-axum` already validated both.
+
 ## 0.6.12 — 2026-12-10
 
 - **Fixed** (`G2.5`, **F-166**): `SqliteStore::init` is idempotent. A second

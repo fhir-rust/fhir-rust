@@ -128,6 +128,11 @@ jobs:
       - name: Check
         run: ./scripts/check-trademarks.sh
 
+      # Eight links pointed at a directory renamed five days earlier
+      # (2026-12-11). Files and heading anchors; no network.
+      - name: Relative links in Markdown resolve
+        run: ./scripts/check-doc-links.sh
+
   doc-examples:
     name: F-60 — every documented example compiles
     runs-on: ubuntu-latest
@@ -149,6 +154,18 @@ jobs:
       # It found six defects on its first run, one of which did not parse.
       - name: Check
         run: ./scripts/check-doc-examples.sh
+
+      # Compiling each block is not running the page. Tutorial 1 compiled
+      # while its second run failed on five ports (F-166, G2.5); this builds
+      # the program the page describes and runs it twice in one directory.
+      - name: Tutorials 1, 3, 4 and 5, the example, the README quick start and the typed recipe run
+        run: ./scripts/check-tutorial-runs.sh
+
+      # The same for the server: mints a token with the page's program,
+      # starts fhir-axum, sends the page's six curl commands and reads the
+      # access log the page shows.
+      - name: Tutorial 7 runs as written against a running fhir-axum
+        run: ./scripts/check-tutorial-server.sh
 
   site-sync:
     name: fhir-rust.github.io content matches the monorepo root

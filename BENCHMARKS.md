@@ -149,7 +149,9 @@ FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… \
 
 ### Search compilation
 
-- R5: **1,870 of 1,972 SearchParameters compiled (94.8 %)**. Every uncompiled
+- R5: **1,823 of 1,972 SearchParameters compiled (92.4%)**, counted in the
+  shipped map asset on 2026-12-10 (an earlier 94.8% included 51 that dropped a
+  `where()` restriction, **F-38**). Every uncompiled
   parameter records its reason in the map asset — composites, specials, and
   `exists()`-style expressions.
 

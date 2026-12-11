@@ -33,7 +33,7 @@ which one governs what.
 ## The database ports
 
 **Store FHIR resources in a SQL database as real relational tables** — typed
-columns, child tables, foreign keys, check constraints — not JSON blobs. Get
+columns, child tables, foreign keys — not JSON blobs. Get
 them back losslessly.
 
 Six ports, one specification, one engine.
@@ -111,9 +111,11 @@ promises can now be cited by number and checked for regression.
 JSON storage makes writing FHIR easy and querying it painful. Normalized storage
 inverts that trade, and for a production clinical system the trade is right:
 
-- **Integrity the database enforces** — enum columns backed by FHIR value sets,
-  `CHECK` constraints on choice elements, typed dates and decimals, reference
-  columns that can be joined.
+- **Integrity the database enforces** — typed dates and decimals, keys between
+  a resource and its child rows, reference columns that can be joined. Not
+  enforced by the schema: required value-set bindings and choice exclusivity
+  have no `CHECK` constraints (**F-167**, **F-172**). The library refuses a
+  second choice alternative on write; it does not check bound codes.
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`, no
   `->>'…'` path spelunking, and the query planner sees real column statistics.
 - **Search that is just SQL** — FHIR search parameters compile to indexed
@@ -158,6 +160,18 @@ The ports are **libraries**: no CLI, and no server crate *in any port*
 crate — [`fhir-axum`](fhir-axum/), on Axum, Axa, Tokio and Hyper — which
 mounts a FHIR API over a store.
 
+To see it work before writing anything, clone the repository and run the
+example. It needs only Rust; SQLite is compiled in.
+
+```sh
+cd fhir-sqlite
+cargo run -p fhir-sqlite-store --example quickstart
+```
+
+It stores a patient, reads it back, searches, is refused an invalid date,
+updates, and verifies the history chain, asserting each step
+([source](fhir-sqlite/crates/fhir-sqlite-store/examples/quickstart.rs)).
+
 SQLite needs no server, so it is the shortest path to a working store:
 
 ```toml
@@ -180,7 +194,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let map = Arc::new(RelMap::bundled("r5")?);
 
     let store = SqliteStore::open("clinic.sqlite", map).await?;
-    store.init("r5-baseline").await?;        // ~7,400 tables, one transaction
+    store.init("r5-baseline").await?;        // ~7,500 tables, one transaction
 
     let patient = serde_json::json!({
         "resourceType": "Patient",

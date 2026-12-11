@@ -6,7 +6,7 @@
 > engine-specific text is now corrected throughout (audit **F-56**).
 >
 > Anything below that names `fhir-mssql serve`, an HTTP endpoint, or a status
-> code is really **`fhir-loco`** — a separate crate (Loco.rs, Axum, Tokio,
+> code is really **`fhir-axum`** — a separate crate (Axum, Tokio,
 > Hyper) that mounts a FHIR® REST API over a store. `fhir-mssql` itself is a
 > **library**: no binary, no `serve`, no HTTP surface, no CLI
 > ([`C0.17`](../../../spec/databases/00-conformance.md),

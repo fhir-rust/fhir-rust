@@ -98,6 +98,14 @@ pub fn build_search_sql(
     sort: &[SortKey],
     after_id: Option<&str>,
 ) -> Result<CompiledQuery, StoreError> {
+    // P6.3c: a negative page is refused here rather than handed to the
+    // engine, where its meaning differs by dialect (SQLite reads LIMIT -1 as
+    // no limit at all; F-171).
+    if count < 0 || offset < 0 {
+        return Err(StoreError::Unsupported(
+            "search count and offset must not be negative".to_string(),
+        ));
+    }
     let schema = map.schema.as_str();
     let base = &rm.base_table().name;
     let from = format!("FROM `{schema}`.`{base}` p");
@@ -772,5 +780,26 @@ mod escape_tests {
             }
             assert!(!bound.contains(r"\\|"), "{name}={value}: {bound}");
         }
+    }
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    /// P6.3c (F-171): a negative count or offset is refused, not compiled.
+    #[test]
+    fn a_negative_count_or_offset_is_refused() {
+        let map = fhir_mariadb_map::model::RelMap::bundled("r5").expect("bundled map");
+        let rm = &map.resources["Patient"];
+        for (count, offset) in [(-1, 0), (0, -1), (i64::MIN, 0)] {
+            match build_search_sql(&map, rm, &[], count, offset, &[], None) {
+                Err(StoreError::Unsupported(_)) => {}
+                Err(other) => panic!("refused, but as {other:?}"),
+                Ok(_) => panic!("count {count}, offset {offset} was compiled"),
+            }
+        }
+        build_search_sql(&map, rm, &[], 0, 0, &[], None).expect("zero is a valid page");
+        build_search_sql(&map, rm, &[], 10, 20, &[], None).expect("a positive page");
     }
 }

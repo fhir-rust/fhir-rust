@@ -110,7 +110,7 @@ does not.
 - **Rate limiting, request shedding, or any request-shaped concept at all.**
   This crate has no notion of a request. `write_gate` serializes conditional
   writes; it is not a throttle.
-- **Terminology validation.** Required-binding `CHECK` constraints only — no
+- **Terminology validation.** None. No `CHECK` constraint and no check in the write path enforces a required value-set binding: `gender: "banana"` is stored (`M3.7`, `V9.1`, **F-172**). No
   value-set expansion, no SNOMED/LOINC/ICD membership checks.
 - **Profile conformance.** Base-specification structure only, not US Core,
   IPS, or any implementation guide.

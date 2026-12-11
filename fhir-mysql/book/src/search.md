@@ -3,12 +3,10 @@
 fhir-mysql compiles the official SearchParameter definitions against the
 generated schema at asset-build time, in `fhir-mysql-gen`'s `search.rs` —
 shared code, identical across all six ports. The shipped R5 map asset compiles
-**1,870 of 1,972 SearchParameters (94.8%)**. That figure is stale in one
-respect worth stating plainly: a later audit pass (**F-38**) found the
-compiler silently dropping a `where()` value restriction on 51 of those, so
-the *correct* rate is **92.4%** — the shipped asset has not yet been
-regenerated to reflect the fix, so what is actually installed today is still
-the 94.8%-with-a-bug version, not the corrected one. Either way, the
+**1,823 of 1,972 SearchParameters (92.4%)**, counted in the bundled asset on
+2026-12-10. An earlier 94.8% included 51 parameters whose `where()` value
+restriction the compiler silently dropped (**F-38**); the asset has been
+regenerated since that fix. The
 remainder — composites, specials, `exists()`-style expressions — are recorded
 in the map with the reason they were skipped, and reported as unsupported
 rather than silently ignored or guessed at (`P6.5`).
@@ -18,7 +16,7 @@ This is a library API, not a query-string parser: there is no `_count=` or
 `search`/`search_full`) take result control as typed Rust arguments —
 `count: i64`, `offset: i64`, `sort: &[SortKey]`, `want_total: bool`,
 `after_id: Option<&str>` — and a caller sitting in front of an HTTP request
-(such as `fhir-loco`) is what would translate `_count`, `_sort`, and a cursor
+(such as `fhir-axum`) is what would translate `_count`, `_sort`, and a cursor
 token into them.
 
 **Content** parameters — the filters a FHIR® search actually searches on — are

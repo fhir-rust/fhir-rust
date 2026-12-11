@@ -5,7 +5,7 @@ to bind, no health endpoint, and no CLI (`C0.17`, `C0.18`) — an earlier
 version of this chapter described `fhir-mariadb serve`, `/health`,
 `/metrics`, and a table of `--flag` options that belong to none of the six
 database ports (audit **F-56**). If a deployment wants an HTTP surface, that
-is [`fhir-loco`](../../../fhir-loco/), a separate crate; everything below is
+is [`fhir-axum`](../../../fhir-axum/), a separate crate; everything below is
 what `MariaDbStore` itself does, called from your own process.
 
 ## Install

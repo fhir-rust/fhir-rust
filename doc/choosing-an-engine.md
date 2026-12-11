@@ -66,7 +66,7 @@ The `ColTy` bindings, which is where the engines actually differ:
 **The reference.** Everything is implemented and the test suite proves it:
 `concurrency.rs`, `audit.rs`, `redaction.rs`, `upgrade.rs`, `live.rs`,
 `m2_semantics.rs`, `search_semantics.rs`, `bench.rs`, against live PostgreSQL 19
-in CI. Measured: 7,399 example resources round-trip losslessly, 94.8% of R5
+in CI. Measured: 7,399 example resources round-trip losslessly, 92.4% of R5
 search parameters compile, 6,146 resources/sec bulk load, 1.18 ms reads.
 
 The only engine with a **native array type**, so `ords` is `smallint[]` and
@@ -116,7 +116,8 @@ on session time zone and its range ends in 2038.
 
 **Store level since 2026-08-04** (**F-65** — an earlier revision of this
 section began "Not usable yet"). A real `mssql` store with search,
-live-verified against `azure-sql-edge` by 41 tests, 0 ignored, including
+live-verified by its store suite (68 tests, 0 ignored, on SQL Server 2022 in
+hosted CI, 2026-12-10), including
 `upgrade`/`backfill_norm` (this port's `upgrade` is genuinely one
 transaction — T-SQL DDL is transactional, `M14.35`). `R4.5` snapshot reads
 needed two live attempts: `READ_COMMITTED_SNAPSHOT` alone still tore;
@@ -128,7 +129,8 @@ works. What to weigh before choosing it:
   `native-tls` fails the handshake — resolved 2026-08-29 by switching the
   driver from `tiberius` (its last release, 0.12.3) to `mssql`, a fork
   maintained to carry the fixes forward. `O10.7` is `•` in the matrix.
-- Verified only against `azure-sql-edge`, not full SQL Server (`M14.31`).
+- Verified locally against `azure-sql-edge` and in hosted CI against SQL
+  Server 2022 (`M14.31`).
 - A token's `system`/`code` are `NVARCHAR(MAX)` and are dropped from their
   index, so those searches scan. The intended fix is a persisted computed
   column holding the leading 450 characters (`P6.4a`).
@@ -141,7 +143,8 @@ section said "Scaffold only, and nothing in it is Oracle"). `ddl.rs` is a
 real Oracle emitter now (**F-08** fixed): the full R5 schema — 9,636
 statements — installs on 26ai with 0 invalid objects, and the store (the
 `oracle` ODPI-C crate, synchronous, wrapped in `spawn_blocking`) runs its
-CRUD/history/search/audit surface live, 7/7 tests, 0 ignored. The caveats
+CRUD/history/search/audit surface live (73 store tests, 0 ignored, on Oracle
+26ai Free in hosted CI, 2026-12-10). The caveats
 are sharper here than anywhere else:
 
 - `get` uses one serializable snapshot on Oracle 26ai Free, with a live

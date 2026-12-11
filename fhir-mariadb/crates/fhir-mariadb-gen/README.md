@@ -2,7 +2,7 @@
 
 Reads the FHIR® specification packages and emits the relational map and the DDL.
 
-Part of **`fhir-mariadb`**, which stores FHIR R3, R4 and R5 resources in MariaDB 11.4 as real relational tables — typed columns, child tables, foreign keys, check constraints — and gives them back losslessly.
+Part of **`fhir-mariadb`**, which stores FHIR R3, R4 and R5 resources in MariaDB 11.4 as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
 ## Install
 

@@ -64,6 +64,13 @@
   MUST be refused as unsupported, naming the reason; such a sort is paged by
   offset. The cursor comparison MUST use the collation the `ORDER BY` uses.
   The cursor never narrows `_total`.
+- **P6.3c** *(added 2026-12-10, audit **F-171**)* A store MUST refuse a
+  negative count or offset as unsupported, and MUST NOT pass one to the
+  engine. Engines disagree on what it means: to SQLite a negative `LIMIT` is
+  no limit at all. The store's `search` applies no default and no maximum to
+  the count it is given; the default of 50 and the maximum of 1000 in `P6.3`
+  are the HTTP surface's (`SV2.12`), and a caller of the library chooses its
+  own bound.
 - **P6.3b** *(added 2026-12-05, audit **F-147**)* A search within the engine's
   limit on bound values MUST run, however its values are distributed among
   parameters, and one beyond it MUST be refused as unsupported, naming the

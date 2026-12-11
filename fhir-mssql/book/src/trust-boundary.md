@@ -2,7 +2,7 @@
 
 fhir-mssql is a component, not a system. It is a **library** — there is no
 server, no CLI, and no network surface of its own (`C0.17`, `C0.18`); a
-caller such as `fhir-loco` links it, holds an `MsSqlStore`, and is
+caller such as `fhir-axum` links it, holds an `MsSqlStore`, and is
 responsible for everything an HTTP deployment needs that a Rust struct
 cannot provide (identity, TLS to clients, rate limiting). This chapter
 states, in one place, what the **store crate itself** guarantees when
@@ -168,7 +168,7 @@ assume otherwise:
 | Obligation | Why it is not here |
 | --- | --- |
 | **Authentication and authorization** | This crate accepts an `Audit` a caller constructs and records it; it verifies nothing about who the caller is and enforces no scope, compartment, or consent check. |
-| **TLS to clients, rate limiting, network isolation** | Concerns of whatever HTTP surface sits in front (e.g. `fhir-loco`), not this library. |
+| **TLS to clients, rate limiting, network isolation** | Concerns of whatever HTTP surface sits in front (e.g. `fhir-axum`), not this library. |
 | **Encrypted transport to the database** | Wired, but **not satisfiable today** — see `O10.7` below. |
 | **Backup and retention** | Your engine's own tooling; see [Operations](operations.md#backup). |
 | **Key management and at-rest encryption** | This crate holds a chain-signing key only if a caller passes one to `with_chain_keys`; it manages no other secrets and encrypts nothing at rest. |

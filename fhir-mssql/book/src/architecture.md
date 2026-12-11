@@ -39,7 +39,7 @@ There is no `fhir-mssql-server` and no `fhir-mssql` CLI binary in this
 workspace, and there never has been one described accurately — the earlier
 version of this page invented an axum server crate and a CLI that this
 repository does not contain (`C0.17`, `C0.18`). The REST server for this
-family is [`fhir-loco`](../../../fhir-loco), a separate crate in the
+family is [`fhir-axum`](../../../fhir-axum/), a separate crate in the
 monorepo that mounts a FHIR API over a store; it is not part of this port
 and not covered by this book.
 
@@ -54,7 +54,7 @@ Where this port genuinely diverges from the other five, in one place:
 `NVARCHAR` throughout, `VARBINARY` `ords`, `SET TRANSACTION ISOLATION LEVEL
 SNAPSHOT` for `get`, `WITH (UPDLOCK, ROWLOCK)` for write serialization, and
 the TLS advisories described in
-[The trust boundary](trust-boundary.md#o107-diagnosed-not-satisfied) — each
+[The trust boundary](trust-boundary.md#o107-diagnosed-and-satisfied) — each
 numbered in [`spec/14-mssql-dialect.md`](../../spec/14-mssql-dialect.md)
 (`M14.x`). Design decisions D1–D14, risks, and milestones live in
 `plan.md`; the normative behaviour is [`spec/index.md`](../../spec/index.md).

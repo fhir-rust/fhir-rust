@@ -3,8 +3,7 @@
 [![CI](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-sqlite-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-sqlite-ci.yml)
 
 Store [FHIR](https://hl7.org/fhir/) resources in SQLite as **real relational
-tables** — typed columns, child tables, foreign keys, and check constraints —
-not JSON blobs. Get them back losslessly.
+tables** — typed columns, child tables, and foreign keys — not JSON blobs. Get them back losslessly.
 
 No server, no daemon, one file per FHIR version. The SQLite engine is
 **bundled** rather than linked from the host, so the schema runs against a
@@ -46,8 +45,10 @@ JSON storage makes writing FHIR easy and querying it painful. Normalized
 storage inverts that trade, and for a production clinical system the trade is
 right:
 
-- **Integrity the database enforces** — `CHECK` constraints on choice elements,
-  enum columns from FHIR value sets, reference columns that can be joined.
+- **Integrity the database enforces** — typed columns, keys between a resource
+  and its child rows, reference columns that can be joined. The schema has no
+  `CHECK` constraints for choice elements or required value-set bindings
+  (**F-167**, **F-172**); bound codes such as `gender` are not checked on write.
 - **SQL that reads like the domain** — `SELECT family FROM patient_name`, no
   `->>'…'` path spelunking.
 - **Search that is just SQL** — FHIR search parameters compile to indexed
@@ -57,6 +58,17 @@ right:
 
 This is a **library**, not a CLI. There is no `fhir-sqlite` binary and no
 server crate in this workspace.
+
+To see it work before writing anything, run the example from this
+directory. It needs only Rust; SQLite is compiled in.
+
+```sh
+cargo run -p fhir-sqlite-store --example quickstart
+```
+
+It stores a patient, reads it back, searches, is refused an invalid date,
+updates, and verifies the history chain, asserting each step
+([source](crates/fhir-sqlite-store/examples/quickstart.rs)).
 
 ```toml
 [dependencies]

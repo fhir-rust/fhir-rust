@@ -32,7 +32,7 @@ let store = MsSqlStore::connect(dsn, map).await?;
 store.init("my-checksum").await?;
 
 // crate::Audit — actor, actor_source, client, request_id, reason. This
-// port has no principal source of its own; a caller (e.g. fhir-loco) fills
+// port has no principal source of its own; a caller (e.g. fhir-axum) fills
 // it in from whatever authenticated it the request.
 let audit = fhir_mssql_store::Audit::default();
 

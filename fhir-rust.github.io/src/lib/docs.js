@@ -41,6 +41,7 @@ const GUIDE_ORDER = [
 	'doc/tutorial-04-search.md',
 	'doc/tutorial-05-history-and-audit.md',
 	'doc/tutorial-06-porting.md',
+	'doc/tutorial-07-http-server.md',
 	'doc/choosing-an-engine.md',
 	'doc/storage-model.md',
 	'doc/trust-boundary.md',
