@@ -26,7 +26,7 @@ published; evidence is local.
 
 | Priority | Finding | Deployment decision |
 | --- | --- | --- |
-| First, what is accepted | A store checks structure, not content it is specified to check. A code outside a `required` value set is stored (`"gender": "banana"`), and so is a resource id the FHIR® id syntax forbids: `PUT /r5/Patient/a%2Fb` answers `201`. Both open, both owner decisions, because enforcing either refuses data accepted today. | Validate before writing. The `fhir` model's `validate()` reports the code; nothing here reports the id, so check it against `[A-Za-z0-9\-\.]{1,64}`. [F-172](spec/databases/audit.md#f-172), [F-173](spec/databases/audit.md#f-173), [recipe](doc/examples.md#typed-resources-the-model-and-a-store-together) |
+| First, what is accepted | A store checks structure, not content it is specified to check. A code outside a `required` value set is stored (`"gender": "banana"`), A resource id the FHIR® id syntax forbids was stored too (`PUT /r5/Patient/a%2Fb` answered `201`); that is fixed in all six ports on 2026-12-12, with ids already stored left readable and deletable (`db:R4.6a`). The code check is still an owner decision. | Validate codes before writing: the `fhir` model's `validate()` reports them. [F-172](spec/databases/audit.md#f-172), [F-173](spec/databases/audit.md#f-173), [recipe](doc/examples.md#typed-resources-the-model-and-a-store-together) |
 | First, conditional create | On SQLite, a conditional create that matched nothing replaced an existing resource of the same id. Fixed in the tree as `fhir-sqlite` 0.6.13, unreleased. Over a *deleted* id the two ports still differ (PostgreSQL writes, SQLite refuses), pending a decision. | On 0.6.12 or earlier, do not supply an id of your own to `conditional_create_audited`; `fhir-axum` assigns a fresh one and is not affected. [F-170](spec/databases/audit.md#f-170) |
 | Before an audit | The libraries write a disclosure record only when the caller asks (`log_access`). `fhir-axum` asks on every read and fails closed; a program using a library directly must do the same. The `async` and `off` modes and the counters the specification describes do not exist. | If reads reach a library without `fhir-axum`, call `log_access` on each. [F-169](spec/databases/audit.md#f-169) |
 | For the documents | Tutorials 2 to 5 each described something that does not exist; all are corrected and state what was run. Tutorials 1, 3, 4, 5 and 7, a quickstart example and the README program are now executed by gates; relative links and anchors are checked. | A page is verified when a gate runs it. The new gates have run locally, not hosted. [Tasks](tasks.md#tutorials-2-to-5-run-as-written--2026-12-10-third-session) |
@@ -85,8 +85,8 @@ that day's release (28 published, `check-published-match` 34/34, hosted CI
 green at `b6a3545`). Six workspaces were bumped and published later the same day:
 `fhir-axum` 0.4.3 and the five non-PostgreSQL ports (F-166); 34 of 34 again. The audit register's open findings are F-103, F-104 and F-160, plus
 the untested failed-install report in `fhir-mssql` (F-166). *As of 2026-12-11,
-uncommitted:* also F-167, F-168, F-169, F-172, F-173, F-174 and F-175, each an owner
-decision; F-170 and F-171 are fixed in an unreleased `fhir-sqlite` 0.6.13. The paragraph below is the 2026-08-26
+uncommitted:* also F-167, F-168, F-169, F-172, F-174 and F-175, each an owner
+decision; F-173 decided and fixed 2026-12-12; F-170 and F-171 are fixed in an unreleased `fhir-sqlite` 0.6.13. The paragraph below is the 2026-08-26
 baseline and is kept as the record of that day.
 
 ### Verified 2026-08-26, end of day

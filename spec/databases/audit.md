@@ -247,7 +247,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) is not built for any column, and says nothing of the extension table's `v_num`. Searches stay correct by `CAST(… AS REAL)`, which cannot use an index. Tracked only as the port's T65 | **open**: a schema migration in one port; and a scope decision for `v_num` |
 | [F-174](#f-174) | Low | `fhir-axum` does not negotiate content: `Accept: application/fhir+xml` and `_format=xml` are answered `200` with JSON, a `text/plain` body is accepted, and a `PUT` whose body has no `id` is accepted. No `SV` requirement covers any of the three | **open**: each is a small refusal (`406`, `415`, `400`) that could turn away a client served today |
-| [F-173](#f-173) | **High** | `db:R4.6` (ids MUST match `[A-Za-z0-9\-\.]{1,64}`, "never a stored row") is enforced by no port and not by `fhir-axum`: `PUT /r5/Patient/a%2Fb`, `bad%20id` and `é` each answer `201`. Known since F-151 as a note with no finding and no matrix row | **open**: owner decision, since refusing them rejects data accepted today |
+| [F-173](#f-173) | **High** | `db:R4.6` (ids MUST match `[A-Za-z0-9\-\.]{1,64}`, "never a stored row") was enforced by no port and not by `fhir-axum`: `PUT /r5/Patient/a%2Fb`, `bad%20id` and `é` each answered `201` | **fixed** 2026-12-12 in all six ports' shared shredder (unreleased: sqlite 0.6.13, pg/mysql/mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10); owner decision recorded as `db:R4.6a` |
 | [F-172](#f-172) | **High** | Required value-set bindings are enforced nowhere: no port emits the `CHECK` of `M3.7` and the shared shredder does not check bound codes, so `"gender": "banana"` is stored. `V9.1`, `V9.4`, `PHI.md`, the trust-boundary page, the FAQ and five READMEs said they were enforced | **open**: documents corrected 2026-12-10; enforcement is a shared-core change in six ports with regenerated maps, and an owner decision on data already stored |
 | [F-171](#f-171) | Low | `fhir-sqlite`'s `search` passed a negative count to the engine, where `LIMIT -1` means no limit: `search(…, -1, 0)` returned every id of the type | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13; 2026-12-11 in the other five (pg, mysql, mariadb 0.6.11; mssql 0.6.12; oracle 0.6.10). All unreleased. `P6.3c` added |
 | [F-170](#f-170) | High | `fhir-sqlite`'s `conditional_create_audited` replaced an existing resource when the criteria matched nothing and the body's id was already stored, and answered `Created` | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13 (unreleased); `H5.4e` added |
@@ -283,7 +283,7 @@ own closures — every one of them contradicted the summary table above.*
 | --- | --- |
 | [F-175](#f-175) | Building the sort columns changes every installed SQLite schema (`L12`) and the shared generator's map for one port only, which `X15.1` makes a design question rather than a patch. Whether `v_num` is in scope is the owner's. |
 | [F-174](#f-174) | `fhir-axum`'s specification says nothing on `Accept`, `Content-Type` or a `PUT` body without an id. Adding the refusals needs the requirement first, and a view on clients that send none of these headers correctly. |
-| [F-173](#f-173) | Enforcing the id syntax is a shared-shredder change in six ports and refuses ids that stores accept today, so ids already stored need a decision first. |
+| [F-173](#f-173) | **Decided 2026-12-12:** refuse a bad id on every write; rows already stored stay readable, searchable, exportable and deletable (`db:R4.6a`). |
 | [F-172](#f-172) | Enforcing required bindings means the generator extracting each bound code list into the map, the shredder checking it, and every map asset regenerated, in six ports at once (`X15.1`). Existing databases may hold codes that would then be refused on rewrite; what to do with them is the owner's. Until it is built the documents say it is not. |
 | [F-169](#f-169) | The `async` and `off` access-logging modes and the four counters of `PR12.6` were never built. Whether to build them or reduce the requirement to what exists (synchronous, fail-closed) is the owner's. |
 | [F-168](#f-168) | `P6.5` asks for lenient handling of unsupported search parameters and nothing provides it. Refusing is deliberate (`SV2.13`), so the likely fix is to the requirement, which is the owner's to amend. |
@@ -7193,10 +7193,23 @@ A create by `POST` is not affected: the server assigns a UUID. The same
 session confirmed **F-172** over HTTP: `POST /r5/Patient` with
 `"gender":"banana"` answers `201`.
 
-**Open.** The check is a few lines in the shared shredder (`X15.1`, six
-ports), or, for HTTP alone, in `fhir-axum`'s `PUT` handler. What stops it being made here is that it refuses ids accepted until
-now: a store that already holds one could no longer rewrite that resource.
-Owner decision on the check and on what happens to such rows.
+The check is a few lines in the shared shredder (`X15.1`, six ports). What
+held it back was that it refuses ids accepted until now: a store that already
+holds one could no longer rewrite that resource.
+
+**Owner decision, 2026-12-12:** refuse a bad id on every write, and keep rows
+already stored readable, searchable, exportable and deletable. Written as
+**`db:R4.6a`**.
+
+**Fixed** 2026-12-12 in the shared shredder, all six ports (unreleased:
+`fhir-sqlite` 0.6.13, `fhir-postgresql`, `fhir-mysql`, `fhir-mariadb`
+0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle` 0.6.10). `shred` refuses an id
+outside the production with a message that does not echo it.
+`shred::tests::resource_id_must_match_the_fhir_id_production` covers the empty
+id, `a/b`, a space, `_`, `é`, a newline and 65 characters, and accepts 1
+and 64; with the check disabled it fails (`T11.10`). Reads, searches and
+deletes do not shred, so `db:R4.6a` holds by construction; an HTTP check is
+recorded in the conformance matrix.
 
 ## F-172
 

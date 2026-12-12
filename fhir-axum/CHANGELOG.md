@@ -9,6 +9,17 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.4 — unreleased
+
+- **Fixed** (`db:R4.6`, closes **F-173**): `PUT` under an id outside
+  `[A-Za-z0-9\-\.]{1,64}` now answers `422` with an `OperationOutcome`
+  naming `R4.6`, and nothing is stored. `PUT /r5/Patient/a%2Fb`,
+  `bad%20id`, `x_y` and `%C3%A9` each answered `201`. The check is in the
+  stores' shared shredder, so this release requires `fhir-sqlite` 0.6.13 and
+  `fhir-postgresql` 0.6.11. Resources stored under such an id before stay
+  readable and deletable (`db:R4.6a`). Test
+  `requests::fhir::an_id_outside_the_fhir_id_production_is_refused`.
+
 ## 0.4.3 — 2026-12-10
 
 - **Fixed** (`SV2.6`): the refusals that come from the layers around the

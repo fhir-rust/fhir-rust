@@ -23,7 +23,7 @@ ports.
 | **No PHI in logs at default level** | ✔ `O10.2`, `T11.7` | routes and retains logs |
 | **Encrypted database transport** | ✔ `O10.7` on PostgreSQL, MySQL, MariaDB and SQL Server; undecided on Oracle (`M14.22`) | configures and verifies certificates |
 | **Transactional writes, snapshot reads** | ✔ `R4.4`, `R4.5` | — |
-| **Structural validation** | ✔ `V9.1`, except codes bound `required` (**F-172**) and the id syntax (**F-173**) | validates codes and ids before writing |
+| **Structural validation** | ✔ `V9.1` and the id syntax (`db:R4.6`, since **F-173**), except codes bound `required` (**F-172**) | validates codes before writing |
 | **Terminology validation** | — `V9.4` | a terminology service |
 | **Profile / IG conformance** | — | a validator |
 

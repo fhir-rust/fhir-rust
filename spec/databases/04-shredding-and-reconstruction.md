@@ -42,6 +42,11 @@
 - **R4.6** Resource ids MUST satisfy the FHIR® `id` production
   (`[A-Za-z0-9\-\.]{1,64}`) wherever they enter the system. An id that does not
   is an error, never a stored row.
+- **R4.6a** A resource already stored under an id that `R4.6` refuses, written
+  before a port enforced it, MUST stay readable, searchable, exportable and
+  deletable. Only a new write under that id is refused, so such a resource can
+  be copied to a valid id and the old one deleted, but not updated in place.
+  *Added 2026-12-12, owner decision on audit **F-173**.*
 - **R4.7** Reconstruction MUST **audit row consumption**: every row fetched for
   a resource must be consumed exactly once, and a residue MUST be reported as an
   integrity error naming the count, never silently discarded.

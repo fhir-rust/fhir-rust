@@ -14,6 +14,16 @@
 
 ## 0.6.13 — unreleased
 
+- **A resource id outside the FHIR® `id` production is refused on
+  write (`db:R4.6`, closes **F-173**).** `shred` now checks
+  `[A-Za-z0-9\-\.]{1,64}`, not only that the id is a string, so `put` and
+  every other write return a shred error for an empty id, `a/b`, a space,
+  `_`, a non-ASCII letter or more than 64 characters. Through `fhir-axum`,
+  `PUT /Patient/a%2Fb` was answered `201`. A resource stored under such an
+  id before this release stays readable, searchable and deletable
+  (`db:R4.6a`); copy it to a valid id, then delete it. Shared core, identical
+  in all six ports.
+
 - **Fixed** (docs): the three crate READMEs said the schema has check
   constraints. It has none (F-167); they now say what the foreign keys are:
   each child table tied to its resource row, never one resource to another

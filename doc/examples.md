@@ -187,9 +187,9 @@ for issue in incoming.validate() {
 // gender.code: code "banana" is not in the required value set
 ```
 
-It does not report an id the FHIR® id syntax forbids, such as `a/b`
-(**F-173**): `Patient.id` is a plain string in the model (`fhir/tasks.md`
-T50). Check ids yourself.
+It does not report an id the FHIR® id syntax forbids, such as `a/b`:
+`Patient.id` is a plain string in the model (`fhir/tasks.md` T50). The
+stores refuse such an id on write since the 2026-12-12 releases (**F-173**).
 
 Decimals keep their digits through both: `1.50` and a 48-digit value were
 stored, read and re-typed unchanged. An exponent is respelled by the JSON

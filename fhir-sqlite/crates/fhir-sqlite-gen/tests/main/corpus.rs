@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use fhir_sqlite_map::error::ShredError;
 use fhir_sqlite_map::reconstruct::{InRow, ReconIn, reconstruct};
-use fhir_sqlite_map::shred::{MISSING_REQUIRED, SqlVal, shred, without_required};
+use fhir_sqlite_map::shred::{MISSING_REQUIRED, SqlVal, is_fhir_id, shred, without_required};
 use serde_json::Value;
 
 /// Where the FHIR example corpus lives, if it has been fetched.
@@ -166,6 +166,20 @@ const KNOWN_INVALID: &[(&str, &str, &str)] = &[
     ("r4", "-extensions-", "base"),
 ];
 
+/// Published examples whose resource id breaks the FHIR® `id` production that
+/// `db:R4.6` enforces: `(release, file name)`. Each must be refused for that
+/// reason, and is then round-tripped under a valid id, so its content is still
+/// checked. Each must still be found, so an entry cannot outlive its example.
+///
+/// - R4's `questionnaireresponse-extensions-QuestionnaireResponse-item-subject`
+///   has that 67-character string as its id; the limit is 64.
+///
+/// Verified 2026-12-12 by reading the file (F-173).
+const KNOWN_BAD_ID: &[(&str, &str)] = &[(
+    "r4",
+    "questionnaireresponse-extensions-QuestionnaireResponse-item-subject.json",
+)];
+
 #[test]
 fn roundtrip_full_corpus() {
     let (Some(corpus), Some(spec)) = (corpus_root(), spec_root()) else {
@@ -175,6 +189,7 @@ fn roundtrip_full_corpus() {
     let mut all_failures: Vec<String> = Vec::new();
     let mut total = 0usize;
     let mut rule_hits = vec![0usize; KNOWN_INVALID.len()];
+    let mut bad_id_hits = vec![0usize; KNOWN_BAD_ID.len()];
     for (cdir, sdir, schema) in [("stu3", "r3", "r3"), ("r4", "r4", "r4"), ("r5", "r5", "r5")] {
         // Two layouts. A fetched corpus uses `stu3/`, `r4/`, `r5/` holding raw
         // JSON; this monorepo nests them as `<ver>/fhir-examples-json`. The
@@ -203,7 +218,7 @@ fn roundtrip_full_corpus() {
         let mut failures: Vec<String> = Vec::new();
         for path in entries {
             let bytes = std::fs::read(&path).expect("read");
-            let Ok(v): Result<Value, _> = serde_json::from_slice(&bytes) else {
+            let Ok(mut v): Result<Value, _> = serde_json::from_slice(&bytes) else {
                 continue;
             };
             let Some(rt) = v.get("resourceType").and_then(Value::as_str) else {
@@ -219,6 +234,26 @@ fn roundtrip_full_corpus() {
                 .expect("name")
                 .to_string_lossy()
                 .to_string();
+            if let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_string)
+                && !is_fhir_id(&id)
+            {
+                let Some(known) = KNOWN_BAD_ID
+                    .iter()
+                    .position(|(r, file)| *r == sdir && *file == name)
+                else {
+                    failures.push(format!("{name}: id breaks R4.6 (not a known-bad id)"));
+                    continue;
+                };
+                bad_id_hits[known] += 1;
+                match shred(rm, &v) {
+                    Err(ShredError::At { path, msg }) if path == "id" && msg.contains("R4.6") => {}
+                    other => {
+                        failures.push(format!("{name}: a bad id was not refused: {other:?}"));
+                        continue;
+                    }
+                }
+                v["id"] = Value::String(id.chars().take(64).collect());
+            }
             let relaxed;
             let (rm, out) = match shred(rm, &v) {
                 Ok(o) => (rm, o),
@@ -301,6 +336,13 @@ fn roundtrip_full_corpus() {
         "round-trip failures:\n{}",
         all_failures.join("\n")
     );
+    for (entry, hits) in KNOWN_BAD_ID.iter().zip(&bad_id_hits) {
+        eprintln!("known-bad id {entry:?}: {hits} example(s)");
+        assert!(
+            *hits > 0,
+            "KNOWN_BAD_ID entry {entry:?} matched nothing: the example is gone or fixed, so remove it"
+        );
+    }
     for (rule, hits) in KNOWN_INVALID.iter().zip(&rule_hits) {
         eprintln!("known-invalid {rule:?}: {hits} example(s)");
         assert!(

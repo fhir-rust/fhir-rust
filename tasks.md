@@ -35,12 +35,15 @@ the entries that follow.
    hosted run is green: `fhir-sqlite` 0.6.13 (F-170, F-171, the quiet
    `installed_checksum`, the quickstart example), and `fhir-postgresql`,
    `fhir-mysql`, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle`
-   0.6.10 (`P6.3c`, README wording). The five need their live suites run
-   hosted first; only offline tests ran here.
+   0.6.10 (`P6.3c`, README wording), and `fhir-axum` 0.4.4 (F-173). All seven
+   now also carry F-173. The live suites ran green hosted at `b3cb785`.
+   **Blocked by `agents/release.md` §4.6** while **F-172** (High, every port)
+   is open: it needs the owner's decision first (item 3).
 3. **Owner decisions on open findings** — each changes behaviour that clients
    or stored data rely on today, so none was made in this session:
-   - **F-173** (High): refuse ids outside `[A-Za-z0-9\-\.]{1,64}`. Smallest
-     step `fhir-axum`'s `PUT`; complete step the shared shredder.
+   - ~~**F-173** (High)~~: decided and fixed 2026-12-12 (`db:R4.6a`): the
+     shared shredder refuses a bad id on every write; stored rows stay
+     readable and deletable. `fhir-axum` 0.4.4 answers `422`.
    - **F-172** (High): enforce `required` bindings in the stores.
    - **F-169** (Medium): build `PR12.6`'s `async`/`off` modes and counters,
      or reduce the requirement to what exists.
@@ -189,8 +192,8 @@ on the final tree.
       - [ ] The crate READMEs of `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`
             and `fhir-oracle` still say "check constraints"; they are
             packaged, so fix them with each port's next release.
-- [x] **F-173 (High, open): `db:R4.6` id syntax is enforced by no port and
-      not by `fhir-axum`.** `PUT /r5/Patient/a%2Fb` answers `201` (run
+- [x] **F-173 (High; fixed 2026-12-12, `db:R4.6a`): `db:R4.6` id syntax was
+      enforced by no port and not by `fhir-axum`.** `PUT /r5/Patient/a%2Fb` answers `201` (run
       against 0.4.3). Known since F-151 as a note; now a finding with a
       matrix row (`!`).
       - [ ] **Owner decision, now more pressing:** refuse such ids. The

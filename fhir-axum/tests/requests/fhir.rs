@@ -1323,6 +1323,43 @@ async fn a_resource_missing_a_required_element_is_refused_by_name() {
     .await;
 }
 
+/// `db:R4.6` (F-173): an id outside `[A-Za-z0-9\-\.]{1,64}` is refused on
+/// `PUT` and nothing is stored. Each of these answered `201` before.
+#[tokio::test]
+#[serial]
+async fn an_id_outside_the_fhir_id_production_is_refused() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        for (path, id) in [
+            ("a%2Fb", "a/b"),
+            ("bad%20id", "bad id"),
+            ("x_y", "x_y"),
+            ("%C3%A9", "\u{e9}"),
+        ] {
+            let body = serde_json::json!({"resourceType": "Patient", "id": id}).to_string();
+            let res = request
+                .put(&format!("/r5/Patient/{path}"))
+                .add_header("content-type", FHIR_JSON)
+                .add_header("authorization", &bearer("dr-who"))
+                .text(body)
+                .await;
+            let (status, text) = (res.status_code(), res.text());
+            assert_eq!(status, 422, "{path}: {text}");
+            assert!(text.contains("OperationOutcome"), "{path}: {text}");
+            assert!(
+                text.contains("R4.6"),
+                "{path}: the refusal names its rule: {text}"
+            );
+            let res = request
+                .get(&format!("/r5/Patient/{path}"))
+                .add_header("authorization", &bearer("dr-who"))
+                .await;
+            assert_eq!(res.status_code(), 404, "{path}: nothing was stored");
+        }
+    })
+    .await;
+}
+
 /// Read the disclosure count straight from the store, not over HTTP: the point
 /// is that the *service* recorded something, so asking the service would be
 /// circular.

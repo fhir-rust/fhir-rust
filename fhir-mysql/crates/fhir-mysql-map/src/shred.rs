@@ -101,6 +101,14 @@ pub fn without_required(rm: &ResourceMap) -> ResourceMap {
     rm
 }
 
+/// The FHIR® `id` production, `[A-Za-z0-9\-\.]{1,64}` (R4.6).
+#[must_use]
+pub fn is_fhir_id(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+
 pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
     let obj = v
         .as_object()
@@ -300,6 +308,13 @@ impl<'a> Sh<'a> {
                 let s = idv
                     .as_str()
                     .ok_or_else(|| ShredError::at("id", "resource id must be a string"))?;
+                if !is_fhir_id(s) {
+                    // R4.6: never a stored row. The value is not echoed.
+                    return Err(ShredError::at(
+                        "id",
+                        "resource id must match [A-Za-z0-9-.]{1,64} (R4.6)",
+                    ));
+                }
                 self.id = Some(s.to_string());
                 consumed.insert("id");
             }
@@ -1085,6 +1100,23 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("U12a"), "{err}");
+    }
+
+    #[test]
+    fn resource_id_must_match_the_fhir_id_production() {
+        let relaxed = without_required(&synthetic_rm());
+        let long = "a".repeat(65);
+        for bad in ["", "a/b", "bad id", "x_y", "\u{e9}", "a\nb", long.as_str()] {
+            let err = shred(&relaxed, &json!({"resourceType": "Thing", "id": bad}))
+                .expect_err("an id outside R4.6 must be refused");
+            assert!(err.to_string().contains("R4.6"), "{err}");
+        }
+        let max = "Z".repeat(64);
+        for good in ["a", "A-1.b", "0", max.as_str()] {
+            let out = shred(&relaxed, &json!({"resourceType": "Thing", "id": good}))
+                .expect("an id inside R4.6 is accepted");
+            assert_eq!(out.id.as_deref(), Some(good));
+        }
     }
 
     #[test]
