@@ -1017,9 +1017,11 @@ async fn an_id_ending_in_a_space_names_nothing() {
     };
     let audit = Audit::default();
     let padded = json!({"resourceType": "Patient", "id": "p1 ", "active": false});
+    // A space is outside the FHIR® id production, so since db:R4.6 the
+    // shredder refuses the write before M14.43's own check is reached.
     assert!(matches!(
         store.put(&padded, &audit).await,
-        Err(StoreError::Unsupported(_))
+        Err(StoreError::Shred(_))
     ));
     assert!(matches!(
         store.purge("Patient", "p1 ", &audit).await,
