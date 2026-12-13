@@ -37,8 +37,21 @@ the entries that follow.
    `fhir-mysql`, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle`
    0.6.10 (`P6.3c`, README wording), and `fhir-axum` 0.4.4 (F-173). All seven
    now also carry F-173 and F-172 (2026-12-13), which leaves no open High
-   finding for `agents/release.md` §4.6. Publish after the hosted run of the
-   F-172 commit is green.
+   finding for `agents/release.md` §4.6.
+   **Release decision, 2026-12-13** (agent, under the 2026-09-02 delegation
+   and the owner's approval of this release): §§1–4 pass at `404a4ce`.
+   §1: `check-published-match` 15 matched, 0 mismatched, the rest not yet
+   published; `regen-assets --check` current in all six; `check-doc-examples`
+   33 of 33; `check-tutorial-runs` and `check-tutorial-server` OK;
+   `cargo package --list` in a clean worktree before each publish. §2: fmt and
+   clippy clean in all seven workspaces; all nine hosted workflows green at
+   `404a4ce`, which run each port's live suite against its own engine. §3:
+   `cargo deny check` ok in all seven; `cargo audit` reports no
+   vulnerabilities, only the two warnings already on the allow lists
+   (RUSTSEC-2024-0436 in oracle, RUSTSEC-2026-0543 in fhir-axum). §4: each
+   changelog entry describes its own port; the matrix rows for `M3.7`,
+   `M3.7a`/`V9.4` and `db:R4.6` updated; no open High finding (F-176, what
+   the check does not cover, is Medium); no open P- blocker.
 3. **Owner decisions on open findings** — each changes behaviour that clients
    or stored data rely on today, so none was made in this session:
    - ~~**F-173** (High)~~: decided and fixed 2026-12-12 (`db:R4.6a`): the

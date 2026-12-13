@@ -22,6 +22,27 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-13 — required value-set bindings enforced (F-172), resource ids checked (F-173), negative search pages refused (F-171), and conditional create fixed on SQLite (F-170)
+
+Released 2026-12-13: `fhir-sqlite` 0.6.13, `fhir-postgresql` 0.6.11,
+`fhir-mysql` 0.6.11, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12,
+`fhir-oracle` 0.6.10 (map, gen and store each) and `fhir-axum` 0.4.4.
+
+- **Database ports, shared core (`V9.4`, `M3.7a`, F-172):** a `code`,
+  `Coding` or `CodeableConcept` outside a `required` value set the release
+  enumerates is refused on write; `"gender": "banana"` was stored. Stored
+  resources are not re-checked (`V9.4a`). What the check does not cover is
+  **F-176**.
+- **Database ports, shared core (`db:R4.6`, F-173):** a resource id outside
+  `[A-Za-z0-9\-\.]{1,64}` is refused on write; ids stored before stay
+  readable and deletable (`db:R4.6a`).
+- **Database ports (`P6.3c`, F-171):** a negative search count or offset is
+  refused. On SQLite it returned every id.
+- **`fhir-sqlite` (`H5.4e`, F-170):** a conditional create that matched
+  nothing no longer replaces a current resource with the same id.
+- **`fhir-axum` 0.4.4:** answers `422` for both refusals and requires the
+  fixed stores.
+
 ## 2026-12-10 — idempotent `init` in five ports (F-166), `OperationOutcome` on every `fhir-axum` refusal, and tutorial 1 run as written
 
 Released 2026-12-10 (second release of the day): the versions below.

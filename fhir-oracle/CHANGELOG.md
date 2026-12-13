@@ -25,7 +25,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.10 — unreleased
+## 0.6.10 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,
   `M3.7a`, closes **F-172**).** `"gender": "banana"` was stored. The

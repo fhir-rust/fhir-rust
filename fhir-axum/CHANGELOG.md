@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.4 — unreleased
+## 0.4.4 — 2026-12-13
 
 - **Fixed** (`V9.4`, closes **F-172**): a create or update with a code
   outside a `required` value set, such as `"gender": "banana"`, now
