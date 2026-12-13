@@ -198,7 +198,7 @@ stored, read and re-typed unchanged. An exponent is respelled by the JSON
 parser, not the store: `1.0E3` comes back as `1.0e+3`.
 
 Run on 2026-12-11 against the crates in this repository (`fhir` 4.2.10,
-`fhir-sqlite` 0.6.13 unreleased), and on every change since by
+`fhir-sqlite` 0.6.13 released 2026-12-13), and on every change since by
 `scripts/check-tutorial-runs.sh`.
 
 ## Optimistic concurrency

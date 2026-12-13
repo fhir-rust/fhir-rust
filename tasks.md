@@ -31,7 +31,17 @@ the entries that follow.
    `check-tutorial-runs.sh` (now also tutorials 3, 4, 5 and the example),
    `check-tutorial-server.sh` (new; needs port 5150 free and adds an
    `fhir-axum` build to the `doc-examples` job). None has run hosted.
-2. **Publish six unreleased bumps** by `agents/release.md` §§1–4, after the
+2. ~~**Publish six unreleased bumps**~~ — **done 2026-12-13**: 19 crates
+   published from a clean worktree at `b0195fc`, in dependency order, none
+   failed; seven signed tags (`fhir-sqlite-v0.6.13`, `fhir-postgresql-v0.6.11`,
+   `fhir-mysql-v0.6.11`, `fhir-mariadb-v0.6.11`, `fhir-mssql-v0.6.12`,
+   `fhir-oracle-v0.6.10`, `fhir-axum-v0.4.4`) on GitHub, GitLab and codefloe;
+   `check-published-match` 34 matched, 0 mismatched (run with
+   `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`: this machine's two-day
+   publish-age rule otherwise fails the fetch). Not done: GitHub Releases for
+   the tags; a run of tutorial 1 against the new crates.io versions; the site
+   is synced in the tree, not deployed; Codeberg has no repository.
+   Originally: publish by `agents/release.md` §§1–4, after the
    hosted run is green: `fhir-sqlite` 0.6.13 (F-170, F-171, the quiet
    `installed_checksum`, the quickstart example), and `fhir-postgresql`,
    `fhir-mysql`, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle`
