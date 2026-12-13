@@ -1026,7 +1026,7 @@ impl Store {
                         &[&id],
                     )
                     .await?;
-                    let out = shred(new_rm, &value)?;
+                    let out = fhir_postgresql_map::shred::shred_stored(new_rm, &value)?;
                     insert_shredded(&tx, &self.map, new_rm, &id, version_id, &out, Some(&ts))
                         .await?;
                     let back = self.get_in_map(&tx, new_rm, &id).await?.ok_or_else(|| {

@@ -114,6 +114,13 @@ is engine-independent by construction.
   unconstrained columns. Where an engine does not enforce `CHECK`, the port MUST
   say so in its annex rather than emit a constraint that is accepted and
   ignored.
+- **M3.7a** Independently of the constraint, the generator MUST extract the
+  codes of each `required` value set the release enumerates into the map, and
+  the shredder MUST refuse a write whose bound code is outside them, naming
+  the path and the value set without echoing the code (`V9.3`, `V9.4`,
+  `V9.4b`). This is the check every write through the library meets; the
+  `CHECK` of `M3.7` would add one for writes that bypass it, and is not yet
+  emitted by any port (**F-176**). *Added 2026-12-13 (**F-172**).*
 
 ## Choice elements
 

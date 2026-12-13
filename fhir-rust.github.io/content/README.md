@@ -114,8 +114,9 @@ inverts that trade, and for a production clinical system the trade is right:
 - **Integrity the database enforces** — typed dates and decimals, keys between
   a resource and its child rows, reference columns that can be joined. Not
   enforced by the schema: required value-set bindings and choice exclusivity
-  have no `CHECK` constraints (**F-167**, **F-172**). The library refuses a
-  second choice alternative on write; it does not check bound codes.
+  have no `CHECK` constraints (**F-167**, **F-176**). The library refuses a
+  second choice alternative and, since the 2026-12-13 releases, a code outside
+  a `required` value set on write (**F-172**).
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`, no
   `->>'…'` path spelunking, and the query planner sees real column statistics.
 - **Search that is just SQL** — FHIR search parameters compile to indexed

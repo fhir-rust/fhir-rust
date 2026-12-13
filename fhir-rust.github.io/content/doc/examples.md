@@ -171,8 +171,10 @@ let back: Resource = serde_json::from_value(json)?;
 assert_eq!(back, resource);
 ```
 
-**Use the model to check bound codes.** A store accepts
-`"gender": "banana"` (**F-172**). The model reports it:
+**Use the model to check bound codes.** Since the 2026-12-13 releases a store
+refuses `"gender": "banana"` (**F-172**); earlier releases stored it, and a
+binding the release cannot enumerate is still not checked (**F-176**). The
+model reports it before you get that far:
 
 ```rust
 use fhir::r5::resources::Patient;

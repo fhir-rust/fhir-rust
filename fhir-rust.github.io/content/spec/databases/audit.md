@@ -245,10 +245,11 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **open**: stated in `V9.4b`; each part needs an owner decision (a schema migration for the `CHECK`, a terminology package for R5) |
 | [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) is not built for any column, and says nothing of the extension table's `v_num`. Searches stay correct by `CAST(… AS REAL)`, which cannot use an index. Tracked only as the port's T65 | **open**: a schema migration in one port; and a scope decision for `v_num` |
 | [F-174](#f-174) | Low | `fhir-axum` does not negotiate content: `Accept: application/fhir+xml` and `_format=xml` are answered `200` with JSON, a `text/plain` body is accepted, and a `PUT` whose body has no `id` is accepted. No `SV` requirement covers any of the three | **open**: each is a small refusal (`406`, `415`, `400`) that could turn away a client served today |
 | [F-173](#f-173) | **High** | `db:R4.6` (ids MUST match `[A-Za-z0-9\-\.]{1,64}`, "never a stored row") was enforced by no port and not by `fhir-axum`: `PUT /r5/Patient/a%2Fb`, `bad%20id` and `é` each answered `201` | **fixed** 2026-12-12 in all six ports' shared shredder (unreleased: sqlite 0.6.13, pg/mysql/mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10); owner decision recorded as `db:R4.6a` |
-| [F-172](#f-172) | **High** | Required value-set bindings are enforced nowhere: no port emits the `CHECK` of `M3.7` and the shared shredder does not check bound codes, so `"gender": "banana"` is stored. `V9.1`, `V9.4`, `PHI.md`, the trust-boundary page, the FAQ and five READMEs said they were enforced | **open**: documents corrected 2026-12-10; enforcement is a shared-core change in six ports with regenerated maps, and an owner decision on data already stored |
+| [F-172](#f-172) | **High** | Required value-set bindings were enforced nowhere: no port emitted the `CHECK` of `M3.7` and the shared shredder did not check bound codes, so `"gender": "banana"` was stored. `V9.1`, `V9.4`, `PHI.md`, the trust-boundary page, the FAQ and five READMEs said they were enforced | **fixed** 2026-12-13 in all six ports' shared core (unreleased: sqlite 0.6.13, pg/mysql/mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10; fhir-axum 0.4.4): the generator extracts each enumerable required value set into the map and the shredder refuses a code outside it (`M3.7a`); stored rows are not re-checked (`V9.4a`); what it does not cover is **F-176** |
 | [F-171](#f-171) | Low | `fhir-sqlite`'s `search` passed a negative count to the engine, where `LIMIT -1` means no limit: `search(…, -1, 0)` returned every id of the type | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13; 2026-12-11 in the other five (pg, mysql, mariadb 0.6.11; mssql 0.6.12; oracle 0.6.10). All unreleased. `P6.3c` added |
 | [F-170](#f-170) | High | `fhir-sqlite`'s `conditional_create_audited` replaced an existing resource when the criteria matched nothing and the body's id was already stored, and answered `Created` | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13 (unreleased); `H5.4e` added |
 | [F-169](#f-169) | Medium | `PR12.6`'s `async` and `off` access-logging modes and its four counters exist in no port and not in `fhir-axum`; tutorial 5 described all of them as shipped, and said every read appends an access record when no library read does | **open**: the tutorial is corrected (2026-12-10); the requirement is unmet and needs an owner decision (build, or amend `PR12.6`) |
@@ -281,10 +282,11 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
+| [F-176](#f-176) | Emitting `M3.7`'s `CHECK` is a schema migration in all six ports, like `M3.8`'s (**F-167**). Checking R5's terminology.hl7.org bindings needs that package as a generator input. Both are the owner's. |
 | [F-175](#f-175) | Building the sort columns changes every installed SQLite schema (`L12`) and the shared generator's map for one port only, which `X15.1` makes a design question rather than a patch. Whether `v_num` is in scope is the owner's. |
 | [F-174](#f-174) | `fhir-axum`'s specification says nothing on `Accept`, `Content-Type` or a `PUT` body without an id. Adding the refusals needs the requirement first, and a view on clients that send none of these headers correctly. |
 | [F-173](#f-173) | **Decided 2026-12-12:** refuse a bad id on every write; rows already stored stay readable, searchable, exportable and deletable (`db:R4.6a`). |
-| [F-172](#f-172) | Enforcing required bindings means the generator extracting each bound code list into the map, the shredder checking it, and every map asset regenerated, in six ports at once (`X15.1`). Existing databases may hold codes that would then be refused on rewrite; what to do with them is the owner's. Until it is built the documents say it is not. |
+| [F-172](#f-172) | **Decided 2026-12-13:** enforce on write in the shredder, against code lists the generator extracts; rows already stored stay readable, searchable, exportable and deletable, and `upgrade` carries them (`V9.4a`). Fixed the same day. |
 | [F-169](#f-169) | The `async` and `off` access-logging modes and the four counters of `PR12.6` were never built. Whether to build them or reduce the requirement to what exists (synchronous, fail-closed) is the owner's. |
 | [F-168](#f-168) | `P6.5` asks for lenient handling of unsupported search parameters and nothing provides it. Refusing is deliberate (`SV2.13`), so the likely fix is to the requirement, which is the owner's to amend. |
 | [F-167](#f-167) | The `CHECK` of `M3.8` would be a schema migration in all six ports. `shred` enforces the rule for every write the library makes. |
@@ -7093,6 +7095,37 @@ checksum row. The matrix keeps `?` for both ports' `G2.5`: the no-op and the
 refusal are now tested there, and "effectively atomic" at full scale is not
 (`M14.27`, `M14.18`).
 
+## F-176
+
+**What the required-binding check does not cover.** Severity: Medium.
+*Recorded 2026-12-13 while fixing **F-172**, so that the fix's edges are
+stated rather than implied (`V9.4`'s last sentence).*
+
+1. **No `CHECK` constraint** (`M3.7`). The check is in the shredder, so a
+   write that bypasses the library (SQL run directly against the tables) is
+   not checked. Emitting the constraint is a schema migration in all six
+   ports, like `M3.8`'s (**F-167**).
+2. **Value sets a release cannot enumerate.** Counted over element
+   definitions of type `code`: r3 9 of 304, r4 13 of 352, r5 181 of 569, nearly
+   all BCP-47 language tags (`Resource.language` in R5) and MIME types, plus
+   ISO 4217 currencies, UCUM and, in R5, `DeviceMetric.color`. Of type
+   `Coding` or `CodeableConcept`: r3 6 of 20, r4 4 of 14, r5 23 of 30. The
+   R5 package does not carry the code systems published by
+   terminology.hl7.org, so R5's `Condition.clinicalStatus` and
+   `.verificationStatus` and `AllergyIntolerance`'s are not checked, where
+   R4's are.
+3. **What the shredder does not walk:** a contained resource, an inline
+   resource such as `Bundle.entry.resource`, and a subtree past the
+   recursion cut are stored as JSON, and their codes are not checked. The
+   rest of `V9.1` does not reach them either.
+4. **A `CodeableConcept` with text only** is accepted, as is a `Coding` with
+   no `code`.
+
+Medium rather than High: the case F-172 measured, and every `code` element
+bound to a set the release publishes, is now refused, and each gap above is
+stated in `V9.4b` and the trust-boundary page. **Open:** (1) and (2) need
+owner decisions; (3) and (4) are recorded as the current rule.
+
 ## F-175
 
 **`M14.11` is unmet in `fhir-sqlite`.** Severity: Low. *Recorded 2026-12-11
@@ -7263,6 +7296,49 @@ written: they say what the product should do.
 carry each required code list into the map, the shredder must check it, and
 every asset must be regenerated in six ports. Stored data that would then
 fail is a migration question (`L12`). Owner decision on scope and order.
+
+**Owner decision, 2026-12-13:** the rule of **F-173**. A bad code is refused
+on every write; what a store already holds stays readable, searchable,
+exportable and deletable. Written as **`V9.4a`**, with **`M3.7a`** for the
+mechanism and **`V9.4b`** for its edges.
+
+**Fixed** 2026-12-13 in the shared core, all six ports (`X15.1`; unreleased:
+`fhir-sqlite` 0.6.13, `fhir-postgresql`, `fhir-mysql`, `fhir-mariadb`
+0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle` 0.6.10, and `fhir-axum` 0.4.4,
+which requires them).
+
+- `gen/src/spec.rs` reads each element's `required` binding and expands its
+  value set from the release's `valuesets.json` (and the v2 and v3 code
+  system bundles where the release has them): listed concepts, whole code
+  systems whose content is complete, nested value sets, and listed
+  exclusions. Anything else (a filter, an external or partial code system)
+  makes the whole set unenumerable rather than partly enumerated, because a
+  partial list would refuse valid codes.
+- `gen/src/build.rs` records each enumerable set once per resource map
+  (`ResourceMap.value_sets`) and a `Binding` on each `code`, `Coding` and
+  `CodeableConcept` element bound to it, choice variants included.
+- `map/src/shred.rs` refuses a code outside the set, naming the path and the
+  value set's URL and not echoing the code. `shred_stored`, which every
+  port's `upgrade` now uses to move a stored resource, skips this check and
+  `db:R4.6`'s, so `V9.4a` and `db:R4.6a` hold through an upgrade too (the
+  latter did not before: an upgrade that relocated a column of a resource
+  stored under a bad id would have failed).
+- Every map asset regenerated. Stripped of the new fields, each is identical
+  to the one it replaces, so the DDL is unchanged and `upgrade` has nothing
+  to migrate. Bindings recorded: r3 2,270 (759 sets), r4 3,287 (952), r5
+  4,153 (1,083), across all resource maps.
+
+Evidence: `gen/tests/main/required_bindings.rs` covers a `code`
+(`Patient.gender`, case included), a `code` inside a repeating datatype
+(`Patient.name.use`), a repeating `code` (`SearchParameter.base`), a
+`Coding` (R5 `Appointment…dayOfWeek`), a `CodeableConcept` (R4
+`Condition.clinicalStatus`: in the set, one of several, text only, a code
+under the wrong system), an unenumerable set left unchecked, and
+`shred_stored`. Disabling the `code` check, the coded check, or
+`shred_stored`'s skip each fails it (`T11.10`). The full example corpus
+(r3 1,664, r4 2,911, r5 2,824) passes the check unchanged. Over HTTP,
+`fhir-axum`'s `a_code_outside_a_required_value_set_is_refused`: `POST
+/r5/Patient` with `"gender":"banana"` answers `422` naming `V9.4`.
 
 ## F-171
 

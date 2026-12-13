@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use fhir_mariadb_map::model::index;
 use fhir_mariadb_map::model::{
-    ColTy, Column, Elem, ElemKind, Node, Prim, PrimCol, RefCols, RelMap, ResourceMap, Table,
-    TableKind,
+    Binding, Bound, BoundSet, ColTy, Column, Elem, ElemKind, Node, Prim, PrimCol, RefCols, RelMap,
+    ResourceMap, Table, TableKind,
 };
 
 use crate::GenError;
@@ -145,6 +145,8 @@ pub fn build_map(spec: &Spec, schema: &str) -> Result<RelMap, GenError> {
             ref_ctx: HashMap::new(),
             cyclic_targets,
             cyclic_lanes: HashMap::new(),
+            value_sets: Vec::new(),
+            set_ids: HashMap::new(),
         }
         .build()?;
         resources.insert(def.name.clone(), rm);
@@ -178,6 +180,10 @@ struct ResourceBuilder<'s> {
     cyclic_targets: std::collections::HashSet<String>,
     /// Per-target count of cyclic referrers, for lane assignment.
     cyclic_lanes: HashMap<String, u32>,
+    /// The required value sets this resource binds, in first-use order
+    /// (`M3.7`), and their indexes by URL.
+    value_sets: Vec<BoundSet>,
+    set_ids: HashMap<String, u32>,
 }
 
 impl<'s> ResourceBuilder<'s> {
@@ -243,6 +249,7 @@ impl<'s> ResourceBuilder<'s> {
             // U12a: recorded by `record_path_bound` once the release's whole
             // map exists — the bound is release-wide, not per resource.
             path_bound: 0,
+            value_sets: self.value_sets,
         })
     }
 
@@ -317,6 +324,7 @@ impl<'s> ResourceBuilder<'s> {
                     repeats: true,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     required: false,
                     kind: ElemKind::Contained,
                 };
@@ -326,9 +334,66 @@ impl<'s> ResourceBuilder<'s> {
             let child_res_path = format!("{res_path}.{}", e.name);
             let mut elem = self.build_elem(e, def, table, prefix, &child_res_path, stack)?;
             elem.required = e.required;
+            self.apply_binding(e, &mut elem)?;
             self.nodes[index(node)].elems.push(elem);
         }
         Ok(())
+    }
+
+    /// `M3.7`, `V9.4`: record a `required` binding on the element, or on
+    /// each variant of a choice, whose datatype can carry it.
+    fn apply_binding(&mut self, e: &SpecElem, elem: &mut Elem) -> Result<(), GenError> {
+        let Some(url) = &e.binding else {
+            return Ok(());
+        };
+        match &mut elem.kind {
+            ElemKind::Choice(variants) => {
+                for (var, ty) in variants.iter_mut().zip(&e.types) {
+                    var.binding = self.binding_for(url, ty, &var.kind)?;
+                }
+            }
+            kind => {
+                if let [ty] = e.types.as_slice() {
+                    elem.binding = self.binding_for(url, ty, kind)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The binding of value set `url` on a `ty` element built as `kind`, or
+    /// `None` when the type carries no code or the set could not be
+    /// enumerated.
+    fn binding_for(
+        &mut self,
+        url: &str,
+        ty: &str,
+        kind: &ElemKind,
+    ) -> Result<Option<Binding>, GenError> {
+        let on = match (ty, kind) {
+            ("code", ElemKind::Prim(_)) => Bound::Code,
+            ("Coding", ElemKind::Group(_)) => Bound::Coding,
+            ("CodeableConcept", ElemKind::Group(_)) => Bound::CodeableConcept,
+            _ => return Ok(None),
+        };
+        let Some(codes) = self.spec.bound.get(url) else {
+            return Ok(None);
+        };
+        let set = match self.set_ids.get(url) {
+            Some(&i) => i,
+            None => {
+                let i = u32::try_from(self.value_sets.len()).map_err(|_| {
+                    GenError::Build("more value sets than a u32 id can name".to_string())
+                })?;
+                self.value_sets.push(BoundSet {
+                    url: url.to_string(),
+                    codes: codes.clone(),
+                });
+                self.set_ids.insert(url.to_string(), i);
+                i
+            }
+        };
+        Ok(Some(Binding { set, on }))
     }
 
     fn build_elem(
@@ -426,6 +491,7 @@ impl<'s> ResourceBuilder<'s> {
             repeats: e.repeats,
             table: t,
             neg_lane: false,
+            binding: None,
             required: false,
             kind: ElemKind::Group(node),
         })
@@ -474,6 +540,7 @@ impl<'s> ResourceBuilder<'s> {
                 repeats: e.repeats,
                 table: Some(t),
                 neg_lane,
+                binding: None,
                 required: false,
                 kind: ElemKind::Group(node),
             });
@@ -520,6 +587,7 @@ impl<'s> ResourceBuilder<'s> {
             repeats: e.repeats,
             table: t,
             neg_lane: false,
+            binding: None,
             required: false,
             kind: ElemKind::Group(node),
         })
@@ -581,6 +649,7 @@ impl<'s> ResourceBuilder<'s> {
             repeats: false,
             table: t,
             neg_lane: false,
+            binding: None,
             required: false,
             kind: ElemKind::Choice(variants),
         })
@@ -630,6 +699,7 @@ impl<'s> ResourceBuilder<'s> {
                     repeats,
                     table: Some(t),
                     neg_lane: false,
+                    binding: None,
                     required: false,
                     kind: ElemKind::Prim(pc),
                 });
@@ -641,6 +711,7 @@ impl<'s> ResourceBuilder<'s> {
                 repeats,
                 table: None,
                 neg_lane: false,
+                binding: None,
                 required: false,
                 kind: ElemKind::Prim(pc),
             });
@@ -658,6 +729,7 @@ impl<'s> ResourceBuilder<'s> {
                 repeats,
                 table: None,
                 neg_lane: false,
+                binding: None,
                 required: false,
                 kind: ElemKind::ResourceValue(col),
             });
@@ -670,6 +742,7 @@ impl<'s> ResourceBuilder<'s> {
                 repeats,
                 table: None,
                 neg_lane: false,
+                binding: None,
                 required: false,
                 kind: ElemKind::Spill,
             });
@@ -706,6 +779,7 @@ impl<'s> ResourceBuilder<'s> {
             repeats,
             table: t,
             neg_lane: false,
+            binding: None,
             required: false,
             kind: ElemKind::Group(node),
         })
@@ -751,6 +825,7 @@ impl<'s> ResourceBuilder<'s> {
                     repeats: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     required: false,
                     kind: ElemKind::RefStr(RefCols {
                         c_type,
@@ -761,6 +836,7 @@ impl<'s> ResourceBuilder<'s> {
             } else {
                 let mut elem = self.build_elem(e, tdef, table, prefix, &child_res_path, stack)?;
                 elem.required = e.required;
+                self.apply_binding(e, &mut elem)?;
                 self.nodes[index(node)].elems.push(elem);
             }
         }
@@ -1137,6 +1213,7 @@ mod charge_tests {
                 nodes: vec![Node { elems: vec![] }],
                 search: vec![],
                 path_bound: 0,
+                value_sets: Vec::new(),
             },
         );
         assert!(assert_row_budget(&over).is_err());
@@ -1164,6 +1241,7 @@ mod charge_tests {
                 primitives: Default::default(),
                 types: HashMap::new(),
                 resources,
+                bound: HashMap::new(),
             }
         };
 
@@ -1176,6 +1254,7 @@ mod charge_tests {
             required: false,
             types: vec!["string".into()],
             content_ref: None,
+            binding: None,
         }]);
         assert!(build_map(&rep_choice, "r5").is_err());
 
@@ -1188,6 +1267,7 @@ mod charge_tests {
             required: false,
             types: vec![],
             content_ref: None,
+            binding: None,
         }]);
         assert!(build_map(&empty_choice, "r5").is_err());
     }

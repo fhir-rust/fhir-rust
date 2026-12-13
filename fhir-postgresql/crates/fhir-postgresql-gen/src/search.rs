@@ -879,6 +879,7 @@ mod where_restriction_tests {
             tables: Vec::new(),
             search: Vec::new(),
             path_bound: 0,
+            value_sets: Vec::new(),
         };
         let err = compile_alt(
             &rm,

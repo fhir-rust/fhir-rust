@@ -782,7 +782,7 @@ impl OracleStore {
                                 &[&id],
                             )
                             .map_err(db_err)?;
-                            let out = fhir_oracle_map::shred::shred(new_rm, &value)?;
+                            let out = fhir_oracle_map::shred::shred_stored(new_rm, &value)?;
                             write_shredded(
                                 &conn, &s_q, &base_q, new_rm, &id, version_id, &ts, &out,
                             )?;

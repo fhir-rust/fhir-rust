@@ -614,7 +614,7 @@ impl MariaDbStore {
                             )
                             .await
                             .map_err(tx_db_err)?;
-                            let out = fhir_mariadb_map::shred::shred(new_rm, &value)
+                            let out = fhir_mariadb_map::shred::shred_stored(new_rm, &value)
                                 .map_err(|e| TxError::Fatal(e.into()))?;
                             write_shredded(
                                 &mut tx, &esc, &base_q, new_rm, &id, version_id, &ts, &out,

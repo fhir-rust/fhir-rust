@@ -774,7 +774,7 @@ impl MsSqlStore {
                     )
                     .await
                     .map_err(db_err)?;
-                    let out = fhir_mssql_map::shred::shred(new_rm, &value)?;
+                    let out = fhir_mssql_map::shred::shred_stored(new_rm, &value)?;
                     write_shredded(conn, &s_q, &base_q, new_rm, &id, version_id, &ts, &out).await?;
                     let back_in = read_resource_rows(conn, &s_q, new_rm, &id).await?;
                     let back =

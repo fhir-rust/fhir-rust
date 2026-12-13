@@ -62,9 +62,9 @@ right:
   columns that can be joined and (optionally) constrained. Not (yet)
   enforced at the schema level: no `CREATE TYPE` enums backed by FHIR value
   sets, no `CHECK` constraints on choice elements — `gender`, `status`, and
-  every other bound code is plain `text`, and the library does not check it
-  on write either (**F-172**; `ddl.rs`'s `col_sql` emits no such constraint; corrected here after
-  it was found to overclaim during a documentation-accuracy pass, 2026-08-04).
+  every other bound code is plain `text` (`ddl.rs`'s `col_sql` emits no such
+  constraint, **F-176**). Since this release the library checks a bound code on
+  write against the code list the release enumerates (**F-172**).
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`,
   no `->>'…'` path spelunking, and the query planner sees real column
   statistics.

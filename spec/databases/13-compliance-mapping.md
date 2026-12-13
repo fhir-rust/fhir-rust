@@ -54,8 +54,10 @@ Stated rather than papered over:
   whether a principal *may* see what it asked for; the store records that it
   did.
 - **Terminology validation** is out of scope until a terminology service is
-  integrated (`V9.4`). A `required` binding is checked against a literal code
-  list, not an expanded value set.
+  integrated (`V9.4`). A `required` binding is checked on write against the
+  literal code list the generator extracted, where the release enumerates one
+  (`M3.7a`, `V9.4b`); the bindings it cannot enumerate are listed under
+  **F-176**.
 - **No port is certified.** The compliance mapping shows which requirements
   exist to support an obligation. Whether a *deployment* meets that obligation
   depends on the perimeter, the operating procedures, and the evidence retained,

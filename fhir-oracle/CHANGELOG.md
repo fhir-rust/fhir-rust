@@ -27,6 +27,23 @@
 
 ## 0.6.10 — unreleased
 
+- **A code outside a `required` value set is refused on write (`V9.4`,
+  `M3.7a`, closes **F-172**).** `"gender": "banana"` was stored. The
+  generator now extracts each `required` value set the release enumerates
+  into the map, and `shred` refuses a `code`, `Coding` or
+  `CodeableConcept` outside it, naming the path and the value set but not
+  the code. A `CodeableConcept` needs one coding in the set; text alone is
+  accepted. Value sets the release cannot enumerate (BCP-47, MIME types, and
+  in R5 the terminology.hl7.org code systems) are not checked (**F-176**).
+  The map assets are regenerated; apart from the new binding fields they are
+  identical, so the schema is unchanged and `upgrade` has nothing to do.
+  Resources already stored are not re-checked: `upgrade` now uses the new
+  `shred::shred_stored`, which also skips the id check, so a store holding
+  such a resource upgrades (`V9.4a`, `db:R4.6a`). New public API:
+  `shred_stored`, `without_bindings`, `model::{BoundSet, Binding, Bound}`,
+  `ResourceMap::value_sets` and `Elem::binding` (both `serde(default)`).
+  Tests: `gen/tests/main/required_bindings.rs`, mutation-checked.
+
 - **A resource id outside the FHIR® `id` production is refused on
   write (`db:R4.6`, closes **F-173**).** `shred` now checks
   `[A-Za-z0-9\-\.]{1,64}`, not only that the id is a string, so `put` and

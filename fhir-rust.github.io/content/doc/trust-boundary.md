@@ -23,7 +23,7 @@ ports.
 | **No PHI in logs at default level** | ✔ `O10.2`, `T11.7` | routes and retains logs |
 | **Encrypted database transport** | ✔ `O10.7` on PostgreSQL, MySQL, MariaDB and SQL Server; undecided on Oracle (`M14.22`) | configures and verifies certificates |
 | **Transactional writes, snapshot reads** | ✔ `R4.4`, `R4.5` | — |
-| **Structural validation** | ✔ `V9.1` and the id syntax (`db:R4.6`, since **F-173**), except codes bound `required` (**F-172**) | validates codes before writing |
+| **Structural validation** | ✔ `V9.1`, the id syntax (`db:R4.6`, since **F-173**) and codes bound `required` to a value set the release enumerates (`V9.4b`, since **F-172**) | validates the codes that check does not cover (**F-176**) |
 | **Terminology validation** | — `V9.4` | a terminology service |
 | **Profile / IG conformance** | — | a validator |
 
@@ -87,9 +87,14 @@ Stated rather than papered over, per §13:
 
 - **Authorization.** Nothing here evaluates whether a principal *may* see what
   it asked for. The store records that it did.
-- **Terminology.** Nothing checks a code. `M3.7` and `V9.4` say a `required`
-  binding is enforced as the literal set of codes the generator extracted, and
-  that is not implemented: a write with an unbound code is stored (**F-172**).
+- **Terminology.** A `required` binding is checked on write against the
+  literal set of codes the generator extracted (`M3.7a`, `V9.4`), since the
+  2026-12-13 releases: `"gender": "banana"` is refused (**F-172**). It is not
+  checked where the release cannot enumerate the set (BCP-47 language tags,
+  MIME types, and in R5 the terminology.hl7.org code systems such as
+  `Condition.clinicalStatus`'s), inside a contained resource, or for SQL
+  written to the tables directly; and a resource stored earlier is not
+  re-checked (`V9.4a`, `V9.4b`, **F-176**).
   The `fhir` model crate does report such a code; see
   [typed resources](examples.md#typed-resources-the-model-and-a-store-together).
   No code system is expanded, no subsumption computed, no `$validate-code`

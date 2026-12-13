@@ -724,7 +724,7 @@ impl SqliteStore {
                             [&id],
                         )
                         .store()?;
-                        let out = fhir_sqlite_map::shred::shred(new_rm, &value)?;
+                        let out = fhir_sqlite_map::shred::shred_stored(new_rm, &value)?;
                         let plan = InsertPlan::build(new_rm, &out, &id)?;
                         plan.apply(&tx, &esc2, version_id, &ts)?;
                         let back = fetch_recon_input(&tx, &esc2, new_rm, &id)?;
@@ -1218,6 +1218,7 @@ mod tests {
             root: 0,
             search: Vec::new(),
             path_bound: 0,
+            value_sets: Vec::new(),
         };
         RelMap {
             fhir_version: "test".into(),
@@ -1523,6 +1524,7 @@ mod tests {
             root: 0,
             search: Vec::new(),
             path_bound: 0,
+            value_sets: Vec::new(),
         };
         let out = ShredOut {
             id: Some("p1".into()),

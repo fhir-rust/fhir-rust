@@ -36,15 +36,21 @@ the entries that follow.
    `installed_checksum`, the quickstart example), and `fhir-postgresql`,
    `fhir-mysql`, `fhir-mariadb` 0.6.11, `fhir-mssql` 0.6.12, `fhir-oracle`
    0.6.10 (`P6.3c`, README wording), and `fhir-axum` 0.4.4 (F-173). All seven
-   now also carry F-173. The live suites ran green hosted at `b3cb785`.
-   **Blocked by `agents/release.md` §4.6** while **F-172** (High, every port)
-   is open: it needs the owner's decision first (item 3).
+   now also carry F-173 and F-172 (2026-12-13), which leaves no open High
+   finding for `agents/release.md` §4.6. Publish after the hosted run of the
+   F-172 commit is green.
 3. **Owner decisions on open findings** — each changes behaviour that clients
    or stored data rely on today, so none was made in this session:
    - ~~**F-173** (High)~~: decided and fixed 2026-12-12 (`db:R4.6a`): the
      shared shredder refuses a bad id on every write; stored rows stay
      readable and deletable. `fhir-axum` 0.4.4 answers `422`.
-   - **F-172** (High): enforce `required` bindings in the stores.
+   - ~~**F-172** (High)~~: decided and fixed 2026-12-13 (`V9.4a`, `M3.7a`):
+     the shredder refuses a code outside an enumerable required value set;
+     stored rows are not re-checked. `fhir-axum` 0.4.4 answers `422`.
+   - **F-176** (Medium): what that check does not cover. The `M3.7` `CHECK`
+     (a schema migration, like F-167's), and R5's terminology.hl7.org
+     bindings (`Condition.clinicalStatus`), which need that package as a
+     generator input.
    - **F-169** (Medium): build `PR12.6`'s `async`/`off` modes and counters,
      or reduce the requirement to what exists.
    - **F-174** (Low): `406`/`415`/`400` for content negotiation in
@@ -181,7 +187,7 @@ on the final tree.
       (F-01, F-02, F-06, F-08, F-16); now past tense, with a note at the top.
       "Only `fhir-postgresql` has them today" was false: five ports have
       `redaction.rs`, four `concurrency.rs`.
-- [x] **F-172 (High, open): required value-set bindings are enforced
+- [x] **F-172 (High; fixed 2026-12-13, `V9.4a`): required value-set bindings are enforced
       nowhere**, and `PHI.md`, the trust-boundary page, the FAQ, the root
       README and four port READMEs and books said they were.
       `"gender": "banana"` is stored. Documents corrected; matrix `!` in all

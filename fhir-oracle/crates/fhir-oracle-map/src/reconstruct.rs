@@ -610,6 +610,7 @@ mod lane_tests {
             required: false,
             table: None,
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Prim(PrimCol {
                 col: col.into(),
                 prim: p,
@@ -641,6 +642,7 @@ mod lane_tests {
                             required: false,
                             table: None,
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::RefStr(RefCols {
                                 c_type: "ref_type".into(),
                                 c_id: "ref_id".into(),
@@ -654,6 +656,7 @@ mod lane_tests {
                             required: false,
                             table: Some(1),
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::Choice(vec![prim("valString", "val_s", Prim::Str)]),
                         },
                         Elem {
@@ -663,6 +666,7 @@ mod lane_tests {
                             required: false,
                             table: Some(2),
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::Prim(PrimCol {
                                 col: "v".into(),
                                 prim: Prim::Str,
@@ -676,6 +680,7 @@ mod lane_tests {
                             required: false,
                             table: Some(3),
                             neg_lane: true,
+                            binding: None,
                             kind: ElemKind::Group(1),
                         },
                         Elem {
@@ -685,6 +690,7 @@ mod lane_tests {
                             required: false,
                             table: Some(4),
                             neg_lane: true,
+                            binding: None,
                             kind: ElemKind::Group(1),
                         },
                         Elem {
@@ -694,6 +700,7 @@ mod lane_tests {
                             required: false,
                             table: None,
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::Spill,
                         },
                         Elem {
@@ -703,6 +710,7 @@ mod lane_tests {
                             required: false,
                             table: None,
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::Spill,
                         },
                         Elem {
@@ -712,6 +720,7 @@ mod lane_tests {
                             required: false,
                             table: None,
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::ResourceValue("emb".into()),
                         },
                         Elem {
@@ -721,6 +730,7 @@ mod lane_tests {
                             required: false,
                             table: None,
                             neg_lane: false,
+                            binding: None,
                             kind: ElemKind::Contained,
                         },
                     ],
@@ -731,6 +741,7 @@ mod lane_tests {
             ],
             search: Default::default(),
             path_bound: 0,
+            value_sets: Vec::new(),
         };
 
         let to_in = |out: &crate::shred::ShredOut| -> ReconIn {
@@ -822,6 +833,7 @@ mod lane_tests {
             required: false,
             table: None,
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Choice(vec![prim("inChoiceString", "in_cs", Prim::Str)]),
         });
         rm_inline.nodes[0].elems.push(Elem {
@@ -831,6 +843,7 @@ mod lane_tests {
             required: false,
             table: None,
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Group(1),
         });
         let sh_in = shred(

@@ -1,7 +1,7 @@
 //! FHIR specification-package parsing: profiles-resources.json and
 //! profiles-types.json → element definitions the builder can walk.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::Value;
@@ -17,6 +17,11 @@ pub struct Spec {
     pub types: HashMap<String, Def>,
     /// Primitive type names (plus xhtml).
     pub primitives: HashSet<String>,
+    /// Each `required` value set the definitions bind, expanded to its codes
+    /// by system (`M3.7`). A value set the release cannot enumerate (one
+    /// drawing on an external grammar, or a filter) is absent, and its
+    /// elements are left unchecked.
+    pub bound: HashMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// One StructureDefinition's snapshot, indexed for child lookup.
@@ -46,6 +51,8 @@ pub struct SpecElem {
     pub types: Vec<String>,
     /// "#Path" targets with the '#' stripped.
     pub content_ref: Option<String>,
+    /// The value set of a `required` binding, its URL without a version.
+    pub binding: Option<String>,
 }
 
 impl Def {
@@ -114,11 +121,26 @@ pub fn load_spec(dir: &Path) -> Result<Spec, GenError> {
     if resources.is_empty() {
         return Err(GenError::Spec("no resource definitions found".into()));
     }
+    let wanted: BTreeSet<&str> = resources
+        .values()
+        .chain(types.values())
+        .flat_map(|d| d.elems.iter().filter_map(|e| e.binding.as_deref()))
+        .collect();
+    let bound = if wanted.is_empty() {
+        HashMap::new()
+    } else {
+        let terms = Terminology::load(dir)?;
+        wanted
+            .into_iter()
+            .filter_map(|url| Some((url.to_string(), terms.expand(url, 0)?)))
+            .collect()
+    };
     Ok(Spec {
         fhir_version,
         resources,
         types,
         primitives,
+        bound,
     })
 }
 
@@ -169,6 +191,18 @@ fn parse_def(name: &str, sd: &Value) -> Result<Def, GenError> {
             .get("contentReference")
             .and_then(Value::as_str)
             .map(|s| s.trim_start_matches('#').to_string());
+        let binding = el
+            .get("binding")
+            .filter(|b| b.get("strength").and_then(Value::as_str) == Some("required"))
+            .and_then(|b| {
+                // R4 and later: `valueSet`. R3: `valueSetReference.reference`
+                // or `valueSetUri`.
+                b.get("valueSet")
+                    .or_else(|| b.pointer("/valueSetReference/reference"))
+                    .or_else(|| b.get("valueSetUri"))
+                    .and_then(Value::as_str)
+            })
+            .map(|u| unversioned(u).to_string());
         elems.push(SpecElem {
             path,
             name: ename,
@@ -178,6 +212,7 @@ fn parse_def(name: &str, sd: &Value) -> Result<Def, GenError> {
             required: min >= 1 && max != "0",
             types,
             content_ref,
+            binding,
         });
     }
     let mut children: HashMap<String, Vec<usize>> = HashMap::new();
@@ -194,6 +229,141 @@ fn parse_def(name: &str, sd: &Value) -> Result<Def, GenError> {
         elems,
         children,
     })
+}
+
+/// A canonical URL without its `|version` suffix.
+fn unversioned(url: &str) -> &str {
+    url.split('|').next().unwrap_or(url)
+}
+
+/// Nesting allowed between value sets that include one another.
+const MAX_VS_DEPTH: usize = 8;
+
+/// The release's own ValueSet and CodeSystem resources, by URL.
+struct Terminology {
+    value_sets: HashMap<String, Value>,
+    code_systems: HashMap<String, Value>,
+}
+
+impl Terminology {
+    /// `valuesets.json` is required once any binding is; the v2 and v3 code
+    /// system bundles are read when the release ships them.
+    fn load(dir: &Path) -> Result<Self, GenError> {
+        let mut t = Terminology {
+            value_sets: HashMap::new(),
+            code_systems: HashMap::new(),
+        };
+        let mut bundles = vec![read_json(&dir.join("valuesets.json"))?];
+        for extra in ["v3-codesystems.json", "v2-tables.json"] {
+            let p = dir.join(extra);
+            if p.exists() {
+                bundles.push(read_json(&p)?);
+            }
+        }
+        for b in &bundles {
+            for r in bundle_resources(b) {
+                let Some(url) = r.get("url").and_then(Value::as_str) else {
+                    continue;
+                };
+                let slot = match r.get("resourceType").and_then(Value::as_str) {
+                    Some("ValueSet") => &mut t.value_sets,
+                    Some("CodeSystem") => &mut t.code_systems,
+                    _ => continue,
+                };
+                slot.entry(url.to_string()).or_insert_with(|| r.clone());
+            }
+        }
+        Ok(t)
+    }
+
+    /// Every code of a code system whose content is complete, nested
+    /// concepts included; `None` when the release does not carry it whole.
+    fn system_codes(&self, url: &str) -> Option<Vec<String>> {
+        fn walk(concepts: &[Value], out: &mut Vec<String>) {
+            for c in concepts {
+                if let Some(code) = c.get("code").and_then(Value::as_str) {
+                    out.push(code.to_string());
+                }
+                if let Some(kids) = c.get("concept").and_then(Value::as_array) {
+                    walk(kids, out);
+                }
+            }
+        }
+        let cs = self.code_systems.get(url)?;
+        if cs
+            .get("content")
+            .and_then(Value::as_str)
+            .is_some_and(|c| c != "complete")
+        {
+            return None;
+        }
+        let mut out = Vec::new();
+        walk(cs.get("concept").and_then(Value::as_array)?, &mut out);
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// A value set's codes by system, or `None` when any part of its
+    /// definition cannot be enumerated from the release: a filter, an
+    /// external or partial code system, an include that is both a system and
+    /// value sets, an exclude other than listed concepts, or a missing
+    /// value set. Partial enumeration would refuse valid codes, so it is all
+    /// or nothing.
+    fn expand(&self, url: &str, depth: usize) -> Option<BTreeMap<String, Vec<String>>> {
+        if depth > MAX_VS_DEPTH {
+            return None;
+        }
+        let compose = self.value_sets.get(unversioned(url))?.get("compose")?;
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for inc in compose.get("include").and_then(Value::as_array)? {
+            if inc.get("filter").is_some() {
+                return None;
+            }
+            let system = inc.get("system").and_then(Value::as_str);
+            let nested = inc.get("valueSet").and_then(Value::as_array);
+            match (system, nested) {
+                (Some(_), Some(_)) | (None, None) => return None,
+                (None, Some(vss)) => {
+                    for vs in vss {
+                        for (sys, codes) in self.expand(vs.as_str()?, depth + 1)? {
+                            out.entry(sys).or_default().extend(codes);
+                        }
+                    }
+                }
+                (Some(sys), None) => {
+                    let codes = match inc.get("concept").and_then(Value::as_array) {
+                        Some(cs) => cs
+                            .iter()
+                            .map(|c| c.get("code").and_then(Value::as_str).map(str::to_string))
+                            .collect::<Option<Vec<_>>>()?,
+                        None => self.system_codes(sys)?,
+                    };
+                    out.entry(sys.to_string()).or_default().extend(codes);
+                }
+            }
+        }
+        for exc in compose
+            .get("exclude")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+        {
+            let sys = exc.get("system").and_then(Value::as_str)?;
+            if exc.get("filter").is_some() || exc.get("valueSet").is_some() {
+                return None;
+            }
+            for c in exc.get("concept").and_then(Value::as_array)? {
+                let code = c.get("code").and_then(Value::as_str)?;
+                if let Some(set) = out.get_mut(sys) {
+                    set.remove(code);
+                }
+            }
+        }
+        out.retain(|_, codes| !codes.is_empty());
+        (!out.is_empty()).then(|| {
+            out.into_iter()
+                .map(|(s, c)| (s, c.into_iter().collect()))
+                .collect()
+        })
+    }
 }
 
 /// Extract the effective type code of one `element.type` entry. FHIRPath

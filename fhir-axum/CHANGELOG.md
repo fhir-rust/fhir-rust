@@ -11,6 +11,14 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.4.4 — unreleased
 
+- **Fixed** (`V9.4`, closes **F-172**): a create or update with a code
+  outside a `required` value set, such as `"gender": "banana"`, now
+  answers `422` with an `OperationOutcome` naming `V9.4` and the value
+  set, and nothing is stored; it answered `201`. The check is in the stores'
+  shared shredder (the same releases as below). What it does not cover is
+  **F-176**. Test
+  `requests::fhir::a_code_outside_a_required_value_set_is_refused`.
+
 - **Fixed** (`db:R4.6`, closes **F-173**): `PUT` under an id outside
   `[A-Za-z0-9\-\.]{1,64}` now answers `422` with an `OperationOutcome`
   naming `R4.6`, and nothing is stored. `PUT /r5/Patient/a%2Fb`,

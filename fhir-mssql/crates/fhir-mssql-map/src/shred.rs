@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::error::ShredError;
-use crate::model::{Elem, ElemKind, Prim, ResourceMap};
+use crate::model::{Binding, Bound, BoundSet, Elem, ElemKind, Prim, ResourceMap};
 use crate::value::{LeafVal, ParsedRef, date_sort, datetime_sort, flatten, parse_reference};
 
 /// A typed SQL value; every variant carries the exact image sent to (and read
@@ -101,6 +101,25 @@ pub fn without_required(rm: &ResourceMap) -> ResourceMap {
     rm
 }
 
+/// A copy of `rm` that checks no `required` binding — for checking the
+/// round-trip fidelity of input that `V9.4` rightly refuses (random codes in
+/// a property test, published examples that use a code outside their own
+/// release's value set). Never used on a write path.
+#[must_use]
+pub fn without_bindings(rm: &ResourceMap) -> ResourceMap {
+    fn clear(e: &mut Elem) {
+        e.binding = None;
+        if let ElemKind::Choice(vs) = &mut e.kind {
+            vs.iter_mut().for_each(clear);
+        }
+    }
+    let mut rm = rm.clone();
+    for n in &mut rm.nodes {
+        n.elems.iter_mut().for_each(clear);
+    }
+    rm
+}
+
 /// The FHIR® `id` production, `[A-Za-z0-9\-\.]{1,64}` (R4.6).
 #[must_use]
 pub fn is_fhir_id(s: &str) -> bool {
@@ -109,7 +128,22 @@ pub fn is_fhir_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
 }
 
+/// Shred a resource being written: every check of `V9.1`, the id syntax of
+/// `db:R4.6` and the `required` bindings of `V9.4` apply.
 pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
+    shred_with(rm, v, true)
+}
+
+/// Shred a resource that is already stored, to move it into a new schema
+/// (`upgrade`). The checks that are enforced on write only, the id syntax
+/// (`db:R4.6a`) and the `required` bindings (`V9.4a`), are skipped, so a row
+/// written before they existed is carried rather than refused. Every other
+/// check still applies.
+pub fn shred_stored(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
+    shred_with(rm, v, false)
+}
+
+fn shred_with(rm: &ResourceMap, v: &Value, on_write: bool) -> Result<ShredOut, ShredError> {
     let obj = v
         .as_object()
         .ok_or_else(|| ShredError::at("", "resource must be a JSON object"))?;
@@ -131,6 +165,7 @@ pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
         deep: Vec::new(),
         contained: Vec::new(),
         id: None,
+        on_write,
     };
     sh.walk_obj(rm.root, obj, 0, &[], "", true)?;
     fill_norm_cols(rm, &mut sh.rows);
@@ -252,6 +287,8 @@ struct Sh<'a> {
     deep: Vec<DeepRow>,
     contained: Vec<(i16, Value)>,
     id: Option<String>,
+    /// A write, not an `upgrade` re-shred: the write-only checks apply.
+    on_write: bool,
 }
 
 fn jp(prefix: &str, seg: &str) -> String {
@@ -308,7 +345,7 @@ impl<'a> Sh<'a> {
                 let s = idv
                     .as_str()
                     .ok_or_else(|| ShredError::at("id", "resource id must be a string"))?;
-                if !is_fhir_id(s) {
+                if self.on_write && !is_fhir_id(s) {
                     // R4.6: never a stored row. The value is not echoed.
                     return Err(ShredError::at(
                         "id",
@@ -446,10 +483,11 @@ impl<'a> Sh<'a> {
             ElemKind::Prim(pc) => {
                 if elem.repeats {
                     let t = elem.table.expect("repeating prim has a table");
-                    self.prim_array(pc, v, pext, t, ords, &epath)?;
+                    self.prim_array(pc, elem.binding, v, pext, t, ords, &epath)?;
                 } else {
                     if let Some(v) = v {
                         let (val, sort) = prim_val(pc.prim, v, &epath)?;
+                        self.check_code(elem.binding, v, &epath)?;
                         self.put(table, ords, &pc.col, val);
                         if let (Some(sc), Some(sv)) = (&pc.sort, sort) {
                             self.put(table, ords, sc, sv);
@@ -504,6 +542,7 @@ impl<'a> Sh<'a> {
                         if m.is_empty() {
                             return Err(ShredError::at(&epath, "empty object"));
                         }
+                        self.check_coded(elem.binding, m, &epath)?;
                         self.walk_obj(child, m, t, &o, &epath, false)?;
                     }
                 } else {
@@ -513,6 +552,7 @@ impl<'a> Sh<'a> {
                     if m.is_empty() {
                         return Err(ShredError::at(&epath, "empty object"));
                     }
+                    self.check_coded(elem.binding, m, &epath)?;
                     match elem.table {
                         Some(t) => {
                             let o = push_ord(ords, 1, elem.neg_lane, &epath)?;
@@ -601,10 +641,80 @@ impl<'a> Sh<'a> {
         Ok(())
     }
 
+    /// `V9.4`: a `code` primitive bound `required` must be in its set.
+    /// The value is not echoed; the set's URL is named instead.
+    fn check_code(
+        &self,
+        binding: Option<Binding>,
+        v: &Value,
+        path: &str,
+    ) -> Result<(), ShredError> {
+        let Some(set) = self.bound_set(binding, Bound::Code) else {
+            return Ok(());
+        };
+        match v.as_str() {
+            Some(code) if set.contains(None, code) => Ok(()),
+            _ => Err(ShredError::at(
+                path,
+                format!("code is not in the required value set {} (V9.4)", set.url),
+            )),
+        }
+    }
+
+    /// `V9.4`: a `Coding` bound `required` must name a code in its set, and
+    /// a `CodeableConcept` with codings must have at least one that does.
+    fn check_coded(
+        &self,
+        binding: Option<Binding>,
+        m: &Map<String, Value>,
+        path: &str,
+    ) -> Result<(), ShredError> {
+        let Some(b) = binding else {
+            return Ok(());
+        };
+        let Some(set) = self.bound_set(binding, b.on) else {
+            return Ok(());
+        };
+        let in_set = |c: &Map<String, Value>| {
+            let system = c.get("system").and_then(Value::as_str);
+            c.get("code")
+                .and_then(Value::as_str)
+                .is_some_and(|code| set.contains(system, code))
+        };
+        let ok = match b.on {
+            Bound::Code => true,
+            // A Coding with no code (display or extensions only) names
+            // nothing to check.
+            Bound::Coding => m.get("code").is_none() || in_set(m),
+            Bound::CodeableConcept => match m.get("coding").and_then(Value::as_array) {
+                Some(cs) if !cs.is_empty() => cs.iter().filter_map(Value::as_object).any(in_set),
+                _ => true,
+            },
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(ShredError::at(
+                path,
+                format!("no code in the required value set {} (V9.4)", set.url),
+            ))
+        }
+    }
+
+    /// The set a binding names, when this is a write and the binding is on
+    /// `on`. A binding index past the map's sets is a corrupt map, and is
+    /// treated as no binding rather than a panic.
+    fn bound_set(&self, binding: Option<Binding>, on: Bound) -> Option<&'a BoundSet> {
+        let b = binding.filter(|b| self.on_write && b.on == on)?;
+        self.rm.value_sets.get(crate::model::index(b.set))
+    }
+
     /// A repeating primitive: parallel `name` / `_name` arrays.
+    #[allow(clippy::too_many_arguments)]
     fn prim_array(
         &mut self,
         pc: &crate::model::PrimCol,
+        binding: Option<Binding>,
         v: Option<&Value>,
         pext: Option<&Value>,
         t: u32,
@@ -640,6 +750,7 @@ impl<'a> Sh<'a> {
             }
             if !item.is_null() {
                 let (val, sort) = prim_val(pc.prim, item, epath)?;
+                self.check_code(binding, item, epath)?;
                 self.put(t, &o, &pc.col, val);
                 if let (Some(sc), Some(sv)) = (&pc.sort, sort) {
                     self.put(t, &o, sc, sv);
@@ -796,6 +907,7 @@ mod tests {
             required: false,
             table: None,
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Prim(PrimCol {
                 col: col.into(),
                 prim,
@@ -843,6 +955,7 @@ mod tests {
             required: true,
             table: Some(1),
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Choice(vec![
                 prim_elem("valString", "val_s", Prim::Str, None),
                 prim_elem("valBoolean", "val_b", Prim::Bool, None),
@@ -858,6 +971,7 @@ mod tests {
             required: false,
             table: Some(2),
             neg_lane: false,
+            binding: None,
             kind: ElemKind::Prim(PrimCol {
                 col: "v".into(),
                 prim: Prim::Date,
@@ -884,6 +998,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::RefStr(RefCols {
                         c_type: "ref_type".into(),
                         c_id: "ref_id".into(),
@@ -899,6 +1014,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::Group(1),
                 },
                 Elem {
@@ -908,6 +1024,7 @@ mod tests {
                     required: false,
                     table: Some(3),
                     neg_lane: true,
+                    binding: None,
                     kind: ElemKind::Group(1),
                 },
                 Elem {
@@ -917,6 +1034,7 @@ mod tests {
                     required: false,
                     table: Some(4),
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::Group(1),
                 },
                 Elem {
@@ -926,6 +1044,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::Spill,
                 },
                 Elem {
@@ -935,6 +1054,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::Spill,
                 },
                 Elem {
@@ -944,6 +1064,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::ResourceValue("emb_json".into()),
                 },
                 Elem {
@@ -953,6 +1074,7 @@ mod tests {
                     required: false,
                     table: None,
                     neg_lane: false,
+                    binding: None,
                     kind: ElemKind::Contained,
                 },
             ],
@@ -970,6 +1092,7 @@ mod tests {
             nodes: vec![root, grp_child],
             search: Default::default(),
             path_bound: 32,
+            value_sets: Vec::new(),
         }
     }
 

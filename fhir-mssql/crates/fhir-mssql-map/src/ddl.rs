@@ -694,6 +694,7 @@ mod tests {
             root: 0,
             search: Vec::new(),
             path_bound: 192,
+            value_sets: Vec::new(),
         };
         let sql = create_table("r5", &rm, &rm.tables[0]);
         assert!(

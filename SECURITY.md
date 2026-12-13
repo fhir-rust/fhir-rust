@@ -68,7 +68,9 @@ as deliberate boundaries, not oversights. Reports of them are welcome as
   write access.** The digests are unkeyed over a published pre-image. This is
   stated narrowly in the trust boundary, and the keyed variant plus an off-box
   checkpoint is the answer.
-- **Terminology is not validated** (`V9.4`).
+- **Terminology is not validated** (`V9.4`) beyond the literal code lists of
+  `required` bindings, checked on write since the 2026-12-13 releases; what
+  that check does not cover is **F-176**.
 - **A missing profile/IG validation** (`V9.1` is structural only).
 
 ## Known open issues

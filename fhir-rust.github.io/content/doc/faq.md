@@ -10,7 +10,8 @@ With normalized storage you get:
 - **Integrity the database enforces** — typed dates and decimals, keys between
   a resource and its child rows, reference columns that can be joined. (The
   schema has no `CHECK` constraints for choice elements or required value-set
-  bindings, though the specification asks for both: **F-167**, **F-172**.)
+  bindings, though the specification asks for both: **F-167**, **F-176**. The
+  library checks both on write.)
 - **SQL that reads like the domain** — `SELECT family FROM r5.patient_name`
   rather than `->>'…'` path spelunking, and a planner that sees real column
   statistics rather than guessing at a document.
@@ -162,13 +163,17 @@ lexical rules, and choice exclusivity, because that is inherent to shredding
 against the map (`V9.1`). Unknown elements are rejected naming the path
 (`R4.3`), never silently dropped.
 
-**Bound codes are not checked.** `V9.1` and `M3.7` say a `required` binding is
-enforced against the codes the generator extracted, and nothing does that
-today: `"gender": "banana"` and an Observation with `"status": "bogus"` are
-both stored (**F-172**, found by trying it on 2026-12-10). Validate codes
-before you write. The `fhir` model crate does it: its `validate()` reports
-`gender.code: code "banana" is not in the required value set`
-([recipe](examples.md#typed-resources-the-model-and-a-store-together)).
+**Bound codes are checked, within limits.** Since the 2026-12-13 releases a
+code bound `required` to a value set the release enumerates is refused on
+write: `"gender": "banana"` and an Observation with `"status": "bogus"` are
+refused, naming the path (**F-172**; earlier releases stored both). The check
+does not reach a value set the release cannot enumerate (BCP-47 language
+tags, MIME types, and in R5 the terminology.hl7.org code systems, such as
+`Condition.clinicalStatus`'s), a contained resource, or SQL written to the
+tables directly (**F-176**), and resources stored before it are not
+re-checked (`V9.4a`). The `fhir` model crate checks codes too: its
+`validate()` reports `gender.code: code "banana" is not in the required value
+set` ([recipe](examples.md#typed-resources-the-model-and-a-store-together)).
 
 Terminology validation in the wider sense is **out of scope** (`V9.4`): no
 code system is expanded, no subsumption computed, no `$validate-code`

@@ -52,7 +52,8 @@ right:
 - **Integrity the database enforces** — typed columns, keys between a resource
   and its child rows, reference columns that can be joined. The schema has no
   `CHECK` constraints for choice elements or required value-set bindings
-  (**F-167**, **F-172**); bound codes such as `gender` are not checked on write.
+  (**F-167**, **F-176**); since this release, bound codes such as `gender` are
+  checked on write against the code lists the release enumerates (**F-172**).
 - **SQL that reads like the domain** — `SELECT family FROM patient_name`, no
   JSON path spelunking, and the planner sees real column statistics.
 - **Search that is just SQL** — FHIR search parameters compile to indexed

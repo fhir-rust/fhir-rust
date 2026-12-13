@@ -51,7 +51,7 @@ otherwise:
 
 Stated rather than implied, so nobody discovers it during an audit:
 
-- **Terminology validation.** None. No `CHECK` constraint and no check in the write path enforces a required value-set binding: `gender: "banana"` is stored (`M3.7`, `V9.1`, **F-172**). No
+- **Terminology validation.** Only the literal code lists of `required` bindings, checked on write since the 2026-12-13 release: `gender: "banana"` is refused (`M3.7a`, `V9.4`, **F-172**). No `CHECK` constraint backs it, and bindings the release cannot enumerate are not checked (**F-176**). No
   value-set expansion, no SNOMED/LOINC/ICD membership checks.
 - **Profile conformance.** Base-specification structure only — not US Core,
   IPS, or any implementation guide.

@@ -66,6 +66,56 @@ pub struct ResourceMap {
     /// rather than truncating (**F-47**).
     #[serde(default)]
     pub path_bound: u32,
+    /// The required value sets this resource's elements are bound to, as
+    /// the generator extracted them (`M3.7`, `V9.4`). `Elem::binding`
+    /// indexes into it. Empty in pre-`V9.4` assets, which therefore check
+    /// no codes: exactly what their stores did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub value_sets: Vec<BoundSet>,
+}
+
+/// The codes of one `required` value set, extracted by the generator from
+/// the release's own ValueSet and CodeSystem resources (`M3.7`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundSet {
+    /// The value set's canonical URL, without a version.
+    pub url: String,
+    /// Code system URL → its codes in this value set, sorted.
+    pub codes: BTreeMap<String, Vec<String>>,
+}
+
+impl BoundSet {
+    /// Whether `code` is in the set under `system`, or under any system
+    /// when `system` is `None` (a bare `code` element names none).
+    #[must_use]
+    pub fn contains(&self, system: Option<&str>, code: &str) -> bool {
+        let has = |codes: &Vec<String>| codes.binary_search_by(|c| c.as_str().cmp(code)).is_ok();
+        match system {
+            Some(s) => self.codes.get(s).is_some_and(has),
+            None => self.codes.values().any(has),
+        }
+    }
+}
+
+/// A `required` binding on one element (`V9.4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Binding {
+    /// Index into `ResourceMap::value_sets`.
+    pub set: u32,
+    /// The bound element's datatype, which decides what is checked.
+    pub on: Bound,
+}
+
+/// The datatypes a `required` binding is checked on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Bound {
+    /// A `code` primitive: its value must be in the set.
+    Code,
+    /// A `Coding`: its `code`, under its `system` when it has one.
+    Coding,
+    /// A `CodeableConcept`: when it has codings, at least one must be in
+    /// the set. One with text only is not refused.
+    CodeableConcept,
 }
 
 /// One search parameter, compiled against this resource's tables.
@@ -299,6 +349,12 @@ pub struct Elem {
     /// which therefore enforce nothing — exactly what their stores did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
+    /// A `required` value-set binding the shredder checks (`V9.4`). Absent
+    /// from pre-`V9.4` assets, and from elements whose value set the
+    /// generator could not enumerate (an external grammar such as MIME
+    /// types or BCP-47 language tags).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<Binding>,
     pub kind: ElemKind,
 }
 
@@ -679,6 +735,7 @@ mod index_tests {
                 nodes: vec![Node { elems: vec![] }],
                 search: Default::default(),
                 path_bound: 64,
+                value_sets: Vec::new(),
             },
         );
         let gz = mini.to_gz_bytes().expect("gz");

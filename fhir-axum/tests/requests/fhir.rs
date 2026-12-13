@@ -1360,6 +1360,42 @@ async fn an_id_outside_the_fhir_id_production_is_refused() {
     .await;
 }
 
+/// `V9.4` (F-172): a code outside a `required` value set is refused on
+/// create and nothing is stored. `"gender": "banana"` answered `201` before.
+#[tokio::test]
+#[serial]
+async fn a_code_outside_a_required_value_set_is_refused() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let body = serde_json::json!({"resourceType": "Patient", "gender": "banana"}).to_string();
+        let res = request
+            .post("/r5/Patient")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &bearer("dr-who"))
+            .text(body)
+            .await;
+        let (status, text) = (res.status_code(), res.text());
+        assert_eq!(status, 422, "{text}");
+        assert!(text.contains("OperationOutcome"), "{text}");
+        assert!(text.contains("V9.4"), "the refusal names its rule: {text}");
+        assert!(!text.contains("banana"), "the code is not echoed: {text}");
+        assert!(
+            res.maybe_header("location").is_none(),
+            "nothing was created"
+        );
+
+        let body = serde_json::json!({"resourceType": "Patient", "gender": "female"}).to_string();
+        let res = request
+            .post("/r5/Patient")
+            .add_header("content-type", FHIR_JSON)
+            .add_header("authorization", &bearer("dr-who"))
+            .text(body)
+            .await;
+        assert_eq!(res.status_code(), 201, "{}", res.text());
+    })
+    .await;
+}
+
 /// Read the disclosure count straight from the store, not over HTTP: the point
 /// is that the *service* recorded something, so asking the service would be
 /// circular.

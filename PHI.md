@@ -94,10 +94,12 @@ must provide every one of these:
   it asked for. This includes SMART on FHIR scopes, compartments, consent
   evaluation, and `meta.security` label enforcement. The store records that a
   read happened; it does not decide whether it should have.
-- **Terminology validation.** None at write. `M3.7` requires a `required`
-  binding to be checked against the literal list of codes the generator
-  extracted; that is not implemented in any port, so a code outside the bound
-  value set is stored as written (**F-172**, open). No value set is
+- **Terminology validation.** A code bound `required` is checked on write
+  against the literal list of codes the generator extracted, where the release
+  enumerates one: `"gender": "banana"` is refused (`M3.7a`, `V9.4b`, since
+  the 2026-12-13 releases; **F-172**). Bindings the release cannot enumerate,
+  contained resources, and anything written to the tables without the library
+  are not checked (**F-176**). No value set is
   expanded, no subsumption computed, no `$validate-code` performed at write
   validation (`V9.4`). Separately, [`fhir-axum`](fhir-axum/) optionally serves
   read-only `$lookup`, `$subsumes`, and `$expand` terminology operations when

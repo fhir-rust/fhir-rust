@@ -13,6 +13,8 @@ mod min_cardinality;
 mod path_bound;
 #[path = "main/proptest_roundtrip.rs"]
 mod proptest_roundtrip;
+#[path = "main/required_bindings.rs"]
+mod required_bindings;
 #[path = "main/roundtrip.rs"]
 mod roundtrip;
 #[path = "main/row_budget.rs"]
