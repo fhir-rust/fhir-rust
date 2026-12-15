@@ -13,7 +13,7 @@ dialect annex for what works. Nothing here speaks for a port.
 ## Verification and fixes — 2026-12-15
 
 - [x] SQLite quickstart cleanup. With an existing marker in the scratch
-  directory, 0.6.13 removed the marker. The unreleased 0.6.14 example
+  directory, 0.6.13 removed the marker. The 0.6.14 example
   reports `AlreadyExists` and leaves it intact. A fresh run verified two
   history versions and zero chain breaks.
 - [x] Tutorial 3 now orders two-digit ordinals numerically. The gate ran
@@ -34,15 +34,15 @@ The session stopped at the owner's request after the 2026-12-13 release
 (`e47fe68`, pushed to GitHub, GitLab and codefloe). The tree was clean at that point.
 The entries below include follow-up checks from 2026-12-15.
 
-**Release follow-up (agent can do, owner asked to stop)**
+**Release follow-up**
 
 1. [x] Checked 2026-12-15. All 11 jobs in [repository gates
    49176788932](https://github.com/fhir-rust/fhir-rust/actions/runs/49176788932)
    passed on `e47fe68`. All nine workflows on `404a4ce` also passed.
-2. Create GitHub Releases for the seven tags (`fhir-sqlite-v0.6.13`,
+2. [x] Published [GitHub releases](https://github.com/fhir-rust/fhir-rust/releases)
+   on 2026-12-15 for the seven signed tags (`fhir-sqlite-v0.6.13`,
    `fhir-postgresql-v0.6.11`, `fhir-mysql-v0.6.11`, `fhir-mariadb-v0.6.11`,
-   `fhir-mssql-v0.6.12`, `fhir-oracle-v0.6.10`, `fhir-axum-v0.4.4`) — outward-facing,
-   ask first.
+   `fhir-mssql-v0.6.12`, `fhir-oracle-v0.6.10`, `fhir-axum-v0.4.4`).
 3. [x] Ran tutorial 1 twice on 2026-12-15 with the crates.io map and store
    at 0.6.13. Cargo initially selected 0.6.12 under the local age policy.
    With the override scoped to the scratch crate, the fresh 0.6.13 run
@@ -55,7 +55,8 @@ The entries below include follow-up checks from 2026-12-15.
    MariaDB 11.4 (83), Azure SQL Edge (68) and Oracle Free 23 (73). MySQL and
    MariaDB each ignored one `cell_text` doctest. The updated `mssql_store`
    module also passed all 16 tests on Edge, including the new F-166 case.
-   The hosted SQL Server 2022 run predates that case.
+   [SQL Server 2022](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404/job/152161634479)
+   subsequently passed all 69 integration tests, including that case.
 
 **Needs the owner**
 

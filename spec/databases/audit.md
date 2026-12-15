@@ -7102,7 +7102,8 @@ The store already exposes `exec_raw`. The new test removes the checksum
 from its own schema, retries and checks the failing statement number,
 total, DDL and absence of a completion marker. It passed on Azure SQL Edge
 (statement 2 of 134) and failed when the diagnostic used zero-based
-numbering. The new case has yet to run on SQL Server 2022. Full-scale
+numbering. The new case also passed on [SQL Server 2022](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404/job/152161634479)
+at `d68f1ba`, with all 69 integration tests passing. Full-scale
 install atomicity remains unverified for SQL Server and Oracle
 (`M14.27`, `M14.18`).
 

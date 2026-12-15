@@ -34,8 +34,12 @@ build jobs can skip server tests and are excluded from these counts.
 | `fhir-mssql` | SQL Server 2022 | 68 | 49172782700 |
 | `fhir-oracle` | Oracle Database Free 23 | 73 | 49172782606 |
 
-None failed or was ignored. This says nothing about changes made after that
-commit.
+None failed or was ignored.
+
+On 2026-12-15 [SQL Server 2022](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404/job/152161634479)
+passed all 69 integration tests at `d68f1ba`. The additional test checks
+that a failed install identifies the failing statement and leaves the
+checksum unset ([F-166](audit.md#f-166)).
 
 ## Conformance level
 

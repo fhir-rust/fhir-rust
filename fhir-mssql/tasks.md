@@ -21,7 +21,8 @@ nothing in it to recover.
   `a_failed_install_reports_how_far_it_got` removed the checksum from its
   test schema and checked the failed retry on Azure SQL Edge. It reported
   statement 2 of 134 and left the checksum absent. A zero-based diagnostic
-  failed the test. Full SQL Server 2022 has yet to run this new case.
+  failed the test. The new case passed on [SQL Server 2022](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404/job/152161634479)
+  in the 69-test store integration suite at `d68f1ba`.
 
 The generator and the in-memory engine are **shared** across all six ports and
 are as correct here as anywhere (`X15.1`). They are listed because they work,
