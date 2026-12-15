@@ -25,6 +25,12 @@ dialect annex for what works. Nothing here speaks for a port.
 - [x] Approved SQL Server 0.6.13 under `agents/release.md` §§1–4 after
   [all six jobs](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404)
   passed, including the live SQL Server 2022 suite.
+- [x] Approved SQLite 0.6.14 under the same checks after
+  [all seven jobs](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704310)
+  passed. The live job ran 35 store unit and 104 integration tests with no
+  skips. The [Axum workflow](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704359)
+  and [security audit](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704464)
+  also passed at `d68f1ba`.
 
 ## Verification and fixes — 2026-12-15
 

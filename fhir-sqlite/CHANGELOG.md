@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.14 — unreleased
+## 0.6.14 — 2026-12-15
 
 - The store quickstart now refuses to reuse an existing scratch directory.
   A recycled process id could previously cause the example to overwrite
