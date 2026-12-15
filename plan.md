@@ -80,8 +80,12 @@ The port matrix remains the source for cross-engine comparisons.
 
 ## Where the repository stands
 
-The 2026-12-13 release published 19 crates. All 34 published versions matched
-the release source. The [hosted jobs](spec/databases/conformance-matrix.md#hosted-ci)
+The 2026-12-15 release published six crates from `72e122b`.
+[SQLite 0.6.14](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-sqlite-v0.6.14)
+protects existing scratch directories in the quickstart.
+[SQL Server 0.6.13](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mssql-v0.6.13)
+restores the failed-install regression test. Neither release changes
+the schema. The [hosted jobs](spec/databases/conformance-matrix.md#hosted-ci)
 also establish multilingual search coverage across all six ports (F-103).
 The [audit register](spec/databases/audit.md#what-remains-and-why) tracks
 remaining work and owner decisions. The August baseline below is historical.
