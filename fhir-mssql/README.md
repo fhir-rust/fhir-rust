@@ -3,26 +3,26 @@
 [![CI](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml)
 
 Store [FHIR](https://hl7.org/fhir/) resources in Microsoft SQL Server as **real
-relational tables** — typed columns, child tables, foreign keys, and check
-constraints — not JSON blobs.
+relational tables** with typed columns and foreign keys linking child rows
+to their resource. The store checks choice elements and supported required
+bindings in Rust. The generated schema has no `CHECK` constraints for them.
 
 > ## ⚠ Status: Store
 >
 > **What works:** a real `mssql` store — `connect`, `init`, `put`, `get`,
 > `delete`, `history`, `vread`, `search`/`search_full`/`search_page`,
 > `verify_audit`, `purge`, `log_access`, `upgrade`, `backfill_norm` —
-> live-verified against a real server by 40 tests (`mssql_store.rs`,
-> `concurrency.rs`, `redaction.rs`, `roundtrip_types.rs`, `ssl_live.rs`,
-> `upgrade.rs`), **0 `#[ignore]`d**, plus the T-SQL DDL emitter that came
-> before it. You can write and read a resource with this crate today.
+> exercised by the [live store suite](crates/fhir-mssql-store/tests/main/)
+> on SQL Server 2022 in CI. See the [conformance matrix](../spec/databases/conformance-matrix.md#hosted-ci)
+> for the verified release and test counts.
 > Five real defects surfaced by running the work live were found and fixed —
 > a cross-column collation conflict that broke every chained reference
 > search, a keyed audit tag that was written but never checked, a `connect`
 > that reported success against an unreachable server, a doubled erasure
-> count, and a torn read under concurrent writers (`R4.5`) — see
+> count, and a torn read under concurrent writers (`db:R4.5`) — see
 > [`audit.md`](../spec/databases/audit.md) **F-65**.
 >
-> The `R4.5` fix took two tries, worth knowing about because the first one is
+> The `db:R4.5` fix took two tries, worth knowing about because the first one is
 > the answer that reads right and isn't: `READ_COMMITTED_SNAPSHOT` alone was
 > enabled and, run against the live reproduction, still tore — it gives each
 > *statement* inside a transaction its own snapshot, not the whole
@@ -30,7 +30,7 @@ constraints — not JSON blobs.
 > `ALLOW_SNAPSHOT_ISOLATION` on a dedicated database (`scripts/db.sh` now
 > provisions one — `master` refuses the option), is what actually stopped it.
 >
-> **`O10.7` is diagnosed and satisfied.** `tests/ssl_live.rs` confirms live
+> **`O10.7` is diagnosed and satisfied.** `tests/main/ssl_live.rs` confirms live
 > that certificate verification is a real mechanism, not a no-op —
 > `TrustServerCertificate=false` reproducibly rejects `azure-sql-edge`'s
 > self-signed certificate. An earlier investigation found the driver's TLS
@@ -45,9 +45,8 @@ constraints — not JSON blobs.
 >
 > **What does not exist:** `conditional_create_audited`, `put_audited`
 > (optimistic concurrency), `transact_audited`. `upgrade` and `backfill_norm`
-> now exist (closes this port's share of **F-15**) — live-verified against
-> `azure-sql-edge` by 16 tests (`tests/upgrade.rs`), 0 `#[ignore]`d,
-> bringing the store's live total to 40. Unlike `fhir-mysql`/`fhir-mariadb`,
+> now exist (closes this port's share of **F-15**) and are covered in
+> `tests/main/upgrade.rs`. Unlike `fhir-mysql`/`fhir-mariadb`,
 > `upgrade` is genuinely atomic: T-SQL DDL is transactional, so the whole
 > additive-plus-destructive apply runs inside one `BEGIN TRANSACTION` and
 > rolls back on the first failure rather than leaving a half-upgraded schema.
