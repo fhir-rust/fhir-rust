@@ -22,7 +22,9 @@ use serde_json::json;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::temp_dir().join(format!("fhir-quickstart-{}", std::process::id()));
-    std::fs::create_dir_all(&dir)?;
+    // A reused process id can name an earlier run's directory. Only clean
+    // up a directory we created ourselves.
+    std::fs::create_dir(&dir)?;
     let outcome = run(&dir).await;
     std::fs::remove_dir_all(&dir)?;
     outcome

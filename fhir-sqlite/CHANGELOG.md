@@ -12,6 +12,13 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.14 — unreleased
+
+- The store quickstart now refuses to reuse an existing scratch directory.
+  A recycled process id could previously cause the example to overwrite
+  another run's database and remove unrelated files during cleanup.
+  No schema change or migration is required.
+
 ## 0.6.13 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,
