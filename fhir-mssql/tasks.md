@@ -17,6 +17,12 @@ nothing in it to recover.
 
 ## What exists
 
+- [x] **Partial install diagnostic (G2.5, F-166).** On 2026-12-15
+  `a_failed_install_reports_how_far_it_got` removed the checksum from its
+  test schema and checked the failed retry on Azure SQL Edge. It reported
+  statement 2 of 134 and left the checksum absent. A zero-based diagnostic
+  failed the test. Full SQL Server 2022 has yet to run this new case.
+
 The generator and the in-memory engine are **shared** across all six ports and
 are as correct here as anywhere (`X15.1`). They are listed because they work,
 not because this port did them.

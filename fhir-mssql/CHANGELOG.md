@@ -24,6 +24,13 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.13 — unreleased
+
+- Restored the live test for a failed install after the idempotent
+  `init` change (G2.5, F-166). The test checks the statement number,
+  total and failed DDL when the checksum is missing. No runtime or
+  schema change.
+
 ## 0.6.12 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,

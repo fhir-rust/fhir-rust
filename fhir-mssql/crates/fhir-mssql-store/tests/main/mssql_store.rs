@@ -1,9 +1,7 @@
 //! The SQL Server store, exercised against a real server (T64).
 //!
-//! Needs `FHIR_MSSQL_TEST_DSN`; `scripts/db.sh up` prints it. Skips silently
-//! without one, which is the convention the rest of the suite uses — and the
-//! reason `doc/containers.md` warns that a live test finishing in 0.00s did
-//! not run.
+//! Uses `FHIR_MSSQL_TEST_DSN` or the local test container. Set
+//! `FHIR_MSSQL_REQUIRE_DB=1` to fail if neither is available.
 //!
 //! Run with `--test-threads=1`. Every test installs and drops its own schema
 //! against `azure-sql-edge`, and running them concurrently produced a live
@@ -49,8 +47,9 @@ fn sampled(version: &str, schema: &str, want: &[&str]) -> Option<Arc<RelMap>> {
 }
 
 async fn fresh(schema: &str) -> Option<MsSqlStore> {
-    let map = sampled("r5", schema, &["Observation", "Patient"])?;
-    let store = MsSqlStore::connect(&dsn()?, map).await.expect("connect");
+    let dsn = dsn()?;
+    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("bundled R5 map");
+    let store = MsSqlStore::connect(&dsn, map).await.expect("connect");
     store.drop_schema().await.expect("drop");
     Some(store)
 }
@@ -126,13 +125,7 @@ async fn init_installs_tables_and_triggers() {
 
 #[tokio::test]
 async fn init_is_a_no_op_for_the_same_artifact_and_refuses_another() {
-    // `G2.5` (**F-166**). Until 0.6.11 this test was
-    // `a_failed_install_reports_how_far_it_got`: a second `init` collided on
-    // the first unguarded `CREATE TABLE` and the test checked the "statement
-    // N of M" report. A recorded checksum now answers before any statement
-    // runs. The report itself is no longer reached by a test in this port:
-    // doing so needs a schema whose checksum row is missing, and this suite
-    // has no raw connection to arrange one.
+    // G2.5 (F-166): a recorded checksum answers before any DDL runs.
     let Some(store) = fresh("fhir_mssql_store_partial").await else {
         eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
         return;
@@ -160,6 +153,38 @@ async fn init_is_a_no_op_for_the_same_artifact_and_refuses_another() {
     );
 
     store.drop_schema().await.expect("drop");
+}
+
+#[tokio::test]
+async fn a_failed_install_reports_how_far_it_got() {
+    let Some(store) = fresh("fhir_mssql_store_incomplete").await else {
+        eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
+        return;
+    };
+    let total = store.init("first").await.expect("first install");
+    // Simulate an interrupted install before the checksum was recorded.
+    // The schema creation is guarded, but statement 2 creates the meta table.
+    store
+        .exec_raw(
+            "DELETE FROM [fhir_mssql_store_incomplete].[fhir_mssql_meta] WHERE [key] = 'checksum'",
+        )
+        .await
+        .expect("remove the checksum");
+    assert_eq!(store.installed_checksum().await.expect("probe"), None);
+
+    let err = store.init("retry").await.expect_err("meta table exists");
+    let after = store.installed_checksum().await.expect("after retry");
+    store.drop_schema().await.expect("drop");
+    let msg = err.to_string();
+    assert!(
+        msg.starts_with(&format!("init: statement 2 of {total} failed:"))
+            && msg.contains("CREATE TABLE [fhir_mssql_store_incomplete].[fhir_mssql_meta]"),
+        "wrong install diagnostic: {msg}"
+    );
+    assert_eq!(
+        after, None,
+        "a failed retry must not mark the schema installed"
+    );
 }
 
 /// Parsed from text, not built with `serde_json::json!`: the macro turns
