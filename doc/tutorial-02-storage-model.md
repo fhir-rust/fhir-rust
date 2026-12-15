@@ -93,13 +93,13 @@ obvious optimization (`M3.4a`):
   domain is `-32767..=-1 ∪ 1..=32767`; `0` never appears.
 - **The empty path `{}` is valid and common.** Resource-level extensions and
   element ids land there, and it is reconstruction's base-row sentinel.
-- **Depth is unbounded** for recursive types.
+- **Recursive types have no fixed depth in the model.** Four ports limit
+  the encoded path to 255 bytes ([F-177](../spec/databases/audit.md#f-177)).
 
-The database never orders, compares, subscripts, or unnests `ords`. It enforces
-uniqueness as part of the primary key `(rid, ords)` and hands the value back;
-everything else happens in Rust. That is why engines without an array type can
-store it as text (`M3.4b`) — PostgreSQL uses `smallint[]`, everyone else stores
-the literal `{1,2}`.
+The store reconstructs array order in Rust. PostgreSQL uses `smallint[]`,
+SQLite stores the literal `{1,2}` as text, and the other four ports store
+the bytes of that literal (`M3.4b`). For hand-written SQL, see
+[ordering given names](tutorial-03-querying-sql.md#nested-repeating-elements).
 
 ## 3. Primitives keep their lexical form
 

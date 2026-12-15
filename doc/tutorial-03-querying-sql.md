@@ -4,7 +4,8 @@ The point of relational storage is that you can use SQL. Not JSON path
 expressions dressed up as SQL — actual columns, actual joins, actual statistics
 for the planner.
 
-Assumes [tutorial 2](tutorial-02-storage-model.md).
+Assumes [tutorial 2](tutorial-02-storage-model.md). The examples use SQLite
+unless marked for PostgreSQL.
 
 ## The shape you are querying
 
@@ -73,38 +74,40 @@ for every reference column (`P6.4`).
 ## Nested repeating elements
 
 ```sql
--- All given names of every patient's first name, in order
+-- SQLite: all given names of every patient's first name, in order
 SELECT g.rid, g.ords, g.value
   FROM patient_name_given g
  WHERE g.ords LIKE '{1,%'
- ORDER BY g.rid, g.ords;
+ ORDER BY g.rid, CAST(substr(g.ords, 4, length(g.ords) - 4) AS INTEGER);
 ```
 
-Read `{1,2}` as "second given name of the first name". The path is the ordering
-information, which is why array order survives a table where row order does not.
+Read `{1,2}` as "second given name of the first name". SQLite stores this
+path as text, so sorting the whole column would put `{1,10}` before `{1,2}`.
+For the fixed prefix `{1,`, the expression above extracts the digits up to
+the closing brace and sorts them numerically.
 
-## The one idiom that differs per engine
+## Selecting by position on PostgreSQL
 
-PostgreSQL stores `ords` as `smallint[]`, so it supports subscripting:
+PostgreSQL stores `ords` as `smallint[]`, so you can select the first name
+with one subscript and sort the given names with the other (`M14.9`).
 
 ```sql
 -- PostgreSQL only
-SELECT * FROM patient_name_given WHERE ords[1] = 1;
+SELECT rid, ords, value FROM patient_name_given
+ WHERE ords[1] = 1 ORDER BY rid, ords[2];
 ```
 
-Every other port stores the array literal as `TEXT` (`M3.4b`), where the
-equality form works verbatim but the subscript does not. The portable
-equivalent:
+On SQLite, a prefix match on the `TEXT` column selects the same rows
+without ordering them.
 
 ```sql
--- everywhere
+-- SQLite
 SELECT * FROM patient_name_given WHERE ords LIKE '{1,%';
 ```
 
-That is a prefix match on the text image rather than a typed subscript, and it
-is the only place in the whole schema where the difference is visible to a query
-author (`M14.9` in the SQLite annex). If you want your SQL to run on all six
-engines, use the `LIKE` form.
+MySQL, MariaDB and SQL Server store the literal bytes in `VARBINARY(255)`.
+Oracle uses `RAW(255)`. The same ordinal path (`M3.4b`) has different SQL
+types, so check the column type before using a text operator.
 
 ## Case- and accent-insensitive matching
 
@@ -230,8 +233,11 @@ the two marked PostgreSQL-only and the `BEGIN ISOLATION LEVEL` block. The
 history `UPDATE` and `DELETE` were refused by the trigger, as stated. Nothing
 here was run on the other five engines for this check.
 
-Since 2026-12-11 `scripts/check-tutorial-runs.sh` executes the same
-statements in CI, against the store tutorial 1 writes.
+On 2026-12-15 the SQLite gate ran all 11 SQLite statements against
+tutorial 1's store. It also checked the order of ten given names and
+required the specific history trigger errors for both `UPDATE` and `DELETE`.
+The PostgreSQL subscript query was run separately on a temporary table
+with ten given names and a second name to exclude.
 
 ## Next
 

@@ -53,7 +53,7 @@ python3 - "$REPO/$PAGE" "$WORK/src/main.rs" <<'PYEOF'
 import re, sys, pathlib
 page, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 blocks = re.findall(r"```rust\n(.*?)```", page.read_text(), re.S)
-if len(blocks) < 6:
+if len(blocks) != 6:
     sys.exit(f"expected the six steps of {page.name}, found {len(blocks)} rust block(s)")
 uses, body = [], []
 for b in blocks:
@@ -92,7 +92,7 @@ echo "OK: $PAGE runs as written, twice."
 # (a paragraph of a ```sql block is skipped if it names PostgreSQL). Before
 # 2026-12-10 the page's first query was a syntax error on SQLite and nothing
 # said so. Also asserted: the history query returns the four versions, and
-# the append-only trigger refuses an UPDATE (M3.17).
+# the append-only triggers refuse UPDATE and DELETE (M3.17).
 python3 - "$REPO/doc/tutorial-03-querying-sql.md" "$WORK/clinic.sqlite" "$WORK/clinic-r5.sqlite" <<'PYEOF' \
   || { echo "FAIL: doc/tutorial-03-querying-sql.md does not run as written" >&2; exit 1; }
 import re, sys, pathlib, sqlite3
@@ -100,6 +100,7 @@ page, main, r5 = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 db = sqlite3.connect(main)
 db.execute("ATTACH DATABASE ? AS r5", (r5,))
 ran = 0
+history = names = None
 for block in re.findall(r"```sql\n(.*?)```", page.read_text(), re.S):
     for para in re.split(r"\n\s*\n", block.strip()):
         if "PostgreSQL" in para:
@@ -113,16 +114,33 @@ for block in re.findall(r"```sql\n(.*?)```", page.read_text(), re.S):
                 sys.exit(f"  {e}\n  in: {stmt}")
             ran += 1
             if "patient_history" in stmt:
-                ops = [r[1] for r in rows]
-                if ops != ["C", "U", "U", "U"]:
-                    sys.exit(f"  history query returned {ops}, expected C U U U")
-if ran < 9:
-    sys.exit(f"  expected at least 9 runnable statements, found {ran}")
-try:
-    db.execute("UPDATE patient_history SET actor = 'x' WHERE id = 'example'")
-    sys.exit("  an UPDATE of patient_history was not refused (M3.17)")
-except sqlite3.Error:
-    pass
+                history = [r[:2] for r in rows]
+            if "patient_name_given" in stmt and "ORDER BY" in stmt:
+                names = stmt
+if ran != 11:
+    sys.exit(f"  expected 11 runnable statements, found {ran}")
+if history != [(1, "C"), (2, "U"), (3, "U"), (4, "U")]:
+    sys.exit(f"  missing or incorrect history query: {history}")
+if not names:
+    sys.exit("  missing ordered given-name query")
+# Two entries alone would also pass with a lexical sort. Keep the extra
+# names in this transaction only, so later examples see the original data.
+db.executemany("INSERT INTO r5.patient_name_given (rid, ords, value) VALUES ('example', ?, ?)",
+               [(f"{{1,{i}}}", f"name{i}") for i in range(3, 11)])
+order = [r[1] for r in db.execute(names)]
+if order != [f"{{1,{i}}}" for i in range(1, 11)]:
+    sys.exit(f"  given names are out of order: {order}")
+db.rollback()
+for action in ["UPDATE patient_history SET actor = 'x'", "DELETE FROM patient_history"]:
+    verb = action.split()[0]
+    try:
+        db.execute(action + " WHERE id = 'example'")
+    except sqlite3.IntegrityError as error:
+        if f"{verb} on patient_history" not in str(error) or "M3.17" not in str(error):
+            raise
+    else:
+        sys.exit(f"  {verb} of patient_history was not refused (M3.17)")
+db.rollback()
 print(f"  {ran} statement(s) from {page.name}")
 PYEOF
 echo "OK: doc/tutorial-03-querying-sql.md runs as written on SQLite."

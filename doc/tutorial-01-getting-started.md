@@ -4,7 +4,7 @@ About 15 minutes. No database server required: we use `fhir-sqlite`, which
 bundles its engine.
 
 By the end you will have installed a full FHIR® R5 relational schema, written a
-resource, read it back byte-for-byte, and found it by an accent-insensitive
+resource, read back the same JSON values, and found it by an accent-insensitive
 search.
 
 ## Setup
@@ -38,10 +38,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 (That block is marked `ignore` because it is a frame for the others, which the
 documentation gate compiles one by one.) This page was last run as written,
-twice in the same directory, against `fhir-sqlite-store` 0.6.12 from
-crates.io, on 2026-12-10.
+twice in the same directory, against `fhir-sqlite-map` and `fhir-sqlite-store`
+0.6.13 from crates.io on 2026-12-15.
 
-Two crates, and you only ever call the second. `-map` gives you the relational
+Two crates do the work. `-map` gives you the relational
 map type; `-store` gives you the store. (`-gen` is the third crate in the
 workspace and you will not need it — it regenerates the map from the FHIR
 specification packages, and its output is already committed.)
@@ -114,9 +114,9 @@ println!("version {}", put.version_id);
 
 Two things just happened that are easy to miss.
 
-**The resource was shredded, not stored.** It is now rows in `patient`,
-`patient_name`, and `patient_name_given` — typed columns, not JSON. Nothing in
-the database holds the document you passed in.
+**The current resource is stored in rows.** You can query its typed columns in
+`patient`, `patient_name` and `patient_name_given`. The same transaction also
+writes the complete JSON resource to `patient_history` for versioned reads.
 
 **You had to say who did it.** `Audit::cli()` is one of three deliberate
 choices:
@@ -139,7 +139,7 @@ let back = store.get("Patient", "example").await?.unwrap();
 assert_eq!(back, patient);
 ```
 
-That assertion is the whole point of the project (`R4.2`). The resource was
+That assertion is the whole point of the project (`db:R4.2`). The resource was
 decomposed into rows across three tables and rebuilt from them, and the result
 is the same JSON — including:
 
@@ -153,7 +153,7 @@ is the same JSON — including:
   decimals are not stored in `DECIMAL` or `REAL` columns (`M3.6a`).
 
 Try adding an element FHIR does not define, and the write fails naming the path
-(`R4.3`). Silent data loss is disqualifying in a clinical system, so anything
+(`db:R4.3`). Silent data loss is disqualifying in a clinical system, so anything
 the map does not recognise is an error rather than a dropped field.
 
 ## Step 5 — search
@@ -242,8 +242,10 @@ Those are ordinary tables with ordinary columns. That is the product.
 - [Tutorial 2 — the storage model](tutorial-02-storage-model.md): what `ords`
   is, why `patient_name_given` exists, and how extensions fit.
 - [Tutorial 3 — querying with SQL](tutorial-03-querying-sql.md).
-- Using PostgreSQL instead? The API differs only at the constructor —
-  `Store::connect(cfg, map)` — and everything above applies unchanged.
+- Using PostgreSQL? Open the store with `Store::connect(cfg, map)`.
+  Its `init` returns a boolean. Use `put_audited(&patient, None, &Audit::cli())`
+  to record the same attribution and compare the returned `Got.resource`
+  with the original JSON in step 4.
 
 ## Trademarks
 
