@@ -10,6 +10,22 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Release checks — 2026-12-15
+
+- [x] For SQLite 0.6.14 and SQL Server 0.6.13, the pre-publication
+  comparison matched 28 published crates and skipped only the six new
+  versions. The local Cargo age override was scoped to the registry checks
+  and release commands. Each port passed map regeneration, formatting,
+  Clippy with warnings denied, `cargo deny`, `cargo audit` and a locked
+  workspace publication dry run. Verified all six package lists from a
+  clean checkout of `d68f1ba` and the six CycloneDX inventories from CI.
+  [Repository gates](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704332)
+  passed all 11 jobs. Both ports remain at Store level. Neither has an
+  open High finding or publishing blocker.
+- [x] Approved SQL Server 0.6.13 under `agents/release.md` §§1–4 after
+  [all six jobs](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704404)
+  passed, including the live SQL Server 2022 suite.
+
 ## Verification and fixes — 2026-12-15
 
 - [x] SQLite quickstart cleanup. With an existing marker in the scratch
@@ -48,7 +64,10 @@ The entries below include follow-up checks from 2026-12-15.
    With the override scoped to the scratch crate, the fresh 0.6.13 run
    installed 9,645 statements, the second installed zero, and history
    reached v4. All three inspection queries matched the page.
-4. Deploy the site: `fhir-rust.github.io/` is synced in the tree, not deployed.
+4. [x] [Deployed the site](https://github.com/fhir-rust/fhir-rust.github.io/actions/runs/49434389722)
+   on 2026-12-15. The exported tree at `81e7f25` matches the subtree at
+   `060fa80`. Verified the live home page, conformance matrix, audit
+   register, numeric sort in tutorial 3 and HTTP server in tutorial 7.
 5. [x] Ran all six release store suites locally on 2026-12-15. The 109
    unit and 495 integration tests passed, including L15a on each engine.
    Integration counts were SQLite (104), PostgreSQL 19 (82), MySQL 8.4 (85),
