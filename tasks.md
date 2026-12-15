@@ -31,6 +31,15 @@ dialect annex for what works. Nothing here speaks for a port.
   skips. The [Axum workflow](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704359)
   and [security audit](https://github.com/fhir-rust/fhir-rust/actions/runs/49432704464)
   also passed at `d68f1ba`.
+- [ ] Publish SQL Server 0.6.13 and SQLite 0.6.14. On 2026-12-15
+  crates.io rejected both map uploads with HTTP 403 for insufficient
+  token permissions. The registry still listed 0.6.12 and 0.6.13,
+  respectively, for all three crates in each workspace. No dependent
+  uploads were attempted. No tags or releases were created for these
+  versions. Once publish access is restored, confirm the source still
+  matches the checked packages, date the changelogs and follow §5 of
+  [the release guide](agents/release.md#5-publish). The CI runs above
+  hold the six CycloneDX files in their `sbom` artifacts.
 
 ## Verification and fixes — 2026-12-15
 
