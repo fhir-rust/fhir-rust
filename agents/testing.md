@@ -136,24 +136,16 @@ thing that found the SQLite and MySQL ports' real bugs.
 
 ## Coverage by port
 
-Only `fhir-postgresql` has the full suite: `concurrency.rs`, `audit.rs`,
-`redaction.rs`, `upgrade.rs`, `live.rs`, `m2_semantics.rs`,
-`search_semantics.rs`, `bench.rs`. The other five now carry multi-file suites
-of their own — `concurrency.rs`, `redaction.rs`, `upgrade.rs`, and
-`roundtrip_types.rs` are common to all of them, plus a TLS suite on the
-networked ones — but none has PostgreSQL's `audit.rs`, `live.rs`,
-`m2_semantics.rs`, `search_semantics.rs`, or `bench.rs`, and coverage is not
-even across the five: `fhir-oracle`'s `store/tests/` is the thinnest, still
-missing a TLS suite and any `search_page` concurrency coverage. Counts drift
-with every port that closes a gap, so read them live —
-`find fhir-<engine>/crates/*-store/tests -name '*.rs'` — or from the
-[conformance matrix](../spec/databases/conformance-matrix.md) rather than
-trusting a number written here.
+The [conformance matrix](../spec/databases/conformance-matrix.md) links
+the live jobs and records the limits of each test. Check the modules in
+`crates/*-store/tests/main/` and their registration in `tests/main.rs`.
+Test names and locations vary by port.
 
-The [conformance matrix](../spec/databases/conformance-matrix.md) shows the
-evidence for each concurrency and audit requirement. Oracle's reader/writer
-test lives in `tests/oracle_store.rs`. It covers `db:R4.5`, including a read
-after schema installation. Oracle racing writers (`H5.4`) remain unverified.
+For example, Oracle's reader and writer races live in
+`tests/main/oracle_store.rs` (`db:R4.5`, `H5.4`). The writer test checks
+consecutive versions for successful writes and permits some refusals.
+`tests/main/search_cursor.rs` checks that a page and its total agree while
+another task writes. The Oracle transport policy remains open (`M14.22`).
 
 ## Writing a store test
 

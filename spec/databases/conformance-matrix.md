@@ -21,19 +21,18 @@ this table. If one does not, the README is the defect.
 
 ## Hosted CI
 
-Read from the workflow logs on 2026-12-05. Every workflow's latest run on `main`
-succeeded. Counts are each port's **store crate** integration suite
-(`tests/main`) against a live engine at commit `e924fff`, 2026-12-04. Where a
-count elsewhere in this file differs, it is as of the date beside it.
+Checked the six live jobs for commit `404a4ce` on 2026-12-15. These are
+the store integration tests (`tests/main`) on 2026-12-13. The separate
+build jobs can skip server tests and are excluded from these counts.
 
 | Port | Engine in CI | Store tests passed | Run |
 | --- | --- | --- | --- |
-| `fhir-postgresql` | PostgreSQL 19 | 70 | 47320716130 |
-| `fhir-sqlite` | bundled SQLite | 80 | 47320716109 |
-| `fhir-mysql` | MySQL 8.4 | 75 | 47320716019 |
-| `fhir-mariadb` | MariaDB 11.4 | 73 | 47320716051 |
-| `fhir-mssql` | SQL Server 2022 | 57 | 47320716124 |
-| `fhir-oracle` | Oracle 26ai Free 23.26.4.0.0 | 57 | 47320716056 |
+| `fhir-postgresql` | PostgreSQL 19 | 82 | 49172782516 |
+| `fhir-sqlite` | bundled SQLite | 104 | 49172782617 |
+| `fhir-mysql` | MySQL 8.4 | 85 | 49172782577 |
+| `fhir-mariadb` | MariaDB 11.4 | 83 | 49172782581 |
+| `fhir-mssql` | SQL Server 2022 | 68 | 49172782700 |
+| `fhir-oracle` | Oracle Database Free 23 | 73 | 49172782606 |
 
 None failed or was ignored. This says nothing about changes made after that
 commit.
@@ -50,7 +49,7 @@ not about what its code contains.
 | `fhir-mysql` | **Store** | native store + search; **102** tests incl. round-trip-by-type, concurrency, redaction, upgrade+backfill and the new live TLS suite, green against live MySQL 8.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
 | `fhir-mariadb` | **Store** | native store + search; same suites, **102** tests, green against live MariaDB 11.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
 | `fhir-mssql` | **Store** | native store + search; **36** tests (13 `mssql_store.rs`, 2 `concurrency.rs`, 2 `redaction.rs`, 6 `roundtrip_types.rs`, 1 `ssl_live.rs`, 12 `upgrade.rs`) green against live `azure-sql-edge`, **0 ignored** (measured 2026-08-10; store **F-65**, `upgrade.rs` closing this port's share of **F-15**, its last three tests F-47 step 4's `path` conversion). `M3.15`/`M3.16`/`M3.17`/`M3.18`/`H5.4`/`R4.5` all now live-verified where they were previously untested or, for `R4.5`, briefly confirmed violated before being fixed in a same-day follow-up pass. `upgrade` is one transaction (`M14.35`) — T-SQL DDL is transactional, unlike MySQL/MariaDB, so a failed upgrade rolls back rather than half-applying. No `conditional_create_audited`, `put_audited`, or `transact_audited` |
-| `fhir-oracle` | **Store** | Native store and search. The 2026-11-19 run on Oracle 26ai Free 23.26.2.0.0 passed all **25** store integration tests (8 in `oracle_store.rs`, 16 in `upgrade.rs`, 1 in `root_extension.rs`). The suite covers snapshot reads (`M14.19`, **F-68**) and upgrade/backfill (**F-15**). Racing writers and `search_page` concurrency remain unverified. |
+| `fhir-oracle` | **Store** | Native store and search. The 2026-11-19 run on Oracle 26ai Free 23.26.2.0.0 passed all **25** store integration tests (8 in `oracle_store.rs`, 16 in `upgrade.rs`, 1 in `root_extension.rs`). The suite covers snapshot reads (`M14.19`, **F-68**) and upgrade/backfill (**F-15**). The December live job also exercised racing writers and concurrent `search_page` reads. |
 
 `fhir-mssql` moved from Scaffold to Store in the same pass that gave it a
 store at all: `search`/`search_full`/`search_page` were built and live-tested
@@ -111,7 +110,7 @@ column is `ColTy::Bool`.
 | `history_page` (type/system) | • | • | — | — | — | — | added 2026-08-10 for `fhir-axum`'s `SV2.17`; merged per-type history, newest first, `_since` at-or-after. pg's landed with the multi-port wiring (`SV1.10`), live-tested. sqlite's `_since` dropped same-day versions until 2026-11-26 (**F-105**) |
 | `vread` | • | • | • | • | • | • |
 | `search` / `search_full` | • | • | • | • | • | • |
-| `search_page` (cursor) | • | • | • | • | • | ~ |
+| `search_page` (cursor) | • | • | • | • | • | • |
 | search: reference target type (**F-108**) | ~ | • | ~ | ~ | ~ | ~ | landed in all six 2026-11-25 (R4, R5 maps; R3 open). sqlite `•`: end-to-end test, mutation-verified 2026-11-26. Elsewhere `~`: lib-tested, no live-engine run |
 | search: unsupported modifier refused (**F-109**) | ~ | • | ~ | ~ | ~ | ~ | refused as `Unsupported` (HTTP 400) rather than ignored; `:not` itself unimplemented. Evidence as the row above |
 | search: number/quantity `eq`/`ne` at query precision (**F-110**) | ~ | • | ~ | ~ | ~ | ~ | `5.0` means `[4.95, 5.05)`; ordering prefixes and exponent notation unchanged. Evidence as above |
@@ -190,13 +189,12 @@ verifies); it was specifically the multi-statement *read* that tore.
 
 `fhir-oracle`'s `get` is `•` with one serializable snapshot per resource
 (`M14.19`). Oracle 26ai Free verified reads immediately after install and
-during concurrent writes. `search_page` is `~`: the function exists and is exercised
-transitively (`search` calls into the same query builder), but no test calls
-it directly with a cursor, so its paging-specific behaviour is unverified.
-`put`/`delete` use `SELECT … FOR UPDATE` for `H5.4` (`M14.20` discharged in
-code), but — unlike mssql — no concurrent-writer test exists for this port,
-so the mechanism is present and unverified under contention rather than
-live-confirmed.
+during concurrent writes. The Oracle `search_cursor` suite calls
+`search_page` directly with ascending and descending cursors and checks that
+a page agrees with its total under concurrent writes. The writer test in
+`tests/main/oracle_store.rs` requires a majority of eight writers to succeed,
+consecutive versions for successful writes, matching history and a valid
+chain. It allows some refusals, so `T11.6` remains partial.
 
 ## Core requirements
 
@@ -211,11 +209,17 @@ live-confirmed.
 | `G2.5` idempotent install | • | • | • | • | ? | ? | staged-schema on pg. The `•` for sqlite, mysql and mariadb was false until 2026-12-10: a second `init` failed (**F-166**). Fixed in five ports and live-tested in all five (mssql and oracle by the hosted jobs at `32e46cc`); their `?` is for atomicity at scale (`M14.27`, `M14.18`) |
 | `M3.8` choice `CHECK` | ~ | ~ | ~ | ~ | ~ | ~ | one column per alternative, and `shred` refuses a second; the generated `CHECK` exists in no port (**F-167**) |
 | `H5.4e` conditional create never replaces | • | • | — | — | — | — | sqlite: **F-170**, fixed in 0.6.13 with a mutation-verified test. postgresql: `store_api::conditional_interactions_distinguish_none_one_and_many` asserts the refusal over a live id, run live 2026-12-11. A **deleted** id is outside `H5.4e` until the owner decides `expected_version = 0` for deleted ids: run live 2026-12-11, PostgreSQL writes version 3 and answers `Created`, SQLite refuses |
+| `P6.2d` numeric sort | • | • | • | • | • | • | Live quantity ordering in `search_semantics`, SQLite `search_defects`, Oracle `search` ([F-115](audit.md#f-112-to-f-119)). This covers store search, not direct SQL on a text column. |
+| `P6.2e` fractional-second bounds | • | • | • | • | • | • | `search_cursor::a_fractional_second_is_not_widened_to_a_whole_second` on every engine ([F-124](audit.md#f-120-to-f-131)) |
+| `P6.2f` quantity system and code | • | • | • | • | • | • | `a_money_search_honours_its_system_and_code` exercises the implied ISO 4217 system ([F-133](audit.md#f-133)) |
+| `P6.2g` escaped separators | ~ | • | ~ | ~ | ~ | ~ | SQLite exercises literal separators end to end. Server ports test bound values in `escaped_separators_are_bound_literally` ([F-150](audit.md#f-150)). |
+| `P6.2h` session time zone | • | ? | ? | ? | ? | ? | PostgreSQL varies the session zone in date search and history tests ([F-153](audit.md#f-153), [F-154](audit.md#f-154)). Cross-zone runs on the other ports remain unverified. |
+| `P6.2i` partial point dates | • | • | • | • | • | • | `partial_precision_point_dates_cover_their_span` on every engine, including a time bound against a date ([F-157](audit.md#f-157)) |
 | `P6.3c` negative count or offset refused | • | • | • | • | • | • | **F-171**. sqlite: integration test, 0.6.13. The other five: the same guard at the top of `build_search_sql`, which each store's `search` calls with the caller's values before taking a connection, so an offline unit test (`paging_tests`, mutation-checked) is the evidence; pg 0.6.11, mysql 0.6.11, mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10, all released 2026-12-13 |
 | `M3.7` required-binding `CHECK` | ! | ! | ! | ! | ! | ! | no port emits one. Every write through the library is checked by the shredder instead (next row). **F-176**, open |
 | `M3.7a`/`V9.4` bound codes checked on write | • | • | • | • | • | • | **F-172**, fixed 2026-12-13 in the shared core (released 2026-12-13): `gen/tests/main/required_bindings.rs` (`code`, repeating `code`, `Coding`, `CodeableConcept`; each check mutation-verified), identical in all six; the 7,399-example corpus passes it. Over HTTP: `fhir-axum`'s `a_code_outside_a_required_value_set_is_refused` (`422`). Stored rows are not re-checked (`V9.4a`). Not covered: `V9.4b`'s list, **F-176** |
 | `db:R4.6` id syntax enforced on write | • | • | • | • | • | • | **F-173**, fixed 2026-12-12 in the shared shredder: `shred::tests::resource_id_must_match_the_fhir_id_production`, mutation-checked, identical in all six (released 2026-12-13). Ids stored before stay readable and deletable (`db:R4.6a`) |
-| `M3.4a` `ords` domain | • | • | • | • | ? | ? | text image on the non-array engines |
+| `M3.4a` `ords` domain | • | • | ~ | ~ | ~ | ~ | PostgreSQL uses an array and SQLite uses text. MySQL, MariaDB and SQL Server use `VARBINARY(255)`, Oracle uses `RAW(255)`. These four bound the path image to 255 bytes ([F-177](audit.md#f-177)). |
 | `M3.6a` `Numeric` not fixed-scale | • | • | • | • | • | • | Oracle binds `VARCHAR2(64 CHAR)`, not `NUMBER` (`M14.7`) — `NUMBER` would normalize `1.50` to `1.5` and break `M3.6` |
 | `M3.6b` `TextC` binary NO PAD | • | • | • | • | • | • | Oracle binds `VARCHAR2`, not `CHAR` — `CHAR` is blank-padded (`M14.10`); the AL32UTF8 default collation is already byte-exact |
 | `M3.6c` `Jsonb` not re-normalizing | ~ | • | • | • | • | • | Oracle binds `CLOB`, never its JSON type (`M14.12`): JSON re-normalizes, so the bytes read back would not be the bytes the chain signed. pg still binds `jsonb` (`M14.13`), but since **F-07** no digest depends on how it renders; it can still alter a value on the way *in* |
@@ -229,7 +233,7 @@ live-confirmed.
 | `R4.2` lossless round-trip | • | • | • | • | • | • | **F-42**: 7,399 spec examples round-trip in **every** port (r3 1664 / r4 2911 / r5 2824, 0 failures) — map layer, no store needed. **F-20** — three ports broke on bool/int (mysql/mariadb also on dates, by panic); fixed and verified live on each. mssql had the same defect class (`cell_text`, `hist_entry`, `[ords]`), found and fixed before any store code shipped, and `roundtrip_types.rs` now guards it. The **live** round-trip through PostgreSQL is separate evidence and was unrunnable until **F-55**; it now passes 1,200 examples, 400 per release |
 | `R4.5` snapshot reads | • | • | • | • | • | • | **F-21** and **F-65** record the earlier port fixes. On Oracle 26ai Free 23.26.2.0.0 (2026-11-19), `get` used one serializable transaction (`M14.19`). The R5 Observation test passed immediately after schema installation and through 80 paired reads and writes on separate connections. Without serializable isolation, the first pair returned the old root status and the new child. |
 | `R4.7` consumption audit | • | • | • | • | ~ | ~ | in shared `reconstruct.rs`; its error was flattened to a string on all three non-pg ports until **F-23**. mssql not separately re-examined this pass |
-| `H5.4` serialized `version_id` | • | • | • | • | • | ? | **F-24** — mysql/mariadb had no row lock (1 of 8 writers succeeded); now `FOR UPDATE`, 8 of 8. mssql: `WITH (UPDLOCK, ROWLOCK)`, live-verified 8 of 8. oracle: `SELECT … FOR UPDATE` (`M14.20` discharged in code, native Oracle locking syntax); `racing_writers_get_distinct_versions_and_a_verifiable_chain` added in `tests/main/oracle_store.rs` (2026-12-08), awaiting live Oracle 26ai Free execution |
+| `H5.4` serialized `version_id` | • | • | • | • | • | • | **F-24** — mysql/mariadb had no row lock (1 of 8 writers succeeded); now `FOR UPDATE`, 8 of 8. mssql: `WITH (UPDLOCK, ROWLOCK)`, live-verified 8 of 8. oracle: `SELECT … FOR UPDATE` (`M14.20` discharged in code, native Oracle locking syntax); `racing_writers_get_distinct_versions_and_a_verifiable_chain` passed in live job 49172782606. See the limits under `T11.6` |
 | `P6.1` params compile | ~ | ~ | ~ | ~ | ? | ? | **92.4%** of R5 after **F-38** (was 94.8%, but 51 of those silently dropped a `where()` value restriction). The shipped R5 asset of each of the six ports holds 1,823 compiled of 1,972 (counted 2026-12-10), so the assets are regenerated |
 | `P6.4a` indexable as bound | • | • | • | • | ! | ~ | mssql drops token index on `NVARCHAR(MAX)`. oracle: every one of R5's 1,947 search targets is now indexed via its adjunct — `search_index_gaps` returns **0** — and the indexes were created on a live 26ai (9,479 of them). `~` not `•` because the **query** half (`U6`/`U7`) is unexercised live — the store exists now (**F-68**), the adjunct query path is not yet live-tested — and because no test re-runs the *full* install (**F-51** closed 2026-08-29 for a sampled, two-resource install via `tests/oracle_ddl.rs`; the 9,636-statement full R5 install, and therefore all 9,479 of these indexes at once, remains hand-verified only) |
 | `U1`–`U5`, `U9` adjunct channel | n/a | n/a | n/a | n/a | • | • | map, generation, shredding; `TEXT_ADJUNCTS` false on the four (`U9` forbids them there). Confirmed installed on SQL Server: `binary(32)` digests, `nvarchar(450)` bounded |
@@ -245,15 +249,20 @@ live-confirmed.
 | `P6.6` fold in Rust | • | • | • | • | • | • | `fold.rs` identical across ports |
 | `P6.7` bounded search cost, `_include` cap | • | • | — | — | — | — | the libraries have no `_include`; it is `fhir-axum`'s, over its two backends. Materialization batches through `get_all`; past 1,000 included resources the request is **refused**, not truncated (`INCLUDE_CAP`, exercised in `tests/in_process.rs`). The library's own `search` has no maximum `count` (`P6.3c`) |
 | `P6.8` parameter binding | • | • | • | • | — | — | fuzz seed corpus committed in all six |
-| `L15a` multilingual name search | ? | • | ? | ? | ? | ? | `l15a_multilingual_search_and_reconstruction` added across all six ports (`search_defects.rs` / `search_semantics.rs` / `search.rs`, 2026-12-08); live-verified and mutation-checked (`:exact` folded-key mutant fails) on SQLite; cross-port live runs on the five server engines remain open ([F-103](audit.md#f-103)). |
+| `L15a` multilingual name search | • | • | • | • | • | • | `l15a_multilingual_search_and_reconstruction` passed in all six [live jobs](#hosted-ci). SQLite also failed the folded `:exact` mutation ([F-103](audit.md#f-103)). |
+| `O10.4` schema upgrades | • | • | • | • | • | • | `tests/main/upgrade.rs` covers artifact changes and destructive refusal. PostgreSQL also has `upgrade_refusals`. MySQL and MariaDB report partial DDL, Oracle supports resumption. |
 | `O10.4a` backfill on fold change | • | • | • | • | • | • | **F-15** fixed on all six ports, live-verified by a `tests/upgrade.rs` on each; oracle last, 2026-08-09 (**F-47** step 1) |
+| `O10.4b` moved columns | • | • | • | • | • | • | All six exercise `a_data_bearing_moved_column_refuses_despite_the_flag` and `a_moved_column_with_no_data_proceeds` |
+| `O10.4c` opt-in relocation | • | • | • | • | • | • | `reshred_carries_data_across_a_moved_column` on the five servers. SQLite exercises the real `G2.6a` shape change. |
+| `O10.4d` lock before reconstruction | • | ? | • | • | ? | • | Live concurrent-write test on PostgreSQL, MySQL, MariaDB and Oracle. SQLite takes the write lock for the upgrade and SQL Server takes update locks. The race was not reproduced on those two ([F-144](audit.md#f-144)). |
+| `O10.4e` rewrite only affected resources | • | • | • | • | • | • | `a_reshred_leaves_alone_a_resource_with_nothing_to_move` on all six. Stop writers using the old map before moving data ([F-145](audit.md#f-145)). |
 | `O10.7` encrypted transport | • | — | • | • | • | ? | all four networked ports **default to verifying**. pg since **F-17** (`tests/ssl_default.rs`); mysql/mariadb since **F-54**, which also had to enable the `rustls-tls` Cargo feature — `minimal` excluded TLS entirely. Live-verified on MySQL 8.4 and MariaDB 11.4 by asserting `VERIFY_IDENTITY` **rejects** a self-signed certificate; mutation-verified both ways. `—` for SQLite (embedded file, no connection); oracle `?` — the store exists now (**F-68**) but transport security is undecided (`M14.22`). mssql `•` since 2026-08-29 (**F-67** closed): `tests/ssl_live.rs` proves the trust/no-trust *mechanism* works (`TrustServerCertificate=false` reproducibly rejects `azure-sql-edge`'s self-signed certificate; `=true` accepts it), and the certificate-parsing code in that dependency chain — which used to carry three unpatched CVEs reaching the shipping `fhir-mssql-store` crate — is current: the driver switched from `tiberius` to `mssql`, a fork maintained to carry the fixes forward, resolving `rustls-webpki 0.103.15` |
 | `O10.10` supply-chain evidence | • | • | • | • | • | • | `deny.toml` + CI in all six |
-| `O10.12` CI runs target engine | • | • | • | • | • | • | each port's workflow ran green on a hosted runner at `e924fff` (2026-12-04) against its own engine, with `REQUIRE_DB` set so a missing server fails: PostgreSQL 18, bundled SQLite, MySQL 8.4, MariaDB 11.4, SQL Server 2022, Oracle 26ai Free 23.26.4.0.0. `scripts/db.sh` defaults to the same images; on arm64, SQL Server needs the documented `azure-sql-edge` override. See [Hosted CI](#hosted-ci) |
+| `O10.12` CI runs target engine | • | • | • | • | • | • | See [Hosted CI](#hosted-ci) for the engines and run IDs. Local Azure SQL Edge results do not establish SQL Server 2022 conformance. |
 | `T11.1` corpus round-trip | • | • | • | • | ? | ? | |
 | `T11.2` live gate | • | • | • | • | • | • | green on all six in hosted CI; counts under [Hosted CI](#hosted-ci). Oracle runs `--test-threads=1`: its tests share one schema (`M14.5`) |
-| `T11.6` concurrency adversarial | • | • | ~ | ~ | • | ~ | MySQL, MariaDB, and SQL Server cover torn reads and version assignment. Oracle covers torn reads in `tests/oracle_store.rs` on 26ai Free 23.26.2.0.0; `racing_writers_get_distinct_versions_and_a_verifiable_chain` (`H5.4`) was added on 2026-12-08 and awaits live Oracle execution. |
-| `T11.7` redaction | • | • | • | • | • | ~ | `redaction.rs` on all six; `oracle` runs offline shred/search redaction tests unconditionally and awaits live Oracle 26ai Free execution for driver trace capture (**F-23** fixed on the earlier three). mssql: run at `DEBUG`, not `TRACE` — `tiberius`'s own packet tracing logs raw row content at `TRACE`, outside this store's control, so that ceiling cannot be promised (see `redaction.rs`'s module doc) |
+| `T11.6` concurrency adversarial | • | • | ~ | ~ | • | ~ | MySQL, MariaDB, SQL Server and Oracle exercise torn reads and racing writers. Oracle permits some writers to fail, so its test does not establish eight successful writes. |
+| `T11.7` redaction | • | • | • | • | • | • | `redaction.rs` on all six. Oracle live job 49172782606 passed `phi_reaches_neither_the_log_nor_the_error` with a log sink sentinel. SQL Server coverage stops at `DEBUG` because driver packet tracing can include raw rows. |
 | `T11.8` audit assertions | • | • | ~ | ~ | • | ~ | postgresql and sqlite assert all `M3.15`–`M3.18` guarantees including per-algorithm independent tamper detection, truncated-chain-vs-`chain_witness`, and `resign_history`. mssql asserts per-algorithm detection across all **three** signals (`sha256`, `sha3-256`, `hmac-sha256`) but has no `chain_witness`/`resign_history`. mysql/mariadb/oracle assert chain verification, disclosure logging, append-only, and erasure, without independent per-algorithm break isolation or `chain_witness` |
 | `T11.9` fuzzing run | ? | ? | ? | ? | ? | ? | targets committed; not shown to run in CI |
 | `T11.13` skips fail where promised | • | • | ? | ? | • | • | sqlite needs no server, so nothing skips; mysql/mariadb suites still self-skip without a DSN. mssql and oracle: `eprintln!` + return only when the three env vars are absent; once set, any real failure panics via `expect`/`assert!` rather than being swallowed |
@@ -290,21 +299,12 @@ code and **nothing in that port's test suite demonstrates it**. The matrix
 records evidence by port for the concurrency and audit guarantees
 (`db:R4.5`, `H5.4`, `T11.6`, `T11.7`, and `T11.8`) mapped in §13.
 
-A port at Store level with `?` in those rows can hold data. Whether it can hold
-*patient* data is the question those tests exist to answer, and for four of the
-six ports it is currently unanswered rather than answered yes.
-
 The documentation pass did not change a single `?` in those rows — it fixed
 documentation, metadata, annexes, and pipelines, none of which is evidence about
 concurrency or audit behaviour. **Writing the tests did.** Porting
 `roundtrip_types.rs`, `concurrency.rs`, and `redaction.rs` to sqlite, mysql, and
 mariadb turned eleven `?` cells into `•` and found five defects doing it
 (**F-20** to **F-24**), four of them High.
-
-The `?` cells that remain outside `fhir-postgresql` are now concentrated in
-`T11.9`, `T11.1`/`T11.15`, and `fhir-oracle`'s `H5.4` concurrency cell — no
-port remains at Scaffold; `fhir-oracle` reached Store the same way mssql did,
-by connecting a store and running it (**F-68**).
 
 ## What would move each port up a level
 
@@ -347,11 +347,9 @@ by connecting a store and running it (**F-68**).
   `tests/oracle_store.rs` built, and four real defects found and fixed by
   running the store live for the first time (uppercase-schema case-folding,
   `R4.5`'s `SET TRANSACTION READ ONLY` failing with `ORA-01466`, a
-  double-schema-qualification bug, and a timestamp-binding bug). What
-  remains, in rough order: live Oracle execution of `H5.4` concurrency
-  (`racing_writers_get_distinct_versions_and_a_verifiable_chain`, added
-  2026-12-08) and live `redaction.rs` trace capture (offline shred/search
-  redaction already green); and `O10.7` transport security, currently undecided
+  double-schema-qualification bug, and a timestamp-binding bug). Live job
+  49172782606 exercised racing writers and redaction. The writer test
+  permits refusals (`T11.6`). Transport security (`O10.7`) remains undecided
   (`M14.22`). (`upgrade`/`backfill_norm` were on this list until
   2026-08-09 — done and live-verified, closing **F-15**'s last port.)
 - **`fhir-postgresql` → clean Reference.** The chain pre-image now comes from

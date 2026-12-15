@@ -10,6 +10,69 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Verification and fixes — 2026-12-15
+
+- [x] SQLite quickstart cleanup. With an existing marker in the scratch
+  directory, 0.6.13 removed the marker. The unreleased 0.6.14 example
+  reports `AlreadyExists` and leaves it intact. A fresh run verified two
+  history versions and zero chain breaks.
+- [x] Tutorial 3 now orders two-digit ordinals numerically. The gate ran
+  all 11 SQLite queries and failed with lexical order, an unrelated SQL
+  error and each missing history trigger. PostgreSQL 19 returned all ten
+  synthetic given names in order with the array subscript query.
+- [x] Confirmed F-103 in all six hosted live jobs and updated the
+  [matrix](spec/databases/conformance-matrix.md#hosted-ci).
+- [ ] [F-177](spec/databases/audit.md#f-177). Test 255 and 256 bytes,
+  negative ordinals and multi-digit indices.
+  Enforce the MySQL and MariaDB `M14.11` error before SQL, and verify
+  oversized writes on all four bounded ports. Keep SQLite and PostgreSQL
+  free of this limit.
+
+## Remaining work, written when the session stopped — 2026-12-14
+
+The session stopped at the owner's request after the 2026-12-13 release
+(`e47fe68`, pushed to GitHub, GitLab and codefloe). The tree was clean at that point.
+The entries below include follow-up checks from 2026-12-15.
+
+**Release follow-up (agent can do, owner asked to stop)**
+
+1. [x] Checked 2026-12-15. All 11 jobs in [repository gates
+   49176788932](https://github.com/fhir-rust/fhir-rust/actions/runs/49176788932)
+   passed on `e47fe68`. All nine workflows on `404a4ce` also passed.
+2. Create GitHub Releases for the seven tags (`fhir-sqlite-v0.6.13`,
+   `fhir-postgresql-v0.6.11`, `fhir-mysql-v0.6.11`, `fhir-mariadb-v0.6.11`,
+   `fhir-mssql-v0.6.12`, `fhir-oracle-v0.6.10`, `fhir-axum-v0.4.4`) — outward-facing,
+   ask first.
+3. [x] Ran tutorial 1 twice on 2026-12-15 with the crates.io map and store
+   at 0.6.13. Cargo initially selected 0.6.12 under the local age policy.
+   With the override scoped to the scratch crate, the fresh 0.6.13 run
+   installed 9,645 statements, the second installed zero, and history
+   reached v4. All three inspection queries matched the page.
+4. Deploy the site: `fhir-rust.github.io/` is synced in the tree, not deployed.
+5. [x] Ran all six release store suites locally on 2026-12-15. The 109
+   unit and 495 integration tests passed, including L15a on each engine.
+   Integration counts were SQLite (104), PostgreSQL 19 (82), MySQL 8.4 (85),
+   MariaDB 11.4 (83), Azure SQL Edge (68) and Oracle Free 23 (73). MySQL and
+   MariaDB each ignored one `cell_text` doctest. The updated `mssql_store`
+   module also passed all 16 tests on Edge, including the new F-166 case.
+   The hosted SQL Server 2022 run predates that case.
+
+**Needs the owner**
+
+6. **Codeberg:** the `origin` push URL for Codeberg fails ("Cannot find
+   repository"). Create the repository or remove the push URL.
+7. **F-176 (Medium, open) — review the severity**, which was the agent's
+   judgment and let the release pass §4.6. Gaps in the required-binding check
+   (`V9.4b`): R5 `Condition.clinicalStatus`/`.verificationStatus` and
+   AllergyIntolerance status bindings are unchecked because the R5 package lacks
+   the terminology.hl7.org code systems (bundle `hl7.terminology` into the
+   generator's inputs to close it); unenumerable sets (BCP-47, MIME, ISO 4217,
+   UCUM, filtered sets); contained, inline and spilled content; text-only
+   `CodeableConcept`; no database-level `M3.7` CHECK backs the shredder.
+8. Open owner decisions: F-167, F-168, F-169, F-174, F-175, F-176; deleted ids
+   under `expected_version = 0`; `fhir/` T50. See `spec/databases/audit.md`.
+9. [x] Verified the first hosted run of all three gates below.
+
 ## Tutorials 2 to 5 run as written — 2026-12-10, third session
 
 Local, uncommitted, unpushed. Each page was run against a `fhir-sqlite` 0.6.12
@@ -26,11 +89,8 @@ the entries that follow.
 
 **Needs the owner first**
 
-1. **Commit and push the tree.** Then watch the first hosted run of the three
-   new or changed gates in `gates.yml`: `check-doc-links.sh` (new),
-   `check-tutorial-runs.sh` (now also tutorials 3, 4, 5 and the example),
-   `check-tutorial-server.sh` (new; needs port 5150 free and adds an
-   `fhir-axum` build to the `doc-examples` job). None has run hosted.
+1. [x] The relative-link, tutorial program and HTTP tutorial steps all
+   passed on `b3cb785` in [run 48754099904](https://github.com/fhir-rust/fhir-rust/actions/runs/48754099904).
 2. ~~**Publish six unreleased bumps**~~ — **done 2026-12-13**: 19 crates
    published from a clean worktree at `b0195fc`, in dependency order, none
    failed; seven signed tags (`fhir-sqlite-v0.6.13`, `fhir-postgresql-v0.6.11`,
@@ -114,8 +174,8 @@ the entries that follow.
     HTTP) passed live against the port's own `scripts/db.sh` container with
     the unreleased `fhir-postgresql` 0.6.11 mounted. The concurrency,
     `$export` and slow-client probes are still SQLite-only.
-12. Continue the requirement sweep: 120 core ids have no matrix row; next are
-    `O10.4`, `P6.2d`–`P6.2i`, `M3.12`–`M3.14`, `PR12.4`, `X15.10`.
+12. [~] Added matrix rows for `O10.4` through `O10.4e` and `P6.2d`–`P6.2i`
+    on 2026-12-15. Next are `M3.12`–`M3.14`, `PR12.4` and `X15.10`.
 13. ~~Measure `fhir-axum`'s start-up in a release build~~ — 2026-12-11: 1.59,
     1.35 and 1.36 s from launch to the first `/metadata` answer, SQLite
     backend, tutorial 1's database, this machine; binary 19.2 MB. The 45 s
@@ -155,9 +215,9 @@ on the final tree.
 - [ ] Owner decisions: **F-167** (add the `CHECK`, a six-port migration, or
       amend `M3.8`), **F-168** (amend `P6.5` or build lenient handling),
       **F-169** (build the modes and counters or reduce `PR12.6`).
-- [ ] `v_num` as `TEXT` on SQLite makes hand-written numeric comparisons on
-      extension values wrong without a `CAST`. Documented in tutorial 3; not
-      yet checked whether `M14.11` covers `v_num` or only named columns.
+- [x] Checked SQLite `v_num` and documented the required `CAST` in
+      tutorial 3. The scope of `M14.11` remains an owner decision
+      ([F-175](spec/databases/audit.md#f-175)).
 - [x] **New [tutorial 7](doc/tutorial-07-http-server.md)**: no page took a
       newcomer from nothing to a first HTTP request, and none said how to get
       a token. Written from a run against `fhir-axum` 0.4.3, then re-run as
@@ -167,8 +227,8 @@ on the final tree.
       installed (seen in the run above). Fixed in the library, in the
       unreleased `fhir-sqlite` 0.6.13: `installed_checksum` answers
       `Ok(None)` without creating the file. Mutation-verified test.
-- [ ] `fhir-axum` took about 45 s from start to listening in a debug build
-      with one version installed (three maps loaded). Not measured in release.
+- [x] Measured `fhir-axum` startup in release mode on 2026-12-11
+      (item 13 above).
 - [x] `fhir-sqlite` on Rust 1.98: `cargo test --workspace --locked` passed
       locally 2026-12-10 (store crate 35 unit + 101 integration, 0 failed).
       See 1.99.1 below.
@@ -176,7 +236,7 @@ on the final tree.
       assembles the page's six blocks into the program it describes and runs
       it twice. Mutation-verified: with the `G2.5` guard disabled in
       `sqlite.rs` the script fails on the second run. Added to the
-      documentation job of `gates.yml`; not yet run hosted.
+      documentation job of `gates.yml`. Passed in hosted run 48754099904.
 - [x] `fhir-sqlite` on Rust 1.99.1: same result as 1.98 (35 + 101, 0 failed).
 - [x] **The README quick start is in the same gate** and runs twice.
 - [x] **`doc/examples.md` recipes run in sequence** against 0.6.12. Fixed in
@@ -186,9 +246,9 @@ on the final tree.
       crate; the multi-version recipe did not say it needs features.
 - [x] **F-170 (High): on SQLite a conditional create could replace another
       record and answer `Created`**, found by that run. Fixed in
-      `fhir-sqlite` 0.6.13 (bumped, **not published**), new requirement
+      `fhir-sqlite` 0.6.13 (published 2026-12-13), new requirement
       `H5.4e`, mutation-verified test. PostgreSQL already refused.
-      - [ ] Publish `fhir-sqlite` 0.6.13 (release checklist, then tag).
+      - [x] Published `fhir-sqlite` 0.6.13 and tagged on 2026-12-13.
             Local evidence on the final tree, 2026-12-11: fmt and clippy
             clean; `fhir-sqlite-store` 35 unit + 104 integration, 0 failed;
             `fhir-axum` full suite, 0 failed (PostgreSQL backend test
@@ -375,9 +435,10 @@ session's work was pushed and published on 2026-12-10 (`8a5099e`).
             `32e46cc` (pushed 2026-12-10; `fhir-mssql`, `fhir-oracle`,
             `fhir-mysql`, `fhir-mariadb`, `fhir-axum`, gates and the security
             audit green). Codeberg refused the SSH key again and is behind.
-      - [ ] `fhir-mssql`: the "statement N of M" report of a failed install
-            has no test now. It needs a raw connection in that suite to remove
-            the checksum row, as the MySQL and MariaDB tests do.
+      - [x] `fhir-mssql` failed-install report. Restored 2026-12-15
+            using the existing `exec_raw` helper. The new test passed on
+            Azure SQL Edge and detected a zero-based statement number.
+            See [F-166](spec/databases/audit.md#f-166).
       - [x] **Publish the five ports**, so that the tutorial's second run works
             from crates.io. *Done 2026-12-10: 16 crates published from a clean
             worktree at `ac70aa4`, in dependency order, none failed;
@@ -1230,7 +1291,7 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       `OperationOutcome` before reaching a handler, and verifying permit release
       on cancellation/abort); no reverse-proxy or socket-level load run.
       [Application defaults](fhir-axum/src/app.rs)
-- [~] **Run multilingual search through each store** (`L15a`, `F-103`). On
+- [x] **Run multilingual search through each store** (`L15a`, `F-103`). On
       2026-11-18 SQLite R5 returned all three synthetic IDs for the voiced kana
       query. On 2026-12-08, `l15a_multilingual_search_and_reconstruction`
       (kana NFC/NFD, Latin `Ærø`/`Muñoz`, Greek/Cyrillic/Han/Hangul, Turkish
@@ -1239,8 +1300,9 @@ Grouped by `plan.md` workstream. Order within a group is priority order.
       `search.rs`), live-verified and mutation-checked on SQLite (temporarily
       rewriting `sqlite_search.rs` `:exact` to use the folded `_norm` column
       failed on `family:exact=が` and restored cleanly to pass), and
-      compile-checked on the five server ports (live runs on those five
-      remain open).
+      compile-checked on the five server ports. On 2026-12-15 the named test
+      was confirmed green in all six [live jobs](spec/databases/conformance-matrix.md#hosted-ci)
+      at `404a4ce`, closing F-103.
       [Fixtures and expected results](spec/databases/locale-accent-folding.md)
 - [ ] **Verify the first regional profile requested by an adopter.** Record
       the implementation-guide package and version, base release, terminology

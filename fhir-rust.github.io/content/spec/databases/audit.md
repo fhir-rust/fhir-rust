@@ -199,7 +199,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-98](#f-98) | Medium | `scripts/check-published-match.sh` reports "ok" for a crate whose source has genuinely diverged from what it published, when the divergence is a workspace-inherited dependency requirement (`sha2.workspace = true` etc.) — its `--exclude Cargo.toml` comparison relies on `Cargo.toml.orig`, which preserves the unresolved `.workspace = true` reference rather than the literal version crates.io actually receives | **fixed** (closed by **F-102**, 2026-09-02) — originally found 2026-08-29 bumping `sha2`/`sha3` in `fhir-postgresql`/`fhir-sqlite`; fixed by adding `tomllib`-parsed normalized `Cargo.toml` comparison in `scripts/check-published-match.sh`, which immediately surfaced and closed twelve live violations (**F-102**) |
 | [F-99](#f-99) | Medium | `fhir-postgresql-store`'s `checkpoints_are_logged_on_their_own_target_without_phi` test (`tests/audit.rs`) fails reproducibly — 2/2 hosted runs — on the Dependabot PR bumping `deadpool-postgres` 0.14.1 → 0.14.2 (PR #59), while `main`'s own last five hosted runs of the same job are all green | **fixed** 2026-09-01 — the leading hypothesis at filing (a `deadpool-postgres` 0.14.2 regression) was directly ruled out by diffing the crate from the registry cache; the real mechanism is `tracing`'s global per-callsite interest cache, decided by whichever of the file's three call paths reaches `emit_checkpoint`'s callsite first with no subscriber active, starving a thread-local `set_default` guard on any later, parallel-running test. Fixed mechanism-agnostically: `tests/audit.rs` now installs one process-wide `tracing_subscriber::fmt` default via `set_global_default` behind a `OnceLock` in `test_store()`, rather than scoping a subscriber around one call in one test. See the full entry for the ruled-out coalescing theory and the verification run |
 | [F-89](#f-89) | Medium | The mysql/mariadb DDL test harness was unportable and **masked real errors**: it passed MariaDB's `--skip-ssl-verify-server-cert` to whatever client exists (Oracle's mysql 8 client rejects it), assumed a utf8mb4 default charset (the runner's client defaults utf8mb3 → ERROR 1253 on the collation probe), and on any early client exit reported the stdin `Broken pipe` instead of reading the client's stderr — hiding whatever the real failure was | **fixed** 2026-08-10 — client-flavor-gated TLS flag, explicit `--default-character-set=utf8mb4`, and EPIPE falls through to collect stderr, so the next failure names itself |
-| [F-103](#f-103) | Medium | L8 promised unchanged keys across CJK scripts. Live cross-script search coverage is incomplete. | **open** for L15a after correcting L8 |
+| [F-103](#f-103) | Medium | L8 promised unchanged keys across CJK scripts. | **closed** 2026-12-15 after correcting L8 and verifying L15a in six live jobs |
 | [F-104](#f-104) | Medium | Engine-native backup documentation lacks a repeatable store-level recovery drill. | SQLite has a regression test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle verified locally (T11.16). |
 | [F-105](#f-105) | **High** | `fhir-sqlite` `history_page` compared an RFC 3339 `since` as text against stored `YYYY-MM-DD HH:MM:SS.ffffff` stamps; `' ' < 'T'` dropped every version on the cutoff's own date | **fixed** 2026-11-26 — `since_cutoff` normalises; regression test mutation-verified |
 | [F-106](#f-106) | Medium | `fhir-sqlite` `get_versioned` read the body and the version in two lock acquisitions, pairing an older body with a newer version under concurrent writes (db:R4.5) | **fixed** 2026-11-26 — one snapshot (`read_current`); concurrency test fails the old code 2/2 |
@@ -245,6 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-177](#f-177) | Medium | Recursive ordinal paths can exceed the 255-byte columns in four ports. The MySQL shredder accepts a 258-byte path. | **open** (`M3.4a`, MySQL and MariaDB `M14.11`) |
 | [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **open**: stated in `V9.4b`; each part needs an owner decision (a schema migration for the `CHECK`, a terminology package for R5) |
 | [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) is not built for any column, and says nothing of the extension table's `v_num`. Searches stay correct by `CAST(… AS REAL)`, which cannot use an index. Tracked only as the port's T65 | **open**: a schema migration in one port; and a scope decision for `v_num` |
 | [F-174](#f-174) | Low | `fhir-axum` does not negotiate content: `Accept: application/fhir+xml` and `_format=xml` are answered `200` with JSON, a `text/plain` body is accepted, and a `PUT` whose body has no `id` is accepted. No `SV` requirement covers any of the three | **open**: each is a small refusal (`406`, `415`, `400`) that could turn away a client served today |
@@ -282,6 +283,7 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
+| [F-177](#f-177) | Test the encoded ordinal size at the storage boundary. MySQL and MariaDB require a shred-time refusal. The SQL Server and Oracle annexes differ on permitted depth. |
 | [F-176](#f-176) | Emitting `M3.7`'s `CHECK` is a schema migration in all six ports, like `M3.8`'s (**F-167**). Checking R5's terminology.hl7.org bindings needs that package as a generator input. Both are the owner's. |
 | [F-175](#f-175) | Building the sort columns changes every installed SQLite schema (`L12`) and the shared generator's map for one port only, which `X15.1` makes a design question rather than a patch. Whether `v_num` is in scope is the owner's. |
 | [F-174](#f-174) | `fhir-axum`'s specification says nothing on `Accept`, `Content-Type` or a `PUT` body without an id. Adding the refusals needs the requirement first, and a view on clients that send none of these headers correctly. |
@@ -291,7 +293,7 @@ own closures — every one of them contradicted the summary table above.*
 | [F-168](#f-168) | `P6.5` asks for lenient handling of unsupported search parameters and nothing provides it. Refusing is deliberate (`SV2.13`), so the likely fix is to the requirement, which is the owner's to amend. |
 | [F-167](#f-167) | The `CHECK` of `M3.8` would be a schema migration in all six ports. `shred` enforces the rule for every write the library makes. |
 | [F-160](#f-160) | `Decimal::numeric_cmp` provides the consistent explicit comparator in `fhir-core` 3.3.10; changing `PartialOrd` for `Decimal` breaks `model:R2.2a` and semver 3.x/4.x, so the trait change is held for a major-version owner decision. |
-| [F-103](#f-103) | The kana collision has local SQLite evidence. Each port still needs live-suite assertions. |
+| ~~[F-103](#f-103)~~ | Closed 2026-12-15. All six live jobs verified the kana collision, literal search and reconstruction. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
 | ~~F-49~~ | Closed 2026-08-06: every family's CI now lives at the repository root — `fhir-ci.yml`, `fhir-security.yml`, one `<port>-ci.yml` per port, `fhir-loco-ci.yml` (rewritten: the old file was loco-rs template boilerplate provisioning Redis/PostgreSQL this app never used), and a new `fhir-store-ci.yml` for the one family that never had CI anywhere. Each carries a paths filter and a `working-directory` default; artifact paths were re-rooted. The inert per-family CI files are deleted. Deliberately **not** consolidated: the six ports' `publish.yml` (publishing is owner-gated; their fictional crate lists are fixed, F-84) and `fhir/release.yml` (cargo-dist manages it; moot until a release is cut). Honesty note: no hosted run has executed yet — this host cannot run GitHub Actions — so the matrix keeps `~` until the first push turns them green. |
@@ -6230,8 +6232,14 @@ On 2026-12-08, `l15a_multilingual_search_and_reconstruction` (voiced/unvoiced
 kana NFC vs NFD, Latin `Ærø`/`Muñoz`, Greek/Cyrillic/Han/Hangul, Turkish `İ`/`ı`,
 `:exact` literal queries, and codepoint-exact reconstruction) was added across
 all six ports' store suites and live-verified + mutation-checked (`:exact`
-folded-key mutant fails) on SQLite; live runs against the five server engines
-remain open.
+folded-key mutant fails) on SQLite.
+
+**Closed 2026-12-15.** The [six hosted live jobs](conformance-matrix.md#hosted-ci)
+on `404a4ce` each record the named test passing on 2026-12-13, including
+SQL Server 2022. Each of the three kana spellings matched all three IDs by
+default and only its own ID with `family:exact`. Reads preserved the original
+code points. The fold itself has not changed. Only SQLite was mutation-tested
+for this case.
 
 ## F-104
 
@@ -7088,12 +7096,41 @@ before (`M14.22` on MySQL and MariaDB).
 | `fhir-mssql` | `init_is_a_no_op_for_the_same_artifact_and_refuses_another` passed against SQL Server 2022 in the hosted run on `32e46cc`, 2026-12-10 (`mssql_store` binary 68 of 68). Not run locally |
 | `fhir-oracle` | `integrity::writes_and_reads_that_cannot_apply_say_so`, which holds the rewritten assertions, passed against `gvenzl/oracle-free` in the hosted run on `32e46cc`, 2026-12-10 (73 of 73). Not run locally |
 
-**What remains.** In `fhir-mssql` the "statement N of M" report of a failed
-install lost its only test, because the collision that reached it no longer
-happens and that suite has no raw connection to arrange a schema without a
-checksum row. The matrix keeps `?` for both ports' `G2.5`: the no-op and the
-refusal are now tested there, and "effectively atomic" at full scale is not
+**Diagnostic coverage restored 2026-12-15.** In `fhir-mssql` a second
+`init` no longer exercises the failed-install report when a checksum exists.
+The store already exposes `exec_raw`. The new test removes the checksum
+from its own schema, retries and checks the failing statement number,
+total, DDL and absence of a completion marker. It passed on Azure SQL Edge
+(statement 2 of 134) and failed when the diagnostic used zero-based
+numbering. The new case has yet to run on SQL Server 2022. Full-scale
+install atomicity remains unverified for SQL Server and Oracle
 (`M14.27`, `M14.18`).
+
+## F-177
+
+**Recursive ordinal paths can exceed the column width.** Medium, open.
+Found 2026-12-15 while checking tutorial 3 against the generated DDL.
+
+The MySQL and MariaDB annexes (`M14.11`) require the shredder to refuse
+an ordinal image over 255 bytes and name its resource and path. The
+shared `push_ord` checks each array index for `i16` overflow. Every index
+can fit while the whole path exceeds the limit. The `U12a` check covers
+attachment paths, a different column.
+
+Reproduced in memory with the bundled R5 `fhir-mysql-map` 0.6.11. Construct
+a `QuestionnaireResponse` with status `completed`, questionnaire
+`http://example.test/q`, id `q`, and one `item` at each level. Give each
+item a distinct `linkId` and omit extensions. Pass the JSON value to
+`shred`, take the longest row's `ords` and count the bytes of its
+comma-separated decimal values enclosed in braces, as `fmt_ords` does.
+At 84, 85 and 86 levels the lengths were 252, 255 and 258 bytes.
+All three passed shredding.
+
+MySQL, MariaDB and SQL Server emit `VARBINARY(255)`. Oracle emits
+`RAW(255)` despite `M14.14` requiring unbounded depth. SQL Server's
+`M14.14` acknowledges the byte limit. No oversized database write was
+attempted, so the driver and engine outcomes remain unverified. SQLite's
+`TEXT` and PostgreSQL's `smallint[]` have no such 255-byte limit.
 
 ## F-176
 
