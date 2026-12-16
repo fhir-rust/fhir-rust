@@ -54,6 +54,32 @@ dialect annex for what works. Nothing here speaks for a port.
   synthetic given names in order with the array subscript query.
 - [x] Confirmed F-103 in all six hosted live jobs and updated the
   [matrix](spec/databases/conformance-matrix.md#hosted-ci).
+- [x] Cross-port conformance gate, Oracle `U6`/`U8` source confirmation, and
+  6-port live parity (`P6.2g`, `M3.12`, `X15.6`, `X15.10`, `X15.11`, `T11.8`):
+  - Added [`scripts/check-cross-port-conformance.sh`](scripts/check-cross-port-conformance.sh)
+    and wired it into `.github/workflows/gates.yml` (`X15.3`–`X15.5`, `X15.10`,
+    `X15.11`, `X15.12`): shreds 158 R3/R4/R5 resources across all six map crates,
+    strips and checks 5,154 `U1`–`U5` adjunct cells, verifies identical logical
+    rows and cross-port reconstruction (`T11.10` mutation-verified).
+  - Implemented `U6` source confirmation (`confirm_source_eq` via
+    `DBMS_LOB.COMPARE`, splitting `>3,000`-byte strings across `TO_CLOB(:n)`
+    chunks) on every Oracle `_h` digest equality predicate (`oracle_search.rs`),
+    live-verified against Oracle Free 23 (`23/23` `search::` + `integrity::`
+    tests passed, 0 failed) and mutation-verified (`T11.10`/`U8`: bypassing
+    `confirm_source_eq` leaked `"bob"` on `family:exact`).
+  - Added and live-verified `P6.2g` (`escaped_separators_are_literal` across pg,
+    mysql, mariadb, mssql, oracle alongside sqlite), `M3.12`
+    (`primitive_extensions_and_null_padded_arrays_survive_a_round_trip` on
+    mysql, mariadb, mssql alongside pg, sqlite, oracle), and `X15.11` + `T11.8`
+    external foreign chain verification and single-column per-algorithm tamper
+    isolation across all six stores (`sqlite` 35 lib + 1 integration; pg 4/4;
+    mysql 3/3 on MySQL 8.4; mariadb 3/3 on MariaDB 11.4; mssql 3/3 on Azure SQL
+    Edge `FHIR_MSSQL_PORT=21433`; oracle 23/23 on Oracle Free 23).
+  - Updated [`fhir-sqlite/spec/14-sqlite-dialect.md`](fhir-sqlite/spec/14-sqlite-dialect.md),
+    [`fhir-mysql/spec/14-mysql-dialect.md`](fhir-mysql/spec/14-mysql-dialect.md), and
+    [`fhir-mariadb/spec/14-mariadb-dialect.md`](fhir-mariadb/spec/14-mariadb-dialect.md)
+    to satisfy all 12 `X15.6` checklist items and match `ddl.rs`, plus added
+    `FHIR_MSSQL_PORT` configurability to [`fhir-mssql/scripts/db.sh`](fhir-mssql/scripts/db.sh).
 - [x] [F-177](spec/databases/audit.md#f-177). Tested 255 and 256/258 bytes,
   negative ordinals and multi-digit indices (`gen/tests/main/ords_bound.rs`
   across all six ports, mutation-checked). Enforced `ddl::ORDS_MAX_BYTES = Some(255)`

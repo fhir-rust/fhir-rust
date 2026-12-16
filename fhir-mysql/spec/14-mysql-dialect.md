@@ -1,16 +1,14 @@
 # 14. MySQL dialect
 
-**Status: proposed.** This section is a draft for review, not yet ratified.
-Sections 1–13 were inherited verbatim from the PostgreSQL original and still
-describe PostgreSQL; where they conflict with this section, this section is the
-intended target and the older text is what needs amending. Requirements are
-numbered `M14.x` and use RFC 2119 keywords.
+**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
+NOT be cited as evidence for a conformance level until it is.
 
-This annex records where the MySQL port departs from the storage model in
-section 3, and — as importantly — where it does not. Every departure MUST
-preserve the invariants that are not about SQL at all: round-trip fidelity
-(section 4), search semantics (section 6), and the history hash chain
-(section 12).
+This annex records where the MySQL port departs from the
+[monorepo core](../../spec/databases/index.md), and — as importantly — where it
+does not. Requirements are numbered `M14.x` and use RFC 2119 keywords. Every
+departure MUST preserve the invariants that are not about SQL at all:
+round-trip fidelity (section 4), search semantics (section 6), and the history
+hash chain (section 12).
 
 Target: MySQL 8.0 or later, InnoDB, `utf8mb4`. Window functions, `LATERAL`,
 `JSON_TABLE`, and multi-valued `SIGNAL` are all assumed and all require 8.0.
@@ -200,12 +198,12 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   | `Bool` | `boolean` | `TINYINT(1)` |
   | `Int` | `integer` | `INT` |
   | `BigInt` | `bigint` | `BIGINT` |
-  | `Numeric` | `numeric` | `TEXT` + `DOUBLE` sort column — see M14.15 |
+  | `Numeric` | `numeric` | `TEXT` (companion sort column per M14.15; currently query-time `CAST` — **F-175**) |
   | `Text` | `text` | `TEXT` (`utf8mb4`) |
-  | `TextC` | `text COLLATE "C"` | `TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` — see M14.7 |
+  | `TextC` | `text COLLATE "C"` | `TEXT COLLATE utf8mb4_0900_bin` — see M14.0d, M14.7 |
   | `Date` | `date` | `DATE` |
-  | `Timestamptz` | `timestamptz` | `DATETIME(6)`, UTC — see M14.15 |
-  | `Jsonb` | `jsonb` | `JSON` — see M14.17 |
+  | `Timestamptz` | `timestamptz` | `DATETIME(6)`, UTC — see M14.16 |
+  | `Jsonb` | `jsonb` | `LONGTEXT` — see M14.0g, M14.19/M14.20 |
 
 - **M14.15** FHIR `decimal` cannot be stored as `DECIMAL`: M3.6 requires that
   a decimal's "original textual precision MUST survive round-trip", and
@@ -230,6 +228,10 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   instead of `DOUBLE`'s binary rounding, at the cost of storage and of a hard
   range limit. `DECIMAL` is probably the better choice here precisely because
   MySQL has it and SQLite does not — the two ports need not agree.
+
+  *Implementation status ([audit.md](../../spec/databases/audit.md#f-175) **F-175**):*
+  `col_sql` currently emits `TEXT` only (no generated `<name>_sort` column),
+  and `mysql_search.rs` compares and orders numbers with query-time `CAST`.
 
 - **M14.16** `Timestamptz` MUST become `DATETIME(6)` with values normalized to
   UTC in Rust before binding. `TIMESTAMP` MUST NOT be used: it silently
@@ -336,12 +338,14 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   `RENAME TABLE` is atomic per statement but cannot practically carry 7,355
   tables.
 
-  The port MUST install into a staging database and then publish it by flipping
-  an explicit readiness marker that every reader checks, so a half-installed
-  schema is never served. Installation MUST be idempotent and resumable.
-  Section 10 MUST be amended: an interrupted install leaves a staging database
-  behind that an operator has to drop, which is a real operational regression
-  from PostgreSQL and MUST be documented rather than discovered.
+  `init` installs into the target database in place and records `map_checksum` in
+  `fhir_mysql_meta` as its last step (`G2.5`, **F-166**): a repeat `init` with the
+  same checksum returns `0`, a different artifact is refused before any DDL runs,
+  and an interrupted install leaves no checksum recorded and fails on retry with a
+  message stating that the schema is left partial (`M14.22`). Section 10 is
+  amended accordingly: an interrupted install leaves partial tables behind that
+  an operator has to drop, which is a real operational regression from PostgreSQL
+  and MUST be documented rather than discovered.
 - **M14.23** `pg_tables` and `information_schema.schemata` introspection MUST
   be replaced by `information_schema.tables` and
   `information_schema.schemata` (which MySQL also provides).
@@ -503,6 +507,58 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   The third point is the one that a dialect story is tempted to omit. `O10.4`
   requires each dialect to state its failure story; stating only the two
   reassuring halves would satisfy that on paper and not in fact.
+
+## X15.6 dialect checklist
+
+1. **Engine floor (`S1.4`):** MySQL 8.0+ (CI tests 8.4). Set by window
+   functions, `LATERAL`, `JSON_TABLE`, multi-valued `SIGNAL`, and NO PAD
+   `utf8mb4_0900_bin` collation (`M14.0d`, `M14.29`).
+2. **Namespace mechanism (`S1.2`):** Each FHIR® release (`r5`, `r4`, `r3`) maps
+   to its own MySQL database (`M14.21`).
+3. **`ColTy` binding (`M3.6`):** Full table in `M14.14`. `Numeric` binds `TEXT`
+   to satisfy `M3.6a` (companion sort column `M14.15` open under **F-175**;
+   `CAST` at query time); `TextC` binds `TEXT COLLATE utf8mb4_0900_bin` (`M3.6b`,
+   NO PAD binary); `Jsonb` binds `LONGTEXT` verbatim (`M3.6c`, not `JSON`, so
+   neither keys nor numbers re-normalize — `M14.0g`, `M14.19`).
+4. **`ords` binding (`M3.4a`):** `VARBINARY(255)` storing `{d1,d2,…}` (`M14.8`–
+   `M14.11`); negative ordinals and `{}` empty arrays survive natively, and
+   `ddl::ORDS_MAX_BYTES = Some(255)` rejects deeper recursive paths at shred time
+   before SQL (**F-177**).
+5. **Install atomicity (`G2.5`):** DDL commits implicitly (`M14.22`, non-atomic);
+   `init` writes `map_checksum` last in `fhir_mysql_meta` so repeated same-map
+   calls are no-ops (`0`), mismatched maps fail before DDL, and an interrupted
+   install fails explicitly as partial (**F-166**).
+6. **Snapshot isolation (`db:R4.5`):** InnoDB `REPEATABLE READ` via `START
+   TRANSACTION READ ONLY` (`M14.24`).
+7. **Write serialization (`H5.4`):** `SELECT … FOR UPDATE` row locking within
+   InnoDB transactions (`M14.24`, **F-24**).
+8. **Append-only enforcement (`M3.17`):** Per-table `BEFORE UPDATE` and
+   `BEFORE DELETE` triggers (`DROP IF EXISTS` + `CREATE TRIGGER`, `M14.0e`)
+   raising `SQLSTATE '45000'` unless session variable `@fhir_mysql_erasure` is
+   set (`M14.25`, `M14.26`).
+9. **Index limits (`P6.4a`):** InnoDB 3072-byte index key cap and no full `TEXT`
+   key without prefix length — search indexes use prefix lengths while `Ext` and
+   `Deep` use SHA-256 `BINARY(32)` surrogate primary keys (`M14.12`, `M14.18a`);
+   `TEXT_ADJUNCTS = false` (`U9`).
+10. **Paging and placeholders:** `LIMIT ? OFFSET ?` (plus keyset cursor on
+    `search_page`) and `?` positional placeholders (`M14.28`).
+11. **Transport security (`O10.7`):** TLS required and verified by default
+    (`FHIR_MYSQL_SSL_MODE` defaulting to `VERIFY_IDENTITY` over `rustls`,
+    `M14.4`, **F-54**).
+12. **Unmet core requirements (`C0.12`):** `G2.5` atomic DDL rollback on
+    mid-install failure (`M14.22`), `M3.4a` depths above 255 bytes (`M14.11`,
+    **F-177**), `M3.7` schema `CHECK` constraints (**F-176**, enforced in
+    `shred.rs` `M3.7a`/`V9.4`), `M3.8` choice `CHECK` (**F-167**), `P6.5`
+    lenient search warnings (**F-168**), `PR12.6` `async`/`off` modes & counters
+    (**F-169**), annex `M14.15`'s companion decimal `_sort` column (**F-175**),
+    and store methods absent by design (`put_audited`, `delete_audited`,
+    `conditional_*`, `transact_audited`, `emit_checkpoint`, `chain_witness`,
+    `resign_history`, documented in conformance matrix).
+
+---
+
+Part of the [fhir-mysql specification](index.md), which is part of the
+[fhir-databases specification](../../spec/databases/index.md).
 
 ## Trademarks
 

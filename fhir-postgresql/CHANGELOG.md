@@ -2,6 +2,14 @@
 
 ## 0.6.12 — unreleased
 
+- **Tests (`P6.2g`, `X15.10`, `X15.11`, `T11.8`):** added
+  `search_semantics::escaped_separators_are_literal` and
+  `chain_portability::foreign_verifier_checks_keyed_mac_and_isolates_each_algorithm`
+  (recomputing canonical SHA-256, SHA3-256, and keyed HMAC-SHA-256 from exported
+  columns and isolating single-column tampering across all three layers; 4/4
+  targeted live PostgreSQL 19 tests passed), and included `fhir-postgresql` in
+  `scripts/check-cross-port-conformance.sh`.
+
 - **Shared `ords` capacity support (`M3.4a`, **F-177**).** Shared
   `shred.rs` adds `ords_byte_len` and `ddl::ORDS_MAX_BYTES`; PostgreSQL sets
   `ORDS_MAX_BYTES = None` because `"ords"` is `smallint[]`, keeping PostgreSQL

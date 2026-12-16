@@ -139,19 +139,25 @@ were diverging, and its absence is why they did.
   sharpest test of whether the canonicalization is genuinely shared — a chain is
   a fixed point that either reproduces or does not.
 
-  This holds as of **F-07**: `fhir-postgresql` was the last port deriving its
-  pre-image from `jsonb` and the only one without `map/src/canon.rs`. All six now
-  share it, and `chain_portability.rs` recomputes a PostgreSQL chain from the
-  exported row columns alone ([`audit.md`](audit.md) **F-07**, fixed).
+  This holds across all six ports as of **F-07**: `fhir-postgresql` was the last
+  port deriving its pre-image from `jsonb` and the only one without
+  `map/src/canon.rs`. All six now share it, `scripts/check-cross-port-conformance.sh`
+  verifies identical canonical chain preimages across all six map crates, and
+  each port's store suite (`chain_portability.rs`, `sqlite_store.rs`,
+  `mysql_store.rs`, `mariadb_store.rs`, `mssql_store.rs`, `integrity.rs`)
+  recomputes SHA-256, SHA3-256, and keyed HMAC-SHA-256 from exported raw history
+  rows live ([`audit.md`](audit.md) **F-07**, fixed).
 
 - **X15.12** A **cross-engine conformance test** SHOULD exist: shred a corpus
-  under two ports and diff the logical rows. `X15.1` is now tested and
-  CI-gated — `scripts/check-shared-core.sh` compares 100 files token-wise
-  across all six ports on every push (`gates.yml`; **F-10** fixed, **F-49**
-  first half closed). `X15.4`, `X15.5`, and `X15.10` remain untested across
-  ports, and the shred-a-corpus-under-two-ports diff this requirement asks
-  for does not exist yet. *(An earlier revision said nothing tested `X15.1`
-  either — stale since F-10 closed, **F-77**.)*
+  under two ports and diff the logical rows. Both `X15.1` and `X15.12` are now
+  tested and CI-gated in `gates.yml` — `scripts/check-shared-core.sh` compares
+  130 files token-wise across all six ports on every push (**F-10** fixed,
+  **F-49** closed), and `scripts/check-cross-port-conformance.sh` shreds 158
+  R3/R4/R5 corpus and edge fixtures across all six map crates, strips and checks
+  `U1`–`U5` adjunct columns, diffs logical rows, cross-reconstructs across ports,
+  and checks `X15.3`–`X15.5` and `X15.11` (`T11.10` mutation-verified). *(Earlier
+  revisions noted `X15.1` and `X15.4`/`X15.5`/`X15.10`/`X15.12` as untested —
+  closed.)*
 
 ---
 

@@ -1013,3 +1013,51 @@ async fn l15a_multilingual_search_and_reconstruction() {
     }
     s.drop_schema().await.expect("drop");
 }
+
+/// `P6.2g`: `\|`, `\$`, and `\\` stand for the literal character rather than
+/// acting as separators or escape prefixes.
+#[tokio::test]
+async fn escaped_separators_are_literal() {
+    let patient = |id: &str, system: &str, value: &str, family: &str| {
+        json!({
+            "resourceType": "Patient",
+            "id": id,
+            "identifier": [{"system": system, "value": value}],
+            "name": [{"family": family}]
+        })
+    };
+    let docs = [
+        patient("pipe", "http://s", "a|b", "A|B"),
+        patient("slash", r"http://s\", "b", "C$D"),
+        patient("plain", "http://s", "a", "E"),
+        json!({
+            "resourceType": "Observation",
+            "id": "o",
+            "status": "final",
+            "code": {"text": "x"},
+            "valueQuantity": {"value": 5, "system": "http://u", "code": "m|g"}
+        }),
+    ];
+    let map = sampled("fhir_mysql_s_p62g", &["Patient", "Observation"]);
+    let Some(s) = installed(map, &docs).await else {
+        return;
+    };
+
+    for (rtype, param, query, want) in [
+        ("Patient", "identifier", r"http://s|a\|b", &["pipe"][..]),
+        ("Patient", "identifier", r"a\|b", &["pipe"]),
+        ("Patient", "identifier", r"http://s\\|b", &["slash"]),
+        ("Patient", "identifier", r"http://s\\|", &["slash"]),
+        ("Patient", "identifier", r"http://s|a", &["plain"]),
+        ("Patient", "identifier", r"a\|b,a", &["pipe", "plain"]),
+        ("Patient", "family", r"A\|B", &["pipe"]),
+        ("Patient", "family:contains", r"A\|B", &["pipe"]),
+        ("Patient", "family", r"C\$D", &["slash"]),
+        ("Observation", "value-quantity", r"5|http://u|m\|g", &["o"]),
+    ] {
+        let mut found = ids(&s, rtype, param, query).await;
+        found.sort();
+        assert_eq!(found, want, "{rtype}?{param}={query}");
+    }
+    s.drop_schema().await.expect("drop");
+}

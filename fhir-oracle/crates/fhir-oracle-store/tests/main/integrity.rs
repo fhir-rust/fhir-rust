@@ -602,3 +602,114 @@ async fn ordinal_path_255_fits_and_256_fails_before_sql() {
             .is_empty()
     );
 }
+
+/// `X15.11` + `T11.8`: a foreign verifier reading only the raw history table
+/// over `oracle::Connection` recomputes SHA-256, SHA3-256, and HMAC-SHA-256,
+/// and single-column tampering on `row_hash`, `row_hash_sha3`, or `row_mac` is
+/// isolated by algorithm.
+#[tokio::test]
+async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
+    let Some(_base) = installed(&["Patient"]).await else {
+        return;
+    };
+    let signed = keyed("11").await;
+    put(&signed, &patient("p1", "Ámélie")).await;
+    put(&signed, &patient("p1", "Zoë")).await;
+    put(&signed, &patient("p2", "Plain")).await;
+
+    let conn = raw();
+    type HistRow = (
+        String,
+        i64,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<String>,
+    );
+    let rows: Vec<HistRow> = conn
+        .query_as::<HistRow>(
+            "SELECT \"id\", \"version_id\", \
+                    TO_CHAR(\"last_updated\", 'YYYY-MM-DD\"T\"HH24:MI:SS.FF6'), \
+                    \"op\", \"resource\", \"actor\", \"row_hash\", \"row_hash_sha3\", \"row_mac\" \
+             FROM \"R5\".\"patient_history\" ORDER BY \"id\", \"version_id\"",
+            &[],
+        )
+        .expect("query raw history")
+        .collect::<Result<_, _>>()
+        .expect("collect raw history");
+    assert_eq!(rows.len(), 3);
+
+    let key = ChainKey::from_hex("k1", &"11".repeat(32)).expect("key");
+    let (mut prev_id, mut prior_256, mut prior_3) =
+        (String::new(), None::<Vec<u8>>, None::<Vec<u8>>);
+    let mut v2_saved: Option<(Vec<u8>, Vec<u8>, String)> = None;
+    for (id, version_id, ts, op, resource, actor, row_hash, row_sha3, row_mac) in &rows {
+        if id != &prev_id {
+            prev_id.clone_from(id);
+            prior_256 = None;
+            prior_3 = None;
+        }
+        let canon = resource.as_deref().map(|stored| {
+            let v: Value = serde_json::from_str(stored).expect("history json");
+            fhir_oracle_map::canon::canonicalize(&v)
+        });
+        let pre =
+            fhir_oracle_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), actor);
+        let (want_256, want_3) =
+            fhir_oracle_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
+        let want_mac = fhir_oracle_store::chain::mac(&key, prior_256.as_deref(), &pre);
+        assert_eq!(row_hash.as_deref(), Some(want_256.as_slice()));
+        assert_eq!(row_sha3.as_deref(), Some(want_3.as_slice()));
+        assert_eq!(row_mac.as_deref(), Some(want_mac.as_str()));
+        if id == "p1" && *version_id == 2 {
+            v2_saved = Some((want_256.clone(), want_3.clone(), want_mac));
+        }
+        prior_256 = Some(want_256);
+        prior_3 = Some(want_3);
+    }
+    let (orig_256, orig_3, orig_mac) = v2_saved.expect("p1 v2");
+
+    let zero_hex = "00".repeat(32);
+    let bad_mac = format!("k1:{zero_hex}");
+    for (alg, set_clause) in [
+        ("sha256", format!("\"row_hash\" = HEXTORAW('{zero_hex}')")),
+        (
+            "sha3-256",
+            format!("\"row_hash_sha3\" = HEXTORAW('{zero_hex}')"),
+        ),
+        ("hmac-sha256", format!("\"row_mac\" = '{bad_mac}'")),
+    ] {
+        tamper(
+            &signed,
+            &format!(
+                "UPDATE \"R5\".\"patient_history\" SET {set_clause} \
+                 WHERE \"id\" = 'p1' AND \"version_id\" = 2"
+            ),
+        )
+        .await;
+        let got = breaks(&signed).await;
+        assert_eq!(got.len(), 1, "{alg}: {got:?}");
+        assert_eq!(got[0].0, "p1");
+        assert_eq!(got[0].1, 2);
+        assert_eq!(got[0].2, alg);
+
+        tamper(
+            &signed,
+            &format!(
+                "UPDATE \"R5\".\"patient_history\" \
+                 SET \"row_hash\" = HEXTORAW('{}'), \"row_hash_sha3\" = HEXTORAW('{}'), \"row_mac\" = '{}' \
+                 WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+                fhir_oracle_store::chain::hex_encode(&orig_256),
+                fhir_oracle_store::chain::hex_encode(&orig_3),
+                orig_mac
+            ),
+        )
+        .await;
+    }
+    assert!(breaks(&signed).await.is_empty());
+
+    signed.drop_schema().await.expect("drop");
+}

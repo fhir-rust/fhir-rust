@@ -30,7 +30,7 @@ set -euo pipefail
 # (spec M14.31).
 ENGINE="mssql"
 IMAGE="${FHIR_MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}"
-PORT="11433"
+PORT="${FHIR_MSSQL_PORT:-11433}"
 SA_PASSWORD="${FHIR_MSSQL_SA_PASSWORD:-Fhir-Mssql-Local-2026!}"
 ENV_VAR="FHIR_MSSQL_TEST_DSN"
 NAME="fhir-mssql-db"

@@ -7211,7 +7211,11 @@ The work was known as `fhir-sqlite/tasks.md` T65 and had no finding and no
 matrix row, which is why it read as satisfied.
 
 **Open.** A schema change in one port (`L12`, an `upgrade` path) and a
-decision whether `v_num` gets a companion as well.
+decision whether `v_num` gets a companion as well. *Note (2026-12-16):*
+`fhir-mysql` (`M14.15`) and `fhir-mariadb` (`M14.15`) carry the same open
+companion `<name>_sort` column requirement and currently cast `TEXT` at query
+time (`14-mysql-dialect.md` and `14-mariadb-dialect.md` `M14.14` tables
+reconciled to state `TEXT` rather than claiming an unemitted sort column).
 
 ## F-174
 

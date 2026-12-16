@@ -27,6 +27,17 @@
 
 ## 0.6.11 — unreleased
 
+- **Search (`U6`, `U8`):** `oracle_search.rs` now confirms every `<col>_h`
+  digest equality predicate against its source `CLOB` via `DBMS_LOB.COMPARE`
+  (`confirm_source_eq`, chunking strings above 3,000 UTF-8 bytes into `TO_CLOB`
+  concats and handling Oracle `NULL`/empty strings). Live-verified on Oracle Free
+  23 (`23/23` `search::` + `integrity::` tests passed, including
+  `digest_adjunct_collision_is_rejected_by_source_clob_confirmation` —
+  `T11.10`/`U8` mutation-verified — and `escaped_separators_are_literal`, plus
+  `integrity::foreign_verifier_recomputes_chain_and_isolates_each_algorithm`
+  covering `X15.11` and `T11.8`), and included `fhir-oracle` in
+  `scripts/check-cross-port-conformance.sh`.
+
 - **Enforce `M14.14` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
   Reconciled `M14.14` in `fhir-oracle/spec/14-oracle-dialect.md` with
   `M14.13`'s `"ords" RAW(255)` column, set `fhir-oracle-map::ddl::ORDS_MAX_BYTES = Some(255)`,

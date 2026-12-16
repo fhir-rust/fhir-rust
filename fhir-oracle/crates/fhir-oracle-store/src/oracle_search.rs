@@ -18,13 +18,13 @@
 //! `col_is_bool` lookup so `target_pred`'s `Token` branch binds `0`/`1`
 //! instead of text whenever the target column is `ColTy::Bool`.
 //!
-//! **Still unexercised by the live suite:** the digest-adjunct (`<col>_h`)
-//! equality path and its `U6` confirming comparison — neither test above
-//! reaches it, since fold-insensitive family search uses the bounded `_idx`
-//! companion and the boolean token search bypasses adjuncts entirely. `U6`'s
-//! `DBMS_LOB.COMPARE` confirmation step is also not implemented — see below.
-//! Do not cite this file's search correctness beyond exactly the two paths
-//! named above.
+//! **Source confirmation (`U6`):** every equality predicate against a digest
+//! adjunct (`<col>_h`) also confirms the value against the source column
+//! (`confirm_source_eq` via `DBMS_LOB.COMPARE` for `CLOB`s, splitting strings
+//! above 3,000 UTF-8 bytes across `TO_CLOB(:n)` chunks to avoid `ORA-01461`,
+//! and checking `IS NULL OR DBMS_LOB.GETLENGTH = 0` for empty strings).
+//! Live-verified against Oracle Free 23 in `tests/main/search.rs`, including
+//! simulated digest collisions (`digest_adjunct_collision_is_rejected_by_source_clob_confirmation`).
 //!
 //! Forked from the MySQL/SQL Server builders rather than shared with them:
 //! the ports are independent by design (M14.0a). What is genuinely different
@@ -52,13 +52,10 @@
 //!   function applied to the search term, so it only works when the digest
 //!   was written the same way — which it was, per `M14.26`, if the map this
 //!   query runs against is the one that shredded the data.
-//! - **`U6`'s confirming comparison is not implemented.** The spec requires a
-//!   digest hit be confirmed against the source `CLOB` with
-//!   `DBMS_LOB.COMPARE` before being trusted, because a 256-bit digest
-//!   collision is not impossible. This builder skips it — there is no live
-//!   engine to develop that call against, and getting `DBMS_LOB.COMPARE`'s
-//!   argument order or return-value convention wrong silently would be worse
-//!   than not calling it. Recorded as a known gap, not hidden.
+//! - **`U6` confirming comparison.** Every `<col>_h` digest hit is confirmed
+//!   against the source `CLOB` with `DBMS_LOB.COMPARE` (or `=` on bounded
+//!   columns), so a 256-bit digest collision cannot leak another patient's
+//!   record (`U8`).
 //! - **Numbers compare via `TO_NUMBER`, not a fixed-scale cast.** Oracle's
 //!   bare `NUMBER` (no declared precision/scale) does not normalize the way
 //!   SQL Server's `DECIMAL(38,10)` would (`M14.7`), so there is no SQL
@@ -474,10 +471,45 @@ fn col_is_clob(cols: &[fhir_oracle_map::model::Column], name: &str) -> bool {
     })
 }
 
+/// Confirm a digest-adjunct match against the source column (`U6`, `U8`).
+///
+/// For `CLOB` columns (`ColTy::Text`, `ColTy::Jsonb`), Oracle forbids `=`
+/// (`ORA-22848`) and rejects bound `VARCHAR2` values past 4,000 bytes
+/// (`ORA-01461`), so non-empty strings are chunked on UTF-8 boundaries
+/// (`<= 3000` bytes per `TO_CLOB(:n)` bind) and compared with
+/// `DBMS_LOB.COMPARE`. Empty strings normalize to `NULL` in Oracle, so `""`
+/// checks `IS NULL OR DBMS_LOB.GETLENGTH = 0`.
+fn confirm_source_eq(
+    alias: &str,
+    col: &str,
+    cols: &[fhir_oracle_map::model::Column],
+    val: &str,
+    binds: &mut Vec<Bind>,
+) -> String {
+    if !col_is_clob(cols, col) {
+        return format!("{alias}.{} = {}", quote_ident(col), bind_str(binds, val));
+    }
+    let col_q = format!("{alias}.{}", quote_ident(col));
+    if val.is_empty() {
+        return format!("({col_q} IS NULL OR DBMS_LOB.GETLENGTH({col_q}) = 0)");
+    }
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < val.len() {
+        let mut end = (start + 3000).min(val.len());
+        while !val.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(format!("TO_CLOB({})", bind_str(binds, &val[start..end])));
+        start = end;
+    }
+    format!("DBMS_LOB.COMPARE({col_q}, {}) = 0", chunks.join(" || "))
+}
+
 /// Compare a text column for equality on Oracle without raising `ORA-00932`:
-/// prefer the `RAW(32)` digest adjunct (`U2a`/`F-50`), fall back to
-/// `DBMS_LOB.COMPARE` when the column is an unindexed `CLOB`, or compare
-/// directly when the column is a bounded `VARCHAR2`.
+/// prefer the `RAW(32)` digest adjunct (`U2a`/`F-50`) conjoined with
+/// [`confirm_source_eq`] (`U6`), fall back to `DBMS_LOB.COMPARE` when the
+/// column is an unindexed `CLOB`, or compare directly when bounded.
 fn eq_text_col(
     alias: &str,
     col: &str,
@@ -488,16 +520,13 @@ fn eq_text_col(
 ) -> String {
     if let Some(h) = adjunct_for(adjuncts, col).and_then(|a| a.digest.as_deref()) {
         format!(
-            "{alias}.{} = {}",
+            "({alias}.{} = {} AND {})",
             quote_ident(h),
-            bind_bytes(binds, digest(val))
+            bind_bytes(binds, digest(val)),
+            confirm_source_eq(alias, col, cols, val, binds)
         )
     } else if col_is_clob(cols, col) {
-        format!(
-            "DBMS_LOB.COMPARE({alias}.{}, {}) = 0",
-            quote_ident(col),
-            bind_str(binds, val)
-        )
+        confirm_source_eq(alias, col, cols, val, binds)
     } else {
         format!("{alias}.{} = {}", quote_ident(col), bind_str(binds, val))
     }
@@ -512,19 +541,25 @@ fn in_text_col(
     vals: &[String],
     binds: &mut Vec<Bind>,
 ) -> String {
+    if vals.is_empty() {
+        return "1 = 0".to_string();
+    }
     if let Some(h) = adjunct_for(adjuncts, col).and_then(|a| a.digest.as_deref()) {
         let ins: Vec<String> = vals.iter().map(|v| bind_bytes(binds, digest(v))).collect();
-        format!("{alias}.{} IN ({})", quote_ident(h), ins.join(", "))
+        let confirms: Vec<String> = vals
+            .iter()
+            .map(|v| confirm_source_eq(alias, col, cols, v, binds))
+            .collect();
+        format!(
+            "({alias}.{} IN ({}) AND ({}))",
+            quote_ident(h),
+            ins.join(", "),
+            confirms.join(" OR ")
+        )
     } else if col_is_clob(cols, col) {
         let ors: Vec<String> = vals
             .iter()
-            .map(|v| {
-                format!(
-                    "DBMS_LOB.COMPARE({alias}.{}, {}) = 0",
-                    quote_ident(col),
-                    bind_str(binds, v)
-                )
-            })
+            .map(|v| confirm_source_eq(alias, col, cols, v, binds))
             .collect();
         format!("({})", ors.join(" OR "))
     } else {
@@ -640,7 +675,11 @@ fn target_pred(
                             )));
                         };
                         let hc = format!("«c».{}", quote_ident(h));
-                        Ok(format!("{hc} = {}", bind_bytes(binds, digest(value))))
+                        Ok(format!(
+                            "({hc} = {} AND {})",
+                            bind_bytes(binds, digest(value)),
+                            confirm_source_eq("«c»", col, cols, value, binds)
+                        ))
                     }
                     Some("contains") => Err(StoreError::Unsupported(
                         ":contains without a folded column is not supported on this engine \
@@ -664,7 +703,11 @@ fn target_pred(
                         )));
                     };
                     let hc = format!("«c».{}", quote_ident(h));
-                    Ok(format!("{hc} = {}", bind_bytes(binds, digest(value))))
+                    Ok(format!(
+                        "({hc} = {} AND {})",
+                        bind_bytes(binds, digest(value)),
+                        confirm_source_eq("«c»", col, cols, value, binds)
+                    ))
                 }
                 Some("contains") => Ok(format!(
                     "{nc} LIKE {} ESCAPE '\\'",
@@ -692,40 +735,35 @@ fn target_pred(
             // through the digest adjunct; a token target with no adjunct
             // cannot be searched on this engine at all.
             let code_h = adjunct_for(adjuncts, code).and_then(|a| a.digest.as_deref());
-            let eq = |binds: &mut Vec<Bind>, col_or_hash: &str, v: &str, is_hash: bool| {
-                if is_hash {
+            let eq = |binds: &mut Vec<Bind>, src_col: &str, hash_col: Option<&str>, v: &str| {
+                if let Some(h) = hash_col {
                     format!(
-                        "«c».{} = {}",
-                        quote_ident(col_or_hash),
-                        bind_bytes(binds, digest(v))
+                        "(«c».{} = {} AND {})",
+                        quote_ident(h),
+                        bind_bytes(binds, digest(v)),
+                        confirm_source_eq("«c»", src_col, cols, v, binds)
                     )
-                } else if col_is_bool(cols, col_or_hash) {
+                } else if col_is_bool(cols, src_col) {
                     // A bare boolean code (`Patient.active`) is `NUMBER(1)`,
                     // never text — Oracle refuses to implicitly convert the
                     // string "true"/"false" to a number (`ORA-01722`).
                     match bool_token_as_i64(v) {
                         Some(n) => {
-                            format!("«c».{} = {}", quote_ident(col_or_hash), bind_i64(binds, n))
+                            format!("«c».{} = {}", quote_ident(src_col), bind_i64(binds, n))
                         }
                         None => "1 = 0".to_string(),
                     }
                 } else {
-                    format!("«c».{} = {}", quote_ident(col_or_hash), bind_str(binds, v))
+                    format!("«c».{} = {}", quote_ident(src_col), bind_str(binds, v))
                 }
             };
             let parts = split_pipes(raw, 2);
             match parts.get(1).map(|cv| (parts[0].as_str(), cv.as_str())) {
-                None => match code_h {
-                    Some(h) => Ok(eq(binds, h, value, true)),
-                    None => Ok(eq(binds, code, value, false)),
-                },
+                None => Ok(eq(binds, code, code_h, value)),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
                         return if sys.is_empty() {
-                            Ok(match code_h {
-                                Some(h) => eq(binds, h, cv, true),
-                                None => eq(binds, code, cv, false),
-                            })
+                            Ok(eq(binds, code, code_h, cv))
                         } else {
                             Ok("1 = 0".to_string())
                         };
@@ -737,18 +775,12 @@ fn target_pred(
                             quote_ident(sys_h.unwrap_or(sys_col.as_str()))
                         )
                     } else {
-                        match sys_h {
-                            Some(h) => eq(binds, h, sys, true),
-                            None => eq(binds, sys_col, sys, false),
-                        }
+                        eq(binds, sys_col, sys_h, sys)
                     };
                     if cv.is_empty() {
                         Ok(sys_pred)
                     } else {
-                        let code_pred = match code_h {
-                            Some(h) => eq(binds, h, cv, true),
-                            None => eq(binds, code, cv, false),
-                        };
+                        let code_pred = eq(binds, code, code_h, cv);
                         Ok(format!("({sys_pred} AND {code_pred})"))
                     }
                 }
@@ -846,9 +878,10 @@ fn target_pred(
             let adj = adjunct_for(adjuncts, col);
             match adj.and_then(|a| a.digest.as_deref()) {
                 Some(h) => Ok(format!(
-                    "«c».{} = {}",
+                    "(«c».{} = {} AND {})",
                     quote_ident(h),
-                    bind_bytes(binds, digest(value))
+                    bind_bytes(binds, digest(value)),
+                    confirm_source_eq("«c»", col, cols, value, binds)
                 )),
                 None => Ok(format!(
                     "«c».{} = {}",
@@ -1022,5 +1055,101 @@ mod paging_tests {
         }
         build_search_sql(&map, rm, &[], 0, 0, &[], None).expect("zero is a valid page");
         build_search_sql(&map, rm, &[], 10, 20, &[], None).expect("a positive page");
+    }
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+
+    /// U6 / U8: every `_h` digest equality predicate conjoins a confirming
+    /// comparison against the source column (via chunked `TO_CLOB` for `CLOB`).
+    #[test]
+    fn digest_queries_always_confirm_against_source_column() {
+        let map = fhir_oracle_map::model::RelMap::bundled("r5").expect("bundled map");
+        let patient = &map.resources["Patient"];
+        let vs = &map.resources["ValueSet"];
+
+        let exact = build_search_sql(
+            &map,
+            patient,
+            &[("family:exact".into(), "Smith".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("exact");
+        assert!(exact.sql.contains("\"family_h\" ="), "{}", exact.sql);
+        assert!(
+            exact
+                .sql
+                .contains("DBMS_LOB.COMPARE(c0x.\"family\", TO_CLOB("),
+            "{}",
+            exact.sql
+        );
+
+        let token = build_search_sql(
+            &map,
+            patient,
+            &[("identifier".into(), "urn:s|1".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("token");
+        assert!(token.sql.contains("\"system_h\" ="), "{}", token.sql);
+        assert!(token.sql.contains("\"value_h\" ="), "{}", token.sql);
+        assert!(
+            token
+                .sql
+                .contains("DBMS_LOB.COMPARE(c0x.\"system\", TO_CLOB("),
+            "{}",
+            token.sql
+        );
+        assert!(
+            token
+                .sql
+                .contains("DBMS_LOB.COMPARE(c0x.\"value\", TO_CLOB("),
+            "{}",
+            token.sql
+        );
+
+        let uri = build_search_sql(
+            &map,
+            vs,
+            &[("url".into(), "http://example.org/vs".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("uri");
+        assert!(uri.sql.contains("\"url_h\" ="), "{}", uri.sql);
+        assert!(
+            uri.sql.contains("DBMS_LOB.COMPARE(p.\"url\", TO_CLOB("),
+            "{}",
+            uri.sql
+        );
+
+        // Strings longer than Oracle's 4,000-byte VARCHAR2 limit chunk cleanly on
+        // UTF-8 boundaries into concatenated `TO_CLOB(:n)` expressions.
+        let long_family = "é".repeat(2500);
+        let long_q = build_search_sql(
+            &map,
+            patient,
+            &[("family:exact".into(), long_family)],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("long exact");
+        assert!(
+            long_q.sql.contains("TO_CLOB(:2) || TO_CLOB(:3)"),
+            "{}",
+            long_q.sql
+        );
     }
 }

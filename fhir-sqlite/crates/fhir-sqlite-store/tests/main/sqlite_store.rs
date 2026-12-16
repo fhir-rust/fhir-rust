@@ -2999,3 +2999,153 @@ async fn transact_and_transact_audited_commit_atomically_and_roll_back_on_any_fa
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `X15.11` + `T11.8`: a foreign verifier reading only the raw history table
+/// over SQLite recomputes SHA-256, SHA3-256, and HMAC-SHA-256 independently,
+/// and single-column tampering on `row_hash`, `row_hash_sha3`, or `row_mac` is
+/// isolated by algorithm.
+#[tokio::test]
+async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
+    let Some((dir, store)) = fresh_keyed("foreign-chain-isolation", "r5", test_keys("ci")).await
+    else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::principal("clinician-1", "test");
+    store.put(&observation(), &audit).await.expect("v1");
+    let mut v2 = observation();
+    v2["status"] = serde_json::json!("amended");
+    store.put(&v2, &audit).await.expect("v2");
+    let mut obs2 = observation();
+    obs2["id"] = serde_json::json!("obs-2");
+    store.put(&obs2, &audit).await.expect("obs-2 v1");
+    let schema = store.schema().to_string();
+
+    let att = dir.join(format!("fhir-{schema}.sqlite"));
+    let conn = rusqlite::Connection::open(&att).expect("open raw sqlite");
+    let mut st = conn
+        .prepare(
+            "SELECT id, version_id, last_updated, op, resource, actor, row_hash, row_hash_sha3, row_mac \
+             FROM observation_history ORDER BY id, version_id",
+        )
+        .expect("prepare");
+    type HistRow = (
+        String,
+        i64,
+        String,
+        String,
+        Option<String>,
+        String,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<String>,
+    );
+    let rows: Vec<HistRow> = st
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+            ))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("collect");
+    assert_eq!(rows.len(), 3);
+
+    let key = fhir_sqlite_store::chain::ChainKey::from_hex("ci", &"4f".repeat(32)).expect("key");
+    let (mut prev_id, mut prior_256, mut prior_3) =
+        (String::new(), None::<Vec<u8>>, None::<Vec<u8>>);
+    let mut v2_saved: Option<(Vec<u8>, Vec<u8>, String)> = None;
+    for (id, version_id, ts, op, resource, actor, row_hash, row_sha3, row_mac) in &rows {
+        if id != &prev_id {
+            prev_id.clone_from(id);
+            prior_256 = None;
+            prior_3 = None;
+        }
+        let canon = resource.as_deref().map(|stored| {
+            let v: serde_json::Value = serde_json::from_str(stored).expect("history json");
+            fhir_sqlite_map::canon::canonicalize(&v)
+        });
+        let pre =
+            fhir_sqlite_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), actor);
+        let (want_256, want_3) =
+            fhir_sqlite_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
+        let want_mac = fhir_sqlite_store::chain::mac(&key, prior_256.as_deref(), &pre);
+        assert_eq!(row_hash.as_deref(), Some(want_256.as_slice()));
+        assert_eq!(row_sha3.as_deref(), Some(want_3.as_slice()));
+        assert_eq!(row_mac.as_deref(), Some(want_mac.as_str()));
+        if id == "obs-1" && *version_id == 2 {
+            v2_saved = Some((want_256.clone(), want_3.clone(), want_mac));
+        }
+        prior_256 = Some(want_256);
+        prior_3 = Some(want_3);
+    }
+    let (orig_256, orig_3, orig_mac) = v2_saved.expect("obs-1 v2");
+
+    let trg: String = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='observation_history' AND name LIKE '%upd%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("find update trigger");
+    conn.execute_batch(&format!("DROP TRIGGER \"{trg}\""))
+        .expect("drop update trigger");
+
+    let bad_mac = format!("ci:{}", "00".repeat(32));
+    for (alg, col_sql, bad_param) in [
+        (
+            "sha256",
+            "row_hash = ?1",
+            rusqlite::types::Value::Blob(vec![0u8; 32]),
+        ),
+        (
+            "sha3-256",
+            "row_hash_sha3 = ?1",
+            rusqlite::types::Value::Blob(vec![0u8; 32]),
+        ),
+        (
+            "hmac-sha256",
+            "row_mac = ?1",
+            rusqlite::types::Value::Text(bad_mac),
+        ),
+    ] {
+        conn.execute(
+            &format!(
+                "UPDATE observation_history SET {col_sql} WHERE id = 'obs-1' AND version_id = 2"
+            ),
+            [bad_param],
+        )
+        .expect("corrupt single column");
+        let breaks = store.verify_audit().await.expect("verify");
+        assert_eq!(breaks.len(), 1, "{alg}: {breaks:?}");
+        assert_eq!(breaks[0].id, "obs-1");
+        assert_eq!(breaks[0].version_id, 2);
+        assert_eq!(breaks[0].algorithm, alg);
+
+        conn.execute(
+            "UPDATE observation_history SET row_hash = ?1, row_hash_sha3 = ?2, row_mac = ?3 \
+             WHERE id = 'obs-1' AND version_id = 2",
+            rusqlite::params![&orig_256, &orig_3, &orig_mac],
+        )
+        .expect("restore row");
+    }
+    assert!(
+        store
+            .verify_audit()
+            .await
+            .expect("clean after restore")
+            .is_empty()
+    );
+
+    drop(st);
+    drop(conn);
+    store.drop_schema().await.expect("drop");
+    let _ = std::fs::remove_dir_all(&dir);
+}

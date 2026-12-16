@@ -962,3 +962,124 @@ async fn l15a_multilingual_search_and_reconstruction() {
     }
     store.drop_schema().await.expect("drop");
 }
+
+/// `U4a` / `U6` / `U8`: a simulated SHA-256 digest collision in `_h` must
+/// still be rejected by the source `CLOB` confirmation (`DBMS_LOB.COMPARE`),
+/// while reconstructing `"bob"` keeps the stored source values untouched (`U3`).
+#[tokio::test]
+async fn digest_adjunct_collision_is_rejected_by_source_clob_confirmation() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(
+        &store,
+        &json!({
+            "resourceType": "Patient",
+            "id": "ann",
+            "name": [{"family": "Ærø"}],
+            "identifier": [{"system": "urn:s", "value": "id-ann"}]
+        }),
+    )
+    .await;
+    put(
+        &store,
+        &json!({
+            "resourceType": "Patient",
+            "id": "bob",
+            "name": [{"family": "Brown"}],
+            "identifier": [{"system": "urn:s", "value": "id-bob"}]
+        }),
+    )
+    .await;
+
+    // Overwrite bob's indexed `RAW(32)` digest adjuncts with ann's digests,
+    // simulating a hash collision in `patient_name.family_h` and
+    // `patient_identifier.value_h`.
+    store
+        .exec_raw(
+            "UPDATE \"R5\".\"patient_name\" \
+             SET \"family_h\" = (SELECT \"family_h\" FROM \"R5\".\"patient_name\" WHERE \"rid\" = 'ann') \
+             WHERE \"rid\" = 'bob'",
+        )
+        .await
+        .expect("collide family_h");
+    store
+        .exec_raw(
+            "UPDATE \"R5\".\"patient_identifier\" \
+             SET \"value_h\" = (SELECT \"value_h\" FROM \"R5\".\"patient_identifier\" WHERE \"rid\" = 'ann'), \
+                 \"system_h\" = (SELECT \"system_h\" FROM \"R5\".\"patient_identifier\" WHERE \"rid\" = 'ann') \
+             WHERE \"rid\" = 'bob'",
+        )
+        .await
+        .expect("collide identifier digests");
+
+    assert_eq!(
+        ids(&store, "Patient", &[("family:exact", "Ærø")]).await,
+        ["ann"],
+        "family:exact must confirm against source CLOB, not trust _h alone"
+    );
+    assert_eq!(
+        ids(&store, "Patient", &[("identifier", "urn:s|id-ann")]).await,
+        ["ann"],
+        "token lookup must confirm against source CLOB, not trust _h alone"
+    );
+
+    let bob = store
+        .get("Patient", "bob")
+        .await
+        .expect("get bob")
+        .expect("bob present");
+    assert_eq!(bob["name"][0]["family"], "Brown");
+    assert_eq!(bob["identifier"][0]["value"], "id-bob");
+
+    store.drop_schema().await.expect("drop");
+}
+
+/// `P6.2g`: `\|`, `\$`, and `\\` stand for the literal character rather than
+/// acting as separators or escape prefixes.
+#[tokio::test]
+async fn escaped_separators_are_literal() {
+    let Some(store) = installed(&["Patient", "Observation"]).await else {
+        return;
+    };
+    let patient = |id: &str, system: &str, value: &str, family: &str| {
+        json!({
+            "resourceType": "Patient",
+            "id": id,
+            "identifier": [{"system": system, "value": value}],
+            "name": [{"family": family}]
+        })
+    };
+    for doc in [
+        patient("pipe", "http://s", "a|b", "A|B"),
+        patient("slash", r"http://s\", "b", "C$D"),
+        patient("plain", "http://s", "a", "E"),
+        json!({
+            "resourceType": "Observation",
+            "id": "o",
+            "status": "final",
+            "code": {"text": "x"},
+            "valueQuantity": {"value": 5, "system": "http://u", "code": "m|g"}
+        }),
+    ] {
+        put(&store, &doc).await;
+    }
+
+    for (rtype, param, query, want) in [
+        ("Patient", "identifier", r"http://s|a\|b", &["pipe"][..]),
+        ("Patient", "identifier", r"a\|b", &["pipe"]),
+        ("Patient", "identifier", r"http://s\\|b", &["slash"]),
+        ("Patient", "identifier", r"http://s\\|", &["slash"]),
+        ("Patient", "identifier", r"http://s|a", &["plain"]),
+        ("Patient", "identifier", r"a\|b,a", &["pipe", "plain"]),
+        ("Patient", "family", r"A\|B", &["pipe"]),
+        ("Patient", "family:contains", r"A\|B", &["pipe"]),
+        ("Patient", "family", r"C\$D", &["slash"]),
+        ("Observation", "value-quantity", r"5|http://u|m\|g", &["o"]),
+    ] {
+        let mut found = ids(&store, rtype, &[(param, query)]).await;
+        found.sort();
+        assert_eq!(found, want, "{rtype}?{param}={query}");
+    }
+    store.drop_schema().await.expect("drop");
+}

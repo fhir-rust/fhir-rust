@@ -14,6 +14,15 @@
 
 ## 0.6.12 — unreleased
 
+- **Tests & Spec (`P6.2g`, `M3.12`, `X15.6`, `X15.10`, `X15.11`, `T11.8`):**
+  added `search_semantics::escaped_separators_are_literal`,
+  `roundtrip_types::primitive_extensions_and_null_padded_arrays_survive_a_round_trip`,
+  and `mysql_store::foreign_verifier_recomputes_chain_and_isolates_each_algorithm`
+  (3/3 live on MySQL 8.4), included `fhir-mysql` in
+  `scripts/check-cross-port-conformance.sh`, and updated `spec/14-mysql-dialect.md`
+  to reconcile `M14.14`/`M14.15`/`M14.22` with `ddl.rs` and cover all 12
+  `X15.6` checklist items.
+
 - **Enforce `M14.11` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
   `fhir-mysql-map::ddl::ORDS_MAX_BYTES` is `Some(255)` matching `VARBINARY(255)`,
   and shared `shred.rs` refuses ordinal paths above 255 bytes before SQL,

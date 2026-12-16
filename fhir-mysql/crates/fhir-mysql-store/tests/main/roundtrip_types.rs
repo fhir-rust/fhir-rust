@@ -240,3 +240,35 @@ async fn a_resource_mixing_every_column_type_survives() {
     )
     .await;
 }
+
+/// `M3.12`: scalar `_field` primitive extensions and null-padded `_given`
+/// arrays round-trip without losing sparse slots or element ids.
+#[tokio::test]
+async fn primitive_extensions_and_null_padded_arrays_survive_a_round_trip() {
+    let Some(store) = fresh("fhir_mysql_rt_m312", &["Patient"]).await else {
+        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+        return;
+    };
+    let patient: Value = serde_json::from_str(
+        r#"{
+            "resourceType": "Patient",
+            "id": "m3-12",
+            "birthDate": "1974-12",
+            "_birthDate": {
+                "id": "bd-1",
+                "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/data-absent-reason", "valueCode": "masked"}]
+            },
+            "name": [{
+                "family": "NullPad",
+                "given": [null, "Second"],
+                "_given": [
+                    {"extension": [{"url": "http://example.test/ext", "valueString": "first-missing"}]},
+                    null
+                ]
+            }]
+        }"#,
+    )
+    .expect("fixture parses");
+    assert_round_trips(&store, &patient).await;
+    store.drop_schema().await.expect("drop");
+}

@@ -60,6 +60,7 @@ struct Row {
     actor: String,
     row_hash: Option<Vec<u8>>,
     row_hash_sha3: Option<Vec<u8>>,
+    row_mac: Option<String>,
 }
 
 /// Read the history table over a plain connection — deliberately not through
@@ -77,7 +78,7 @@ async fn history_rows(schema: &str, table: &str) -> Vec<Row> {
                         to_char(\"last_updated\" AT TIME ZONE 'UTC', \
                                 'YYYY-MM-DD HH24:MI:SS.US'), \
                         \"op\", (\"resource\")::text, \"actor\", \
-                        \"row_hash\", \"row_hash_sha3\" \
+                        \"row_hash\", \"row_hash_sha3\", \"row_mac\" \
                  FROM \"{schema}\".\"{table}\" ORDER BY \"id\", \"version_id\""
             ),
             &[],
@@ -94,6 +95,7 @@ async fn history_rows(schema: &str, table: &str) -> Vec<Row> {
             actor: r.get(5),
             row_hash: r.get(6),
             row_hash_sha3: r.get(7),
+            row_mac: r.get(8),
         })
         .collect()
 }
@@ -223,4 +225,133 @@ async fn the_canonical_form_differs_from_what_jsonb_renders() {
         canon,
         "canonicalization is not idempotent, so a verifier could not reproduce it"
     );
+}
+
+/// `X15.11` + `T11.8`: a foreign verifier reading only the raw history table
+/// over `tokio-postgres` recomputes SHA-256, SHA3-256, and HMAC-SHA-256, and
+/// single-column tampering on `row_hash`, `row_hash_sha3`, or `row_mac` is
+/// isolated by algorithm.
+#[tokio::test]
+async fn foreign_verifier_checks_keyed_mac_and_isolates_each_algorithm() {
+    let Some(base) = store("fhir_pg_chainiso").await else {
+        eprintln!("skipping: needs FHIR_POSTGRESQL_TEST_DB and a spec dir");
+        return;
+    };
+    let key = chain::ChainKey::from_hex("ci", &"4f".repeat(32)).expect("key");
+    let store = base.with_chain_keys(chain::KeyRing::new(vec![key.clone()]));
+
+    store
+        .put(&json!({"resourceType": "Patient", "id": "p1",
+                     "name": [{"family": "Ámélie"}], "active": true}))
+        .await
+        .expect("p1 v1");
+    store
+        .put(&json!({"resourceType": "Patient", "id": "p1",
+                     "name": [{"family": "Zoë"}], "active": false}))
+        .await
+        .expect("p1 v2");
+    store
+        .put(&json!({"resourceType": "Patient", "id": "p2",
+                     "name": [{"family": "Plain"}], "active": true}))
+        .await
+        .expect("p2 v1");
+
+    let rows = history_rows("fhir_pg_chainiso", "patient_history").await;
+    assert_eq!(rows.len(), 3);
+
+    let (mut prev_id, mut prior_256, mut prior_3) =
+        (String::new(), None::<Vec<u8>>, None::<Vec<u8>>);
+    let mut v2_saved: Option<(Vec<u8>, Vec<u8>, String)> = None;
+    for r in &rows {
+        if r.id != prev_id {
+            prev_id.clone_from(&r.id);
+            prior_256 = None;
+            prior_3 = None;
+        }
+        let canon = r.resource.as_deref().map(|stored| {
+            let v: serde_json::Value = serde_json::from_str(stored).expect("history json");
+            fhir_postgresql_map::canon::canonicalize(&v)
+        });
+        let pre = chain::preimage(
+            &r.id,
+            r.version_id,
+            &r.ts_utc,
+            &r.op,
+            canon.as_deref(),
+            &r.actor,
+        );
+        let (want_256, want_3) = chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
+        let want_mac = chain::mac(&key, prior_256.as_deref(), &pre);
+        assert_eq!(r.row_hash.as_deref(), Some(want_256.as_slice()));
+        assert_eq!(r.row_hash_sha3.as_deref(), Some(want_3.as_slice()));
+        assert_eq!(r.row_mac.as_deref(), Some(want_mac.as_str()));
+        if r.id == "p1" && r.version_id == 2 {
+            v2_saved = Some((want_256.clone(), want_3.clone(), want_mac));
+        }
+        prior_256 = Some(want_256);
+        prior_3 = Some(want_3);
+    }
+    let (orig_256, orig_3, orig_mac) = v2_saved.expect("p1 v2");
+
+    store
+        .execute_raw_for_test(
+            "ALTER TABLE \"fhir_pg_chainiso\".\"patient_history\" DISABLE TRIGGER ALL",
+        )
+        .await
+        .expect("disable trigger");
+
+    let zero_hex = "00".repeat(32);
+    let bad_mac = format!("ci:{zero_hex}");
+    for (alg, set_clause) in [
+        (
+            "sha256",
+            format!("\"row_hash\" = decode('{zero_hex}', 'hex')"),
+        ),
+        (
+            "sha3-256",
+            format!("\"row_hash_sha3\" = decode('{zero_hex}', 'hex')"),
+        ),
+        ("hmac-sha256", format!("\"row_mac\" = '{bad_mac}'")),
+    ] {
+        store
+            .execute_raw_for_test(&format!(
+                "UPDATE \"fhir_pg_chainiso\".\"patient_history\" \
+                 SET {set_clause} WHERE \"id\" = 'p1' AND \"version_id\" = 2"
+            ))
+            .await
+            .expect("corrupt single column");
+        let breaks = store.verify_audit().await.expect("verify");
+        assert_eq!(breaks.len(), 1, "{alg}: {breaks:?}");
+        assert_eq!(breaks[0].id, "p1");
+        assert_eq!(breaks[0].version_id, 2);
+        assert_eq!(breaks[0].algorithm, alg);
+
+        store
+            .execute_raw_for_test(&format!(
+                "UPDATE \"fhir_pg_chainiso\".\"patient_history\" \
+                 SET \"row_hash\" = decode('{}', 'hex'), \
+                     \"row_hash_sha3\" = decode('{}', 'hex'), \
+                     \"row_mac\" = '{}' \
+                 WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+                chain::hex_encode(&orig_256),
+                chain::hex_encode(&orig_3),
+                orig_mac
+            ))
+            .await
+            .expect("restore row");
+    }
+    store
+        .execute_raw_for_test(
+            "ALTER TABLE \"fhir_pg_chainiso\".\"patient_history\" ENABLE TRIGGER ALL",
+        )
+        .await
+        .expect("enable trigger");
+    assert!(
+        store
+            .verify_audit()
+            .await
+            .expect("clean after restore")
+            .is_empty()
+    );
+    store.drop_schema().await.expect("drop");
 }

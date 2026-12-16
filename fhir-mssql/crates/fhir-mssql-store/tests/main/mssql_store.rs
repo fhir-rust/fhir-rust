@@ -875,4 +875,154 @@ async fn a_second_purge_keeps_the_first_tombstone() {
     assert_eq!(after.len(), 2, "{after:?}");
     assert!(after.contains(&first[0]), "{after:?}");
     assert!(store.verify_audit().await.expect("verify").is_empty());
+    store.drop_schema().await.expect("drop");
+}
+
+/// `X15.11` + `T11.8`: a foreign verifier reading only the raw history table
+/// over `mssql_driver` recomputes SHA-256, SHA3-256, and HMAC-SHA-256, and
+/// single-column tampering on `row_hash`, `row_hash_sha3`, or `row_mac` is
+/// isolated by algorithm.
+#[tokio::test]
+async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
+    use tokio_util::compat::TokioAsyncWriteCompatExt as _;
+
+    let Some(store) = fresh_keyed("fhir_mssql_store_foreign", test_keys("ci")).await else {
+        return;
+    };
+    store.init("foreign").await.expect("init");
+    let audit = fhir_mssql_store::Audit::principal("clinician-1", "test");
+    store
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    store
+        .put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+    store
+        .put(&observation("obs-2", "final"), &audit)
+        .await
+        .expect("obs-2 v1");
+
+    let cfg = mssql_driver::Config::from_ado_string(&dsn().expect("dsn")).expect("ado");
+    let tcp = tokio::net::TcpStream::connect(cfg.get_addr())
+        .await
+        .expect("tcp");
+    tcp.set_nodelay(true).expect("nodelay");
+    let mut raw = mssql_driver::Client::connect(cfg, tcp.compat_write())
+        .await
+        .expect("raw connect");
+    let rows = raw
+        .query(
+            "SELECT [id], [version_id], [last_updated], [op], [resource], [actor], \
+                    [row_hash], [row_hash_sha3], [row_mac] \
+             FROM [fhir_mssql_store_foreign].[observation_history] ORDER BY [id], [version_id]",
+            &[],
+        )
+        .await
+        .expect("query raw history")
+        .into_first_result()
+        .await
+        .expect("rows");
+    assert_eq!(rows.len(), 3);
+
+    let key = fhir_mssql_store::chain::ChainKey::from_hex("ci", &"4f".repeat(32)).expect("key");
+    let (mut prev_id, mut prior_256, mut prior_3) =
+        (String::new(), None::<Vec<u8>>, None::<Vec<u8>>);
+    let mut v2_saved: Option<(Vec<u8>, Vec<u8>, String)> = None;
+    for r in &rows {
+        let id = r.get::<&str, _>(0).expect("id").to_string();
+        let version_id = r.get::<i64, _>(1).expect("version_id");
+        let d = r.get::<jiff::civil::DateTime, _>(2).expect("last_updated");
+        let ts = format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:06}",
+            d.year(),
+            d.month(),
+            d.day(),
+            d.hour(),
+            d.minute(),
+            d.second(),
+            d.subsec_nanosecond() / 1_000
+        );
+        let op = r.get::<&str, _>(3).expect("op");
+        let resource = r.get::<&str, _>(4);
+        let actor = r.get::<&str, _>(5).expect("actor");
+        let row_hash = r.get::<&[u8], _>(6);
+        let row_sha3 = r.get::<&[u8], _>(7);
+        let row_mac = r.get::<&str, _>(8);
+
+        if id != prev_id {
+            prev_id.clone_from(&id);
+            prior_256 = None;
+            prior_3 = None;
+        }
+        let canon = resource.map(|stored| {
+            let v: serde_json::Value = serde_json::from_str(stored).expect("history json");
+            fhir_mssql_map::canon::canonicalize(&v)
+        });
+        let pre =
+            fhir_mssql_store::chain::preimage(&id, version_id, &ts, op, canon.as_deref(), actor);
+        let (want_256, want_3) =
+            fhir_mssql_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
+        let want_mac = fhir_mssql_store::chain::mac(&key, prior_256.as_deref(), &pre);
+        assert_eq!(row_hash, Some(want_256.as_slice()));
+        assert_eq!(row_sha3, Some(want_3.as_slice()));
+        assert_eq!(row_mac, Some(want_mac.as_str()));
+        if id == "obs-1" && version_id == 2 {
+            v2_saved = Some((want_256.clone(), want_3.clone(), want_mac));
+        }
+        prior_256 = Some(want_256);
+        prior_3 = Some(want_3);
+    }
+    let (orig_256, orig_3, orig_mac) = v2_saved.expect("obs-1 v2");
+
+    store
+        .exec_raw(
+            "DROP TRIGGER [fhir_mssql_store_foreign].[observation_history_append_only_upd_trg_ix]",
+        )
+        .await
+        .expect("drop update trigger");
+
+    let zero_hex = "00".repeat(32);
+    let bad_mac = format!("ci:{zero_hex}");
+    for (alg, set_clause) in [
+        ("sha256", format!("[row_hash] = 0x{zero_hex}")),
+        ("sha3-256", format!("[row_hash_sha3] = 0x{zero_hex}")),
+        ("hmac-sha256", format!("[row_mac] = N'{bad_mac}'")),
+    ] {
+        store
+            .exec_raw(&format!(
+                "UPDATE [fhir_mssql_store_foreign].[observation_history] \
+                 SET {set_clause} WHERE [id] = N'obs-1' AND [version_id] = 2"
+            ))
+            .await
+            .expect("corrupt single column");
+        let breaks = store.verify_audit().await.expect("verify");
+        assert_eq!(breaks.len(), 1, "{alg}: {breaks:?}");
+        assert_eq!(breaks[0].id, "obs-1");
+        assert_eq!(breaks[0].version_id, 2);
+        assert_eq!(breaks[0].algorithm, alg);
+
+        store
+            .exec_raw(&format!(
+                "UPDATE [fhir_mssql_store_foreign].[observation_history] \
+                 SET [row_hash] = 0x{}, [row_hash_sha3] = 0x{}, [row_mac] = N'{}' \
+                 WHERE [id] = N'obs-1' AND [version_id] = 2",
+                fhir_mssql_store::chain::hex_encode(&orig_256),
+                fhir_mssql_store::chain::hex_encode(&orig_3),
+                orig_mac
+            ))
+            .await
+            .expect("restore row");
+    }
+    assert!(
+        store
+            .verify_audit()
+            .await
+            .expect("clean after restore")
+            .is_empty()
+    );
+
+    drop(raw);
+    store.drop_schema().await.expect("drop");
 }

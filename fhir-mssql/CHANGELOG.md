@@ -26,6 +26,14 @@
 
 ## 0.6.14 — unreleased
 
+- **Tests & Dev Tooling (`P6.2g`, `M3.12`, `X15.10`, `X15.11`, `T11.8`):**
+  added `search_semantics::escaped_separators_are_literal`,
+  `roundtrip_types::primitive_extensions_and_null_padded_arrays_survive_a_round_trip`,
+  and `mssql_store::foreign_verifier_recomputes_chain_and_isolates_each_algorithm`
+  (3/3 live on Azure SQL Edge via `FHIR_MSSQL_PORT=21433`), included `fhir-mssql`
+  in `scripts/check-cross-port-conformance.sh`, and added `FHIR_MSSQL_PORT`
+  support to `fhir-mssql/scripts/db.sh`.
+
 - **Enforce `M14.14` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
   `fhir-mssql-map::ddl::ORDS_MAX_BYTES` is `Some(255)` matching `[ords] VARBINARY(255)`,
   and shared `shred.rs` refuses ordinal paths above 255 bytes before SQL,

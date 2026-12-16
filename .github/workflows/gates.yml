@@ -155,6 +155,9 @@ jobs:
       - name: Check
         run: ./scripts/check-doc-examples.sh
 
+      - name: X15.10-X15.12 — six ports produce identical logical rows, cross-reconstruct, and share chain digests
+        run: ./scripts/check-cross-port-conformance.sh
+
       # Compiling each block is not running the page. Tutorial 1 compiled
       # while its second run failed on five ports (F-166, G2.5); this builds
       # the program the page describes and runs it twice in one directory.

@@ -14,6 +14,15 @@
 
 ## 0.6.15 — unreleased
 
+- **Tests & Spec (`X15.6`, `X15.10`, `X15.11`, `T11.8`):** added
+  `sqlite_store::foreign_verifier_recomputes_chain_and_isolates_each_algorithm`
+  (reading raw `observation_history` directly via `rusqlite` to recompute
+  canonical SHA-256, SHA3-256, and keyed HMAC-SHA-256 externally and isolate
+  single-column tampering; 35/35 `--lib` and integration test green), included
+  `fhir-sqlite` in `scripts/check-cross-port-conformance.sh`, and updated
+  `spec/14-sqlite-dialect.md` to cover all 12 `X15.6` checklist items and
+  record `M14.11`/`F-175` status accurately.
+
 - **Shared `ords` capacity support (`M3.4a`, **F-177**).** Shared
   `shred.rs` adds `ords_byte_len` and `ddl::ORDS_MAX_BYTES`; SQLite sets
   `ORDS_MAX_BYTES = None` because `ords` is `TEXT`, keeping SQLite free of the

@@ -1,16 +1,14 @@
 # 14. SQLite dialect
 
-**Status: proposed.** This section is a draft for review, not yet ratified.
-Sections 1–13 were inherited verbatim from the PostgreSQL original and still
-describe PostgreSQL; where they conflict with this section, this section is the
-intended target and the older text is what needs amending. Requirements are
-numbered `M14.x` and use RFC 2119 keywords.
+**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
+NOT be cited as evidence for a conformance level until it is.
 
-This annex records where the SQLite port departs from the storage model in
-section 3, and — as importantly — where it does not. Every departure MUST
-preserve the invariants that are not about SQL at all: round-trip fidelity
-(section 4), search semantics (section 6), and the history hash chain
-(section 12).
+This annex records where the SQLite port departs from the
+[monorepo core](../../spec/databases/index.md), and — as importantly — where it
+does not. Requirements are numbered `M14.x` and use RFC 2119 keywords. Every
+departure MUST preserve the invariants that are not about SQL at all:
+round-trip fidelity (section 4), search semantics (section 6), and the history
+hash chain (section 12).
 
 ## What does not change
 
@@ -108,7 +106,7 @@ preserve the invariants that are not about SQL at all: round-trip fidelity
   | `Bool` | `boolean` | `INTEGER` (0/1) |
   | `Int` | `integer` | `INTEGER` |
   | `BigInt` | `bigint` | `INTEGER` |
-  | `Numeric` | `numeric` | `TEXT` + `REAL` sort column — see M14.11 |
+  | `Numeric` | `numeric` | `TEXT` (companion `REAL` sort column per M14.11; currently query-time `CAST` — **F-175**) |
   | `Text` | `text` | `TEXT` |
   | `TextC` | `text COLLATE "C"` | `TEXT COLLATE BINARY` |
   | `Date` | `date` | `TEXT` — fixed-width ISO-8601, see M14.12 |
@@ -139,6 +137,10 @@ preserve the invariants that are not about SQL at all: round-trip fidelity
   binary rounding at the 17th significant digit. For clinical quantities this
   is immaterial and FHIR search is precision-tolerant by design, but it is a
   documented inexactness the PostgreSQL original does not have.
+
+  *Implementation status ([audit.md](../../spec/databases/audit.md#f-175) **F-175**):*
+  `col_sql` currently emits `TEXT` only (no generated `<name>_sort` `REAL`
+  column), and `sqlite_search.rs` applies `CAST(… AS REAL)` at query time.
 - **M14.12** `Date` and `Timestamptz` sort columns MUST be normalized in Rust
   before binding and stored as fixed-width ISO-8601 (`YYYY-MM-DD` and
   `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the latter in UTC), so that lexicographic
@@ -338,6 +340,51 @@ preserve the invariants that are not about SQL at all: round-trip fidelity
   transaction per batch, selecting only rows still NULL — which is what makes it
   resumable. Batching matters more here than on PostgreSQL: a SQLite writer
   holds the single write lock for the length of its transaction.
+
+## X15.6 dialect checklist
+
+1. **Engine floor (`S1.4`):** SQLite 3.35.0+ (bundled statically via `rusqlite`'s
+   `bundled` feature). Set by window functions (3.25.0, `M14.25`) and
+   `ALTER TABLE … DROP COLUMN` (`M14.33`, 3.35.0).
+2. **Namespace mechanism (`S1.2`):** Each FHIR® release (`r5`, `r4`, `r3`)
+   occupies its own attached SQLite file (`fhir-{schema}.sqlite`, `M14.16`).
+3. **`ColTy` binding (`M3.6`):** Full table in `M14.10`. `Numeric` binds `TEXT`
+   to satisfy `M3.6a` (`1.50` != `1.5`), with `M14.11`'s companion `REAL` sort
+   column still open under **F-175** (`CAST(… AS REAL)` in queries); `TextC`
+   binds `TEXT COLLATE BINARY` (`M3.6b`, no trailing-space padding); `Jsonb`
+   binds `TEXT` verbatim (`M3.6c`, no re-normalization of JSON numbers or key
+   order).
+4. **`ords` binding (`M3.4a`):** `TEXT` storing `{d1,d2,…}` (`M14.6`–`M14.8`,
+   `ddl::ORDS_MAX_BYTES = None`); negative ordinals, `{}` empty arrays, and
+   unbounded recursive depth all survive natively.
+5. **Install atomicity (`G2.5`):** Single-transaction DDL (`M14.17`); a failed
+   install rolls back cleanly. Repeated `init` with the same checksum is a
+   no-op (`0`), and a different artifact is refused before DDL (**F-166**).
+6. **Snapshot isolation (`db:R4.5`):** WAL journal mode + `synchronous=FULL` on
+   both main and attached databases, with deferred read transactions providing
+   repeatable snapshot reads (`M14.20`).
+7. **Write serialization (`H5.4`):** `BEGIN IMMEDIATE` acquired before reading
+   existing versions or conditional criteria (`M14.19`, `M14.19a`).
+8. **Append-only enforcement (`M3.17`):** Per-table `BEFORE UPDATE` and
+   `BEFORE DELETE` triggers raising `ABORT`, bypassed only by a connection-local
+   temp erasure flag table (`M14.21`, `M14.22`).
+9. **Index limits (`P6.4a`):** None — `TEXT` indexes directly (`M14.18`
+   unneeded; `TEXT_ADJUNCTS = false`, `U9`).
+10. **Paging and placeholders:** `LIMIT ? OFFSET ?` (plus keyset cursor on
+    `search_page`) and `?` / `?N` positional placeholders (`M14.24`).
+11. **Transport security (`O10.7`):** Not applicable — embedded local file, no
+    network socket or client-server wire protocol (`M14.26`).
+12. **Unmet core requirements (`C0.12`):** `M3.7` schema-level code `CHECK`
+    constraints (**F-176**; enforced on write in `shred.rs` per `M3.7a`/`V9.4`),
+    `M3.8` choice `CHECK` constraints (**F-167**; enforced on write in `shred.rs`),
+    `P6.5` lenient search warning channel (**F-168**), `PR12.6` `async`/`off`
+    access-logging modes and exported counters (**F-169**), and annex `M14.11`'s
+    companion decimal `_sort` column (**F-175**).
+
+---
+
+Part of the [fhir-sqlite specification](index.md), which is part of the
+[fhir-databases specification](../../spec/databases/index.md).
 
 ## Trademarks
 
