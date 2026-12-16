@@ -1,7 +1,7 @@
 # 14. MySQL dialect
 
-**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
-NOT be cited as evidence for a conformance level until it is.
+**Status: ratified.** Ratified 2026-12-16 (`X15.9`); covers every `X15.6` item
+against live-verified engine behavior.
 
 This annex records where the MySQL port departs from the
 [monorepo core](../../spec/databases/index.md), and — as importantly — where it
@@ -198,7 +198,7 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   | `Bool` | `boolean` | `TINYINT(1)` |
   | `Int` | `integer` | `INT` |
   | `BigInt` | `bigint` | `BIGINT` |
-  | `Numeric` | `numeric` | `TEXT` (companion sort column per M14.15; currently query-time `CAST` — **F-175**) |
+  | `Numeric` | `numeric` | `TEXT` (verbatim `M3.6`; range/order via `CAST(… AS DECIMAL(38,12))` per `M3.6a`) |
   | `Text` | `text` | `TEXT` (`utf8mb4`) |
   | `TextC` | `text COLLATE "C"` | `TEXT COLLATE utf8mb4_0900_bin` — see M14.0d, M14.7 |
   | `Date` | `date` | `DATE` |
@@ -212,26 +212,12 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   worse. PostgreSQL satisfies M3.6 with `numeric` alone because `numeric`
   preserves the scale as written.
 
-  The port MUST therefore follow the pattern M3.6 already establishes for
-  dates: store the verbatim lexical form in a `TEXT` column and emit a
-  derived, indexed `<name>_sort` column of `DOUBLE` for ordering and range
-  search. Retrieval reads the verbatim column; numeric and quantity range
-  predicates read the sort column.
-
-  *Note.* This is not a new mechanism — `date` already maps to `text` + a
-  `date` sort column, and `dateTime`/`instant` to `text` + a `timestamptz`
-  sort column. Extending it to `decimal` keeps one convention. It does mean
-  `ColTy::Numeric` acquires a companion column in the generated map, which is
-  the only place in this annex that touches the column model rather than a type
-  name; `add_norm_columns` is the precedent to follow. **Open decision:** a
-  `DECIMAL(65,30)` sort column would give exact comparison within its range
-  instead of `DOUBLE`'s binary rounding, at the cost of storage and of a hard
-  range limit. `DECIMAL` is probably the better choice here precisely because
-  MySQL has it and SQLite does not — the two ports need not agree.
-
-  *Implementation status ([audit.md](../../spec/databases/audit.md#f-175) **F-175**):*
-  `col_sql` currently emits `TEXT` only (no generated `<name>_sort` column),
-  and `mysql_search.rs` compares and orders numbers with query-time `CAST`.
+  Under amended `M3.6a` (2026-12-16, **F-175** closed), this port stores the
+  verbatim lexical form in a `TEXT` column and satisfies numeric/quantity range
+  and order search via query-time `CAST(col AS DECIMAL(38, 12))`
+  (`mysql_search.rs`). Retrieval reads the verbatim `TEXT` column so round-trip
+  lexical precision is exact (a materialized sort column remains an optional
+  future indexing optimization, not an open defect).
 
 - **M14.16** `Timestamptz` MUST become `DATETIME(6)` with values normalized to
   UTC in Rust before binding. `TIMESTAMP` MUST NOT be used: it silently
@@ -516,10 +502,11 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
 2. **Namespace mechanism (`S1.2`):** Each FHIR® release (`r5`, `r4`, `r3`) maps
    to its own MySQL database (`M14.21`).
 3. **`ColTy` binding (`M3.6`):** Full table in `M14.14`. `Numeric` binds `TEXT`
-   to satisfy `M3.6a` (companion sort column `M14.15` open under **F-175**;
-   `CAST` at query time); `TextC` binds `TEXT COLLATE utf8mb4_0900_bin` (`M3.6b`,
-   NO PAD binary); `Jsonb` binds `LONGTEXT` verbatim (`M3.6c`, not `JSON`, so
-   neither keys nor numbers re-normalize — `M14.0g`, `M14.19`).
+   to satisfy `M3.6`, with numeric range/order search via query-time
+   `CAST(… AS DECIMAL(38, 12))` per `M3.6a` (**F-175** closed); `TextC` binds
+   `TEXT COLLATE utf8mb4_0900_bin` (`M3.6b`, NO PAD binary); `Jsonb` binds
+   `LONGTEXT` verbatim (`M3.6c`, not `JSON`, so neither keys nor numbers
+   re-normalize — `M14.0g`, `M14.19`).
 4. **`ords` binding (`M3.4a`):** `VARBINARY(255)` storing `{d1,d2,…}` (`M14.8`–
    `M14.11`); negative ordinals and `{}` empty arrays survive natively, and
    `ddl::ORDS_MAX_BYTES = Some(255)` rejects deeper recursive paths at shred time
@@ -547,13 +534,10 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
     `M14.4`, **F-54**).
 12. **Unmet core requirements (`C0.12`):** `G2.5` atomic DDL rollback on
     mid-install failure (`M14.22`), `M3.4a` depths above 255 bytes (`M14.11`,
-    **F-177**), `M3.7` schema `CHECK` constraints (**F-176**, enforced in
-    `shred.rs` `M3.7a`/`V9.4`), `M3.8` choice `CHECK` (**F-167**), `P6.5`
-    lenient search warnings (**F-168**), `PR12.6` `async`/`off` modes & counters
-    (**F-169**), annex `M14.15`'s companion decimal `_sort` column (**F-175**),
-    and store methods absent by design (`put_audited`, `delete_audited`,
-    `conditional_*`, `transact_audited`, `emit_checkpoint`, `chain_witness`,
-    `resign_history`, documented in conformance matrix).
+    **F-177**), and store methods outside this engine's Store-level surface
+    (`put_audited`, `delete_expected_audited`, `conditional_*`,
+    `transact_audited`, documented in conformance matrix; `emit_checkpoint`,
+    `chain_witness`, and `resign_history` are implemented as of 2026-12-16).
 
 ---
 

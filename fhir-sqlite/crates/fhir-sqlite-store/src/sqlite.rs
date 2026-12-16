@@ -3247,12 +3247,15 @@ fn status_in(
 }
 
 /// The version precondition shared by guarded writes and guarded deletes
-/// (H5.4a, H5.4c). `0` means "must not exist yet", matching PostgreSQL; a
-/// deleted id matches no expectation.
+/// (`H5.4a`, `H5.4c`, `H5.4e`). `0` means "no active current resource exists at
+/// this id": it accepts both `Unknown` and `Deleted(_)`, failing with
+/// [`StoreError::Conflict`] only when an `Active` row exists.
 fn check_expected(status: &crate::ResourceStatus, expected: i64) -> Result<(), StoreError> {
     let found = match *status {
         crate::ResourceStatus::Active(v) if v == expected => return Ok(()),
-        crate::ResourceStatus::Unknown if expected == 0 => return Ok(()),
+        crate::ResourceStatus::Unknown | crate::ResourceStatus::Deleted(_) if expected == 0 => {
+            return Ok(());
+        }
         crate::ResourceStatus::Active(v) | crate::ResourceStatus::Deleted(v) => v,
         crate::ResourceStatus::Unknown => 0,
     };
@@ -5147,11 +5150,11 @@ impl SqliteStore {
 
     /// Create only if nothing matches the criteria (`If-None-Exist`).
     ///
-    /// It never replaces: when nothing matches but the body's id is already
-    /// stored, the result is `StoreError::Conflict` with `expected: 0` and
-    /// nothing is written (H5.4e). A deleted id is refused the same way here;
-    /// `fhir-postgresql` writes a new version instead, and which is right is
-    /// not yet decided, so do not rely on either.
+    /// It never replaces a live resource: when nothing matches but the body's
+    /// id is currently active, the result is `StoreError::Conflict` with
+    /// `expected: 0` and nothing is written (`H5.4e`). When the id is `Unknown`
+    /// or `Deleted`, expected version `0` succeeds (`H5.4e`), writing the next
+    /// version (`v + 1` after a deletion) while preserving prior history.
     ///
     /// The race this has to survive is two callers submitting the same
     /// `If-None-Exist` at once: both search, both find nothing, and both create.
@@ -5168,10 +5171,10 @@ impl SqliteStore {
     ) -> Result<crate::CondCreate, StoreError> {
         self.attach().await?;
         let q = self.criteria_query(rtype, criteria)?;
-        // H5.4e: a create must not replace. With no match, the body's id must
-        // be one that has never been written, which is expected version 0.
-        // A body without an id is refused by `prepare_put`, so the guard is
-        // not `?` yet either.
+        // H5.4e: a create must not replace an active resource. With no match,
+        // the body's id must have no active current row (`Unknown` or `Deleted`),
+        // which is expected version 0. A body without an id is refused by
+        // `prepare_put`, so the guard is not `?` yet either.
         let guard = self.put_guard(resource, Some(0));
         // Not `?` yet: a body that would be refused only matters if it is
         // about to be written.

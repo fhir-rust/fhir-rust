@@ -9,6 +9,25 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.5 — unreleased
+
+- **Fixed** (**F-174**, `SV2.3a`): enforced FHIR® HTTP content negotiation and
+  `PUT` body identity rules:
+  - `Accept` / `_format` negotiation returns `406 Not Acceptable` with an
+    `OperationOutcome` when an unsupported media type or format (or `q=0`
+    exclusion) is requested, and accepts `application/fhir+json` / `application/json`
+    (`_format=json`) on FHIR routes and `application/fhir+ndjson`
+    (`_format=ndjson`) on Bulk Data output downloads.
+  - `POST` and `PUT` require `Content-Type` `application/fhir+json`,
+    `application/json+fhir`, or `application/json` (UTF-8), returning `415
+    Unsupported Media Type` with an `OperationOutcome` otherwise.
+  - `PUT /{version}/{type}/{id}` now refuses a resource body omitting `"id"`
+    with `400 Bad Request` (`issue[0].expression = ["<Type>.id"]`).
+- **Fixed** (`SV2.5a`, `H5.4e`): unified `If-Match: W/"0"` and
+  `conditional_create` behavior for deleted resource IDs between `fhir-sqlite`
+  and `fhir-postgresql` (`PUT` recreates at `v + 1` with `201`; `DELETE` returns
+  `204`).
+
 ## 0.4.4 — 2026-12-13
 
 - **Fixed** (`V9.4`, closes **F-172**): a create or update with a code

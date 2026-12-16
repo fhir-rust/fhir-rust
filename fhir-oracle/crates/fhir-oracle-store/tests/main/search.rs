@@ -658,6 +658,11 @@ async fn uris_are_matched_whole_and_versions_as_tokens() {
             ("url", "http://example.org/vs/1", &["a"]),
             ("url", "http://example.org/vs", &[]),
             ("url", "HTTP://EXAMPLE.ORG/VS/1", &[]),
+            ("url:below", "http://example.org/vs", &["a", "b"]),
+            ("url:below", "http://example.org/vs/", &["a", "b"]),
+            ("url:below", "http://example.org/vs/1", &["a"]),
+            ("url:below", "http://example.org/v", &[]),
+            ("url:below", "HTTP://EXAMPLE.ORG/VS", &[]),
             ("reference", "http://example.org/cs/2", &["b"]),
             ("version", "2.0", &["b"]),
             ("name", "set1", &["a"]),
@@ -666,8 +671,73 @@ async fn uris_are_matched_whole_and_versions_as_tokens() {
         ],
     )
     .await;
-    let got = refusal(&store, "ValueSet", &[("url:below", "http://example.org")]).await;
-    assert!(got.contains("unsupported modifier :below"), "{got}");
+    let got = refusal(&store, "ValueSet", &[("url:above", "http://example.org")]).await;
+    assert!(got.contains("unsupported modifier :above"), "{got}");
+    let got = refusal(&store, "ValueSet", &[("url:below", "")]).await;
+    assert!(got.contains("non-empty URI"), "{got}");
+}
+
+/// U7 / U8: a `:below` URI query narrows with `<col>_idx` and confirms against
+/// the source `CLOB` via `DBMS_LOB.COMPARE`, rejecting case-fold collisions,
+/// >450-char prefix collisions, and tampered `url_idx` rows while matching
+/// supplementary UTF-16 characters accurately.
+#[tokio::test]
+async fn bounded_adjunct_collision_on_uri_below_is_rejected_by_source_clob_confirmation() {
+    let Some(store) = installed(&["ValueSet"]).await else {
+        return;
+    };
+    let shared_prefix = format!("http://example.org/{}", "a".repeat(440));
+    let long_v1 = format!("{shared_prefix}/v1/leaf");
+    let long_v2 = format!("{shared_prefix}/v2/leaf");
+    let long_prefix_v1 = format!("{shared_prefix}/v1");
+    for (id, url) in [
+        ("root", "http://example.org/ValueSet"),
+        ("child", "http://example.org/ValueSet/child"),
+        ("sibling", "http://example.org/ValueSet2"),
+        ("case-trap", "http://example.org/valueset/child"),
+        ("long-1", long_v1.as_str()),
+        ("long-2", long_v2.as_str()),
+        ("emoji", "http://example.org/🔥/ValueSet/sub"),
+    ] {
+        put(
+            &store,
+            &json!({
+                "resourceType": "ValueSet",
+                "id": id,
+                "status": "active",
+                "url": url,
+            }),
+        )
+        .await;
+    }
+
+    // Tamper `sibling`'s `url_idx` to match `child`'s folded prefix so `url_idx`
+    // matches even though `sibling`'s source `CLOB` still holds `...ValueSet2`.
+    store
+        .exec_raw(
+            "UPDATE \"R5\".\"value_set\" \
+             SET \"url_idx\" = (SELECT \"url_idx\" FROM \"R5\".\"value_set\" WHERE \"id\" = 'child') \
+             WHERE \"id\" = 'sibling'",
+        )
+        .await
+        .expect("tamper url_idx");
+
+    expect(
+        &store,
+        "ValueSet",
+        &[
+            (
+                "url:below",
+                "http://example.org/ValueSet",
+                &["child", "root"],
+            ),
+            ("url:below", &long_prefix_v1, &["long-1"]),
+            ("url:below", "http://example.org/🔥/ValueSet", &["emoji"]),
+        ],
+    )
+    .await;
+
+    store.drop_schema().await.expect("drop");
 }
 
 /// A map generated before folding existed has no `_norm` column: strings are

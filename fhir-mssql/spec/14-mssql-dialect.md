@@ -1,7 +1,7 @@
 # 14. SQL Server dialect
 
-**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
-NOT be cited as evidence for a conformance level until it is.
+**Status: ratified.** Ratified 2026-12-16 (`X15.9`); covers every `X15.6` item
+against live-verified engine behavior.
 
 This annex records where the SQL Server port departs from the
 [monorepo core](../../spec/databases/index.md), and — as importantly — where it does not.
@@ -147,36 +147,22 @@ schema per FHIR® version.
   and it matters more here: their natural key includes two unbounded text
   columns and cannot be a primary key at all.
 
-- **M14.16** **Departure from `P6.4a`: decided, not yet implemented.** A column
-  bound to `NVARCHAR(MAX)` cannot be part of an index key, so `Text`, `Numeric`,
-  and `Jsonb` columns are **skipped** when emitting indexes.
+- **M14.16** `P6.4a` adjunct indexing (`U1`–`U10`, `P6.9`). A column bound
+  to `NVARCHAR(MAX)` cannot be part of an index key in SQL Server.
 
-  The common case is fine: `TextC` is `NVARCHAR(450)`, and the folded companion
-  column that every non-`:exact` string search actually compares carries that
-  type, so it indexes. What does not index is a token's `system` and `code`,
-  which are `Text`. Those searches remain **correct, and scan**.
-
-  `P6.4a` requires that a port either narrow the bound type or add an indexable
-  derived column rather than silently drop the index. This port currently does
-  neither, which is why this is a departure and not a note.
-
-  **Settled.** [Unbounded string search](../../spec/databases/unbounded-string-search-must-have-bounded-adjunct-and-checksum-adjunct.md) (`U1`–`U10`, `P6.9`) is now
-  normative and supersedes the persisted-computed-column sketch this
-  requirement used to carry. A text column this engine cannot index gets a
-  **bounded adjunct** (`<col>_idx`, `NVARCHAR(450) COLLATE
-  Latin1_General_100_BIN2`) *and* a **checksum adjunct** (`<col>_h`, `CHAR(64)
-  COLLATE Latin1_General_100_BIN2`) in the generated map.
-
-  Why both, when `NVARCHAR(MAX)` already answers `=` here and only the *index*
-  is missing: a bounded prefix cannot answer equality, so an index on it must be
-  confirmed against the source column anyway (`U7`), and the checksum turns that
-  confirmation from a scan into a seek. The sibling Oracle port needs the
-  checksum for a stronger reason — a `CLOB` answers no comparison at all — and
-  `U2` requires both everywhere rather than letting the two ports diverge on
-  which half they implement.
-
-  It belongs in the **generated map**, not in `ddl.rs` (`X15.1`: shared across
-  all six ports). Until it lands, this port MUST NOT claim `P6.4a`.
+  All search-reachable `ColTy::Text` and `ColTy::Jsonb` columns therefore carry
+  a **bounded adjunct** (`<col>_idx`, `NVARCHAR(450) COLLATE
+  Latin1_General_100_BIN2`) and a **checksum adjunct** (`<col>_h`,
+  `BINARY(32)` per `U4a`/`M14.33`) in the generated map (`ddl::TEXT_ADJUNCTS =
+  true`, `ADJUNCT_BOUND = 450`). `ddl::search_indexes` indexes `[<col>_idx]`
+  (or `[<col>_h]` when only the digest is present, as on `Token` and
+  `Reference` targets) in place of the unindexable source column (`P6.4a`), and
+  `mssql_search.rs` routes equality through `[<col>_h]` + `exact(...)` (`U4a`,
+  `U6`) and `uri:below` through `[<col>_idx]` + source confirmation (`U7`),
+  leaving only `Number`/`Quantity` (`ColTy::Numeric`) unindexed while serving
+  numeric range/order via query-time `CAST(... AS FLOAT)` (`M3.6a`, **F-175**
+  closed). `chain_witness`, `emit_checkpoint`, and `resign_history` (`M3.16c`,
+  `M3.16d`) are likewise implemented and live-verified against `fhir_mssql_countersign`.
 
 - **M14.32** **`U10` record: which columns get adjuncts, and what the bound
   is.** Every column a `string` search parameter targets, and only those — the

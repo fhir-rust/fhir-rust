@@ -22,6 +22,12 @@ async fn call(
     body: Option<Value>,
 ) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri);
+    let has_ct = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+    if body.is_some() && !has_ct {
+        req = req.header(axum::http::header::CONTENT_TYPE, "application/fhir+json");
+    }
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -190,11 +196,13 @@ async fn if_match_on_delete(app: &Router, bearer: &str) {
     let (st, _) = call(app, Method::GET, "/r5/Patient/g", &auth, None).await;
     assert_eq!(st, StatusCode::GONE);
 
-    // What an already-deleted or never-existing id answers on SQLite.
-    for tag in ["W/\"2\"", "W/\"3\"", "W/\"0\""] {
+    // What an already-deleted or never-existing id answers under unified H5.4e/SV2.5a.
+    for tag in ["W/\"2\"", "W/\"3\""] {
         let (st, _) = call(app, Method::DELETE, "/r5/Patient/g", &with(tag), None).await;
         assert_eq!(st, StatusCode::PRECONDITION_FAILED, "deleted, {tag}");
     }
+    let (st, _) = call(app, Method::DELETE, "/r5/Patient/g", &with("W/\"0\""), None).await;
+    assert_eq!(st, StatusCode::NO_CONTENT, "deleted, W/\"0\"");
     let (st, _) = call(
         app,
         Method::DELETE,

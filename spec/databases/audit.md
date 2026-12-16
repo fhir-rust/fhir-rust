@@ -246,23 +246,23 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-177](#f-177) | Medium | Recursive ordinal paths can exceed the 255-byte columns in four ports. The MySQL shredder accepted a 258-byte path. | **fixed** 2026-12-15 (`M3.4a`, MySQL/MariaDB `M14.11`, SQL Server `M14.14`, Oracle `M14.14`): each port's `ddl::ORDS_MAX_BYTES` (`None` on pg/sqlite; `Some(255)` on mysql/mariadb/mssql/oracle) is enforced at shred time before SQL; offline unit/gen tests + live SQLite 256/300-byte round-trip passed (`unreleased` bumps; live server containers not run on this host) |
-| [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **open**: stated in `V9.4b`; each part needs an owner decision (a schema migration for the `CHECK`, a terminology package for R5) |
-| [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) is not built for any column, and says nothing of the extension table's `v_num`. Searches stay correct by `CAST(… AS REAL)`, which cannot use an index. Tracked only as the port's T65 | **open**: a schema migration in one port; and a scope decision for `v_num` |
-| [F-174](#f-174) | Low | `fhir-axum` does not negotiate content: `Accept: application/fhir+xml` and `_format=xml` are answered `200` with JSON, a `text/plain` body is accepted, and a `PUT` whose body has no `id` is accepted. No `SV` requirement covers any of the three | **open**: each is a small refusal (`406`, `415`, `400`) that could turn away a client served today |
+| [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **closed** 2026-12-16 by owner decision: `M3.7` amended to ratify shredder write enforcement (with `V9.4a` and `V9.4b` stating the current scope limits without adding SQL `CHECK` migrations or bundling `hl7.terminology`) |
+| [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) was not built for any column, and `fhir-mysql`/`fhir-mariadb` `M14.15` carried the same unused companion-column text; searches evaluate numerically via query-time `CAST` over verbatim `TEXT` | **closed** 2026-12-16 by owner decision: `M3.6a`, `M14.11` (SQLite), and `M14.14`/`M14.15` (MySQL/MariaDB) amended to make query-time numeric casts over verbatim `TEXT` normative |
+| [F-174](#f-174) | Low | `fhir-axum` did not negotiate content: `Accept: application/fhir+xml` and `_format=xml` answered `200` with JSON, a `text/plain` body was accepted, and a `PUT` whose body had no `id` was accepted | **fixed** 2026-12-16 in `fhir-axum` `0.4.5` (`SV2.3a`): strict `406` on unsupported `Accept`/`_format`, `415` on missing/wrong `Content-Type` (`POST`/`PUT`), and `400` (`OperationOutcome`, `expression = ["<Type>.id"]`) on `PUT` omitting `"id"` |
 | [F-173](#f-173) | **High** | `db:R4.6` (ids MUST match `[A-Za-z0-9\-\.]{1,64}`, "never a stored row") was enforced by no port and not by `fhir-axum`: `PUT /r5/Patient/a%2Fb`, `bad%20id` and `é` each answered `201` | **fixed** 2026-12-12 in all six ports' shared shredder (released 2026-12-13: sqlite 0.6.13, pg/mysql/mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10); owner decision recorded as `db:R4.6a` |
 | [F-172](#f-172) | **High** | Required value-set bindings were enforced nowhere: no port emitted the `CHECK` of `M3.7` and the shared shredder did not check bound codes, so `"gender": "banana"` was stored. `V9.1`, `V9.4`, `PHI.md`, the trust-boundary page, the FAQ and five READMEs said they were enforced | **fixed** 2026-12-13 in all six ports' shared core (released 2026-12-13: sqlite 0.6.13, pg/mysql/mariadb 0.6.11, mssql 0.6.12, oracle 0.6.10; fhir-axum 0.4.4): the generator extracts each enumerable required value set into the map and the shredder refuses a code outside it (`M3.7a`); stored rows are not re-checked (`V9.4a`); what it does not cover is **F-176** |
 | [F-171](#f-171) | Low | `fhir-sqlite`'s `search` passed a negative count to the engine, where `LIMIT -1` means no limit: `search(…, -1, 0)` returned every id of the type | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13; 2026-12-11 in the other five (pg, mysql, mariadb 0.6.11; mssql 0.6.12; oracle 0.6.10). All released 2026-12-13. `P6.3c` added |
 | [F-170](#f-170) | High | `fhir-sqlite`'s `conditional_create_audited` replaced an existing resource when the criteria matched nothing and the body's id was already stored, and answered `Created` | **fixed** 2026-12-10 in `fhir-sqlite` 0.6.13 (released 2026-12-13); `H5.4e` added |
-| [F-169](#f-169) | Medium | `PR12.6`'s `async` and `off` access-logging modes and its four counters exist in no port and not in `fhir-axum`; tutorial 5 described all of them as shipped, and said every read appends an access record when no library read does | **open**: the tutorial is corrected (2026-12-10); the requirement is unmet and needs an owner decision (build, or amend `PR12.6`) |
-| [F-168](#f-168) | Low | `P6.5` requires lenient handling of an unsupported search parameter (a warning, and the parameter ignored); every store refuses it, as `SV2.13` requires of the server | **open**: spec and code disagree; the code is the safer of the two; amend `P6.5` or build a lenient mode |
-| [F-167](#f-167) | Low | `M3.8` requires a generated `CHECK` that at most one `value[x]` alternative is populated; no port's `ddl.rs` emits one. The write path refuses a second alternative in `shred`, so stored data is held to it and hand-written SQL is not | **open**: adding the constraint is a schema migration in six ports (`L12`); owner decision |
+| [F-169](#f-169) | Medium | `PR12.6`'s `async` and `off` access-logging modes and its four counters existed in no port and not in `fhir-axum`; tutorial 5 described all of them as shipped | **closed** 2026-12-16 by owner decision (`PR12.6` amended to synchronous, fail-closed disclosure logging matching `fhir-store` and `fhir-axum`'s `SV3.12`/`FHIR_AXUM_DISCLOSURE_FAIL_OPEN`; tutorial already corrected 2026-12-10) |
+| [F-168](#f-168) | Low | `P6.5` required lenient handling of an unsupported search parameter while every store refused it as `SV2.13` requires | **closed** 2026-12-16 by owner decision (`P6.5` amended to strict refusal matching all six stores and `SV2.13`) |
+| [F-167](#f-167) | Low | `M3.8` required a generated `CHECK` that at most one `value[x]` alternative is populated while `shred` enforced it on write | **closed** 2026-12-16 by owner decision (`M3.8` amended so shared-shredder write enforcement is normative; no DDL migration) |
 | [F-166](#f-166) | Medium | `init` was not idempotent in five of six ports: a second call with the installed checksum failed on the first `CREATE TABLE` (`G2.5`), while the matrix gave `fhir-sqlite`, `fhir-mysql` and `fhir-mariadb` `•` and the tutorial, a README and a guide said "idempotent" | **fixed** 2026-12-10 in all five (`installed_checksum` consulted first); live-tested on SQLite, MySQL 8.4 and MariaDB 11.4 locally, and on SQL Server 2022 and Oracle by the hosted jobs at `32e46cc` |
 | [F-165](#f-165) | Medium | `fhir-sqlite` `sqlite_search.rs` emitted correlated `EXISTS` subqueries for child-table and chained-reference targets and an unindexed top-level `OR` for `F-119` `ge`/`gt` point-date bounds, causing SQLite to scan base tables (`SCAN p`) instead of driving search indexes (`P6.4`, `M14.21`) | **fixed** 2026-12-09 (`IN (SELECT ...)` subqueries + sound year-floor bound on `PointDate` + unconditional `EXPLAIN QUERY PLAN` gate in `tests/main/bench.rs`, mutation-verified `T11.10`) |
 | [F-164](#f-164) | Medium | `fhir-axum` `/r3/ValueSet/$expand` omitted `ValueSet.expansion.identifier` (`1..1` required in STU3), failing `fhir::r3::resources::ValueSet` deserialization (`SV2.20`) | **fixed** 2026-12-09 (`urn:uuid:...` emitted in `terminology::value_set` + `tests/terminology_releases.rs`) |
 | [F-163](#f-163) | Medium | `fhir-sqlite` `SqliteStore::get_all` called `get_versioned` per item instead of pinning one deferred WAL snapshot (`unchecked_transaction()`) across the batch, allowing concurrent multi-resource writes to skew batch reads (`db:R4.5`) | **fixed** 2026-12-08 (`read_current_in` in `SqliteStore::get_all` + concurrent cross-handle `transact_audited` / `get_all` test, mutation-verified `T11.10`) |
 | [F-162](#f-162) | Medium | `fhir-store` `KeyRing::signing` returned `&keys[0]` even when loaded from retired keys only, allowing retired verification keys to sign new history rows (`M3.16b`, `M3.16d`) | **fixed** 2026-12-08 in `fhir-store` `0.3.9` (`has_signing` flag + subprocess `KeyRing::from_env` test) |
 | [F-161](#f-161) | Medium | `fhir-postgresql` `Store::rm` returned `StoreError::Other` (`500`) instead of `StoreError::Unsupported` (`400`) on unknown resource types (`SV2.4`, `SV2.16`), and all six stores + shredder echoed unknown resource types, `history_page` `_since`/`count`, and `resourceType` (`SV2.7`, `T11.7`) | **fixed** 2026-12-08 in all six ports and `fhir-axum`; SQLite verified in-process, live server-engine suites unrun offline |
-| [F-160](#f-160) | Low | `Decimal::PartialOrd` returns `Some(Equal)` on lexically distinct decimals (`1.0` vs `1.00`) while `PartialEq` compares lexically, breaking Rust's `PartialOrd`/`PartialEq` contract (`model:R2.2a`) | **mitigated** 2026-12-08 (`Decimal::numeric_cmp`); removing/changing `PartialOrd` held for major release |
+| [F-160](#f-160) | Low | `Decimal::PartialOrd` returns `Some(Equal)` on lexically distinct decimals (`1.0` vs `1.00`) while `PartialEq` compares lexically, breaking Rust's `PartialOrd`/`PartialEq` contract (`model:R2.2a`) | **closed** 2026-12-16 by owner decision: `model:R2.2a` amended to state lexical `PartialEq` + numeric `PartialOrd` / `Decimal::numeric_cmp` explicitly, and `fhir-derive-macros` `1.6.5` / `fhir` `4.2.11` add non-breaking `Resource.id` syntax validation (`T50b`; `fhir-core` `3.3.10` unchanged per `O10.11`) |
 | [F-159](#f-159) | **High** | The server mounted a map for another release, or one the schema was not installed from, and reported ready | **fixed** 2026-12-07 (`SV1.2a`) |
 | [F-158](#f-158) | **High** | The XML reader dropped a namespace-prefixed element, so an explicit `active = false` was read as absent | **fixed** 2026-12-07; follow-up namespace/attribute tightening 2026-12-08 (model `R6.16`) |
 | [F-157](#f-157) | **High** | SQLite and SQL Server cut a search time to a day when the column is a date, so `birthdate` matched and missed wrongly | **fixed** 2026-12-07; SQL Server redundant/double `CAST` fixed 2026-12-08 (`P6.2i`) |
@@ -284,15 +284,15 @@ own closures — every one of them contradicted the summary table above.*
 | Finding | Why it is not fixed here |
 | --- | --- |
 | [F-177](#f-177) | Test the encoded ordinal size at the storage boundary. MySQL and MariaDB require a shred-time refusal. The SQL Server and Oracle annexes differ on permitted depth. |
-| [F-176](#f-176) | Emitting `M3.7`'s `CHECK` is a schema migration in all six ports, like `M3.8`'s (**F-167**). Checking R5's terminology.hl7.org bindings needs that package as a generator input. Both are the owner's. |
-| [F-175](#f-175) | Building the sort columns changes every installed SQLite schema (`L12`) and the shared generator's map for one port only, which `X15.1` makes a design question rather than a patch. Whether `v_num` is in scope is the owner's. |
-| [F-174](#f-174) | `fhir-axum`'s specification says nothing on `Accept`, `Content-Type` or a `PUT` body without an id. Adding the refusals needs the requirement first, and a view on clients that send none of these headers correctly. |
+| ~~[F-176](#f-176)~~ | Closed 2026-12-16: owner ratified shared-shredder write enforcement and existing `V9.4a`/`V9.4b` scope boundaries (`M3.7`, `M3.7a` amended). |
+| ~~[F-175](#f-175)~~ | Closed 2026-12-16: owner ratified query-time numeric casts over verbatim `TEXT` (`M3.6a`, `fhir-sqlite` `M14.11`, and `fhir-mysql`/`fhir-mariadb` `M14.14`/`M14.15` amended). |
+| ~~[F-174](#f-174)~~ | Closed 2026-12-16: `fhir-axum` `0.4.5` enforces strict `Accept`/`_format` (`406`), `Content-Type` (`415`), and `PUT` body `"id"` (`400`, `SV2.3a`). |
 | [F-173](#f-173) | **Decided 2026-12-12:** refuse a bad id on every write; rows already stored stay readable, searchable, exportable and deletable (`db:R4.6a`). |
 | [F-172](#f-172) | **Decided 2026-12-13:** enforce on write in the shredder, against code lists the generator extracts; rows already stored stay readable, searchable, exportable and deletable, and `upgrade` carries them (`V9.4a`). Fixed the same day. |
-| [F-169](#f-169) | The `async` and `off` access-logging modes and the four counters of `PR12.6` were never built. Whether to build them or reduce the requirement to what exists (synchronous, fail-closed) is the owner's. |
-| [F-168](#f-168) | `P6.5` asks for lenient handling of unsupported search parameters and nothing provides it. Refusing is deliberate (`SV2.13`), so the likely fix is to the requirement, which is the owner's to amend. |
-| [F-167](#f-167) | The `CHECK` of `M3.8` would be a schema migration in all six ports. `shred` enforces the rule for every write the library makes. |
-| [F-160](#f-160) | `Decimal::numeric_cmp` provides the consistent explicit comparator in `fhir-core` 3.3.10; changing `PartialOrd` for `Decimal` breaks `model:R2.2a` and semver 3.x/4.x, so the trait change is held for a major-version owner decision. |
+| ~~[F-169](#f-169)~~ | Closed 2026-12-16: `PR12.6` amended to synchronous, fail-closed disclosure logging matching `fhir-store` and `fhir-axum` `SV3.12`/`FHIR_AXUM_DISCLOSURE_FAIL_OPEN`. |
+| ~~[F-168](#f-168)~~ | Closed 2026-12-16: `P6.5` amended to strict refusal matching all six database stores and `fhir-axum` `SV2.13`. |
+| ~~[F-167](#f-167)~~ | Closed 2026-12-16: `M3.8` amended so shared-shredder write enforcement is normative without adding a DDL `CHECK` migration. |
+| ~~[F-160](#f-160)~~ | Closed 2026-12-16: `model:R2.2a` amended for lexical `PartialEq` + numeric `PartialOrd` / `Decimal::numeric_cmp` (and `fhir/` `T50b` `Resource.id` validation added in `fhir-derive-macros` `1.6.5` / `fhir` `4.2.11`). |
 | ~~[F-103](#f-103)~~ | Closed 2026-12-15. All six live jobs verified the kana collision, literal search and reconstruction. |
 | [F-104](#f-104) | SQLite has a full-map recovery test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle still need checked-in drills. SQL Server also needs repetition on the full product. |
 | ~~F-47~~ | Closed 2026-08-10: the six-step migration ran to completion — oracle's `upgrade` (step 1, closing F-15), the `U12a` bound decision (step 2, corrected by measurement), the six-port shared-core `path_bound` (step 3), mssql's transactional conversion (step 4), oracle's resumable add-copy-drop-rename conversion (step 5, surfacing and fixing **F-85**), and the matrix flip (step 6). |
@@ -6943,6 +6943,13 @@ and `b <= a` must imply `a == b`). `fhir-core` 3.3.10 adds
 caveat on `PartialOrd`; removing or narrowing `PartialOrd` is semver-breaking on
 `3.x`/`4.x` and is held for the next major release.
 
+**Closed (2026-12-16, owner decision):** `model:R2.2a` was amended (`C0.22`
+citing `fhir-core` 3.3.10) to state lexical `PartialEq` + numeric `PartialOrd`
+/ `Decimal::numeric_cmp` explicitly without altering `fhir-core` `3.3.10`. At the
+same time, `fhir-derive-macros` `1.6.5` / `fhir` `4.2.11` added the non-breaking
+`Resource.id` syntax check (`T50b`, verified by
+`resource_id_validation::`).
+
 ## F-161
 
 Found during the **F-138** store/shredder diagnostics review (2026-12-08):
@@ -7186,8 +7193,14 @@ stated rather than implied (`V9.4`'s last sentence).*
 
 Medium rather than High: the case F-172 measured, and every `code` element
 bound to a set the release publishes, is now refused, and each gap above is
-stated in `V9.4b` and the trust-boundary page. **Open:** (1) and (2) need
-owner decisions; (3) and (4) are recorded as the current rule.
+stated in `V9.4b` and the trust-boundary page. (3) and (4) are recorded as the
+current rule.
+
+**Closed (2026-12-16, owner decision):** `M3.7` and `M3.7a` were amended (`C0.22`
+citing shared `shred.rs` across all six ports) to make shared-shredder write
+enforcement normative without adding database-level `CHECK` migrations or
+bundling external `hl7.terminology` packages into the release generator; the
+existing `V9.4a`/`V9.4b` scope limits remain documented.
 
 ## F-175
 
@@ -7210,12 +7223,16 @@ hand-written query against it needs the cast too, which tutorial 3 now shows.
 The work was known as `fhir-sqlite/tasks.md` T65 and had no finding and no
 matrix row, which is why it read as satisfied.
 
-**Open.** A schema change in one port (`L12`, an `upgrade` path) and a
-decision whether `v_num` gets a companion as well. *Note (2026-12-16):*
 `fhir-mysql` (`M14.15`) and `fhir-mariadb` (`M14.15`) carry the same open
 companion `<name>_sort` column requirement and currently cast `TEXT` at query
 time (`14-mysql-dialect.md` and `14-mariadb-dialect.md` `M14.14` tables
 reconciled to state `TEXT` rather than claiming an unemitted sort column).
+
+**Closed (2026-12-16, owner decision):** `M3.6a`, `fhir-sqlite`'s `M14.11`, and
+`fhir-mysql`/`fhir-mariadb` `M14.14`/`M14.15` were amended (`C0.22` citing
+`fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`) to make query-time numeric `CAST`
+over verbatim `TEXT` storage normative without adding companion `_sort` schema
+migrations.
 
 ## F-174
 
@@ -7251,8 +7268,15 @@ and `POST …/_search` `405`; a traversal path, a 5,000-character id and a
 NUL in an id `404`; a garbage token and Basic credentials `401`; JSON
 nested 3,000 deep `400`.
 
-**Open.** Owner decision: add `SV` requirements for the three refusals, or
-state in the specification that the server is lenient here.
+**Fixed (2026-12-16, `fhir-axum` `0.4.5`, `SV2.3a`):** `fhir-axum` now
+enforces `Accept` and `?_format=...` negotiation (`406 Not Acceptable` with an
+`OperationOutcome` when unsupported or `q=0`-excluded; supports
+`application/fhir+json`/`application/json` on FHIR routes and
+`application/fhir+ndjson` on export files), requires a single matching JSON
+`Content-Type` on `POST`/`PUT` (`415 Unsupported Media Type`), and refuses `PUT`
+bodies omitting `"id"` (`400 Bad Request`, `issue[0].expression = ["<Type>.id"]`).
+Verified across `in_process`, `conditional_delete_and_paging`, `tests/mod.rs`,
+and live `pg_backend`.
 
 ## F-173
 
@@ -7514,9 +7538,9 @@ alternative such as `valueQuantity` is flattened into prefixed columns, not
 given a child table (tutorial 2 named an `observation_value_quantity` table
 that does not exist; corrected).
 
-**Open.** Adding the constraint changes every installed schema (`L12`,
-`O10.4a`) in six ports. The alternative is to amend `M3.8` to say where the
-rule is enforced. Owner decision.
+**Closed (2026-12-16, owner decision):** `M3.8` was amended (`C0.22` citing
+shared `shred.rs` across all six ports) to make shared-shredder write
+enforcement normative without adding a six-port DDL `CHECK` migration.
 
 ### F-168
 
@@ -7535,8 +7559,9 @@ The same run showed the result parameters `_count`, `_sort` and `_total`
 refused when passed as pairs: in the library they are arguments
 (`count`, `sort`, `want_total`). The tutorial listed them as pairs; corrected.
 
-**Open.** Amend `P6.5` to say strict handling is the only mode, or build a
-lenient one with a warning channel. Owner decision.
+**Closed (2026-12-16, owner decision):** `P6.5` was amended (`C0.22` citing
+all six store search builders and `fhir-axum` `SV2.13`) so strict refusal is
+normative across all six ports.
 
 ### F-169
 
@@ -7559,9 +7584,10 @@ does: after `get`, `vread` and `history` in the tutorial's own sequence,
 corrected, as are a `chain-key-new` command and an `init --upgrade` that name
 a CLI no crate has (`C0.18`).
 
-**Open.** Build the two modes and the counters, or reduce `PR12.6` to the
-synchronous, fail-closed behaviour that exists. Owner decision; until then
-the requirement is unmet in every port.
+**Closed (2026-12-16, owner decision):** `PR12.6` was amended (`C0.22` citing
+`fhir-store` and `fhir-axum` `SV3.12`) to make synchronous, fail-closed
+disclosure logging (with `FHIR_AXUM_DISCLOSURE_FAIL_OPEN` as the explicit
+server opt-out) normative.
 
 ---
 

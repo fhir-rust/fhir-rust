@@ -951,7 +951,15 @@ above.
 
 ---
 
-### T50. `Resource.id` is a plain `String`, so `validate()` accepts any id — **P1** — *open* (**breaking**)
+### T50. `Resource.id` is a plain `String`, so `validate()` accepts any id — **P1** — *done (option b, 2026-12-16)*
+- *Status (2026-12-16, owner decision):* Implemented non-breaking option (b)
+  (`T50b`) in `fhir-derive-macros` (`1.6.5`) / `fhir` (`4.2.11`): resource root
+  structs (gated on `implicit_rules` + `id` so `ElementDefinition.id` slice
+  identifiers like `Composition.section:procedure` remain valid) now validate
+  `Resource.id` against `crate::validate::is_valid_id` (`[A-Za-z0-9\-\.]{1,64}`),
+  emitting a `ValidationIssue` at `"id"`. Option (a) (changing `Resource.id` to
+  `types::Id` across generated releases) is deferred to a future semver-major
+  codegen release. Verified in `tests/main/resource_id_validation.rs`.
 - *Found 2026-12-11*, from the database family's **F-173**
   ([`../spec/databases/audit.md`](../spec/databases/audit.md#f-173)): stores
   accept ids the FHIR® id syntax forbids, and the documented mitigation is

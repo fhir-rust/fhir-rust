@@ -713,3 +713,158 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
 
     signed.drop_schema().await.expect("drop");
 }
+
+/// M3.16c / T11.8: `chain_witness` is deterministic across reads, keyed when
+/// configured, detects tail truncation that per-row chain verification alone
+/// cannot see, and updates cleanly after `purge`.
+#[tokio::test]
+async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
+    let Some(unkeyed) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+    put(&unkeyed, &patient("p1", "One")).await;
+    put(&unkeyed, &patient("p1", "Two")).await;
+
+    let unkeyed_a = unkeyed.chain_witness().await.expect("witness a");
+    let unkeyed_b = unkeyed.chain_witness().await.expect("witness b");
+    assert_eq!(unkeyed_a, unkeyed_b, "witness must be deterministic");
+    assert!(unkeyed_a.starts_with("1:"), "{unkeyed_a}");
+    unkeyed.emit_checkpoint("test").await;
+
+    let signed = keyed("11").await;
+    let keyed_before = signed.chain_witness().await.expect("keyed witness");
+    assert!(keyed_before.starts_with("k1:"), "{keyed_before}");
+    assert_ne!(keyed_before, unkeyed_a);
+    signed.emit_checkpoint("test-keyed").await;
+
+    tamper(
+        &signed,
+        "DELETE FROM \"R5\".\"patient_history\" WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+    )
+    .await;
+    assert!(
+        breaks(&signed).await.is_empty(),
+        "truncated v1 chain still verifies internally"
+    );
+    let keyed_after_trunc = signed.chain_witness().await.expect("witness after trunc");
+    assert_ne!(keyed_after_trunc, keyed_before);
+
+    let report = signed.purge("Patient", "p1", &audit).await.expect("purge");
+    assert!(report.existed);
+    assert!(breaks(&signed).await.is_empty());
+    assert_ne!(
+        signed.chain_witness().await.expect("witness after purge"),
+        keyed_after_trunc
+    );
+
+    signed.drop_schema().await.expect("drop");
+}
+
+/// M3.16d / T11.8: `resign_history` counter-signs every row atomically so a
+/// retired key can be dropped safely, catches tampered counter-signs, and
+/// refuses unkeyed or broken chains.
+#[tokio::test]
+async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
+    let Some(unkeyed) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+
+    let err = unkeyed
+        .resign_history(&audit, "no signer")
+        .await
+        .expect_err("unkeyed resign must fail");
+    assert!(err.to_string().contains("signing key"), "{err}");
+
+    let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
+    let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
+    let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).expect("k3");
+
+    let s1 = connect(sampled(&["Patient"]))
+        .await
+        .expect("connect k1")
+        .with_chain_keys(KeyRing::new(vec![k1.clone()]));
+    put(&s1, &patient("p1", "One")).await;
+    put(&s1, &patient("p1", "Two")).await;
+    s1.delete("Patient", "p1", &audit).await.expect("v3 delete");
+
+    let both = connect(sampled(&["Patient"]))
+        .await
+        .expect("connect k2+k1")
+        .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
+    let n = both
+        .resign_history(&audit, "k1 suspected compromised")
+        .await
+        .expect("resign");
+    assert_eq!(n, 3);
+    assert_eq!(
+        both.resign_history(&audit, "idempotent replay")
+            .await
+            .expect("replay"),
+        3
+    );
+    assert_eq!(
+        scalar("SELECT TO_CHAR(COUNT(*)) FROM \"R5\".\"fhir_oracle_countersign\""),
+        "3",
+        "repeat resign must not duplicate rows"
+    );
+    assert_eq!(
+        scalar(
+            "SELECT TO_CHAR(COUNT(*)) FROM \"R5\".\"patient_history\" WHERE \"row_mac\" LIKE 'k1:%'"
+        ),
+        "3",
+        "historical row_mac tags stay intact"
+    );
+
+    let only_k2 = connect(sampled(&["Patient"]))
+        .await
+        .expect("connect k2")
+        .with_chain_keys(KeyRing::new(vec![k2.clone()]));
+    assert!(breaks(&only_k2).await.is_empty());
+
+    let orig_cs = scalar(
+        "SELECT \"row_mac\" FROM \"R5\".\"fhir_oracle_countersign\" WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+    );
+    only_k2
+        .exec_raw(
+            "UPDATE \"R5\".\"fhir_oracle_countersign\" SET \"row_mac\" = 'k2:00' WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+        )
+        .await
+        .expect("corrupt cs");
+    let cs_breaks = breaks(&only_k2).await;
+    assert_eq!(cs_breaks.len(), 1, "{cs_breaks:?}");
+    assert_eq!(cs_breaks[0].2, "hmac-sha256");
+
+    only_k2
+        .exec_raw(&format!(
+            "UPDATE \"R5\".\"fhir_oracle_countersign\" SET \"row_mac\" = '{orig_cs}' WHERE \"id\" = 'p1' AND \"version_id\" = 2"
+        ))
+        .await
+        .expect("restore cs");
+    tamper(
+        &only_k2,
+        "UPDATE \"R5\".\"patient_history\" SET \"actor\" = 'forger' WHERE \"id\" = 'p1' AND \"version_id\" = 2",
+    )
+    .await;
+
+    let k3_store = connect(sampled(&["Patient"]))
+        .await
+        .expect("connect k3+k2")
+        .with_chain_keys(KeyRing::new(vec![k3, k2]));
+    let err = k3_store
+        .resign_history(&audit, "laundering test")
+        .await
+        .expect_err("must refuse broken chain");
+    assert!(err.to_string().contains("refusing to re-sign"), "{err}");
+    assert_eq!(
+        scalar(
+            "SELECT TO_CHAR(COUNT(*)) FROM \"R5\".\"fhir_oracle_countersign\" WHERE \"row_mac\" LIKE 'k3:%'"
+        ),
+        "0",
+        "aborted resign must write zero k3 countersigns"
+    );
+    k3_store.emit_checkpoint("after-tamper").await;
+
+    k3_store.drop_schema().await.expect("drop");
+}

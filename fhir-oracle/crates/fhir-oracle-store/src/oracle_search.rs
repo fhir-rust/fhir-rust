@@ -71,7 +71,7 @@
 //! - **Paging is `OFFSET … ROWS FETCH NEXT … ROWS ONLY`**, available from 12c
 //!   (`M14.21`) — same syntax as SQL Server, unlike MySQL's `LIMIT`.
 
-use fhir_oracle_map::fold::{digest, fold, prefix_upper};
+use fhir_oracle_map::fold::{bounded, digest, fold, prefix_upper};
 use fhir_oracle_map::model::{
     Adjuncts, Elem, ElemKind, RelMap, ResourceMap, SearchDef, TargetKind,
 };
@@ -479,6 +479,20 @@ fn col_is_clob(cols: &[fhir_oracle_map::model::Column], name: &str) -> bool {
 /// (`<= 3000` bytes per `TO_CLOB(:n)` bind) and compared with
 /// `DBMS_LOB.COMPARE`. Empty strings normalize to `NULL` in Oracle, so `""`
 /// checks `IS NULL OR DBMS_LOB.GETLENGTH = 0`.
+fn clob_chunks_expr(val: &str, binds: &mut Vec<Bind>) -> String {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < val.len() {
+        let mut end = (start + 3000).min(val.len());
+        while !val.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(format!("TO_CLOB({})", bind_str(binds, &val[start..end])));
+        start = end;
+    }
+    chunks.join(" || ")
+}
+
 fn confirm_source_eq(
     alias: &str,
     col: &str,
@@ -493,17 +507,59 @@ fn confirm_source_eq(
     if val.is_empty() {
         return format!("({col_q} IS NULL OR DBMS_LOB.GETLENGTH({col_q}) = 0)");
     }
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    while start < val.len() {
-        let mut end = (start + 3000).min(val.len());
-        while !val.is_char_boundary(end) {
-            end -= 1;
-        }
-        chunks.push(format!("TO_CLOB({})", bind_str(binds, &val[start..end])));
-        start = end;
+    format!(
+        "DBMS_LOB.COMPARE({col_q}, {}) = 0",
+        clob_chunks_expr(val, binds)
+    )
+}
+
+/// Confirm a bounded-adjunct prefix match against the source column (`U7`, `U8`).
+///
+/// `DBMS_LOB.GETLENGTH` and `DBMS_LOB.COMPARE`'s `amount` argument both count
+/// UTF-16 code units on an `AL32UTF8` `CLOB` (stored as `AL16UTF16`), so we
+/// compute `prefix.encode_utf16().count()` rather than Rust char or UTF-8 byte
+/// counts, and push the positional binds in strict left-to-right SQL order.
+fn confirm_source_prefix(
+    alias: &str,
+    col: &str,
+    cols: &[fhir_oracle_map::model::Column],
+    prefix: &str,
+    binds: &mut Vec<Bind>,
+) -> String {
+    if !col_is_clob(cols, col) {
+        let c = format!("{alias}.{}", quote_ident(col));
+        let lo = bind_str(binds, prefix);
+        return match prefix_upper(prefix) {
+            Some(hi) => format!("({c} >= {lo} AND {c} < {})", bind_str(binds, &hi)),
+            None => format!("{c} >= {lo}"),
+        };
     }
-    format!("DBMS_LOB.COMPARE({col_q}, {}) = 0", chunks.join(" || "))
+    let col_q = format!("{alias}.{}", quote_ident(col));
+    let n_units = i64::try_from(prefix.encode_utf16().count()).unwrap_or(i64::MAX);
+    let len_lo = bind_i64(binds, n_units);
+    let expr = clob_chunks_expr(prefix, binds);
+    let len_cmp = bind_i64(binds, n_units);
+    format!(
+        "CASE WHEN DBMS_LOB.GETLENGTH({col_q}) >= {len_lo} \
+         THEN DBMS_LOB.COMPARE({col_q}, {expr}, {len_cmp}, 1, 1) ELSE 1 END = 0"
+    )
+}
+
+/// Range/equality predicate against an indexed 450-character `<col>_idx` column (`U5`/`U7`).
+fn bounded_prefix_pred(idx_c: &str, prefix: &str, binds: &mut Vec<Bind>) -> Option<String> {
+    let fb = bounded(prefix, 450);
+    if fb.is_empty() {
+        return None;
+    }
+    Some(if fb.chars().count() >= 450 {
+        format!("{idx_c} = {}", bind_str(binds, &fb))
+    } else {
+        let lo = bind_str(binds, &fb);
+        match prefix_upper(&fb) {
+            Some(hi) => format!("({idx_c} >= {lo} AND {idx_c} < {})", bind_str(binds, &hi)),
+            None => format!("{idx_c} >= {lo}"),
+        }
+    })
 }
 
 /// Compare a text column for equality on Oracle without raising `ORA-00932`:
@@ -648,7 +704,7 @@ fn target_pred(
     if let Some(m) = modifier
         && !matches!(
             t.kind,
-            TargetKind::Str { .. } | TargetKind::Reference { .. }
+            TargetKind::Str { .. } | TargetKind::Reference { .. } | TargetKind::Uri { .. }
         )
     {
         return Err(StoreError::Unsupported(format!(
@@ -709,11 +765,25 @@ fn target_pred(
                         confirm_source_eq("«c»", col, cols, value, binds)
                     ))
                 }
-                Some("contains") => Ok(format!(
-                    "{nc} LIKE {} ESCAPE '\\'",
-                    bind_str(binds, &format!("%{}%", like_escape(&folded)))
-                )),
+                Some("contains") => {
+                    if folded.chars().count() > 450 {
+                        return Err(StoreError::Unsupported(
+                            "folded string search term exceeds 450-character _norm bound; use :exact"
+                                .to_string(),
+                        ));
+                    }
+                    Ok(format!(
+                        "{nc} LIKE {} ESCAPE '\\'",
+                        bind_str(binds, &format!("%{}%", like_escape(&folded)))
+                    ))
+                }
                 None | Some("text") => {
+                    if folded.chars().count() > 450 {
+                        return Err(StoreError::Unsupported(
+                            "folded string search term exceeds 450-character _norm bound; use :exact"
+                                .to_string(),
+                        ));
+                    }
                     let lo = bind_str(binds, &folded);
                     match prefix_upper(&folded) {
                         Some(hi) => Ok(format!(
@@ -876,18 +946,74 @@ fn target_pred(
         TargetKind::Uri { col } => {
             let _ = def;
             let adj = adjunct_for(adjuncts, col);
-            match adj.and_then(|a| a.digest.as_deref()) {
-                Some(h) => Ok(format!(
-                    "(«c».{} = {} AND {})",
-                    quote_ident(h),
-                    bind_bytes(binds, digest(value)),
-                    confirm_source_eq("«c»", col, cols, value, binds)
-                )),
-                None => Ok(format!(
-                    "«c».{} = {}",
-                    quote_ident(col),
-                    bind_str(binds, value)
-                )),
+            match modifier {
+                None => {
+                    let mut parts = Vec::new();
+                    if let Some(idx) = adj.and_then(|a| a.bounded.as_deref()) {
+                        let idx_c = format!("«c».{}", quote_ident(idx));
+                        let fb = bounded(value, 450);
+                        if !fb.is_empty() {
+                            parts.push(format!("{idx_c} = {}", bind_str(binds, &fb)));
+                        }
+                    }
+                    if let Some(h) = adj.and_then(|a| a.digest.as_deref()) {
+                        parts.push(format!(
+                            "«c».{} = {}",
+                            quote_ident(h),
+                            bind_bytes(binds, digest(value))
+                        ));
+                    }
+                    parts.push(confirm_source_eq("«c»", col, cols, value, binds));
+                    if parts.len() == 1 {
+                        Ok(parts.remove(0))
+                    } else {
+                        Ok(format!("({})", parts.join(" AND ")))
+                    }
+                }
+                Some("below") => {
+                    if value.is_empty() {
+                        return Err(StoreError::Unsupported(
+                            ":below requires a non-empty URI".to_string(),
+                        ));
+                    }
+                    let idx_col = adj.and_then(|a| a.bounded.as_deref());
+                    if value.ends_with('/') {
+                        let filter = idx_col.and_then(|idx| {
+                            let idx_c = format!("«c».{}", quote_ident(idx));
+                            bounded_prefix_pred(&idx_c, value, binds)
+                        });
+                        let confirm = confirm_source_prefix("«c»", col, cols, value, binds);
+                        Ok(match filter {
+                            Some(f) => format!("({f} AND {confirm})"),
+                            None => confirm,
+                        })
+                    } else {
+                        let slash = format!("{value}/");
+                        let filter = idx_col.and_then(|idx| {
+                            let idx_c = format!("«c».{}", quote_ident(idx));
+                            let fb = bounded(value, 450);
+                            if fb.is_empty() {
+                                None
+                            } else if fb.chars().count() >= 450 {
+                                Some(format!("{idx_c} = {}", bind_str(binds, &fb)))
+                            } else {
+                                let eq_f = format!("{idx_c} = {}", bind_str(binds, &fb));
+                                bounded_prefix_pred(&idx_c, &slash, binds)
+                                    .map(|p| format!("({eq_f} OR {p})"))
+                            }
+                        });
+                        let confirm_eq = confirm_source_eq("«c»", col, cols, value, binds);
+                        let confirm_pfx = confirm_source_prefix("«c»", col, cols, &slash, binds);
+                        let confirm = format!("({confirm_eq} OR {confirm_pfx})");
+                        Ok(match filter {
+                            Some(f) => format!("({f} AND {confirm})"),
+                            None => confirm,
+                        })
+                    }
+                }
+                Some(m) => Err(StoreError::Unsupported(format!(
+                    "unsupported modifier :{m}"
+                ))),
             }
         }
     }
@@ -1126,11 +1252,32 @@ mod confirm_tests {
             None,
         )
         .expect("uri");
+        assert!(uri.sql.contains("\"url_idx\" ="), "{}", uri.sql);
         assert!(uri.sql.contains("\"url_h\" ="), "{}", uri.sql);
         assert!(
             uri.sql.contains("DBMS_LOB.COMPARE(p.\"url\", TO_CLOB("),
             "{}",
             uri.sql
+        );
+
+        let uri_below = build_search_sql(
+            &map,
+            vs,
+            &[("url:below".into(), "http://example.org/vs".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("uri:below");
+        assert!(uri_below.sql.contains("\"url_idx\""), "{}", uri_below.sql);
+        assert!(
+            uri_below.sql.contains("DBMS_LOB.GETLENGTH(p.\"url\")")
+                && uri_below
+                    .sql
+                    .contains("DBMS_LOB.COMPARE(p.\"url\", TO_CLOB("),
+            "{}",
+            uri_below.sql
         );
 
         // Strings longer than Oracle's 4,000-byte VARCHAR2 limit chunk cleanly on

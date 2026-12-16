@@ -583,16 +583,28 @@ async fn period_number_currency_and_uri_parameters() {
         )
         .await;
     }
-    // A URI matches whole, never as a prefix.
+    // A URI matches whole unless `:below` is specified; `:below` is path-aware and case-sensitive.
     assert_eq!(
         ids(&s, "ValueSet", &[("url", "http://x.example/vs")]).await,
         ["v1"]
+    );
+    assert_eq!(
+        ids(&s, "ValueSet", &[("url:below", "http://x.example/vs")]).await,
+        ["v1", "v2"]
+    );
+    assert_eq!(
+        ids(&s, "ValueSet", &[("url:below", "http://x.example/v")]).await,
+        NONE
+    );
+    assert_eq!(
+        ids(&s, "ValueSet", &[("url:below", "HTTP://X.EXAMPLE/VS")]).await,
+        NONE
     );
     assert_eq!(sorted(&s, "ValueSet", by("url", true)).await, ["v2", "v1"]);
     refused(
         &s,
         "ValueSet",
-        &[("url:below", "http://x")],
+        &[("url:above", "http://x")],
         "unsupported modifier",
     )
     .await;

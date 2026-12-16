@@ -63,31 +63,16 @@ the reason this section survives the retirement of §7 intact: identity
   Disclosure logging is the requirement regulators actually audit first, and a
   store that records only mutations cannot answer "who looked at this patient".
 
-- **PR12.6** Access logging has three modes: `sync` (the record commits before
-  the result is returned — slowest, strongest, **the default**), `async`
-  (batched through a bounded queue with a flush interval), and `off` (permitted
-  only when explicitly allowed, and logged loudly at startup).
-
-  `sync` is the default because the failure it prevents is the one that cannot
-  be repaired afterwards: a disclosure with no record is indistinguishable,
-  later, from a disclosure that never happened. A deployment that needs the
-  throughput can opt into `async` knowingly; the reverse default would make
-  every deployment silently accept a loss window it never chose. `async` MUST
-  say at startup that records queued when the process dies are lost, and MUST
-  drain its queue on graceful shutdown.
-
-  In **every** mode a disclosure that cannot be recorded MUST fail closed — the
-  read is refused, never served unlogged. A saturated queue is therefore an
-  error returned to the caller, not a dropped record.
-
-  Four counters are exported per version, and the distinction between them is
-  the point: `enqueued` and `written` describe a healthy path; `refused` counts
-  reads turned away to keep the log honest; `lost` counts records the writer
-  could not commit *after* the data was served. Non-zero `lost` is an incident —
-  disclosures happened that the log does not show — while non-zero `refused` is
-  the system working as designed under strain. Queue depth is derived from these
-  rather than tracked separately, so it can never report a value the counters
-  contradict.
+- **PR12.6** Disclosure logging (`PR12.5`) is **synchronous and fail-closed by
+  default**: `log_access` commits the disclosure record before returning, and a
+  disclosure whose record cannot be committed MUST fail closed (`503 Service
+  Unavailable` at the HTTP surface, `SV3.12`) unless the operator explicitly
+  opts in via `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true` (logged loudly at startup).
+  Synchronous fail-closed logging is the default because a disclosure with no
+  record is indistinguishable later from a disclosure that never happened
+  (**F-169**). *(Amended 2026-12-16 per `C0.22`, driven by all six stores'
+  synchronous `log_access` and `fhir-axum` `SV3.12`; replaces the unbuilt
+  `async`/`off` queue modes and counters.)*
 
 - **PR12.7** **[service]** A service accepts the standard `X-Provenance` header
   on writes and stores the supplied `Provenance` resource, linking it to the

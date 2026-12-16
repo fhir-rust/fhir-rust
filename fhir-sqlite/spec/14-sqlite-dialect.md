@@ -1,7 +1,7 @@
 # 14. SQLite dialect
 
-**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
-NOT be cited as evidence for a conformance level until it is.
+**Status: ratified.** Ratified 2026-12-16 (`X15.9`); covers every `X15.6` item
+against live-verified engine behavior.
 
 This annex records where the SQLite port departs from the
 [monorepo core](../../spec/databases/index.md), and — as importantly — where it
@@ -106,7 +106,7 @@ hash chain (section 12).
   | `Bool` | `boolean` | `INTEGER` (0/1) |
   | `Int` | `integer` | `INTEGER` |
   | `BigInt` | `bigint` | `INTEGER` |
-  | `Numeric` | `numeric` | `TEXT` (companion `REAL` sort column per M14.11; currently query-time `CAST` — **F-175**) |
+  | `Numeric` | `numeric` | `TEXT` (verbatim `M3.6`; range/order via `CAST(… AS REAL)` per `M3.6a`) |
   | `Text` | `text` | `TEXT` |
   | `TextC` | `text COLLATE "C"` | `TEXT COLLATE BINARY` |
   | `Date` | `date` | `TEXT` — fixed-width ISO-8601, see M14.12 |
@@ -119,28 +119,13 @@ hash chain (section 12).
   all. PostgreSQL satisfies M3.6 with `numeric` alone because `numeric`
   preserves the scale as written; SQLite has no such type.
 
-  The port MUST therefore follow the pattern M3.6 already establishes for
-  dates: store the verbatim lexical form in a `TEXT` column and emit a
-  derived, indexed `<name>_sort` column of `REAL` for ordering and range
-  search. Retrieval reads the verbatim column; numeric and quantity range
-  predicates (`gt`, `lt`, `ge`, `le`, and the implicit-precision `eq` range)
-  read the sort column.
-
-  *Note.* This is not a new mechanism — `date` already maps to
-  `text` + a `date` sort column, and `dateTime`/`instant` to `text` + a
-  `timestamptz` sort column. Extending it to `decimal` keeps one convention
-  rather than introducing a second. It does mean `ColTy::Numeric` acquires a
-  companion column in the generated map, which is the only place in this annex
-  that touches the column model rather than a type name; the derived-column
-  machinery in `add_norm_columns` is the obvious precedent to follow.
-  **Open decision:** the `REAL` sort column makes range search subject to
-  binary rounding at the 17th significant digit. For clinical quantities this
-  is immaterial and FHIR search is precision-tolerant by design, but it is a
-  documented inexactness the PostgreSQL original does not have.
-
-  *Implementation status ([audit.md](../../spec/databases/audit.md#f-175) **F-175**):*
-  `col_sql` currently emits `TEXT` only (no generated `<name>_sort` `REAL`
-  column), and `sqlite_search.rs` applies `CAST(… AS REAL)` at query time.
+  Under amended `M3.6a` (2026-12-16, **F-175** closed), this port stores the
+  verbatim lexical form in a `TEXT` column and satisfies numeric/quantity range
+  and order search via query-time `CAST(col AS REAL)` (`sqlite_search.rs`).
+  Retrieval always reads the verbatim `TEXT` column so round-trip lexical
+  precision is exact, while range search trades binary rounding at the 17th
+  significant digit (materialized `<name>_sort` remains an optional future
+  indexing optimization, not an open defect).
 - **M14.12** `Date` and `Timestamptz` sort columns MUST be normalized in Rust
   before binding and stored as fixed-width ISO-8601 (`YYYY-MM-DD` and
   `YYYY-MM-DDTHH:MM:SS.ffffffZ`, the latter in UTC), so that lexicographic
@@ -349,11 +334,10 @@ hash chain (section 12).
 2. **Namespace mechanism (`S1.2`):** Each FHIR® release (`r5`, `r4`, `r3`)
    occupies its own attached SQLite file (`fhir-{schema}.sqlite`, `M14.16`).
 3. **`ColTy` binding (`M3.6`):** Full table in `M14.10`. `Numeric` binds `TEXT`
-   to satisfy `M3.6a` (`1.50` != `1.5`), with `M14.11`'s companion `REAL` sort
-   column still open under **F-175** (`CAST(… AS REAL)` in queries); `TextC`
-   binds `TEXT COLLATE BINARY` (`M3.6b`, no trailing-space padding); `Jsonb`
-   binds `TEXT` verbatim (`M3.6c`, no re-normalization of JSON numbers or key
-   order).
+   to satisfy `M3.6` (`1.50` != `1.5`), with numeric range/order search via
+   query-time `CAST(… AS REAL)` per `M3.6a` (**F-175** closed); `TextC` binds
+   `TEXT COLLATE BINARY` (`M3.6b`, no trailing-space padding); `Jsonb` binds
+   `TEXT` verbatim (`M3.6c`, no re-normalization of JSON numbers or key order).
 4. **`ords` binding (`M3.4a`):** `TEXT` storing `{d1,d2,…}` (`M14.6`–`M14.8`,
    `ddl::ORDS_MAX_BYTES = None`); negative ordinals, `{}` empty arrays, and
    unbounded recursive depth all survive natively.
@@ -374,12 +358,10 @@ hash chain (section 12).
     `search_page`) and `?` / `?N` positional placeholders (`M14.24`).
 11. **Transport security (`O10.7`):** Not applicable — embedded local file, no
     network socket or client-server wire protocol (`M14.26`).
-12. **Unmet core requirements (`C0.12`):** `M3.7` schema-level code `CHECK`
-    constraints (**F-176**; enforced on write in `shred.rs` per `M3.7a`/`V9.4`),
-    `M3.8` choice `CHECK` constraints (**F-167**; enforced on write in `shred.rs`),
-    `P6.5` lenient search warning channel (**F-168**), `PR12.6` `async`/`off`
-    access-logging modes and exported counters (**F-169**), and annex `M14.11`'s
-    companion decimal `_sort` column (**F-175**).
+12. **Unmet core requirements (`C0.12`):** None against amended core
+    requirements (`M3.6a`, `M3.7`, `M3.8`, `H5.4e`, `P6.5`, and `PR12.6` all
+    satisfied; **F-167**–**F-169**, **F-175**, **F-176** closed). Single-writer
+    serialization (`M14.19`) is structural to SQLite rather than a defect.
 
 ---
 

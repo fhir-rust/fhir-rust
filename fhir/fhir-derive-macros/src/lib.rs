@@ -262,6 +262,23 @@ fn invariant_stmts(struct_name: &str, fields: &Fields) -> proc_macro2::TokenStre
         checks.extend(ele_1);
     }
 
+    // T50b: Resource.id has FHIR type `id` (`[A-Za-z0-9\-\.]{1,64}`), unlike
+    // `Element.id` (`System.String`), which holds slice ids such as
+    // `Composition.section:procedure`. Gate on `implicit_rules` so only resource
+    // root structs are checked.
+    if has_field_of(fields, "implicit_rules", "Option") && has_field_of(fields, "id", "Option") {
+        checks.extend(quote! {
+            if let Some(ref __id) = self.id {
+                if !::fhir_core::validate::is_valid_id(&__id.0) {
+                    issues.push(crate::validate::ValidationIssue::new(
+                        "id",
+                        "id: must be 1..=64 characters of [A-Za-z0-9-.]",
+                    ));
+                }
+            }
+        });
+    }
+
     // att-1: `data.empty() or contentType.exists()` — bytes with no media type
     // cannot be interpreted by a receiver.
     if struct_name == "Attachment"

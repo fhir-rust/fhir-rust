@@ -96,9 +96,9 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
         // preserved over HTTP, exactly as on sqlite.
         let res = request
             .put("/r5/Patient/pg-1")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-pg"))
             .text(r#"{"resourceType":"Patient","id":"pg-1","name":[{"family":"Postgres"}]}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert!(res.status_code().is_success(), "create: {}", res.text());
 
@@ -135,9 +135,9 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
         // the instance-level delete below is unaffected.
         let res = request
             .put("/r5/Patient/pg-2")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-pg"))
             .text(r#"{"resourceType":"Patient","id":"pg-2","name":[{"family":"ToDelete"}]}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert!(res.status_code().is_success(), "create: {}", res.text());
         let res = request

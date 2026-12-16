@@ -330,7 +330,7 @@ fn target_pred(
     if let Some(m) = modifier
         && !matches!(
             t.kind,
-            TargetKind::Str { .. } | TargetKind::Reference { .. }
+            TargetKind::Str { .. } | TargetKind::Reference { .. } | TargetKind::Uri { .. }
         )
     {
         return Err(StoreError::Unsupported(format!(
@@ -510,7 +510,30 @@ fn target_pred(
         }
         TargetKind::Uri { col } => {
             let _ = def;
-            Ok(format!("«c».\"{col}\" = {}", b(binds, value)))
+            let c = format!("«c».\"{col}\"");
+            match modifier {
+                None => Ok(format!("{c} = {}", b(binds, value))),
+                Some("below") => {
+                    if value.is_empty() {
+                        return Err(StoreError::Unsupported(
+                            ":below requires a non-empty URI".to_string(),
+                        ));
+                    }
+                    if value.ends_with('/') {
+                        Ok(format!(
+                            "{c} LIKE {} ESCAPE '\\'",
+                            b(binds, &format!("{}%", like_escape(value)))
+                        ))
+                    } else {
+                        let eq_p = b(binds, value);
+                        let like_p = b(binds, &format!("{}/%", like_escape(value)));
+                        Ok(format!("({c} = {eq_p} OR {c} LIKE {like_p} ESCAPE '\\')"))
+                    }
+                }
+                Some(m) => Err(StoreError::Unsupported(format!(
+                    "unsupported modifier :{m}"
+                ))),
+            }
         }
     }
 }

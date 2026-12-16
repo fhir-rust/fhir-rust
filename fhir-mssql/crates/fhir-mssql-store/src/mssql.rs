@@ -158,6 +158,23 @@ fn index_name_of(stmt: &str) -> Option<String> {
     rest.split_once(']').map(|(name, _)| name.to_string())
 }
 
+fn index_target_of(stmt: &str) -> Option<(String, String, Vec<String>)> {
+    let rest = stmt.strip_prefix("CREATE INDEX [")?;
+    let (name, rest) = rest.split_once("] ON [")?;
+    let (_, rest) = rest.split_once("].[")?;
+    let (table, rest) = rest.split_once("] (")?;
+    let cols_part = rest.strip_suffix(')')?;
+    let cols = cols_part
+        .split(',')
+        .filter_map(|c| {
+            let trimmed = c.trim();
+            trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+        })
+        .map(str::to_string)
+        .collect();
+    Some((name.to_string(), table.to_string(), cols))
+}
+
 /// The column name in an `ALTER TABLE … ADD [name] …` statement (no `COLUMN`
 /// keyword — `M14.32`).
 fn added_column_name(stmt: &str) -> Option<String> {
@@ -657,6 +674,18 @@ impl MsSqlStore {
                     schema_name,
                     &hist.name,
                 ));
+            }
+            for stmt in fhir_mssql_map::ddl::search_indexes(schema_name, rm) {
+                let Some((ix_name, tname, cols)) = index_target_of(&stmt) else {
+                    continue;
+                };
+                if have_ix.contains(&ix_name) {
+                    continue;
+                }
+                let have_cols = self.installed_columns(conn, schema_name, &tname).await?;
+                if cols.iter().all(|c| have_cols.contains(c)) {
+                    reconcile.push(stmt);
+                }
             }
         }
         apply_stmts(conn, &reconcile).await?;
@@ -1882,9 +1911,17 @@ impl MsSqlStore {
     /// # Errors
     /// On a database failure.
     pub async fn verify_audit(&self) -> Result<Vec<crate::ChainBreak>, StoreError> {
-        use fhir_mssql_map::model::TableKind;
-        let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
+        Self::verify_audit_in(&mut conn, &self.map, &self.keys).await
+    }
+
+    async fn verify_audit_in(
+        conn: &mut pool::Connection,
+        map: &fhir_mssql_map::model::RelMap,
+        keys: &crate::chain::KeyRing,
+    ) -> Result<Vec<crate::ChainBreak>, StoreError> {
+        use fhir_mssql_map::model::TableKind;
+        let s = quote_ident(&map.schema);
         let mut breaks = Vec::new();
 
         // Counter-signatures up front: one small table for the whole schema,
@@ -1892,7 +1929,7 @@ impl MsSqlStore {
         // quadratic.
         let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
             std::collections::HashMap::new();
-        let cs_table = qualified(&self.map.schema, "fhir_mssql_countersign");
+        let cs_table = qualified(&map.schema, "fhir_mssql_countersign");
         let cs = conn
             .query(
                 format!(
@@ -1916,7 +1953,7 @@ impl MsSqlStore {
             );
         }
 
-        for rm in self.map.resources.values() {
+        for rm in map.resources.values() {
             let Some((_, t)) = rm.find_table(TableKind::History) else {
                 continue;
             };
@@ -1936,7 +1973,7 @@ impl MsSqlStore {
                 .await
                 .map_err(db_err)?;
 
-            let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
+            let mut verifier = crate::chain::ChainVerifier::new(keys);
             for r in &rows {
                 let id: &str = col(r, 0, "id")?;
                 let version_id: i64 = col(r, 1, "version_id")?;
@@ -1980,6 +2017,301 @@ impl MsSqlStore {
             }
         }
         Ok(breaks)
+    }
+
+    /// Single cryptographic summary of every resource chain tip (`M3.16c`).
+    ///
+    /// Reads inside a `SNAPSHOT` transaction, hashes `(resource type, id,
+    /// latest version, row_hash, row_hash_sha3)` sorted by resource type then
+    /// `id`, and resets connection isolation before returning the pooled
+    /// connection.
+    ///
+    /// # Errors
+    /// On a database failure or count overflow.
+    pub async fn chain_witness(&self) -> Result<String, StoreError> {
+        use fhir_mssql_map::model::TableKind;
+        use sha2::{Digest as _, Sha256};
+
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            .await
+            .map_err(db_err)?;
+        let begin_res = conn
+            .simple_query("BEGIN TRANSACTION")
+            .await
+            .map(|_| ())
+            .map_err(db_err);
+        if let Err(e) = begin_res {
+            let _ = conn
+                .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await;
+            return Err(e);
+        }
+
+        let work: Result<(u64, [u8; 32]), StoreError> = async {
+            let mut acc = Sha256::new();
+            let mut chains = 0u64;
+            for rm in self.map.resources.values() {
+                let Some((_, t)) = rm.find_table(TableKind::History) else {
+                    continue;
+                };
+                let hist = quote_ident(&t.name);
+                let rows = conn
+                    .query(
+                        format!(
+                            "SELECT h.[id], h.[version_id], h.[row_hash], h.[row_hash_sha3] \
+                             FROM {s}.{hist} h \
+                             WHERE h.[version_id] = ( \
+                                 SELECT MAX(h2.[version_id]) FROM {s}.{hist} h2 WHERE h2.[id] = h.[id] \
+                             ) \
+                             ORDER BY h.[id] ASC"
+                        ),
+                        &[],
+                    )
+                    .await
+                    .map_err(db_err)?
+                    .into_first_result()
+                    .await
+                    .map_err(db_err)?;
+                for r in &rows {
+                    let id: &str = col(r, 0, "id")?;
+                    let version: i64 = col(r, 1, "version_id")?;
+                    let h256: Option<&[u8]> = col_opt(r, 2, "row_hash")?;
+                    let h3: Option<&[u8]> = col_opt(r, 3, "row_hash_sha3")?;
+                    acc.update(rm.name.as_bytes());
+                    acc.update(b"|");
+                    acc.update(id.as_bytes());
+                    acc.update(b"|");
+                    acc.update(version.to_string().as_bytes());
+                    acc.update(b"|");
+                    acc.update(h256.unwrap_or(&[]));
+                    acc.update(b"|");
+                    acc.update(h3.unwrap_or(&[]));
+                    acc.update(b"\n");
+                    chains = chains
+                        .checked_add(1)
+                        .ok_or_else(|| StoreError::Other("chain witness count overflow".into()))?;
+                }
+            }
+            let digest: [u8; 32] = acc.finalize().into();
+            Ok((chains, digest))
+        }
+        .await;
+
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+        let _ = conn
+            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await;
+
+        let (chains, digest) = work?;
+        let body = format!("{chains}:{}", hex_encode(&digest));
+        Ok(match self.keys.signing() {
+            Some(k) => crate::chain::mac(k, None, body.as_bytes()),
+            None => body,
+        })
+    }
+
+    /// Counter-sign every history row under the current signing key (`M3.16d`),
+    /// returning how many rows were signed.
+    ///
+    /// Verification and counter-signing share one `SNAPSHOT` transaction: if
+    /// any chain fails verification under this keyring, nothing is
+    /// counter-signed so forged history cannot be laundered into a new key's
+    /// authority. Counter-signatures are written to `fhir_mssql_countersign`
+    /// without touching historical `row_mac` tags.
+    ///
+    /// # Errors
+    /// If no signing key is configured, if verification reports any break, or on
+    /// a database error.
+    pub async fn resign_history(
+        &self,
+        audit: &crate::Audit,
+        reason: &str,
+    ) -> Result<u64, StoreError> {
+        use fhir_mssql_map::model::TableKind;
+
+        let Some(signing_key) = self.keys.signing().cloned() else {
+            return Err(StoreError::Other("re-signing needs a signing key".into()));
+        };
+
+        let s = quote_ident(&self.map.schema);
+        let cs_table = qualified(&self.map.schema, "fhir_mssql_countersign");
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
+            .await
+            .map_err(db_err)?;
+        let begin_res = conn
+            .simple_query("BEGIN TRANSACTION")
+            .await
+            .map(|_| ())
+            .map_err(db_err);
+        if let Err(e) = begin_res {
+            let _ = conn
+                .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await;
+            return Err(e);
+        }
+
+        let work: Result<u64, StoreError> = async {
+            let breaks = Self::verify_audit_in(&mut conn, &self.map, &self.keys).await?;
+            if !breaks.is_empty() {
+                return Err(StoreError::Other(format!(
+                    "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
+                     Re-signing unverified history would give forged rows the new key's authority.",
+                    breaks.len(),
+                    breaks[0].rtype,
+                    breaks[0].id,
+                    breaks[0].version_id,
+                    breaks[0].algorithm,
+                    breaks[0].detail
+                )));
+            }
+
+            let mut total = 0u64;
+            for rm in self.map.resources.values() {
+                let Some((_, t)) = rm.find_table(TableKind::History) else {
+                    continue;
+                };
+                let hist = quote_ident(&t.name);
+                let rows = conn
+                    .query(
+                        format!(
+                            "SELECT [id], [version_id], [last_updated], [op], [resource], \
+                                    [actor], [prev_hash] \
+                             FROM {s}.{hist} ORDER BY [id], [version_id]"
+                        ),
+                        &[],
+                    )
+                    .await
+                    .map_err(db_err)?
+                    .into_first_result()
+                    .await
+                    .map_err(db_err)?;
+                for r in &rows {
+                    let id: &str = col(r, 0, "id")?;
+                    let version_id: i64 = col(r, 1, "version_id")?;
+                    let ts = fmt_micros(&col::<jiff::civil::DateTime>(r, 2, "last_updated")?);
+                    let op: &str = col(r, 3, "op")?;
+                    let resource: Option<&str> = col_opt(r, 4, "resource")?;
+                    let row_actor: &str = col(r, 5, "actor")?;
+                    let prev_256: Option<&[u8]> = col_opt(r, 6, "prev_hash")?;
+                    let pre =
+                        crate::chain::preimage(id, version_id, &ts, op, resource, row_actor);
+                    let tag = crate::chain::mac(&signing_key, prev_256, &pre);
+                    let binds = [
+                        Bound::Str(Some(rm.name.clone())),
+                        Bound::Str(Some(id.to_string())),
+                        Bound::I64(Some(version_id)),
+                        Bound::Str(Some(tag)),
+                        Bound::Str(Some(audit.actor.clone())),
+                        Bound::Str(Some(reason.to_string())),
+                    ];
+                    let params: Vec<&dyn mssql_driver::ToSql> =
+                        binds.iter().map(|b| b as &dyn mssql_driver::ToSql).collect();
+                    conn.execute(
+                        format!(
+                            "INSERT INTO {cs_table} \
+                               ([rtype], [id], [version_id], [row_mac], [actor], [reason]) \
+                             SELECT @P1, @P2, @P3, @P4, @P5, @P6 \
+                             WHERE NOT EXISTS ( \
+                                 SELECT 1 FROM {cs_table} \
+                                 WHERE [rtype] = @P1 AND [id] = @P2 \
+                                   AND [version_id] = @P3 AND [row_mac] = @P4 \
+                             )"
+                        ),
+                        &params,
+                    )
+                    .await
+                    .map_err(db_err)?;
+                    total = total.checked_add(1).ok_or_else(|| {
+                        StoreError::Other("countersign row count overflow".into())
+                    })?;
+                }
+            }
+            Ok(total)
+        }
+        .await;
+
+        let total = match work {
+            Ok(n) => {
+                let commit_res = conn
+                    .simple_query("COMMIT TRANSACTION")
+                    .await
+                    .map(|_| ())
+                    .map_err(db_err);
+                if let Err(e) = commit_res {
+                    let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+                    let _ = conn
+                        .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                        .await;
+                    return Err(e);
+                }
+                n
+            }
+            Err(e) => {
+                let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+                let _ = conn
+                    .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .await;
+                return Err(e);
+            }
+        };
+        let _ = conn
+            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await;
+
+        tracing::warn!(
+            key_id = signing_key.id(),
+            actor = %audit.actor,
+            %reason,
+            rows = total,
+            "counter-signed history under a new key"
+        );
+        self.emit_checkpoint("after-resign").await;
+        Ok(total)
+    }
+
+    /// Compute a checkpoint and log it on the `audit_checkpoint` target
+    /// (`M3.16c`).
+    ///
+    /// Never fatal: a checkpoint that cannot be taken must not stop the server
+    /// serving, but must be loud enough to notice.
+    pub async fn emit_checkpoint(&self, reason: &str) {
+        match self.verify_audit().await {
+            Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
+                Ok(witness) => tracing::info!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    fhir_version = %self.map.fhir_version,
+                    keyed = self.keys.signing().is_some(),
+                    %reason,
+                    %witness,
+                    "chain checkpoint: verified"
+                ),
+                Err(e) => tracing::error!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    error = %e,
+                    %reason,
+                    "chain checkpoint failed"
+                ),
+            },
+            Ok(breaks) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                breaks = breaks.len(),
+                %reason,
+                "chain checkpoint: BREAKS FOUND"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
     }
 
     /// GDPR Art. 17: replace a resource's history with a tombstone.
@@ -2177,7 +2509,11 @@ impl MsSqlStore {
             .simple_query("EXEC sp_set_session_context @key = N'fhir_mssql_erasure', @value = NULL")
             .await;
 
-        outcome
+        let report = outcome?;
+        if report.existed {
+            self.emit_checkpoint("after-purge").await;
+        }
+        Ok(report)
     }
 
     /// Record one disclosure: who saw what, and what they were told (`PR12.5`).
@@ -2367,6 +2703,13 @@ impl MsSqlStore {
     /// database failure.
     ///
     /// The cursor is accepted only with no sort, `_id` or `-_id` (`P6.3a`).
+    fn search_bound(b: &crate::mssql_search::Bind) -> Bound {
+        match b {
+            crate::mssql_search::Bind::Str(s) => Bound::Str(Some(s.clone())),
+            crate::mssql_search::Bind::Bytes(bytes) => Bound::Bytes(Some(bytes.clone())),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn search_page(
         &self,
@@ -2403,7 +2746,7 @@ impl MsSqlStore {
                     .binds
                     .iter()
                     .take(q.count_binds)
-                    .map(|b| Bound::Str(Some(b.clone())))
+                    .map(Self::search_bound)
                     .collect();
                 let params: Vec<&dyn mssql_driver::ToSql> = binds
                     .iter()
@@ -2421,11 +2764,7 @@ impl MsSqlStore {
                 None
             };
 
-            let binds: Vec<Bound> = q
-                .binds
-                .iter()
-                .map(|b| Bound::Str(Some(b.clone())))
-                .collect();
+            let binds: Vec<Bound> = q.binds.iter().map(Self::search_bound).collect();
             let params: Vec<&dyn mssql_driver::ToSql> = binds
                 .iter()
                 .map(|b| b as &dyn mssql_driver::ToSql)

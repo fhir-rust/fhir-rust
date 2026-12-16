@@ -372,7 +372,7 @@ fn target_pred(
     if let Some(m) = modifier
         && !matches!(
             t.kind,
-            TargetKind::Str { .. } | TargetKind::Reference { .. }
+            TargetKind::Str { .. } | TargetKind::Reference { .. } | TargetKind::Uri { .. }
         )
     {
         return Err(StoreError::Unsupported(format!(
@@ -575,7 +575,35 @@ fn target_pred(
         }
         TargetKind::Uri { col } => {
             let _ = def;
-            Ok(exact_eq(&format!("«c».`{col}`"), binds, value))
+            let c = format!("«c».`{col}`");
+            match modifier {
+                None => Ok(exact_eq(&c, binds, value)),
+                Some("below") => {
+                    if value.is_empty() {
+                        return Err(StoreError::Unsupported(
+                            ":below requires a non-empty URI".to_string(),
+                        ));
+                    }
+                    let bin_prefix = |binds: &mut Vec<String>, pfx: &str| {
+                        let pat = b(binds, &format!("{}%", like_escape(pfx)));
+                        let p_len = b(binds, pfx);
+                        let p_bin = b(binds, pfx);
+                        format!(
+                            "({c} LIKE {pat} ESCAPE '\\\\' AND CAST(LEFT({c}, CHAR_LENGTH({p_len})) AS BINARY) = CAST({p_bin} AS BINARY))"
+                        )
+                    };
+                    if value.ends_with('/') {
+                        Ok(bin_prefix(binds, value))
+                    } else {
+                        let eq_p = exact_eq(&c, binds, value);
+                        let pfx = format!("{value}/");
+                        Ok(format!("({eq_p} OR {})", bin_prefix(binds, &pfx)))
+                    }
+                }
+                Some(m) => Err(StoreError::Unsupported(format!(
+                    "unsupported modifier :{m}"
+                ))),
+            }
         }
     }
 }

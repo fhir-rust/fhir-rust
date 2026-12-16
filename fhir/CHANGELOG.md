@@ -5,6 +5,13 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 4.2.11 / 1.6.5 (fhir-derive-macros) — unreleased
+
+- **Fixed** (`T50b`): `#[derive(Validate)]` now validates `Resource.id`
+  syntax (`[A-Za-z0-9\-\.]{1,64}`) on resource root structs (reporting
+  issues at path `"id"`) while leaving `Element.id` slice identifiers
+  (which FHIR® types as `System.String`) untouched.
+
 ## 4.2.10 / 3.3.10 (fhir-core) / 4.2.6 (fhir-r2, r3, r4, r4b) / 4.2.7 (fhir-r5, fhir-r6) — 2026-12-10
 
 - **Fixed** (**F-158** follow-up, `R6.16`): `fhir-core::xml` tracks whether the

@@ -385,7 +385,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "4.2.10"
+version = "4.2.11"
 dependencies = [
  "convert_case",
  "fhir-core",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-derive-macros"
-version = "1.6.4"
+version = "1.6.5"
 dependencies = [
  "proc-macro2",
  "quote",

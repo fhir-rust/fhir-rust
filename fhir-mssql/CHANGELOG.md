@@ -26,6 +26,21 @@
 
 ## 0.6.14 — unreleased
 
+- **Search & DDL (`M14.16`, `P6.4a`, `U4a`, `U6`, `U7`, `U8`, `Uri :below`):**
+  `fhir-mssql-map::ddl::index_columns` now substitutes `<col>_idx` / `<col>_h`
+  adjuncts when indexing `NVARCHAR(MAX)` columns, `MsSqlStore::upgrade`
+  reconciles missing/stale search indexes (`P6.4a`), and `mssql_search.rs`
+  now queries `_h` digests (`U4a`/`U6`) and `<col>_idx` bounded prefixes (`U7`,
+  including `Uri :below`) with source `NVARCHAR(MAX)` confirmation (`>450`-char
+  folded `Str` prefixes refused cleanly). Live-verified on Azure SQL Edge and
+  mutation-checked (`T11.10`) via
+  `search_semantics::digest_and_bounded_adjunct_collisions_are_rejected_by_source_confirmation`.
+- **Audit (`M3.16c`, `M3.16d`, `T11.8`):** added `MsSqlStore::chain_witness`,
+  `MsSqlStore::emit_checkpoint` (including after `purge`), and atomic
+  `SNAPSHOT` `MsSqlStore::resign_history`, live-verified on Azure SQL Edge
+  (`mssql_store::chain_witness_is_deterministic_keyed_and_detects_truncation`,
+  `mssql_store::resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains`).
+- **Spec (`X15.9`):** ratified `spec/14-mssql-dialect.md`.
 - **Tests & Dev Tooling (`P6.2g`, `M3.12`, `X15.10`, `X15.11`, `T11.8`):**
   added `search_semantics::escaped_separators_are_literal`,
   `roundtrip_types::primitive_extensions_and_null_padded_arrays_survive_a_round_trip`,

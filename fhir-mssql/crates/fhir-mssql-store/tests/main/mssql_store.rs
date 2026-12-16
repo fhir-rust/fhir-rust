@@ -615,7 +615,9 @@ async fn search_values_are_bound_never_interpolated() {
         q.sql
     );
     assert!(
-        q.binds.iter().any(|b| b.contains("DROP TABLE")),
+        q.binds
+            .iter()
+            .any(|b| b.as_str().is_some_and(|s| s.contains("DROP TABLE"))),
         "attacker value did not reach the binds"
     );
     // And the emitted SQL is this port's own dialect, not the one it was
@@ -1025,4 +1027,265 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
 
     drop(raw);
     store.drop_schema().await.expect("drop");
+}
+
+/// M3.16c / T11.8: `chain_witness` is deterministic across reads, keyed when
+/// configured, detects tail truncation that per-row chain verification alone
+/// cannot see, and updates cleanly after `purge`.
+#[tokio::test]
+async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
+    let schema = "fhir_mssql_store_witness";
+    let Some(unkeyed) = fresh(schema).await else {
+        eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
+        return;
+    };
+    unkeyed.init("witness").await.expect("init");
+    let audit = fhir_mssql_store::Audit::default();
+    unkeyed
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    unkeyed
+        .put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+
+    let unkeyed_a = unkeyed.chain_witness().await.expect("witness a");
+    let unkeyed_b = unkeyed.chain_witness().await.expect("witness b");
+    assert_eq!(unkeyed_a, unkeyed_b, "witness must be deterministic");
+    assert!(unkeyed_a.starts_with("1:"), "{unkeyed_a}");
+    unkeyed.emit_checkpoint("test").await;
+
+    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let keyed = MsSqlStore::connect(&dsn().expect("dsn"), map)
+        .await
+        .expect("connect keyed")
+        .with_chain_keys(test_keys("ci"));
+    let keyed_before = keyed.chain_witness().await.expect("keyed witness");
+    assert!(keyed_before.starts_with("ci:"), "{keyed_before}");
+    assert_ne!(keyed_before, unkeyed_a);
+    keyed.emit_checkpoint("test-keyed").await;
+
+    keyed
+        .exec_raw(&format!(
+            "DROP TRIGGER [{schema}].[observation_history_append_only_del_trg_ix]"
+        ))
+        .await
+        .expect("drop delete trigger");
+    keyed
+        .exec_raw(&format!(
+            "DELETE FROM [{schema}].[observation_history] WHERE [id] = N'obs-1' AND [version_id] = 2"
+        ))
+        .await
+        .expect("truncate tail row");
+
+    assert!(
+        keyed.verify_audit().await.expect("verify").is_empty(),
+        "truncated v1 chain still verifies internally"
+    );
+    let keyed_after_trunc = keyed.chain_witness().await.expect("witness after trunc");
+    assert_ne!(keyed_after_trunc, keyed_before);
+
+    let report = keyed
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    assert!(report.existed);
+    assert!(
+        keyed
+            .verify_audit()
+            .await
+            .expect("verify after purge")
+            .is_empty()
+    );
+    assert_ne!(
+        keyed.chain_witness().await.expect("witness after purge"),
+        keyed_after_trunc
+    );
+
+    keyed.drop_schema().await.expect("drop");
+}
+
+/// M3.16d / T11.8: `resign_history` counter-signs every row atomically so a
+/// retired key can be dropped safely, catches tampered counter-signs, and
+/// refuses unkeyed or broken chains.
+#[tokio::test]
+async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
+    use fhir_mssql_store::chain::{ChainKey, KeyRing};
+    use tokio_util::compat::TokioAsyncWriteCompatExt as _;
+
+    let schema = "fhir_mssql_store_resign";
+    let Some(unkeyed) = fresh(schema).await else {
+        return;
+    };
+    unkeyed.init("resign").await.expect("init");
+    let audit = fhir_mssql_store::Audit::default();
+
+    let err = unkeyed
+        .resign_history(&audit, "no signer")
+        .await
+        .expect_err("unkeyed resign must fail");
+    assert!(err.to_string().contains("signing key"), "{err}");
+
+    let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
+    let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
+    let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).expect("k3");
+    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let dsn_str = dsn().expect("dsn");
+
+    let s1 = MsSqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k1")
+        .with_chain_keys(KeyRing::new(vec![k1.clone()]));
+    s1.put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    s1.put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+    s1.delete("Observation", "obs-1", &audit)
+        .await
+        .expect("v3 delete");
+
+    let both = MsSqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k2+k1")
+        .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
+    let n = both
+        .resign_history(&audit, "k1 suspected compromised")
+        .await
+        .expect("resign");
+    assert_eq!(n, 3);
+    assert_eq!(
+        both.resign_history(&audit, "idempotent replay")
+            .await
+            .expect("replay"),
+        3
+    );
+
+    let cfg = mssql_driver::Config::from_ado_string(&dsn_str).expect("ado");
+    let tcp = tokio::net::TcpStream::connect(cfg.get_addr())
+        .await
+        .expect("tcp");
+    tcp.set_nodelay(true).expect("nodelay");
+    let mut raw = mssql_driver::Client::connect(cfg, tcp.compat_write())
+        .await
+        .expect("raw connect");
+    let cs_count: i32 = raw
+        .query(
+            format!("SELECT COUNT(*) FROM [{schema}].[fhir_mssql_countersign]"),
+            &[],
+        )
+        .await
+        .expect("count cs")
+        .into_row()
+        .await
+        .expect("row")
+        .expect("present")
+        .get::<i32, _>(0)
+        .expect("i32");
+    assert_eq!(cs_count, 3, "repeat resign must not duplicate rows");
+    let orig_hist_macs: i32 = raw
+        .query(
+            format!(
+                "SELECT COUNT(*) FROM [{schema}].[observation_history] WHERE [row_mac] LIKE N'k1:%'"
+            ),
+            &[],
+        )
+        .await
+        .expect("count hist")
+        .into_row()
+        .await
+        .expect("row")
+        .expect("present")
+        .get::<i32, _>(0)
+        .expect("i32");
+    assert_eq!(orig_hist_macs, 3, "historical row_mac tags stay intact");
+
+    let only_k2 = MsSqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k2")
+        .with_chain_keys(KeyRing::new(vec![k2.clone()]));
+    assert!(
+        only_k2
+            .verify_audit()
+            .await
+            .expect("verify under k2 only")
+            .is_empty()
+    );
+
+    let orig_cs: String = raw
+        .query(
+            format!(
+                "SELECT [row_mac] FROM [{schema}].[fhir_mssql_countersign] WHERE [id] = N'obs-1' AND [version_id] = 2"
+            ),
+            &[],
+        )
+        .await
+        .expect("read cs")
+        .into_row()
+        .await
+        .expect("row")
+        .expect("present")
+        .get::<&str, _>(0)
+        .expect("str")
+        .to_string();
+    only_k2
+        .exec_raw(&format!(
+            "UPDATE [{schema}].[fhir_mssql_countersign] SET [row_mac] = N'k2:00' WHERE [id] = N'obs-1' AND [version_id] = 2"
+        ))
+        .await
+        .expect("corrupt cs");
+    let cs_breaks = only_k2.verify_audit().await.expect("verify bad cs");
+    assert_eq!(cs_breaks.len(), 1, "{cs_breaks:?}");
+    assert_eq!(cs_breaks[0].algorithm, "hmac-sha256");
+
+    only_k2
+        .exec_raw(&format!(
+            "UPDATE [{schema}].[fhir_mssql_countersign] SET [row_mac] = N'{orig_cs}' WHERE [id] = N'obs-1' AND [version_id] = 2"
+        ))
+        .await
+        .expect("restore cs");
+    only_k2
+        .exec_raw(&format!(
+            "DROP TRIGGER [{schema}].[observation_history_append_only_upd_trg_ix]"
+        ))
+        .await
+        .expect("drop upd trigger");
+    only_k2
+        .exec_raw(&format!(
+            "UPDATE [{schema}].[observation_history] SET [actor] = N'forger' WHERE [id] = N'obs-1' AND [version_id] = 2"
+        ))
+        .await
+        .expect("tamper history");
+
+    let k3_store = MsSqlStore::connect(&dsn_str, map)
+        .await
+        .expect("connect k3+k2")
+        .with_chain_keys(KeyRing::new(vec![k3, k2]));
+    let err = k3_store
+        .resign_history(&audit, "laundering test")
+        .await
+        .expect_err("must refuse broken chain");
+    assert!(err.to_string().contains("refusing to re-sign"), "{err}");
+    let k3_cs: i32 = raw
+        .query(
+            format!(
+                "SELECT COUNT(*) FROM [{schema}].[fhir_mssql_countersign] WHERE [row_mac] LIKE N'k3:%'"
+            ),
+            &[],
+        )
+        .await
+        .expect("count k3")
+        .into_row()
+        .await
+        .expect("row")
+        .expect("present")
+        .get::<i32, _>(0)
+        .expect("i32");
+    assert_eq!(k3_cs, 0, "aborted resign must write zero k3 countersigns");
+    k3_store.emit_checkpoint("after-tamper").await;
+
+    drop(raw);
+    k3_store.drop_schema().await.expect("drop");
 }

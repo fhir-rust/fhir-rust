@@ -685,9 +685,16 @@ async fn guarded_delete_checks_the_version_inside_the_delete() {
 
     assert!(delete("g", Some(2)).await.expect("current version"));
     assert!(store.get("Patient", "g").await.expect("get").is_none());
-    // Already deleted: the delete marker is version 3 and matches nothing.
+    // Already deleted: the delete marker is version 3; non-zero expectations
+    // conflict against version 3, while `Some(0)` ("no active row", H5.4e/H5.4c)
+    // is a no-op returning false.
     assert_eq!(conflict(delete("g", Some(2)).await), (2, 3));
     assert_eq!(conflict(delete("g", Some(3)).await), (3, 3));
+    assert!(
+        !delete("g", Some(0))
+            .await
+            .expect("deleted matches expected=0")
+    );
     assert!(!delete("g", None).await.expect("unguarded"));
     assert_eq!(store.history("Patient", "g").await.expect("h").len(), 3);
     assert!(store.verify_audit().await.expect("verify").is_empty());

@@ -40,24 +40,34 @@
   or that hold a value, or one alternative of a value, that is empty once folded.
   Such criteria match every resource, so the operation would act on whichever
   one happened to be alone. *Added 2026-12-06 (audit **F-156**).*
-- **H5.4e** A conditional create MUST NOT replace. When its criteria match
-  nothing and the id it would write under has a current row, it MUST fail
-  with the version conflict for expected version `0` (`H5.4a`) and write
-  nothing. Whether an id that is deleted, with a history but no current row,
-  counts as existing is the open decision on `expected_version = 0` for a
-  deleted id, and is not settled here: SQLite refuses it, PostgreSQL writes a
-  new version (2026-12-11, `store_api`). A create that answers "created" after writing over another
-  record has destroyed the current state of that record and told the caller
-  the opposite. *Added 2026-12-10 (audit **F-170**).*
+- **H5.4e** `expected_version = 0` (`H5.4a`, `If-Match: W/"0"`) and
+  `conditional_create` (`If-None-Exist` matching nothing) mean **"no active
+  current resource exists at this id"**: they MUST succeed both when the id has
+  never existed (`Unknown`, writing `version_id = 1`, `op = 'C'`, `Created`) and
+  when the id's latest state is deleted with no current row (`Deleted(v)`,
+  recreating it at `version_id = v + 1`, `op = 'C'`, `Created`, preserving prior
+  history `1..=v`), and MUST fail with the version conflict for expected version
+  `0` (`H5.4a`) and write nothing when an active current row exists (`Live(v)`).
+  A create that answers "created" after writing over a live record has destroyed
+  the current state of that record and told the caller the opposite. *Added
+  2026-12-10 (audit **F-170**); amended 2026-12-16 per `C0.22` and owner
+  decision, driven by `fhir-postgresql` (Reference) and standard FHIR®
+  `PUT`-after-`DELETE` semantics.*
 - **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
-  guarded delete (`delete_expected_audited`) on the same terms: the expected
-  version is checked inside the deleting transaction, a mismatch is the same
-  version conflict, and a refused delete removes nothing and appends no history
-  row. With no current version, it succeeds, reporting that nothing was
-  deleted, only where `put_audited` would accept the same expectation for that
-  id; otherwise it is a conflict. Without an expectation it behaves as the
-  unguarded delete.
+  guarded delete (`delete_expected_audited`) on the same terms (`H5.4a`,
+  `H5.4e`): the expected version is checked inside the deleting transaction, a
+  mismatch is the same version conflict, and a refused delete removes nothing
+  and appends no history row. With no current version (`Unknown` or
+  `Deleted`), `expected_version = Some(0)` succeeds reporting that nothing was
+  deleted (`false`); a non-zero expectation conflicts (`H5.4a`). Without an
+  expectation it behaves as the unguarded delete.
 
 ---
 
 Part of the [fhir-databases specification](index.md).
+
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven
+International and their use of these trademarks does not constitute an
+endorsement by HL7.

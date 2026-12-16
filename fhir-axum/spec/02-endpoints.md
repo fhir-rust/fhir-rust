@@ -29,6 +29,30 @@
 - **SV2.3** Responses carrying FHIR content MUST use
   `application/fhir+json`. Plain `application/json` is wrong enough that
   conformance tooling rejects it.
+- **SV2.3a** *(added 2026-12-16, closes **F-174**)* Content negotiation, media
+  type enforcement, and `PUT` body identity MUST enforce strict FHIR® HTTP
+  rules:
+  - **`Accept` / `_format` (`406 Not Acceptable`):** FHIR endpoints serve
+    `application/fhir+json`, `application/json+fhir`, `application/json`,
+    `application/*`, and `*/*` (plus `_format` values `json`,
+    `application/json`, `application/fhir+json`, `application/json+fhir`);
+    `/$export-file/` serves `application/fhir+ndjson`, `application/x-ndjson`,
+    `application/ndjson`, `application/*`, and `*/*` (plus `_format` values
+    `ndjson`, `application/fhir+ndjson`, `application/x-ndjson`,
+    `application/ndjson`). Unsupported `Accept` or `_format` values, repeated
+    `_format`, or `q=0` exclusions MUST answer `406 Not Acceptable` with an
+    `OperationOutcome` (without echoing client input, `SV2.7`). `_format`
+    overrides `Accept` when present and is stripped before search/history/export/
+    terminology parameter dispatch.
+  - **`Content-Type` on `POST`/`PUT` (`415 Unsupported Media Type`):** `POST`
+    and `PUT` requests MUST carry a `Content-Type` header whose media type is
+    `application/fhir+json`, `application/json+fhir`, or `application/json`
+    (with no charset or `charset=utf-8`); missing or unsupported `Content-Type`
+    MUST answer `415 Unsupported Media Type` with an `OperationOutcome`.
+  - **`PUT` body `id` (`400 Bad Request`):** `PUT /{version}/{rtype}/{id}`
+    MUST carry a string `"id"` matching `{id}` in the URL. Omitting `"id"`
+    or supplying a mismatched/non-string `"id"` MUST answer `400 Bad Request`
+    with an `OperationOutcome` (`issue[0].expression = ["<Type>.id"]`).
 
 ## Status codes
 
@@ -63,18 +87,19 @@
   `412`; nothing is deleted and no history row is written. A match is `204`.
   Without the header, delete stays unconditional and idempotent.
 
-  With the header, an id that is not currently live is the store's decision
-  (`H5.4c`), and the two mounted backends differ in one case:
+  With the header, an id that is not currently live follows `H5.4c` and `H5.4e`
+  (unified across SQLite and PostgreSQL as of 2026-12-16):
 
   | State of the id | `If-Match` | SQLite | PostgreSQL |
   | --- | --- | --- | --- |
-  | deleted | `W/"0"` | `412` | `204` |
+  | deleted | `W/"0"` | `204` | `204` |
   | deleted | any other version | `412` | `412` |
   | never existed | `W/"0"` | `204` | `204` |
   | never existed | any other version | `412` | `412` |
 
-  A client retrying a guarded delete whose response was lost therefore sees
-  `412`, not `204`.
+  A client retrying a guarded delete with `W/"<deleted-version>"` whose response
+  was lost therefore sees `412`, not `204`, while `W/"0"` means "no active
+  current version exists" (`204` on `DELETE`, `201` on `PUT`).
 
 - **SV2.5b** *(added 2026-12-03)* A write that cannot check `If-Match` MUST
   refuse a request carrying it, with `400` `not-supported`, and change

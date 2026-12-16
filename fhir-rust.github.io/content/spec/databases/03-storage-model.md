@@ -94,8 +94,15 @@ is engine-independent by construction.
 - **M3.6a** A port's binding of `Numeric` MUST NOT be a fixed-scale decimal or a
   binary float. Both lose the lexical form `M3.6` requires: `DECIMAL(65,30)`
   returns `1.50` as `1.500000000000000000000000000000`, and `REAL` cannot hold
-  `1.50` distinctly from `1.5` at all. `Numeric` binds to a text type, and range
-  search is served by a **derived sort column**, not by the storage column.
+  `1.50` distinctly from `1.5` at all. `Numeric` binds to a text type (unless, as
+  on PostgreSQL, the native numeric type preserves per-value scale), and range
+  and order search MUST be served either by a derived sort column or by a
+  query-time numeric cast over the verbatim text column (e.g., `CAST(col AS
+  REAL)` on SQLite, `CAST(col AS DECIMAL(38, 12))` on MySQL/MariaDB, `CAST(col
+  AS FLOAT)` on SQL Server, `TO_NUMBER(col)` on Oracle) so `M3.6` round-trip
+  lexical fidelity is never lost (**F-175**). *(Amended 2026-12-16 per `C0.22`,
+  driven by the verified query-time cast search implementations in `fhir-sqlite`,
+  `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle`.)*
 
 - **M3.6b** A port's binding of `TextC` MUST be a collation that is **binary and
   NO PAD**. Binary, because `TextC` backs `:exact` matching and key identity,
@@ -109,24 +116,31 @@ is engine-independent by construction.
   order or number spelling would make the bytes read back differ from the bytes
   signed, and every chain would fail verification. Bind it to a text type.
 
-- **M3.7** Elements bound `required` to a FHIR value set get a `CHECK (col IN
-  (…))` constraint generated from the code system; other binding strengths are
-  unconstrained columns. Where an engine does not enforce `CHECK`, the port MUST
-  say so in its annex rather than emit a constraint that is accepted and
-  ignored.
-- **M3.7a** Independently of the constraint, the generator MUST extract the
-  codes of each `required` value set the release enumerates into the map, and
-  the shredder MUST refuse a write whose bound code is outside them, naming
-  the path and the value set without echoing the code (`V9.3`, `V9.4`,
-  `V9.4b`). This is the check every write through the library meets; the
-  `CHECK` of `M3.7` would add one for writes that bypass it, and is not yet
-  emitted by any port (**F-176**). *Added 2026-12-13 (**F-172**).*
+- **M3.7** Required-Strength coded elements (`code`, `Coding`, `CodeableConcept`
+  against bundled FHIR® value set expansions, with `V9.4b`'s explicit scope
+  excluding unbundled external code systems such as SNOMED CT®, LOINC, BCP-47,
+  and MIME) MUST be enforced on write by the shared Rust shredder (`M3.7a`,
+  `V9.4`); other binding strengths are unconstrained. Database-level SQL
+  `CHECK (col IN (…))` constraints are NOT required (**F-176**). *(Amended
+  2026-12-16 per `C0.22`, driven by all six ports' shared `shred.rs`
+  implementation.)*
+- **M3.7a** The generator MUST extract the codes of each `required` value set
+  the release enumerates into the map (`V9.4b`), and the shredder MUST refuse a
+  write whose bound code is outside them, naming the path and the value set
+  without echoing the code (`V9.3`, `V9.4`, `V9.4b`). Every write through any
+  port's store satisfies this check before any SQL executes. *Added 2026-12-13
+  (**F-172**); updated 2026-12-16 (**F-176**).*
 
 ## Choice elements
 
 - **M3.8** A choice element `value[x]` becomes one column (or child table, for
-  complex types) per allowed type — `value_boolean`, `value_quantity_…` — plus a
-  generated `CHECK` that at most one alternative is populated.
+  complex types) per allowed type — `value_boolean`, `value_quantity_…` — and
+  mutual exclusivity (at most one alternative populated) MUST be enforced on
+  write by the shared Rust shredder (`shred.rs`, returning
+  `ShredError::Validation` → HTTP `422` via `V9.3`/`SV2.6`). Database-level SQL
+  `CHECK` constraints across flattened columns or child tables are NOT required
+  (**F-167**). *(Amended 2026-12-16 per `C0.22`, driven by all six ports' shared
+  `shred.rs` implementation.)*
 
 ## References
 

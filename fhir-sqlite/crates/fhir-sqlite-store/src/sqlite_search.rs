@@ -396,7 +396,7 @@ fn target_pred(
     if let Some(m) = modifier
         && !matches!(
             t.kind,
-            TargetKind::Str { .. } | TargetKind::Reference { .. }
+            TargetKind::Str { .. } | TargetKind::Reference { .. } | TargetKind::Uri { .. }
         )
     {
         return Err(StoreError::Unsupported(format!(
@@ -617,7 +617,34 @@ fn target_pred(
         }
         TargetKind::Uri { col } => {
             let _ = def;
-            Ok(format!("«c».\"{col}\" = {}", b(binds, value)))
+            let c = format!("«c».\"{col}\"");
+            match modifier {
+                None => Ok(format!("{c} = {}", b(binds, value))),
+                Some("below") => {
+                    if value.is_empty() {
+                        return Err(StoreError::Unsupported(
+                            ":below requires a non-empty URI".to_string(),
+                        ));
+                    }
+                    let range = |binds: &mut Vec<String>, pfx: &str| {
+                        let lo = b(binds, pfx);
+                        match prefix_upper(pfx) {
+                            Some(hi) => format!("({c} >= {lo} AND {c} < {})", b(binds, &hi)),
+                            None => format!("{c} >= {lo}"),
+                        }
+                    };
+                    if value.ends_with('/') {
+                        Ok(range(binds, value))
+                    } else {
+                        let eq_p = b(binds, value);
+                        let pfx = format!("{value}/");
+                        Ok(format!("({c} = {eq_p} OR {})", range(binds, &pfx)))
+                    }
+                }
+                Some(m) => Err(StoreError::Unsupported(format!(
+                    "unsupported modifier :{m}"
+                ))),
+            }
         }
     }
 }
@@ -1552,5 +1579,32 @@ mod tests {
         assert_eq!(fhir_store::search::date_bounds("2024/04"), None);
         assert_eq!(fhir_store::search::date_bounds("2024-13"), None);
         assert_eq!(fhir_store::search::date_bounds("2024/04/30"), None);
+
+        // `url:below` generates exact + case-sensitive range predicates and refuses empty values.
+        let map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled map");
+        let vs = &map.resources["ValueSet"];
+        let q = build_search_sql(
+            &map,
+            vs,
+            &[("url:below".into(), "http://example.org/vs".into())],
+            10,
+            0,
+            &[],
+            None,
+        )
+        .expect("url:below");
+        assert!(q.sql.contains("p.\"url\" = ?1 OR"));
+        assert!(
+            build_search_sql(
+                &map,
+                vs,
+                &[("url:below".into(), "".into())],
+                10,
+                0,
+                &[],
+                None,
+            )
+            .is_err()
+        );
     }
 }

@@ -34,6 +34,8 @@ mod primitive_extensions_prototype;
 mod proptest_roundtrip;
 #[path = "main/r5_drift.rs"]
 mod r5_drift;
+#[path = "main/resource_id_validation.rs"]
+mod resource_id_validation;
 #[path = "main/roundtrip_r2_spec.rs"]
 mod roundtrip_r2_spec;
 #[path = "main/roundtrip_r3_examples.rs"]

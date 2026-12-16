@@ -924,9 +924,13 @@ async fn update(
             );
         }
         None => {
-            if let Some(obj) = resource.as_object_mut() {
-                obj.insert("id".to_string(), serde_json::json!(id));
-            }
+            return outcome_at(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "required",
+                "PUT body must include an id matching the id in the URL (SV2.3a)",
+                Some(&format!("{rtype}.id")),
+            );
         }
     }
     let expected = match if_match(&headers) {
@@ -1017,6 +1021,8 @@ async fn conditional_delete(
     if let Err(r) = refuse_if_match(&headers, "conditional delete") {
         return r;
     }
+    let mut criteria = criteria;
+    criteria.retain(|(k, _)| k != "_format");
     // Empty criteria match every resource of the type. Refusing this rather
     // than treating it as a search-and-maybe-delete-one is the same
     // principle SV2.13 states for a dropped filter, aimed at a sharper
@@ -1562,6 +1568,7 @@ fn parse_search_params(params: Vec<(String, String)>) -> Result<SearchParams, Ax
             "_total" => parsed.total = parse_total(&v).map_err(|m| invalid_param(&m))?,
             "_include" => parsed.includes.push(v),
             "_revinclude" => parsed.revincludes.push(v),
+            "_format" => {}
             // Iteration is transitive closure; refusing by name beats
             // pretending to bound it (SV2.16).
             "_include:iterate" | "_revinclude:iterate" => {
@@ -1897,6 +1904,7 @@ fn history_params(
     let mut since = None;
     for (k, v) in params {
         match k.as_str() {
+            "_format" => {}
             "_count" => count = Some(page_count(&v).map_err(|m| invalid_param(&m))?),
             "_since" => {
                 // A malformed instant silently compared as text would return
@@ -2173,12 +2181,299 @@ pub(crate) async fn require_credential(
     }
 }
 
-/// Put [`require_credential`] on every route of a group.
+/// Refuse unsupported `Accept`/`_format` (`406 Not Acceptable`) and missing
+/// or unsupported `Content-Type` on `POST`/`PUT` (`415 Unsupported Media Type`)
+/// (`SV2.3a`, **F-174**).
 ///
-/// On each method router, so that it covers exactly what the group serves.
+/// Sits inside [`require_credential`] so unauthenticated requests still fail
+/// with `401` (`SV3.1`), while running before any body extractor or store call.
+pub(crate) async fn negotiate_content(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> AxumResponse {
+    let is_ndjson = request.uri().path().contains("/$export-file/");
+
+    if let Some(q) = request.uri().query() {
+        let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(q) else {
+            return outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "invalid",
+                "query string is not valid form-urlencoded text",
+            );
+        };
+        let formats: Vec<&str> = pairs
+            .iter()
+            .filter(|(k, _)| k == "_format")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        if formats.len() > 1 {
+            return outcome(
+                StatusCode::NOT_ACCEPTABLE,
+                "error",
+                "not-supported",
+                "the `_format` parameter may appear only once (SV2.3a)",
+            );
+        }
+        if let Some(fmt) = formats.first() {
+            if !supported_format(fmt, is_ndjson) {
+                return outcome(
+                    StatusCode::NOT_ACCEPTABLE,
+                    "error",
+                    "not-supported",
+                    "requested `_format` media type is not supported (SV2.3a)",
+                );
+            }
+        } else if let Err(r) = check_accept(request.headers(), is_ndjson) {
+            return r;
+        }
+    } else if let Err(r) = check_accept(request.headers(), is_ndjson) {
+        return r;
+    }
+
+    if matches!(
+        *request.method(),
+        axum::http::Method::POST | axum::http::Method::PUT
+    ) {
+        if let Err(r) = check_content_type(request.headers()) {
+            return r;
+        }
+    }
+
+    next.run(request).await
+}
+
+fn supported_format(raw: &str, is_ndjson: bool) -> bool {
+    let mut parts = raw.split(';');
+    // Unencoded `?_format=application/fhir+json` arrives with `+` decoded as a
+    // space by `application/x-www-form-urlencoded`.
+    let media = parts
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+        .replace(' ', "+");
+    for param in parts {
+        let Some((k, v)) = param.split_once('=') else {
+            return false;
+        };
+        if k.trim().eq_ignore_ascii_case("charset") {
+            let val = v.trim().trim_matches('"');
+            if !val.eq_ignore_ascii_case("utf-8") {
+                return false;
+            }
+        }
+    }
+    if is_ndjson {
+        matches!(
+            media.as_str(),
+            "ndjson" | "application/fhir+ndjson" | "application/x-ndjson" | "application/ndjson"
+        )
+    } else {
+        matches!(
+            media.as_str(),
+            "json" | "application/json" | "application/fhir+json" | "application/json+fhir"
+        )
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn check_accept(headers: &HeaderMap, is_ndjson: bool) -> Result<(), AxumResponse> {
+    let accept_vals: Vec<&HeaderValue> = headers.get_all(header::ACCEPT).iter().collect();
+    if accept_vals.is_empty() {
+        return Ok(());
+    }
+    let candidates: &[&str] = if is_ndjson {
+        &[
+            "application/fhir+ndjson",
+            "application/x-ndjson",
+            "application/ndjson",
+        ]
+    } else {
+        &[
+            "application/fhir+json",
+            "application/json+fhir",
+            "application/json",
+        ]
+    };
+
+    let mut ranges: Vec<(String, f32)> = Vec::new();
+    for hv in accept_vals {
+        let Ok(text) = hv.to_str() else {
+            return Err(outcome(
+                StatusCode::NOT_ACCEPTABLE,
+                "error",
+                "not-supported",
+                "unreadable `Accept` header (SV2.3a)",
+            ));
+        };
+        for item in text.split(',') {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut parts = trimmed.split(';');
+            let media = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+            if !media.contains('/') {
+                return Err(outcome(
+                    StatusCode::NOT_ACCEPTABLE,
+                    "error",
+                    "not-supported",
+                    "malformed media range in `Accept` header (SV2.3a)",
+                ));
+            }
+            let mut q = 1.0_f32;
+            for param in parts {
+                let param = param.trim();
+                if param.is_empty() {
+                    continue;
+                }
+                if let Some((k, v)) = param.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("q") {
+                        let Ok(parsed) = v.trim().parse::<f32>() else {
+                            return Err(outcome(
+                                StatusCode::NOT_ACCEPTABLE,
+                                "error",
+                                "not-supported",
+                                "invalid `q` weight in `Accept` header (SV2.3a)",
+                            ));
+                        };
+                        if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+                            return Err(outcome(
+                                StatusCode::NOT_ACCEPTABLE,
+                                "error",
+                                "not-supported",
+                                "out-of-range `q` weight in `Accept` header (SV2.3a)",
+                            ));
+                        }
+                        q = parsed;
+                    }
+                }
+            }
+            ranges.push((media, q));
+        }
+    }
+
+    if ranges.is_empty() {
+        return Err(outcome(
+            StatusCode::NOT_ACCEPTABLE,
+            "error",
+            "not-supported",
+            "empty `Accept` header excludes all supported media types (SV2.3a)",
+        ));
+    }
+
+    for cand in candidates {
+        let mut best_spec: Option<u8> = None;
+        let mut best_q = 0.0_f32;
+        for (media, q) in &ranges {
+            let spec = if media == cand {
+                Some(2)
+            } else if media == "application/*" {
+                Some(1)
+            } else if media == "*/*" {
+                Some(0)
+            } else {
+                None
+            };
+            if let Some(s) = spec {
+                match best_spec {
+                    None => {
+                        best_spec = Some(s);
+                        best_q = *q;
+                    }
+                    Some(prev) if s > prev => {
+                        best_spec = Some(s);
+                        best_q = *q;
+                    }
+                    Some(prev) if s == prev && *q > best_q => {
+                        best_q = *q;
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        if best_spec.is_some() && best_q > 0.0 {
+            return Ok(());
+        }
+    }
+
+    Err(outcome(
+        StatusCode::NOT_ACCEPTABLE,
+        "error",
+        "not-supported",
+        "requested `Accept` media type is not served (SV2.3a)",
+    ))
+}
+
+#[allow(clippy::result_large_err)]
+fn check_content_type(headers: &HeaderMap) -> Result<(), AxumResponse> {
+    let ct_vals: Vec<&HeaderValue> = headers.get_all(header::CONTENT_TYPE).iter().collect();
+    if ct_vals.len() != 1 {
+        return Err(outcome(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "error",
+            "not-supported",
+            "POST and PUT require one `Content-Type` header (`application/fhir+json`, `application/json+fhir`, or `application/json`) (SV2.3a)",
+        ));
+    }
+    let Ok(raw) = ct_vals[0].to_str() else {
+        return Err(outcome(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "error",
+            "not-supported",
+            "unreadable `Content-Type` header (SV2.3a)",
+        ));
+    };
+    let mut parts = raw.split(';');
+    let media = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    if !matches!(
+        media.as_str(),
+        "application/fhir+json" | "application/json+fhir" | "application/json"
+    ) {
+        return Err(outcome(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "error",
+            "not-supported",
+            "unsupported `Content-Type`; send `application/fhir+json`, `application/json+fhir`, or `application/json` (SV2.3a)",
+        ));
+    }
+    for param in parts {
+        let param = param.trim();
+        if param.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = param.split_once('=') else {
+            return Err(outcome(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "error",
+                "not-supported",
+                "malformed parameter in `Content-Type` header (SV2.3a)",
+            ));
+        };
+        if k.trim().eq_ignore_ascii_case("charset") {
+            let val = v.trim().trim_matches('"');
+            if !val.eq_ignore_ascii_case("utf-8") {
+                return Err(outcome(
+                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                    "error",
+                    "not-supported",
+                    "unsupported `Content-Type` charset; only UTF-8 is accepted (SV2.3a)",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Put [`require_credential`] and [`negotiate_content`] on every route of a
+/// group.
+///
+/// On each method router, so that they cover exactly what the group serves.
 pub(crate) fn guarded(mut routes: Routes) -> Routes {
     for handler in &mut routes.handlers {
         handler.method = std::mem::take(&mut handler.method)
+            .layer(axum::middleware::from_fn(negotiate_content))
             .layer(axum::middleware::from_fn(require_credential));
     }
     routes

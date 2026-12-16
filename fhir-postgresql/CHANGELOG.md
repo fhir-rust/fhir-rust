@@ -2,6 +2,10 @@
 
 ## 0.6.12 — unreleased
 
+- **Search (`Uri :below`):** `search.rs` now handles the `:below` modifier on
+  `TargetKind::Uri` (`url = $n OR LIKE '<escaped>/%'` under binary comparison),
+  verified live in `search_matrix::number_quantity_and_uri` against PostgreSQL 19.
+- **Spec (`X15.9`):** ratified `spec/14-postgresql-dialect.md`.
 - **Tests (`P6.2g`, `X15.10`, `X15.11`, `T11.8`):** added
   `search_semantics::escaped_separators_are_literal` and
   `chain_portability::foreign_verifier_checks_keyed_mac_and_isolates_each_algorithm`

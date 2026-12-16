@@ -14,6 +14,16 @@
 
 ## 0.6.12 — unreleased
 
+- **Audit (`M3.16c`, `M3.16d`, `T11.8`):** added `MariaDbStore::chain_witness`,
+  `MariaDbStore::emit_checkpoint` (including after `purge`), and atomic
+  `REPEATABLE READ` `MariaDbStore::resign_history`, live-verified on MariaDB 11.4
+  (`mariadb_store::chain_witness_is_deterministic_keyed_and_detects_truncation`,
+  `mariadb_store::resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains`).
+- **Search (`Uri :below`):** `mariadb_search.rs` now handles the `:below`
+  modifier on `TargetKind::Uri`, verified live in
+  `search_semantics::period_number_currency_and_uri_parameters`.
+- **Spec (`X15.9`, `M14.14`/`M14.15`, **F-175**):** ratified
+  `spec/14-mariadb-dialect.md` and aligned `M14.15` with query-time numeric casts.
 - **Tests & Spec (`P6.2g`, `M3.12`, `X15.6`, `X15.10`, `X15.11`, `T11.8`):**
   added `search_semantics::escaped_separators_are_literal`,
   `roundtrip_types::primitive_extensions_and_null_padded_arrays_survive_a_round_trip`,

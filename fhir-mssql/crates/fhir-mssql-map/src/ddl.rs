@@ -350,12 +350,13 @@ pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
     ]
 }
 
-/// One index per distinct search-target column set (P6.4).
+/// One index per distinct search-target column set (P6.4, P6.4a).
 ///
-/// A `NVARCHAR(MAX)` column cannot be part of an index key at all here, and the
-/// whole key must fit in 900 bytes (M14.15). There is no prefix arithmetic to
-/// do — see `index_columns`, which drops such columns rather than truncating
-/// them, and M14.16 for why that is a recorded departure and not a note.
+/// A `NVARCHAR(MAX)` column cannot be part of an index key on SQL Server
+/// (M14.15, M14.16). When the relational map materializes a `U1` adjunct
+/// (`<col>_idx` bounded to `NVARCHAR(450)` or `<col>_h` `BINARY(32)`),
+/// `index_columns` substitutes it in place of the unindexable column (`P6.4a`);
+/// columns with no adjunct (such as `ColTy::Numeric`) are dropped honestly.
 pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
     use crate::model::TargetKind;
     let mut seen = std::collections::BTreeSet::new();
@@ -403,32 +404,27 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
     out
 }
 
-/// Render an index's column list, dropping any column SQL Server cannot index.
-///
-/// **This is the port's sharpest constraint, and it is not a prefix problem.**
-/// MySQL indexes a long column by taking its first N bytes; SQL Server has no
-/// such thing, and `NVARCHAR(MAX)` cannot participate in an index key at all.
-/// The 900-byte key limit is also tighter than MySQL's 3072.
-///
-/// So the prefix arithmetic the MySQL port needed is gone, and the question
-/// becomes which columns are indexable in the first place:
-///
-/// - `ColTy::TextC` is `NVARCHAR(450)` — 900 bytes, exactly the key limit — and
-///   is what every non-`:exact` string search actually compares, because the
-///   folded companion column carries that type. So the common case indexes.
-/// - `ColTy::Text`, `Numeric`, and `Jsonb` are `NVARCHAR(MAX)` and are skipped.
-///   A token's `system`/`code` therefore go unindexed today, which is a real
-///   performance gap and is recorded as such rather than hidden: the search is
-///   still correct, just a scan.
-///
-/// **Open decision (M14.16):** the fix is a persisted computed column holding the
-/// leading 450 characters, indexed in place of the original — indexable without
-/// truncating what is stored. That adds a column per indexed text column and
-/// belongs in the generated map, so it is a map change and not a DDL one.
-fn index_columns(table: &Table, cols: &[&str]) -> Vec<String> {
+/// Render an index's column list, substituting the `U1` adjunct (`<col>_idx`,
+/// else `<col>_h`) for any column SQL Server cannot index as bound (`P6.4a`),
+/// and dropping an unindexable column only when it carries no adjunct.
+pub fn index_column_names(table: &Table, cols: &[&str]) -> Vec<String> {
     let ty_of = |name: &str| table.cols.iter().find(|c| c.name == name).map(|c| c.ty);
     cols.iter()
-        .filter(|c| !ty_of(c).is_some_and(unindexable))
+        .filter_map(|c| match ty_of(c) {
+            Some(ty) if unindexable(ty) => table
+                .adjunct_cols
+                .iter()
+                .find(|a| a.source == **c)
+                .and_then(|a| a.bounded.as_ref().or(a.digest.as_ref()))
+                .cloned(),
+            _ => Some((*c).to_string()),
+        })
+        .collect()
+}
+
+fn index_columns(table: &Table, cols: &[&str]) -> Vec<String> {
+    index_column_names(table, cols)
+        .into_iter()
         .map(|c| format!("[{c}]"))
         .collect()
 }
@@ -768,6 +764,40 @@ mod tests {
         for stmt in &t {
             assert!(stmt.contains("THROW 50000"), "no THROW in: {stmt}");
         }
+    }
+
+    #[test]
+    fn unindexable_columns_with_adjuncts_index_their_adjunct() {
+        let mut t = table(
+            "t",
+            vec![
+                col("system", ColTy::Text),
+                col("code", ColTy::Text),
+                col("url", ColTy::Text),
+            ],
+        );
+        t.adjunct_cols = vec![
+            crate::model::Adjuncts {
+                source: "system".into(),
+                bounded: None,
+                digest: Some("system_h".into()),
+            },
+            crate::model::Adjuncts {
+                source: "code".into(),
+                bounded: None,
+                digest: Some("code_h".into()),
+            },
+            crate::model::Adjuncts {
+                source: "url".into(),
+                bounded: Some("url_idx".into()),
+                digest: Some("url_h".into()),
+            },
+        ];
+        assert_eq!(
+            index_columns(&t, &["system", "code"]),
+            vec!["[system_h]", "[code_h]"]
+        );
+        assert_eq!(index_columns(&t, &["url"]), vec!["[url_idx]"]);
     }
 
     #[test]

@@ -569,6 +569,11 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
             ("url", "http://ex.org/vs/a", &["v2"]),
             ("url", "HTTP://EX.ORG/VS/A", &[]),
             ("url", "http://ex.org/vs", &[]),
+            ("url:below", "http://ex.org/vs", &["v1", "v2"]),
+            ("url:below", "http://ex.org/vs/", &["v1", "v2"]),
+            ("url:below", "http://ex.org/vs/a", &["v2"]),
+            ("url:below", "http://ex.org/v", &[]),
+            ("url:below", "HTTP://EX.ORG/VS", &[]),
         ],
     )
     .await;
@@ -600,9 +605,15 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
         ("Observation", "code-value-quantity", "x", "composite"),
         (
             "ValueSet",
-            "url:below",
+            "url:above",
             "http://ex.org",
-            "unsupported modifier :below",
+            "unsupported modifier :above",
+        ),
+        (
+            "ValueSet",
+            "url:below",
+            "",
+            ":below requires a non-empty URI",
         ),
     ] {
         refused(&store, rtype, name, value, needle).await;
@@ -1246,5 +1257,121 @@ async fn escaped_separators_are_literal() {
         found.sort();
         assert_eq!(found, want, "{rtype}?{param}={query}");
     }
+    store.drop_schema().await.expect("drop");
+}
+
+/// `U6` / `U7` / `U8`: digest (`_h`) and bounded (`_idx`) adjunct collisions on
+/// SQL Server must be rejected by confirming against the source `NVARCHAR(MAX)`
+/// column (`exact` / binary-collation `LIKE`).
+#[tokio::test]
+async fn digest_and_bounded_adjunct_collisions_are_rejected_by_source_confirmation() {
+    let shared_prefix = format!("http://example.org/{}", "a".repeat(440));
+    let long_v1 = format!("{shared_prefix}/v1/leaf");
+    let long_v2 = format!("{shared_prefix}/v2/leaf");
+    let long_prefix_v1 = format!("{shared_prefix}/v1");
+
+    let docs = [
+        json!({
+            "resourceType": "Patient",
+            "id": "ann",
+            "identifier": [{"system": "urn:s", "value": "id-ann"}],
+            "name": [{"family": "Ærø"}]
+        }),
+        json!({
+            "resourceType": "Patient",
+            "id": "bob",
+            "identifier": [{"system": "urn:s", "value": "id-bob"}],
+            "name": [{"family": "Brown"}]
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "root",
+            "status": "active",
+            "url": "http://example.org/ValueSet"
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "child",
+            "status": "active",
+            "url": "http://example.org/ValueSet/child"
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "sibling",
+            "status": "active",
+            "url": "http://example.org/ValueSet2"
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "case-trap",
+            "status": "active",
+            "url": "http://example.org/valueset/child"
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "long-1",
+            "status": "active",
+            "url": long_v1
+        }),
+        json!({
+            "resourceType": "ValueSet",
+            "id": "long-2",
+            "status": "active",
+            "url": long_v2
+        }),
+    ];
+    let Some(store) = install("fhir_mssql_adjunct_u8", &docs).await else {
+        return;
+    };
+
+    // Simulate digest hash collisions on `family_h` / `value_h` / `system_h`,
+    // and tamper `sibling.url_idx` to match `child.url_idx`.
+    store
+        .exec_raw(
+            "UPDATE [fhir_mssql_adjunct_u8].[patient_name] \
+             SET [family_h] = (SELECT [family_h] FROM [fhir_mssql_adjunct_u8].[patient_name] WHERE [rid] = 'ann') \
+             WHERE [rid] = 'bob'",
+        )
+        .await
+        .expect("collide family_h");
+    store
+        .exec_raw(
+            "UPDATE [fhir_mssql_adjunct_u8].[patient_identifier] \
+             SET [value_h] = (SELECT [value_h] FROM [fhir_mssql_adjunct_u8].[patient_identifier] WHERE [rid] = 'ann'), \
+                 [system_h] = (SELECT [system_h] FROM [fhir_mssql_adjunct_u8].[patient_identifier] WHERE [rid] = 'ann') \
+             WHERE [rid] = 'bob'",
+        )
+        .await
+        .expect("collide identifier digests");
+    store
+        .exec_raw(
+            "UPDATE [fhir_mssql_adjunct_u8].[value_set] \
+             SET [url_idx] = (SELECT [url_idx] FROM [fhir_mssql_adjunct_u8].[value_set] WHERE [id] = 'child') \
+             WHERE [id] = 'sibling'",
+        )
+        .await
+        .expect("tamper url_idx");
+
+    assert_eq!(
+        find(&store, "Patient", &[("family:exact", "Ærø")]).await,
+        ["ann"]
+    );
+    assert_eq!(
+        find(&store, "Patient", &[("identifier", "urn:s|id-ann")]).await,
+        ["ann"]
+    );
+    let mut below_hits = find(
+        &store,
+        "ValueSet",
+        &[("url:below", "http://example.org/ValueSet")],
+    )
+    .await;
+    below_hits.sort();
+    assert_eq!(below_hits, ["child", "root"]);
+    assert_eq!(
+        find(&store, "ValueSet", &[("url:below", &long_prefix_v1)]).await,
+        ["long-1"]
+    );
+
     store.drop_schema().await.expect("drop");
 }

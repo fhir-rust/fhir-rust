@@ -1,7 +1,7 @@
 # 14. PostgreSQL dialect
 
-**Status: proposed.** A draft for review, not yet ratified (`X15.9`), so it MUST
-NOT be cited as evidence for a conformance level until it is.
+**Status: ratified.** Ratified 2026-12-16 (`X15.9`); covers every `X15.6` item
+against live-verified engine behavior.
 
 This annex records where the PostgreSQL port departs from the
 [monorepo core](../../spec/databases/index.md), and — as importantly — where it does not.

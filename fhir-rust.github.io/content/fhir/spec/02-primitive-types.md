@@ -88,10 +88,15 @@ FHIR JSON they serialize as bare scalars â€” a JSON string, number, or boolean â
   library whose numbers are doses and lab results, that is the correct side to
   err on. See spec 13.
 - **R2.2a** `Decimal` MUST offer an explicit lossy conversion through
-  `as_f64`. Display and equality preserve the lexical form. `PartialOrd`
-  compares the exact numeric values even outside the precision and range of
-  `f64`. Thus `1.0` and `1.00` compare equal in value while remaining
-  distinguishable on the wire.
+  `as_f64`. `Display`, `PartialEq`, `Eq`, and `Hash` preserve and compare the
+  **lexical form** (`Decimal("1.0") != Decimal("1.00")`) so trailing-zero
+  precision changes are never silently treated as no-ops (`R2.2`). `PartialOrd`
+  and `Decimal::numeric_cmp` compare **exact arbitrary-precision numeric value**
+  (`Decimal("1.0").partial_cmp(&Decimal("1.00")) == Some(Ordering::Equal)`),
+  even outside the precision and range of `f64`, while `Ord` is intentionally
+  omitted because `Eq` and `PartialOrd` represent these two distinct relations
+  (**F-160**). *(Amended 2026-12-16 per `C0.22`, driven by `fhir-core`'s
+  `Decimal` implementation.)*
 - **R2.3** `integer64` MUST serialize and deserialize as a JSON **string**
   (FHIR encodes 64-bit integers as strings so they survive consumers whose
   numbers are 64-bit floats). Implemented with `serde_with`'s `DisplayFromStr`.

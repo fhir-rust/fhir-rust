@@ -299,6 +299,7 @@ async fn kickoff(
     let mut types: Vec<String> = Vec::new();
     for (k, v) in &params {
         match k.as_str() {
+            "_format" => {}
             "_type" => {
                 for t in v.split(',').map(str::trim) {
                     if t.is_empty() {

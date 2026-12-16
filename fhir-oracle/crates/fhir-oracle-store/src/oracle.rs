@@ -1536,101 +1536,389 @@ impl OracleStore {
         let keys = self.keys.clone();
         tokio::task::spawn_blocking(move || {
             let conn = pool.get().map_err(db_err)?;
-            let s = quote_ident(&map.schema);
-            let mut breaks = Vec::new();
-
-            let cs_table = qualified(&map.schema, "fhir_oracle_countersign");
-            let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
-                std::collections::HashMap::new();
-            match conn.query(
-                &format!("SELECT \"rtype\",\"id\",\"version_id\",\"row_mac\" FROM {cs_table} ORDER BY \"seq\" ASC"),
-                &[],
-            ) {
-                Ok(rows) => {
-                    for row in rows {
-                        let row = row.map_err(db_err)?;
-                        let rtype: String = col(&row, 0, "rtype")?;
-                        let id: String = col(&row, 1, "id")?;
-                        let version_id: i64 = col(&row, 2, "version_id")?;
-                        let row_mac: String = col(&row, 3, "row_mac")?;
-                        countersigns.insert((rtype, id, version_id), row_mac);
-                    }
-                }
-                // A schema predating the countersign table raises ORA-00942;
-                // every other error must propagate rather than hiding tampering.
-                Err(e) if e.db_error().is_some_and(|d| d.code() == 942) => {}
-                Err(e) => return Err(db_err(e)),
-            }
-
-            for rm in map.resources.values() {
-                let Some((_, t)) = rm.find_table(fhir_oracle_map::model::TableKind::History) else {
-                    continue;
-                };
-                let hist = quote_ident(&t.name);
-                let rows = conn
-                    .query(
-                        &format!(
-                            "SELECT \"id\",\"version_id\",\"last_updated\",\"op\",\"resource\",\"actor\",\
-                                    \"prev_hash\",\"row_hash\",\"prev_hash_sha3\",\"row_hash_sha3\",\"row_mac\" \
-                             FROM {s}.{hist} ORDER BY \"id\", \"version_id\""
-                        ),
-                        &[],
-                    )
-                    .map_err(db_err)?;
-
-                let mut verifier = crate::chain::ChainVerifier::new(&keys);
-
-                for row in rows {
-                    let row = row.map_err(db_err)?;
-                    let id: String = col(&row, 0, "id")?;
-                    let version_id: i64 = col(&row, 1, "version_id")?;
-                    // TIMESTAMP(6) formatted to match `utc_micros`'s own
-                    // output exactly, or every row fails to verify against
-                    // itself — see `fhir-mssql`'s analogous comment on
-                    // `hist_entry`.
-                    let last_updated = fmt_ora_micros(&col::<oracle::sql_type::Timestamp>(
-                        &row,
-                        2,
-                        "last_updated",
-                    )?);
-                    let op: String = col(&row, 3, "op")?;
-                    let resource: Option<String> = col_opt(&row, 4, "resource")?;
-                    let actor: String = col(&row, 5, "actor")?;
-                    let prev_256: Option<Vec<u8>> = col_opt(&row, 6, "prev_hash")?;
-                    let row_256: Option<Vec<u8>> = col_opt(&row, 7, "row_hash")?;
-                    let prev_3: Option<Vec<u8>> = col_opt(&row, 8, "prev_hash_sha3")?;
-                    let row_3: Option<Vec<u8>> = col_opt(&row, 9, "row_hash_sha3")?;
-                    let row_mac: Option<String> = col_opt(&row, 10, "row_mac")?;
-
-                    let countersign = countersigns
-                        .get(&(rm.name.clone(), id.clone(), version_id))
-                        .map(String::as_str);
-                    let verdict = verifier.check_row(
-                        &crate::chain::AuditRow {
-                            rtype: &rm.name,
-                            id: &id,
-                            version_id,
-                            last_updated: &last_updated,
-                            op: &op,
-                            resource: resource.as_deref(),
-                            actor: &actor,
-                            prev_sha256: prev_256.as_deref(),
-                            row_sha256: row_256.as_deref(),
-                            prev_sha3: prev_3.as_deref(),
-                            row_sha3: row_3.as_deref(),
-                            row_mac: row_mac.as_deref(),
-                            countersign,
-                        },
-                        &mut breaks,
-                    );
-                    log_mac_warning(&rm.name, &id, version_id, verdict);
-                }
-            }
-            Ok(breaks)
+            verify_audit_in(&conn, &map, &keys)
         })
         .await
         .map_err(join_err)?
     }
+
+    /// Single cryptographic summary of every resource chain tip (`M3.16c`).
+    ///
+    /// Reads inside a consistent `SERIALIZABLE` snapshot (`M14.19`) and
+    /// hashes `(resource type, id, latest version, row_hash, row_hash_sha3)`
+    /// sorted by resource type then `id`, formatted as
+    /// `<chains>:<sha256-hex>`, or signed via [`crate::chain::mac`] when a
+    /// signing key is configured.
+    ///
+    /// # Errors
+    /// On a database failure or count overflow.
+    pub async fn chain_witness(&self) -> Result<String, StoreError> {
+        let map = self.map.clone();
+        let pool = self.pool.clone();
+        let keys = self.keys.clone();
+        tokio::task::spawn_blocking(move || -> Result<String, StoreError> {
+            use sha2::{Digest as _, Sha256};
+
+            let conn = pool.get().map_err(db_err)?;
+            let s = quote_ident(&map.schema);
+
+            for attempt in 0..4u8 {
+                conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
+                    .map_err(db_err)?;
+                let work: Result<(u64, [u8; 32]), StoreError> = (|| {
+                    let mut acc = Sha256::new();
+                    let mut chains = 0u64;
+                    for rm in map.resources.values() {
+                        let Some((_, t)) = rm.find_table(fhir_oracle_map::model::TableKind::History) else {
+                            continue;
+                        };
+                        let hist = quote_ident(&t.name);
+                        let rows = conn
+                            .query(
+                                &format!(
+                                    "SELECT h.\"id\", h.\"version_id\", h.\"row_hash\", h.\"row_hash_sha3\" \
+                                     FROM {s}.{hist} h \
+                                     WHERE h.\"version_id\" = ( \
+                                         SELECT MAX(h2.\"version_id\") FROM {s}.{hist} h2 WHERE h2.\"id\" = h.\"id\" \
+                                     ) \
+                                     ORDER BY h.\"id\" ASC"
+                                ),
+                                &[],
+                            )
+                            .map_err(db_err)?;
+                        for row in rows {
+                            let row = row.map_err(db_err)?;
+                            let id: String = col(&row, 0, "id")?;
+                            let version: i64 = col(&row, 1, "version_id")?;
+                            let h256: Option<Vec<u8>> = col_opt(&row, 2, "row_hash")?;
+                            let h3: Option<Vec<u8>> = col_opt(&row, 3, "row_hash_sha3")?;
+                            acc.update(rm.name.as_bytes());
+                            acc.update(b"|");
+                            acc.update(id.as_bytes());
+                            acc.update(b"|");
+                            acc.update(version.to_string().as_bytes());
+                            acc.update(b"|");
+                            acc.update(h256.unwrap_or_default());
+                            acc.update(b"|");
+                            acc.update(h3.unwrap_or_default());
+                            acc.update(b"\n");
+                            chains = chains.checked_add(1).ok_or_else(|| {
+                                StoreError::Other("chain witness count overflow".into())
+                            })?;
+                        }
+                    }
+                    let digest: [u8; 32] = acc.finalize().into();
+                    Ok((chains, digest))
+                })();
+                if let Err(err) = conn.rollback() {
+                    let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
+                    return Err(db_err(err));
+                }
+                match work {
+                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                    Ok((chains, digest)) => {
+                        let body = format!("{chains}:{}", hex_encode(&digest));
+                        return Ok(match keys.signing() {
+                            Some(k) => crate::chain::mac(k, None, body.as_bytes()),
+                            None => body,
+                        });
+                    }
+                }
+            }
+            unreachable!("loop always returns on attempt == 3")
+        })
+        .await
+        .map_err(join_err)?
+    }
+
+    /// Counter-sign every history row under the current signing key (`M3.16d`),
+    /// returning how many rows were signed.
+    ///
+    /// Verification and counter-signing share one `SERIALIZABLE` transaction:
+    /// if any chain fails verification under this keyring, nothing is
+    /// counter-signed so forged history cannot be laundered into a new key's
+    /// authority. Counter-signatures are written to `fhir_oracle_countersign`
+    /// without touching historical `row_mac` tags.
+    ///
+    /// # Errors
+    /// If no signing key is configured, if verification reports any break, or on
+    /// a database error.
+    pub async fn resign_history(
+        &self,
+        audit: &crate::Audit,
+        reason: &str,
+    ) -> Result<u64, StoreError> {
+        let Some(signing_key) = self.keys.signing().cloned() else {
+            return Err(StoreError::Other("re-signing needs a signing key".into()));
+        };
+        let key_id = signing_key.id().to_string();
+        let map = self.map.clone();
+        let pool = self.pool.clone();
+        let keys = self.keys.clone();
+        let actor = audit.actor.clone();
+        let reason_str = reason.to_string();
+
+        let total = tokio::task::spawn_blocking(move || -> Result<u64, StoreError> {
+            let conn = pool.get().map_err(db_err)?;
+            let s = quote_ident(&map.schema);
+            let cs_table = qualified(&map.schema, "fhir_oracle_countersign");
+
+            for attempt in 0..4u8 {
+                conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
+                    .map_err(db_err)?;
+                let work: Result<u64, StoreError> = (|| {
+                    let breaks = verify_audit_in(&conn, &map, &keys)?;
+                    if !breaks.is_empty() {
+                        return Err(StoreError::Other(format!(
+                            "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
+                             Re-signing unverified history would give forged rows the new key's authority.",
+                            breaks.len(),
+                            breaks[0].rtype,
+                            breaks[0].id,
+                            breaks[0].version_id,
+                            breaks[0].algorithm,
+                            breaks[0].detail
+                        )));
+                    }
+
+                    let mut total = 0u64;
+                    for rm in map.resources.values() {
+                        let Some((_, t)) = rm.find_table(fhir_oracle_map::model::TableKind::History)
+                        else {
+                            continue;
+                        };
+                        let hist = quote_ident(&t.name);
+                        let rows = conn
+                            .query(
+                                &format!(
+                                    "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \
+                                            \"resource\", \"actor\", \"prev_hash\" \
+                                     FROM {s}.{hist} ORDER BY \"id\", \"version_id\""
+                                ),
+                                &[],
+                            )
+                            .map_err(db_err)?;
+                        for row in rows {
+                            let row = row.map_err(db_err)?;
+                            let id: String = col(&row, 0, "id")?;
+                            let version_id: i64 = col(&row, 1, "version_id")?;
+                            let ts = fmt_ora_micros(&col::<oracle::sql_type::Timestamp>(
+                                &row,
+                                2,
+                                "last_updated",
+                            )?);
+                            let op: String = col(&row, 3, "op")?;
+                            let resource: Option<String> = col_opt(&row, 4, "resource")?;
+                            let row_actor: String = col(&row, 5, "actor")?;
+                            let prev_256: Option<Vec<u8>> = col_opt(&row, 6, "prev_hash")?;
+                            let pre = crate::chain::preimage(
+                                &id,
+                                version_id,
+                                &ts,
+                                &op,
+                                resource.as_deref(),
+                                &row_actor,
+                            );
+                            let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
+                            match conn.execute(
+                                &format!(
+                                    "INSERT INTO {cs_table} \
+                                       (\"rtype\", \"id\", \"version_id\", \"row_mac\", \"actor\", \"reason\") \
+                                     VALUES (:1, :2, :3, :4, :5, :6)"
+                                ),
+                                &[&rm.name, &id, &version_id, &tag, &actor, &reason_str],
+                            ) {
+                                Ok(_) => {}
+                                Err(e) if e.db_error().is_some_and(|d| d.code() == 1) => {}
+                                Err(e) => return Err(db_err(e)),
+                            }
+                            total = total.checked_add(1).ok_or_else(|| {
+                                StoreError::Other("countersign row count overflow".into())
+                            })?;
+                        }
+                    }
+                    Ok(total)
+                })();
+
+                match work {
+                    Ok(n) => {
+                        if let Err(err) = conn.commit() {
+                            let _ = conn.rollback();
+                            if attempt < 3 && err.to_string().contains("ORA-08177") {
+                                continue;
+                            }
+                            return Err(db_err(err));
+                        }
+                        return Ok(n);
+                    }
+                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
+                        let _ = conn.rollback();
+                        continue;
+                    }
+                    Err(e) => {
+                        let _ = conn.rollback();
+                        return Err(e);
+                    }
+                }
+            }
+            unreachable!("loop always returns on attempt == 3")
+        })
+        .await
+        .map_err(join_err)??;
+
+        tracing::warn!(
+            key_id = %key_id,
+            actor = %audit.actor,
+            %reason,
+            rows = total,
+            "counter-signed history under a new key"
+        );
+        self.emit_checkpoint("after-resign").await;
+        Ok(total)
+    }
+
+    /// Compute a checkpoint and log it on the `audit_checkpoint` target
+    /// (`M3.16c`).
+    ///
+    /// Never fatal: a checkpoint that cannot be taken must not stop the server
+    /// serving, but must be loud enough to notice.
+    pub async fn emit_checkpoint(&self, reason: &str) {
+        match self.verify_audit().await {
+            Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
+                Ok(witness) => tracing::info!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    fhir_version = %self.map.fhir_version,
+                    keyed = self.keys.signing().is_some(),
+                    %reason,
+                    %witness,
+                    "chain checkpoint: verified"
+                ),
+                Err(e) => tracing::error!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    error = %e,
+                    %reason,
+                    "chain checkpoint failed"
+                ),
+            },
+            Ok(breaks) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                breaks = breaks.len(),
+                %reason,
+                "chain checkpoint: BREAKS FOUND"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
+    }
+}
+
+fn verify_audit_in(
+    conn: &oracle::Connection,
+    map: &fhir_oracle_map::model::RelMap,
+    keys: &crate::chain::KeyRing,
+) -> Result<Vec<crate::ChainBreak>, StoreError> {
+    let s = quote_ident(&map.schema);
+    let mut breaks = Vec::new();
+
+    let cs_table = qualified(&map.schema, "fhir_oracle_countersign");
+    let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
+        std::collections::HashMap::new();
+    match conn.query(
+        &format!("SELECT \"rtype\",\"id\",\"version_id\",\"row_mac\" FROM {cs_table} ORDER BY \"seq\" ASC"),
+        &[],
+    ) {
+        Ok(rows) => {
+            for row in rows {
+                let row = row.map_err(db_err)?;
+                let rtype: String = col(&row, 0, "rtype")?;
+                let id: String = col(&row, 1, "id")?;
+                let version_id: i64 = col(&row, 2, "version_id")?;
+                let row_mac: String = col(&row, 3, "row_mac")?;
+                countersigns.insert((rtype, id, version_id), row_mac);
+            }
+        }
+        // A schema predating the countersign table raises ORA-00942;
+        // every other error must propagate rather than hiding tampering.
+        Err(e) if e.db_error().is_some_and(|d| d.code() == 942) => {}
+        Err(e) => return Err(db_err(e)),
+    }
+
+    for rm in map.resources.values() {
+        let Some((_, t)) = rm.find_table(fhir_oracle_map::model::TableKind::History) else {
+            continue;
+        };
+        let hist = quote_ident(&t.name);
+        let rows = conn
+            .query(
+                &format!(
+                    "SELECT \"id\",\"version_id\",\"last_updated\",\"op\",\"resource\",\"actor\",\
+                            \"prev_hash\",\"row_hash\",\"prev_hash_sha3\",\"row_hash_sha3\",\"row_mac\" \
+                     FROM {s}.{hist} ORDER BY \"id\", \"version_id\""
+                ),
+                &[],
+            )
+            .map_err(db_err)?;
+
+        let mut verifier = crate::chain::ChainVerifier::new(keys);
+
+        for row in rows {
+            let row = row.map_err(db_err)?;
+            let id: String = col(&row, 0, "id")?;
+            let version_id: i64 = col(&row, 1, "version_id")?;
+            // TIMESTAMP(6) formatted to match `utc_micros`'s own
+            // output exactly, or every row fails to verify against
+            // itself — see `fhir-mssql`'s analogous comment on
+            // `hist_entry`.
+            let last_updated = fmt_ora_micros(&col::<oracle::sql_type::Timestamp>(
+                &row,
+                2,
+                "last_updated",
+            )?);
+            let op: String = col(&row, 3, "op")?;
+            let resource: Option<String> = col_opt(&row, 4, "resource")?;
+            let actor: String = col(&row, 5, "actor")?;
+            let prev_256: Option<Vec<u8>> = col_opt(&row, 6, "prev_hash")?;
+            let row_256: Option<Vec<u8>> = col_opt(&row, 7, "row_hash")?;
+            let prev_3: Option<Vec<u8>> = col_opt(&row, 8, "prev_hash_sha3")?;
+            let row_3: Option<Vec<u8>> = col_opt(&row, 9, "row_hash_sha3")?;
+            let row_mac: Option<String> = col_opt(&row, 10, "row_mac")?;
+
+            let countersign = countersigns
+                .get(&(rm.name.clone(), id.clone(), version_id))
+                .map(String::as_str);
+            let verdict = verifier.check_row(
+                &crate::chain::AuditRow {
+                    rtype: &rm.name,
+                    id: &id,
+                    version_id,
+                    last_updated: &last_updated,
+                    op: &op,
+                    resource: resource.as_deref(),
+                    actor: &actor,
+                    prev_sha256: prev_256.as_deref(),
+                    row_sha256: row_256.as_deref(),
+                    prev_sha3: prev_3.as_deref(),
+                    row_sha3: row_3.as_deref(),
+                    row_mac: row_mac.as_deref(),
+                    countersign,
+                },
+                &mut breaks,
+            );
+            log_mac_warning(&rm.name, &id, version_id, verdict);
+        }
+    }
+    Ok(breaks)
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -1668,7 +1956,7 @@ impl OracleStore {
         let rtype = rtype.to_string();
         let id = id.to_string();
         let audit = audit.clone();
-        tokio::task::spawn_blocking(move || {
+        let report = tokio::task::spawn_blocking(move || {
             let rm = map
                 .resources
                 .get(&rtype)
@@ -1837,7 +2125,12 @@ impl OracleStore {
             result
         })
         .await
-        .map_err(join_err)?
+        .map_err(join_err)??;
+
+        if report.existed {
+            self.emit_checkpoint("after-purge").await;
+        }
+        Ok(report)
     }
 }
 

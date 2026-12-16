@@ -14,7 +14,14 @@
 
 ## 0.6.15 — unreleased
 
-- **Tests & Spec (`X15.6`, `X15.10`, `X15.11`, `T11.8`):** added
+- **Fixed (`H5.4e`):** `SqliteStore`'s version check now lets
+  `expected_version = 0` (`conditional_create` / `If-Match: W/"0"`) recreate
+  previously deleted resource IDs at `v + 1`, matching `fhir-postgresql`.
+- **Search (`Uri :below`):** `sqlite_search.rs` now handles the `:below` modifier
+  on `TargetKind::Uri`, verified in unit tests and full SQLite test suite.
+- **Spec (`X15.9`, `M14.11`, **F-175**):** ratified `spec/14-sqlite-dialect.md`
+  and aligned `M14.11` with query-time `CAST(... AS REAL)` numeric comparisons.
+- **Tests (`X15.6`, `X15.10`, `X15.11`, `T11.8`):** added
   `sqlite_store::foreign_verifier_recomputes_chain_and_isolates_each_algorithm`
   (reading raw `observation_history` directly via `rusqlite` to recompute
   canonical SHA-256, SHA3-256, and keyed HMAC-SHA-256 externally and isolate

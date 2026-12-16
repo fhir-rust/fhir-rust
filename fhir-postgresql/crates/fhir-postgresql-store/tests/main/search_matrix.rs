@@ -630,6 +630,11 @@ async fn number_quantity_and_uri() {
         &[
             ("url", "http://example.org/vs/a", &["v2"]),
             ("url", "http://example.org/vs", &[]),
+            ("url:below", "http://example.org/vs", &["v1", "v2"]),
+            ("url:below", "http://example.org/vs/", &["v1", "v2"]),
+            ("url:below", "http://example.org/vs/a", &["v2"]),
+            ("url:below", "http://example.org/v", &[]),
+            ("url:below", "HTTP://EXAMPLE.ORG/VS", &[]),
         ],
     )
     .await;
@@ -637,11 +642,14 @@ async fn number_quantity_and_uri() {
     refused(
         &store,
         "ValueSet",
-        &[(
-            "url:below",
-            "http://example.org",
-            "unsupported modifier :below",
-        )],
+        &[
+            (
+                "url:above",
+                "http://example.org",
+                "unsupported modifier :above",
+            ),
+            ("url:below", "", ":below requires a non-empty URI"),
+        ],
     )
     .await;
 }

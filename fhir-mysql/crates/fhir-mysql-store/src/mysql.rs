@@ -1752,86 +1752,318 @@ impl MySqlStore {
     /// are skipped rather than reported: calling them breaks would train an
     /// operator to ignore the report.
     pub async fn verify_audit(&self) -> Result<Vec<crate::ChainBreak>, StoreError> {
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        verify_audit_in(&mut conn, &self.map, &self.keys).await
+    }
+
+    /// Single cryptographic summary of every resource chain tip (`M3.16c`).
+    ///
+    /// Commits nothing — reads inside a consistent `REPEATABLE READ` snapshot
+    /// and hashes `(resource type, id, latest version, row_hash,
+    /// row_hash_sha3)` sorted by resource type then `id`, formatted as
+    /// `<chains>:<sha256-hex>`, or signed via [`crate::chain::mac`] when a
+    /// signing key is configured.
+    ///
+    /// # Errors
+    /// On a database failure or count overflow.
+    pub async fn chain_witness(&self) -> Result<String, StoreError> {
         use fhir_mysql_map::model::TableKind;
+        use mysql_async::prelude::Queryable;
+        use sha2::{Digest as _, Sha256};
+
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-        let mut breaks = Vec::new();
+        let mut options = mysql_async::TxOpts::default();
+        options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
+        let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
 
-        // Counter-signatures up front: one small table for the whole schema, and
-        // querying it per history row would make a linear walk quadratic.
-        let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
-            std::collections::HashMap::new();
-        let cs: Vec<mysql_async::Row> = conn
-            .query(format!(
-                "SELECT `rtype`, `id`, `version_id`, `row_mac` FROM {s}.`fhir_mysql_countersign` ORDER BY `seq` ASC"
-            ))
-            .await
-            .map_err(db_err)?;
-        for r in cs {
-            countersigns.insert(
-                (
-                    col(&r, 0, "rtype")?,
-                    col(&r, 1, "id")?,
-                    col(&r, 2, "version_id")?,
-                ),
-                col(&r, 3, "row_mac")?,
-            );
-        }
-
+        let mut acc = Sha256::new();
+        let mut chains = 0u64;
         for rm in self.map.resources.values() {
             let Some((_, hist)) = rm.find_table(TableKind::History) else {
                 continue;
             };
             let table = quote_ident(&hist.name);
-            let rows: Vec<mysql_async::Row> = conn
+            let rows: Vec<mysql_async::Row> = tx
                 .query(format!(
-                    "SELECT `id`,`version_id`,DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'),`op`,`resource`,`actor`,\
-                            `prev_hash`,`row_hash`,`prev_hash_sha3`,`row_hash_sha3`,`row_mac` \
+                    "SELECT h.`id`, h.`version_id`, h.`row_hash`, h.`row_hash_sha3` \
+                     FROM {s}.{table} h \
+                     WHERE h.`version_id` = ( \
+                         SELECT MAX(h2.`version_id`) FROM {s}.{table} h2 WHERE h2.`id` = h.`id` \
+                     ) \
+                     ORDER BY h.`id` ASC"
+                ))
+                .await
+                .map_err(db_err)?;
+            for r in rows {
+                let id: String = col(&r, 0, "id")?;
+                let version: i64 = col(&r, 1, "version_id")?;
+                let h256: Option<Vec<u8>> = col(&r, 2, "row_hash")?;
+                let h3: Option<Vec<u8>> = col(&r, 3, "row_hash_sha3")?;
+                acc.update(rm.name.as_bytes());
+                acc.update(b"|");
+                acc.update(id.as_bytes());
+                acc.update(b"|");
+                acc.update(version.to_string().as_bytes());
+                acc.update(b"|");
+                acc.update(h256.unwrap_or_default());
+                acc.update(b"|");
+                acc.update(h3.unwrap_or_default());
+                acc.update(b"\n");
+                chains = chains
+                    .checked_add(1)
+                    .ok_or_else(|| StoreError::Other("chain witness count overflow".into()))?;
+            }
+        }
+        tx.rollback().await.map_err(db_err)?;
+
+        let digest = acc.finalize();
+        let body = format!("{chains}:{}", hex_encode(&digest));
+        Ok(match self.keys.signing() {
+            Some(k) => crate::chain::mac(k, None, body.as_bytes()),
+            None => body,
+        })
+    }
+
+    /// Counter-sign every history row under the current signing key (`M3.16d`),
+    /// returning how many rows were signed.
+    ///
+    /// Verification and counter-signing share one `REPEATABLE READ`
+    /// transaction: if any chain fails verification under this keyring, nothing
+    /// is counter-signed so forged history cannot be laundered into a new
+    /// key's authority. Counter-signatures are written to
+    /// `fhir_mysql_countersign` without touching historical `row_mac` tags.
+    ///
+    /// # Errors
+    /// If no signing key is configured, if verification reports any break, or on
+    /// a database error.
+    pub async fn resign_history(
+        &self,
+        audit: &crate::Audit,
+        reason: &str,
+    ) -> Result<u64, StoreError> {
+        use fhir_mysql_map::model::TableKind;
+        use mysql_async::Value as V;
+        use mysql_async::prelude::Queryable;
+
+        let Some(signing_key) = self.keys.signing().cloned() else {
+            return Err(StoreError::Other("re-signing needs a signing key".into()));
+        };
+
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let mut options = mysql_async::TxOpts::default();
+        options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
+        let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
+
+        let breaks = verify_audit_in(&mut tx, &self.map, &self.keys).await?;
+        if !breaks.is_empty() {
+            let _ = tx.rollback().await;
+            return Err(StoreError::Other(format!(
+                "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
+                 Re-signing unverified history would give forged rows the new key's authority.",
+                breaks.len(),
+                breaks[0].rtype,
+                breaks[0].id,
+                breaks[0].version_id,
+                breaks[0].algorithm,
+                breaks[0].detail
+            )));
+        }
+
+        let mut total = 0u64;
+        for rm in self.map.resources.values() {
+            let Some((_, hist)) = rm.find_table(TableKind::History) else {
+                continue;
+            };
+            let table = quote_ident(&hist.name);
+            let rows: Vec<mysql_async::Row> = tx
+                .query(format!(
+                    "SELECT `id`, `version_id`, DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'), \
+                            `op`, `resource`, `actor`, `prev_hash` \
                      FROM {s}.{table} ORDER BY `id`, `version_id`"
                 ))
                 .await
                 .map_err(db_err)?;
-
-            let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
             for r in rows {
                 let id: String = col(&r, 0, "id")?;
                 let version_id: i64 = col(&r, 1, "version_id")?;
                 let ts: String = col(&r, 2, "last_updated")?;
                 let op: String = col(&r, 3, "op")?;
                 let resource: Option<String> = col(&r, 4, "resource")?;
-                let actor: String = col(&r, 5, "actor")?;
+                let row_actor: String = col(&r, 5, "actor")?;
                 let prev_256: Option<Vec<u8>> = col(&r, 6, "prev_hash")?;
-                let row_256: Option<Vec<u8>> = col(&r, 7, "row_hash")?;
-                let prev_3: Option<Vec<u8>> = col(&r, 8, "prev_hash_sha3")?;
-                let row_3: Option<Vec<u8>> = col(&r, 9, "row_hash_sha3")?;
-                let row_mac: Option<String> = col(&r, 10, "row_mac")?;
-
-                let countersign = countersigns
-                    .get(&(rm.name.clone(), id.clone(), version_id))
-                    .map(String::as_str);
-                let verdict = verifier.check_row(
-                    &crate::chain::AuditRow {
-                        rtype: &rm.name,
-                        id: &id,
-                        version_id,
-                        last_updated: &ts,
-                        op: &op,
-                        resource: resource.as_deref(),
-                        actor: &actor,
-                        prev_sha256: prev_256.as_deref(),
-                        row_sha256: row_256.as_deref(),
-                        prev_sha3: prev_3.as_deref(),
-                        row_sha3: row_3.as_deref(),
-                        row_mac: row_mac.as_deref(),
-                        countersign,
-                    },
-                    &mut breaks,
+                let pre = crate::chain::preimage(
+                    &id,
+                    version_id,
+                    &ts,
+                    &op,
+                    resource.as_deref(),
+                    &row_actor,
                 );
-                log_mac_warning(&rm.name, &id, version_id, verdict);
+                let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
+                tx.exec_drop(
+                    format!(
+                        "INSERT INTO {s}.`fhir_mysql_countersign` \
+                           (`rtype`, `id`, `version_id`, `row_mac`, `actor`, `reason`) \
+                         VALUES (?, ?, ?, ?, ?, ?) \
+                         ON DUPLICATE KEY UPDATE `rtype` = `rtype`"
+                    ),
+                    mysql_async::Params::Positional(vec![
+                        V::Bytes(rm.name.clone().into()),
+                        V::Bytes(id.into()),
+                        V::Int(version_id),
+                        V::Bytes(tag.into()),
+                        V::Bytes(audit.actor.clone().into()),
+                        V::Bytes(reason.as_bytes().to_vec()),
+                    ]),
+                )
+                .await
+                .map_err(db_err)?;
+                total = total
+                    .checked_add(1)
+                    .ok_or_else(|| StoreError::Other("countersign row count overflow".into()))?;
             }
         }
-        Ok(breaks)
+        tx.commit().await.map_err(db_err)?;
+
+        tracing::warn!(
+            key_id = signing_key.id(),
+            actor = %audit.actor,
+            %reason,
+            rows = total,
+            "counter-signed history under a new key"
+        );
+        self.emit_checkpoint("after-resign").await;
+        Ok(total)
     }
+
+    /// Compute a checkpoint and log it on the `audit_checkpoint` target
+    /// (`M3.16c`).
+    ///
+    /// Never fatal: a checkpoint that cannot be taken must not stop the server
+    /// serving, but must be loud enough to notice.
+    pub async fn emit_checkpoint(&self, reason: &str) {
+        match self.verify_audit().await {
+            Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
+                Ok(witness) => tracing::info!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    fhir_version = %self.map.fhir_version,
+                    keyed = self.keys.signing().is_some(),
+                    %reason,
+                    %witness,
+                    "chain checkpoint: verified"
+                ),
+                Err(e) => tracing::error!(
+                    target: "audit_checkpoint",
+                    schema = %self.map.schema,
+                    error = %e,
+                    %reason,
+                    "chain checkpoint failed"
+                ),
+            },
+            Ok(breaks) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                breaks = breaks.len(),
+                %reason,
+                "chain checkpoint: BREAKS FOUND"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
+    }
+}
+
+async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
+    conn: &mut Q,
+    map: &fhir_mysql_map::model::RelMap,
+    keys: &crate::chain::KeyRing,
+) -> Result<Vec<crate::ChainBreak>, StoreError> {
+    use fhir_mysql_map::model::TableKind;
+    let s = quote_ident(&map.schema);
+    let mut breaks = Vec::new();
+
+    // Counter-signatures up front: one small table for the whole schema, and
+    // querying it per history row would make a linear walk quadratic.
+    let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
+        std::collections::HashMap::new();
+    let cs: Vec<mysql_async::Row> = conn
+        .query(format!(
+            "SELECT `rtype`, `id`, `version_id`, `row_mac` FROM {s}.`fhir_mysql_countersign` ORDER BY `seq` ASC"
+        ))
+        .await
+        .map_err(db_err)?;
+    for r in cs {
+        countersigns.insert(
+            (
+                col(&r, 0, "rtype")?,
+                col(&r, 1, "id")?,
+                col(&r, 2, "version_id")?,
+            ),
+            col(&r, 3, "row_mac")?,
+        );
+    }
+
+    for rm in map.resources.values() {
+        let Some((_, hist)) = rm.find_table(TableKind::History) else {
+            continue;
+        };
+        let table = quote_ident(&hist.name);
+        let rows: Vec<mysql_async::Row> = conn
+            .query(format!(
+                "SELECT `id`,`version_id`,DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'),`op`,`resource`,`actor`,\
+                        `prev_hash`,`row_hash`,`prev_hash_sha3`,`row_hash_sha3`,`row_mac` \
+                 FROM {s}.{table} ORDER BY `id`, `version_id`"
+            ))
+            .await
+            .map_err(db_err)?;
+
+        let mut verifier = crate::chain::ChainVerifier::new(keys);
+        for r in rows {
+            let id: String = col(&r, 0, "id")?;
+            let version_id: i64 = col(&r, 1, "version_id")?;
+            let ts: String = col(&r, 2, "last_updated")?;
+            let op: String = col(&r, 3, "op")?;
+            let resource: Option<String> = col(&r, 4, "resource")?;
+            let actor: String = col(&r, 5, "actor")?;
+            let prev_256: Option<Vec<u8>> = col(&r, 6, "prev_hash")?;
+            let row_256: Option<Vec<u8>> = col(&r, 7, "row_hash")?;
+            let prev_3: Option<Vec<u8>> = col(&r, 8, "prev_hash_sha3")?;
+            let row_3: Option<Vec<u8>> = col(&r, 9, "row_hash_sha3")?;
+            let row_mac: Option<String> = col(&r, 10, "row_mac")?;
+
+            let countersign = countersigns
+                .get(&(rm.name.clone(), id.clone(), version_id))
+                .map(String::as_str);
+            let verdict = verifier.check_row(
+                &crate::chain::AuditRow {
+                    rtype: &rm.name,
+                    id: &id,
+                    version_id,
+                    last_updated: &ts,
+                    op: &op,
+                    resource: resource.as_deref(),
+                    actor: &actor,
+                    prev_sha256: prev_256.as_deref(),
+                    row_sha256: row_256.as_deref(),
+                    prev_sha3: prev_3.as_deref(),
+                    row_sha3: row_3.as_deref(),
+                    row_mac: row_mac.as_deref(),
+                    countersign,
+                },
+                &mut breaks,
+            );
+            log_mac_warning(&rm.name, &id, version_id, verdict);
+        }
+    }
+    Ok(breaks)
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -2159,7 +2391,11 @@ impl MySqlStore {
             .await
             .map_err(db_err)?;
 
-        result
+        let report = result?;
+        if report.existed {
+            self.emit_checkpoint("after-purge").await;
+        }
+        Ok(report)
     }
 }
 

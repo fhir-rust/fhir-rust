@@ -128,16 +128,8 @@ The entries below include follow-up checks from 2026-12-15.
 
 6. **Codeberg:** the `origin` push URL for Codeberg fails ("Cannot find
    repository"). Create the repository or remove the push URL.
-7. **F-176 (Medium, open) — review the severity**, which was the agent's
-   judgment and let the release pass §4.6. Gaps in the required-binding check
-   (`V9.4b`): R5 `Condition.clinicalStatus`/`.verificationStatus` and
-   AllergyIntolerance status bindings are unchecked because the R5 package lacks
-   the terminology.hl7.org code systems (bundle `hl7.terminology` into the
-   generator's inputs to close it); unenumerable sets (BCP-47, MIME, ISO 4217,
-   UCUM, filtered sets); contained, inline and spilled content; text-only
-   `CodeableConcept`; no database-level `M3.7` CHECK backs the shredder.
-8. Open owner decisions: F-167, F-168, F-169, F-174, F-175, F-176; deleted ids
-   under `expected_version = 0`; `fhir/` T50. See `spec/databases/audit.md`.
+7. ~~**F-176**~~ — **closed 2026-12-16** (owner decision): `M3.7` and `M3.7a` amended (`V9.4a`/`V9.4b` kept as documented scope limits).
+8. ~~Open owner decisions~~ — **resolved 2026-12-16**: F-160 (`model:R2.2a` + `fhir/` `T50b`), F-167 (`M3.8`), F-168 (`P6.5`), F-169 (`PR12.6`), F-174 (`fhir-axum` `0.4.5`, `SV2.3a`), F-175 (`M3.6a`, `M14.11`/`M14.14`/`M14.15`), F-176 (`M3.7`), `H5.4e`/`SV2.5a` deleted ids under `expected_version = 0`, `X15.9` annex ratification, plus Oracle `U7` `<col>_idx`, MSSQL `_h`/`_idx` + `P6.4a` upgrade reconciliation, `Uri :below`, and 4-port `M3.16c`/`M3.16d` (`chain_witness`/`emit_checkpoint`/`resign_history`). See `spec/databases/audit.md` and `spec/databases/conformance-matrix.md`.
 9. [x] Verified the first hosted run of all three gates below.
 
 ## Tutorials 2 to 5 run as written — 2026-12-10, third session
@@ -284,9 +276,9 @@ on the final tree.
       of them saying the shipped assets were not regenerated. Counted in all
       six bundled R5 maps: 1,823 of 1,972 (92.4%). Pages and the `P6.1`
       matrix note corrected.
-- [ ] Owner decisions: **F-167** (add the `CHECK`, a six-port migration, or
-      amend `M3.8`), **F-168** (amend `P6.5` or build lenient handling),
-      **F-169** (build the modes and counters or reduce `PR12.6`).
+- [x] Owner decisions (**resolved 2026-12-16**): **F-167** (`M3.8` amended),
+      **F-168** (`P6.5` amended), **F-169** (`PR12.6` amended), plus
+      **F-174**, **F-175**, **F-176**, **F-160** / `T50b`, `H5.4e`, and `X15.9`.
 - [x] Checked SQLite `v_num` and documented the required `CAST` in
       tutorial 3. The scope of `M14.11` remains an owner decision
       ([F-175](spec/databases/audit.md#f-175)).

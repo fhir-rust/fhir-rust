@@ -1037,3 +1037,238 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
     store.drop_schema().await.expect("drop");
     store.close().await.expect("close");
 }
+
+/// M3.16c / T11.8: `chain_witness` is deterministic across reads, keyed when
+/// configured, detects tail truncation that per-row chain verification alone
+/// cannot see, and updates cleanly after `purge`.
+#[tokio::test]
+async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
+    let schema = "fhir_mysql_store_witness";
+    let Some(unkeyed) = fresh(schema).await else {
+        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+        return;
+    };
+    unkeyed.init("witness").await.expect("init");
+    let audit = fhir_mysql_store::Audit::default();
+    unkeyed
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    unkeyed
+        .put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+
+    let unkeyed_a = unkeyed.chain_witness().await.expect("witness a");
+    let unkeyed_b = unkeyed.chain_witness().await.expect("witness b");
+    assert_eq!(unkeyed_a, unkeyed_b, "witness must be deterministic");
+    assert!(unkeyed_a.starts_with("1:"), "{unkeyed_a}");
+    unkeyed.emit_checkpoint("test").await;
+    unkeyed.close().await.expect("close unkeyed");
+
+    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let keyed = MySqlStore::connect(&dsn().expect("dsn"), map.clone())
+        .await
+        .expect("connect keyed")
+        .with_chain_keys(test_keys("ci"));
+    let keyed_before = keyed.chain_witness().await.expect("keyed witness");
+    assert!(keyed_before.starts_with("ci:"), "{keyed_before}");
+    assert_ne!(keyed_before, unkeyed_a);
+    keyed.emit_checkpoint("test-keyed").await;
+
+    // Tail truncation: drop delete trigger and remove v2; per-row `verify_audit`
+    // sees an intact v1 chain while `chain_witness` notices immediately.
+    keyed
+        .exec_raw(&format!(
+            "DROP TRIGGER `{schema}`.`observation_history_append_only_del_trg_ix`"
+        ))
+        .await
+        .expect("drop delete trigger");
+    keyed
+        .exec_raw(&format!(
+            "DELETE FROM `{schema}`.`observation_history` WHERE `id` = 'obs-1' AND `version_id` = 2"
+        ))
+        .await
+        .expect("truncate tail row");
+
+    assert!(
+        keyed.verify_audit().await.expect("verify").is_empty(),
+        "truncated v1 chain still verifies internally"
+    );
+    let keyed_after_trunc = keyed.chain_witness().await.expect("witness after trunc");
+    assert_ne!(keyed_after_trunc, keyed_before);
+
+    let report = keyed
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    assert!(report.existed);
+    assert!(
+        keyed
+            .verify_audit()
+            .await
+            .expect("verify after purge")
+            .is_empty()
+    );
+    assert_ne!(
+        keyed.chain_witness().await.expect("witness after purge"),
+        keyed_after_trunc
+    );
+
+    keyed.drop_schema().await.expect("drop");
+    keyed.close().await.expect("close");
+}
+
+/// M3.16d / T11.8: `resign_history` counter-signs every row atomically so a
+/// retired key can be dropped safely, catches tampered counter-signs, and
+/// refuses unkeyed or broken chains.
+#[tokio::test]
+async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
+    use fhir_mysql_store::chain::{ChainKey, KeyRing};
+    use mysql_async::prelude::Queryable;
+
+    let schema = "fhir_mysql_store_resign";
+    let Some(unkeyed) = fresh(schema).await else {
+        return;
+    };
+    unkeyed.init("resign").await.expect("init");
+    let audit = fhir_mysql_store::Audit::default();
+
+    let err = unkeyed
+        .resign_history(&audit, "no signer")
+        .await
+        .expect_err("unkeyed resign must fail");
+    assert!(err.to_string().contains("signing key"), "{err}");
+    unkeyed.close().await.expect("close unkeyed");
+
+    let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
+    let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
+    let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).expect("k3");
+    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let dsn_str = dsn().expect("dsn");
+
+    let s1 = MySqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k1")
+        .with_chain_keys(KeyRing::new(vec![k1.clone()]));
+    s1.put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    s1.put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+    s1.delete("Observation", "obs-1", &audit)
+        .await
+        .expect("v3 delete");
+    s1.close().await.expect("close k1");
+
+    // Re-sign under k2 while k1 verifies the original tags, then retire k1.
+    let both = MySqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k2+k1")
+        .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
+    let n = both
+        .resign_history(&audit, "k1 suspected compromised")
+        .await
+        .expect("resign");
+    assert_eq!(n, 3);
+    assert_eq!(
+        both.resign_history(&audit, "idempotent replay")
+            .await
+            .expect("replay"),
+        3
+    );
+    both.close().await.expect("close both");
+
+    let raw_pool = mysql_async::Pool::new(dsn_str.as_str());
+    let mut raw = raw_pool.get_conn().await.expect("raw conn");
+    let cs_count: i64 = raw
+        .query_first(format!(
+            "SELECT COUNT(*) FROM `{schema}`.`fhir_mysql_countersign`"
+        ))
+        .await
+        .expect("count countersign")
+        .expect("row");
+    assert_eq!(cs_count, 3, "repeat resign must not duplicate rows");
+    let orig_hist_macs: i64 = raw
+        .query_first(format!(
+            "SELECT COUNT(*) FROM `{schema}`.`observation_history` WHERE `row_mac` LIKE 'k1:%'"
+        ))
+        .await
+        .expect("count hist macs")
+        .expect("row");
+    assert_eq!(orig_hist_macs, 3, "historical row_mac tags stay intact");
+
+    // Holding k2 alone verifies cleanly.
+    let only_k2 = MySqlStore::connect(&dsn_str, map.clone())
+        .await
+        .expect("connect k2")
+        .with_chain_keys(KeyRing::new(vec![k2.clone()]));
+    assert!(
+        only_k2
+            .verify_audit()
+            .await
+            .expect("verify under k2 only")
+            .is_empty()
+    );
+
+    // Tampered counter-signature is reported as `hmac-sha256`.
+    let orig_cs: String = raw
+        .query_first(format!(
+            "SELECT `row_mac` FROM `{schema}`.`fhir_mysql_countersign` WHERE `id` = 'obs-1' AND `version_id` = 2"
+        ))
+        .await
+        .expect("read cs")
+        .expect("row");
+    raw.query_drop(format!(
+        "UPDATE `{schema}`.`fhir_mysql_countersign` SET `row_mac` = 'k2:00' WHERE `id` = 'obs-1' AND `version_id` = 2"
+    ))
+    .await
+    .expect("corrupt cs");
+    let cs_breaks = only_k2.verify_audit().await.expect("verify bad cs");
+    assert_eq!(cs_breaks.len(), 1, "{cs_breaks:?}");
+    assert_eq!(cs_breaks[0].algorithm, "hmac-sha256");
+
+    // Restore valid counter-signature, then tamper with history itself and verify
+    // `resign_history` refuses rather than laundering forged rows under k3.
+    raw.query_drop(format!(
+        "UPDATE `{schema}`.`fhir_mysql_countersign` SET `row_mac` = '{orig_cs}' WHERE `id` = 'obs-1' AND `version_id` = 2"
+    ))
+    .await
+    .expect("restore cs");
+    raw.query_drop(format!(
+        "DROP TRIGGER `{schema}`.`observation_history_append_only_upd_trg_ix`"
+    ))
+    .await
+    .expect("drop upd trigger");
+    raw.query_drop(format!(
+        "UPDATE `{schema}`.`observation_history` SET `actor` = 'forger' WHERE `id` = 'obs-1' AND `version_id` = 2"
+    ))
+    .await
+    .expect("tamper history");
+    only_k2.close().await.expect("close k2");
+
+    let k3_store = MySqlStore::connect(&dsn_str, map)
+        .await
+        .expect("connect k3+k2")
+        .with_chain_keys(KeyRing::new(vec![k3, k2]));
+    let err = k3_store
+        .resign_history(&audit, "laundering test")
+        .await
+        .expect_err("must refuse broken chain");
+    assert!(err.to_string().contains("refusing to re-sign"), "{err}");
+    let k3_cs: i64 = raw
+        .query_first(format!(
+            "SELECT COUNT(*) FROM `{schema}`.`fhir_mysql_countersign` WHERE `row_mac` LIKE 'k3:%'"
+        ))
+        .await
+        .expect("count k3")
+        .expect("row");
+    assert_eq!(k3_cs, 0, "aborted resign must write zero k3 countersigns");
+    k3_store.emit_checkpoint("after-tamper").await;
+
+    drop(raw);
+    raw_pool.disconnect().await.expect("disconnect raw");
+    k3_store.drop_schema().await.expect("drop");
+    k3_store.close().await.expect("close");
+}

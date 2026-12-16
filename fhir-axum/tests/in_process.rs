@@ -104,6 +104,12 @@ async fn call(
     body: Option<String>,
 ) -> (StatusCode, axum::http::HeaderMap, String) {
     let mut req = Request::builder().method(method).uri(uri);
+    let has_ct = headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+    if body.is_some() && !has_ct {
+        req = req.header(header::CONTENT_TYPE, FHIR_JSON);
+    }
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -409,23 +415,39 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
-    let (st, _, _) = call(
+    let (st, _, body) = call(
         &app,
         Method::PUT,
         "/r5/Patient/p-upsert",
         &[("authorization", &auth_hdr), ("if-match", "not-a-ver")],
-        Some(json!({"resourceType": "Patient"}).to_string()),
+        Some(json!({"resourceType": "Patient", "id": "p-upsert"}).to_string()),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
+    let _ = body;
 
-    // Create at client-chosen id without id in body -> 201 + Location.
-    let (st, hdrs, _) = call(
+    // F-174 (`SV2.3a`): PUT omitting `"id"` in body -> 400 Bad Request naming Patient.id.
+    let (st, _, missing_id_body) = call(
         &app,
         Method::PUT,
         "/r5/Patient/p-upsert",
         &auth,
         Some(json!({"resourceType": "Patient", "active": true}).to_string()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(&missing_id_body)["issue"][0]["expression"],
+        json!(["Patient.id"])
+    );
+
+    // Create at client-chosen id -> 201 + Location.
+    let (st, hdrs, _) = call(
+        &app,
+        Method::PUT,
+        "/r5/Patient/p-upsert",
+        &auth,
+        Some(json!({"resourceType": "Patient", "id": "p-upsert", "active": true}).to_string()),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
@@ -437,7 +459,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
         Method::PUT,
         "/r5/Patient/p-upsert",
         &[("authorization", &auth_hdr), ("if-match", "W/\"99\"")],
-        Some(json!({"resourceType": "Patient", "active": false}).to_string()),
+        Some(json!({"resourceType": "Patient", "id": "p-upsert", "active": false}).to_string()),
     )
     .await;
     assert_eq!(st, StatusCode::PRECONDITION_FAILED);
@@ -448,7 +470,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
         Method::PUT,
         "/r5/Patient/p-upsert",
         &[("authorization", &auth_hdr), ("if-match", "W/\"1\"")],
-        Some(json!({"resourceType": "Patient", "active": false}).to_string()),
+        Some(json!({"resourceType": "Patient", "id": "p-upsert", "active": false}).to_string()),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -1445,7 +1467,123 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     let (st, _, _) = call(&app, Method::DELETE, &big_status, &auth, None).await;
     assert_eq!(st, StatusCode::ACCEPTED);
 
-    // 18. Admin `/metrics` reflects all requests observed by `admin::record` middleware.
+    // 18. F-174 (`SV2.3a`): Content negotiation (406), Content-Type enforcement (415), and _format.
+    for hdrs in [
+        [
+            ("authorization", auth_hdr.as_str()),
+            ("accept", "application/fhir+xml"),
+        ],
+        [
+            ("authorization", auth_hdr.as_str()),
+            ("accept", "text/html"),
+        ],
+        [
+            ("authorization", auth_hdr.as_str()),
+            ("accept", "application/fhir+json;q=0"),
+        ],
+        [("authorization", auth_hdr.as_str()), ("accept", "*/*;q=0")],
+    ] {
+        let (st, _, out_body) = call(&app, Method::GET, "/r5/metadata", &hdrs, None).await;
+        assert_eq!(st, StatusCode::NOT_ACCEPTABLE, "headers: {hdrs:?}");
+        assert_eq!(json_body(&out_body)["resourceType"], "OperationOutcome");
+    }
+    let (st, _, _) = call(
+        &app,
+        Method::GET,
+        "/r5/Patient?_format=xml",
+        &[("authorization", auth_hdr.as_str()), ("accept", FHIR_JSON)],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_ACCEPTABLE);
+    // `_format=json` overrides `Accept: application/fhir+xml` and is stripped from search/history/cond-delete.
+    let (st, _, _) = call(
+        &app,
+        Method::GET,
+        "/r5/Patient?_format=json",
+        &[
+            ("authorization", auth_hdr.as_str()),
+            ("accept", "application/fhir+xml"),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, _) = call(
+        &app,
+        Method::GET,
+        "/r5/Patient/p-upsert/_history?_format=application/fhir+json",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, _) = call(
+        &app,
+        Method::DELETE,
+        "/r5/Patient?_format=json",
+        &auth,
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "_format alone is not criteria");
+
+    // 415 on POST/PUT with missing or non-JSON Content-Type or non-UTF-8 charset.
+    let mut no_ct_req = Request::builder()
+        .method(Method::POST)
+        .uri("/r5/Patient")
+        .header("authorization", auth_hdr.as_str())
+        .body(Body::from(r#"{"resourceType":"Patient"}"#))
+        .expect("req");
+    let no_ct_resp = app.clone().oneshot(no_ct_req).await.expect("oneshot");
+    assert_eq!(no_ct_resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    no_ct_req = Request::builder()
+        .method(Method::PUT)
+        .uri("/r5/Patient/p-ct")
+        .header("authorization", auth_hdr.as_str())
+        .body(Body::from(r#"{"resourceType":"Patient","id":"p-ct"}"#))
+        .expect("req");
+    assert_eq!(
+        app.clone()
+            .oneshot(no_ct_req)
+            .await
+            .expect("oneshot")
+            .status(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+    for bad_ct in [
+        "text/plain",
+        "application/fhir+xml",
+        "application/fhir+json; charset=iso-8859-1",
+    ] {
+        let (st, _, out_body) = call(
+            &app,
+            Method::POST,
+            "/r5/Patient",
+            &[
+                ("authorization", auth_hdr.as_str()),
+                ("content-type", bad_ct),
+            ],
+            Some(r#"{"resourceType":"Patient"}"#.to_string()),
+        )
+        .await;
+        assert_eq!(st, StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_ct={bad_ct}");
+        assert_eq!(json_body(&out_body)["resourceType"], "OperationOutcome");
+    }
+    let (st, _, _) = call(
+        &app,
+        Method::POST,
+        "/r5/Patient",
+        &[
+            ("authorization", auth_hdr.as_str()),
+            ("content-type", "application/json; charset=utf-8"),
+        ],
+        Some(r#"{"resourceType":"Patient"}"#.to_string()),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // 19. Admin `/metrics` reflects all requests observed by `admin::record` middleware.
     let (st, _, metrics) = call(&admin, Method::GET, "/metrics", &[], None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(metrics.contains("fhir_axum_http_requests_total"));

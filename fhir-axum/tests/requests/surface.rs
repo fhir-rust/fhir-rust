@@ -53,8 +53,8 @@ async fn refusals_outside_the_handlers_carry_an_operation_outcome() {
         let res = request
             .put("/r5/Patient/big")
             .add_header("authorization", bearer("dr-who"))
-            .add_header("content-type", "application/fhir+json")
             .text(big)
+            .content_type("application/fhir+json")
             .expect_failure()
             .await;
         assert_eq!(res.status_code(), 413);
@@ -66,8 +66,8 @@ async fn refusals_outside_the_handlers_carry_an_operation_outcome() {
             .post("/r5/Patient")
             .add_header("authorization", bearer("dr-who"))
             .add_header("sec-fetch-site", "cross-site")
-            .add_header("content-type", "application/fhir+json")
             .text(r#"{"resourceType":"Patient"}"#)
+            .content_type("application/fhir+json")
             .expect_failure()
             .await;
         assert_eq!(res.status_code(), 403);
@@ -145,8 +145,8 @@ async fn if_none_match_answers_304_to_a_read_only() {
             request
                 .put("/r5/Patient/etag-1")
                 .add_header("authorization", bearer("dr-who"))
-                .add_header("content-type", "application/fhir+json")
                 .text(body.to_string())
+                .content_type("application/fhir+json")
         };
         let created = put().await;
         assert_eq!(created.status_code(), 201, "{}", created.text());
@@ -176,8 +176,8 @@ async fn a_cross_site_write_is_refused() {
             .post("/r5/Patient")
             .add_header("authorization", bearer("dr-who"))
             .add_header("sec-fetch-site", "cross-site")
-            .add_header("content-type", "application/fhir+json")
             .text(r#"{"resourceType":"Patient"}"#)
+            .content_type("application/fhir+json")
             .expect_failure()
             .await;
         assert_eq!(res.status_code(), 403);
@@ -204,8 +204,8 @@ async fn deeply_nested_raw_values_are_refused_not_fatal() {
         let res = request
             .post("/r5/Patient")
             .add_header("authorization", bearer("dr-who"))
-            .add_header("content-type", "application/fhir+json")
             .text(body)
+            .content_type("application/fhir+json")
             .expect_failure()
             .await;
         assert_eq!(res.status_code(), 400, "{}", res.text());

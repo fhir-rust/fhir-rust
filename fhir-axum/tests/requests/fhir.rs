@@ -257,13 +257,13 @@ async fn create_read_update_delete_round_trip() {
         // what PUT is for.
         let res = request
             .post("/r5/Observation")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(
                 r#"{"resourceType":"Observation","status":"final",
                     "code":{"text":"Synthetic assay"},
                     "valueQuantity":{"value":9.60,"unit":"mg/dL"}}"#,
             )
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 201);
         let location = res
@@ -298,12 +298,12 @@ async fn create_read_update_delete_round_trip() {
         // Update at the version we hold.
         let res = request
             .put(&format!("/r5/Observation/{id}"))
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-match", "W/\"1\"")
             .text(format!(
                 r#"{{"resourceType":"Observation","id":"{id}","status":"amended","code":{{"text":"Synthetic assay"}}}}"#
             ))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 200);
 
@@ -311,12 +311,12 @@ async fn create_read_update_delete_round_trip() {
         // silently discarding whatever landed in between.
         let res = request
             .put(&format!("/r5/Observation/{id}"))
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-match", "W/\"1\"")
             .text(format!(
                 r#"{{"resourceType":"Observation","id":"{id}","status":"final"}}"#
             ))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 412, "stale write was not refused");
 
@@ -352,18 +352,18 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
         // Either interpretation would silently discard what the caller meant.
         let res = request
             .put("/r5/Observation/abc")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Observation","id":"different","status":"final"}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 400);
 
         // A resourceType that disagrees with the path is the same mistake.
         let res = request
             .put("/r5/Observation/abc")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Patient","id":"abc"}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 400);
 
@@ -372,9 +372,9 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
         // is worse off than one told no.
         let seed = request
             .put("/r5/Observation/abc")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Observation","id":"abc","status":"final","code":{"text":"Synthetic assay"}}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert!(
             matches!(seed.status_code().as_u16(), 200 | 201),
@@ -400,10 +400,10 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
         ] {
             let res = request
                 .put("/r5/Observation/abc")
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .add_header("if-match", bad)
                 .text(r#"{"resourceType":"Observation","id":"abc","status":"amended","code":{"text":"Synthetic assay"}}"#)
+                .content_type(FHIR_JSON)
                 .await;
             assert_eq!(res.status_code(), 400, "If-Match={bad:?} must refuse");
             let body = body_of(&res.text());
@@ -413,11 +413,11 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
         // Duplicate If-Match headers must also refuse without mutating.
         let res = request
             .put("/r5/Observation/abc")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-match", "W/\"1\"")
             .add_header("if-match", "W/\"1\"")
             .text(r#"{"resourceType":"Observation","id":"abc","status":"amended","code":{"text":"Synthetic assay"}}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 400, "duplicate If-Match must refuse");
         let after = request
@@ -442,11 +442,11 @@ async fn history_shows_every_version_including_the_deletion() {
         for status in ["final", "amended"] {
             let res = request
                 .put(&format!("/r5/Observation/{id}"))
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .text(format!(
                     r#"{{"resourceType":"Observation","id":"{id}","status":"{status}","code":{{"text":"Synthetic assay"}}}}"#
                 ))
+                .content_type(FHIR_JSON)
                 .await;
             assert!(res.status_code().is_success());
         }
@@ -562,11 +562,11 @@ async fn search_returns_a_bundle_and_respects_paging() {
         for i in 0..3 {
             let res = request
                 .put(&format!("/r5/Observation/srch-{i}"))
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .text(format!(
                     r#"{{"resourceType":"Observation","id":"srch-{i}","status":"registered","code":{{"text":"Synthetic assay"}}}}"#
                 ))
+                .content_type(FHIR_JSON)
                 .await;
             assert!(res.status_code().is_success());
         }
@@ -632,9 +632,9 @@ async fn include_and_revinclude_resolve_references() {
         ] {
             let res = request
                 .put(path)
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .text(body)
+                .content_type(FHIR_JSON)
                 .await;
             assert!(res.status_code().is_success(), "seed {path}");
         }
@@ -767,9 +767,9 @@ async fn type_and_system_history_serve_the_stated_slice() {
             assert!(method_put);
             let res = request
                 .put(path)
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .text(body.to_string())
+                .content_type(FHIR_JSON)
                 .await;
             assert!(res.status_code().is_success(), "seed {path}");
         }
@@ -903,9 +903,9 @@ async fn transaction_and_batch_bundles_are_refused_with_the_reason() {
     request(|request, _ctx| async move {
         let res = request
             .post("/r5")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Bundle","type":"transaction","entry":[]}"#.to_string())
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 501);
         let body = res.text();
@@ -916,9 +916,9 @@ async fn transaction_and_batch_bundles_are_refused_with_the_reason() {
 
         let res = request
             .post("/r5")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Bundle","type":"batch","entry":[]}"#.to_string())
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 501);
         assert!(
@@ -928,9 +928,9 @@ async fn transaction_and_batch_bundles_are_refused_with_the_reason() {
 
         let res = request
             .post("/r5")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Patient"}"#.to_string())
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 400);
     })
@@ -982,9 +982,9 @@ async fn every_read_without_a_valid_token_is_refused() {
         // A resource that exists, so a leak would be a 200 with its body.
         let res = request
             .put("/r5/Patient/gate-1")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .json(&serde_json::json!({"resourceType": "Patient", "id": "gate-1"}))
+            .content_type(FHIR_JSON)
             .await;
         assert!(res.status_code().is_success(), "{}", res.text());
 
@@ -1038,7 +1038,6 @@ async fn a_read_keeps_stored_meta_and_adds_the_version() {
     request(|request, _ctx| async move {
         let res = request
             .put("/r5/Patient/meta-1")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .json(&serde_json::json!({
                 "resourceType": "Patient", "id": "meta-1",
@@ -1047,6 +1046,7 @@ async fn a_read_keeps_stored_meta_and_adds_the_version() {
                     "code": "R"
                 }]}
             }))
+            .content_type(FHIR_JSON)
             .await;
         assert!(res.status_code().is_success(), "{}", res.text());
         let res = request
@@ -1129,13 +1129,13 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
         let auth = bearer("dr-who");
         let res = request
             .put("/r5/Patient/undisclosed-1")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .json(&serde_json::json!({
                 "resourceType": "Patient",
                 "id": "undisclosed-1",
                 "name": [{"family": "Unrecorded"}]
             }))
+            .content_type(FHIR_JSON)
             .await;
         assert!(res.status_code().is_success(), "{}", res.text());
         let etag = res
@@ -1148,9 +1148,9 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
 
         let del_put = request
             .put("/r5/Patient/undisclosed-del")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .json(&serde_json::json!({"resourceType": "Patient", "id": "undisclosed-del"}))
+            .content_type(FHIR_JSON)
             .await;
         assert!(del_put.status_code().is_success(), "{}", del_put.text());
         let del = request
@@ -1235,10 +1235,10 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
 
         let cond_create = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .add_header("if-none-exist", "_id=undisclosed-1")
             .text(r#"{"resourceType":"Patient","name":[{"family":"Other"}]}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert_503(
             "conditional-create existing",
@@ -1303,9 +1303,9 @@ async fn a_resource_missing_a_required_element_is_refused_by_name() {
     request(|request, _ctx| async move {
         let res = request
             .put("/r5/Observation/no-code-1")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(r#"{"resourceType":"Observation","id":"no-code-1","status":"final"}"#)
+            .content_type(FHIR_JSON)
             .await;
         let (status, text) = (res.status_code(), res.text());
         assert_eq!(status, 422, "{text}");
@@ -1339,9 +1339,9 @@ async fn an_id_outside_the_fhir_id_production_is_refused() {
             let body = serde_json::json!({"resourceType": "Patient", "id": id}).to_string();
             let res = request
                 .put(&format!("/r5/Patient/{path}"))
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .text(body)
+                .content_type(FHIR_JSON)
                 .await;
             let (status, text) = (res.status_code(), res.text());
             assert_eq!(status, 422, "{path}: {text}");
@@ -1370,9 +1370,9 @@ async fn a_code_outside_a_required_value_set_is_refused() {
         let body = serde_json::json!({"resourceType": "Patient", "gender": "banana"}).to_string();
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(body)
+            .content_type(FHIR_JSON)
             .await;
         let (status, text) = (res.status_code(), res.text());
         assert_eq!(status, 422, "{text}");
@@ -1387,9 +1387,9 @@ async fn a_code_outside_a_required_value_set_is_refused() {
         let body = serde_json::json!({"resourceType": "Patient", "gender": "female"}).to_string();
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .text(body)
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 201, "{}", res.text());
     })
@@ -1422,11 +1422,11 @@ async fn a_write_without_a_token_is_refused() {
         // No Authorization header at all.
         let res = request
             .post("/r5/Observation")
-            .add_header("content-type", FHIR_JSON)
             .json(
                 &serde_json::json!({"resourceType": "Observation", "status": "final",
                 "code": {"text": "unauthenticated attempt"}}),
             )
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1451,12 +1451,12 @@ async fn a_write_without_a_token_is_refused() {
         let forged = pasetors::public::sign(&attacker.secret, &claims, None, None).expect("sign");
         let res = request
             .post("/r5/Observation")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &format!("Bearer {forged}"))
             .json(
                 &serde_json::json!({"resourceType": "Observation", "status": "final",
                 "code": {"text": "forged attribution"}}),
             )
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1467,12 +1467,12 @@ async fn a_write_without_a_token_is_refused() {
         // And the old header buys nothing.
         let res = request
             .post("/r5/Observation")
-            .add_header("content-type", FHIR_JSON)
             .add_header("x-fhir-axum-principal", "dr-who")
             .json(
                 &serde_json::json!({"resourceType": "Observation", "status": "final",
                 "code": {"text": "header attempt"}}),
             )
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1541,13 +1541,15 @@ async fn every_rejected_credential_is_a_401_operation_outcome() {
             ] {
                 let (method, path) = route.split_once(' ').expect("route");
                 let mut req = if method == "POST" {
-                    request.post(path).json(
-                        &serde_json::json!({"resourceType": "Observation", "status": "final"}),
-                    )
+                    request
+                        .post(path)
+                        .json(
+                            &serde_json::json!({"resourceType": "Observation", "status": "final"}),
+                        )
+                        .content_type(FHIR_JSON)
                 } else {
                     request.get(path).add_header("prefer", "respond-async")
                 };
-                req = req.add_header("content-type", FHIR_JSON);
                 if let Some(h) = header {
                     req = req.add_header("authorization", h);
                 }
@@ -1611,10 +1613,10 @@ async fn conditional_create_serves_all_four_outcomes() {
         // No match: created, exactly like a plain POST.
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-none-exist", "identifier=urn:cc|one")
             .json(&patient("First"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1637,10 +1639,10 @@ async fn conditional_create_serves_all_four_outcomes() {
         // same id, still version 1, and the submitted body is NOT written.
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-none-exist", "identifier=urn:cc|one")
             .json(&patient("Second"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1663,17 +1665,17 @@ async fn conditional_create_serves_all_four_outcomes() {
         // precondition), then the same conditional create: ambiguous, 412.
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .json(&patient("Rival"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 201);
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-none-exist", "identifier=urn:cc|one")
             .json(&patient("Third"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1689,10 +1691,10 @@ async fn conditional_create_serves_all_four_outcomes() {
         // header exists to prevent.
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .add_header("if-none-exist", "   ")
             .json(&patient("Fourth"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(
             res.status_code(),
@@ -1765,9 +1767,9 @@ async fn conditional_delete_serves_all_outcomes() {
         // the delete actually happened, not merely "reported success".
         let res = request
             .post("/r5/Patient")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &bearer("dr-who"))
             .json(&patient("First"))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 201);
         let id = res
@@ -1806,9 +1808,9 @@ async fn conditional_delete_serves_all_outcomes() {
         for family in ["Second", "Third"] {
             let res = request
                 .post("/r5/Patient")
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .json(&patient(family))
+                .content_type(FHIR_JSON)
                 .await;
             assert_eq!(res.status_code(), 201);
         }
@@ -1882,12 +1884,12 @@ async fn export_serves_the_async_bulk_data_contract() {
         for family in ["ExportOne", "ExportTwo"] {
             let res = request
                 .post("/r5/Patient")
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &bearer("dr-who"))
                 .json(&serde_json::json!({
                     "resourceType": "Patient",
                     "name": [{ "family": family }]
                 }))
+                .content_type(FHIR_JSON)
                 .await;
             assert_eq!(res.status_code(), 201);
         }
@@ -2158,8 +2160,8 @@ async fn refusals_never_repeat_a_submitted_value() {
             let res = request
                 .post(path)
                 .add_header("authorization", &auth)
-                .add_header("content-type", FHIR_JSON)
                 .text(body)
+                .content_type(FHIR_JSON)
                 .await;
             check(
                 format!("POST {path} {body}"),
@@ -2171,9 +2173,9 @@ async fn refusals_never_repeat_a_submitted_value() {
             let res = request
                 .post("/r5/Patient")
                 .add_header("authorization", &auth)
-                .add_header("content-type", FHIR_JSON)
                 .add_header("if-none-exist", hdr)
                 .text(r#"{"resourceType":"Patient"}"#)
+                .content_type(FHIR_JSON)
                 .await;
             check(
                 format!("POST If-None-Exist {hdr}"),
@@ -2201,8 +2203,8 @@ async fn refusals_never_repeat_a_submitted_value() {
             let mut req = request
                 .put("/r5/Patient/echo")
                 .add_header("authorization", &auth)
-                .add_header("content-type", FHIR_JSON)
-                .text(body);
+                .text(body)
+                .content_type(FHIR_JSON);
             if let Some(v) = if_match {
                 req = req.add_header("if-match", v);
             }
@@ -2216,8 +2218,8 @@ async fn refusals_never_repeat_a_submitted_value() {
         let res = request
             .put("/r5/zzmarkzz/x")
             .add_header("authorization", &auth)
-            .add_header("content-type", FHIR_JSON)
             .text(r#"{"resourceType":"zzmarkzz","id":"x"}"#)
+            .content_type(FHIR_JSON)
             .await;
         check(
             "PUT /r5/zzmarkzz/x".into(),
@@ -2240,8 +2242,8 @@ async fn refusals_never_repeat_a_submitted_value() {
         let put = request
             .put("/r5/Patient/zzmarkzz-gone")
             .add_header("authorization", &auth)
-            .add_header("content-type", FHIR_JSON)
             .text(r#"{"resourceType":"Patient","id":"zzmarkzz-gone"}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert!(put.status_code().is_success(), "{}", put.text());
         let del = request
@@ -2317,9 +2319,9 @@ async fn patient_reference_type_and_unsupported_modifiers_are_enforced_over_http
         ] {
             let res = request
                 .put(path)
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &auth)
                 .json(&body)
+                .content_type(FHIR_JSON)
                 .await;
             assert!(res.status_code().is_success(), "{path}: {}", res.text());
         }
@@ -2774,9 +2776,9 @@ async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_co
         // 1. Missing required element -> 422, code = "required", expression = ["Observation.code"].
         let res = request
             .put("/r5/Observation/val-req")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .text(r#"{"resourceType":"Observation","id":"val-req","status":"final"}"#)
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 422, "{}", res.text());
         assert_oo(&res.text(), "required", &["Observation.code"]);
@@ -2785,11 +2787,11 @@ async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_co
         let secret = "bad-secret-date-99";
         let res = request
             .put("/r5/Patient/val-prim")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .text(format!(
                 r#"{{"resourceType":"Patient","id":"val-prim","birthDate":"{secret}"}}"#
             ))
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 422, "{}", res.text());
         assert!(!res.text().contains(secret), "echoed value: {}", res.text());
@@ -2798,12 +2800,12 @@ async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_co
         // 3. Mutually exclusive choice -> 422, code = "invariant", expression = ["Observation.valueInteger"].
         let res = request
             .put("/r5/Observation/val-choice")
-            .add_header("content-type", FHIR_JSON)
             .add_header("authorization", &auth)
             .text(
                 r#"{"resourceType":"Observation","id":"val-choice","status":"final",
                     "code":{"text":"Synthetic"},"valueString":"a","valueInteger":1}"#,
             )
+            .content_type(FHIR_JSON)
             .await;
         assert_eq!(res.status_code(), 422, "{}", res.text());
         assert_oo(&res.text(), "invariant", &["Observation.valueInteger"]);
@@ -2812,13 +2814,13 @@ async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_co
         for conditional in [false, true] {
             let mut req = request
                 .post("/r5/Patient")
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &auth);
             if conditional {
                 req = req.add_header("if-none-exist", "family=NoSuchMatch999");
             }
             let res = req
                 .text(r#"{"resourceType":"Patient","bogusField":1}"#)
+                .content_type(FHIR_JSON)
                 .await;
             assert_eq!(res.status_code(), 422, "{}", res.text());
             assert_oo(&res.text(), "structure", &["Patient.bogusField"]);
@@ -2845,9 +2847,9 @@ async fn validation_and_identity_failures_carry_fhirpath_expression_and_issue_co
         ] {
             let res = request
                 .put("/r5/Patient/val-id")
-                .add_header("content-type", FHIR_JSON)
                 .add_header("authorization", &auth)
                 .text(body)
+                .content_type(FHIR_JSON)
                 .await;
             assert_eq!(res.status_code(), 400, "{}", res.text());
             assert_oo(&res.text(), code, expr);

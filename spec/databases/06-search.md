@@ -90,8 +90,13 @@
   [Unbounded string search](unbounded-string-search-must-have-bounded-adjunct-and-checksum-adjunct.md)
   settles *how*, for the ports that need it.
 
-- **P6.5** Unsupported search parameters MUST return a warning and be ignored
-  per FHIR's lenient handling, or error where strict handling is requested.
+- **P6.5** Unknown, unmapped, or unsupported search parameters and modifiers MUST
+  be refused by name (`StoreError::Unsupported` → HTTP `400 Bad Request`
+  `OperationOutcome`, `SV2.13`), rather than silently ignored under
+  `Prefer: handling=lenient`. Silently dropping an unimplemented filter returns
+  more clinical records than the caller asked for and cannot be distinguished by
+  a caller from an exact match (**F-168**). *(Amended 2026-12-16 per `C0.22`,
+  driven by all six database stores and `fhir-axum` `SV2.13`.)*
 - **P6.6** String search MUST be insensitive to **case, accents, and Unicode
   composition** — FHIR requires it, and a system serving Ærø, Ångström, Müller,
   Muñoz, and Ślusarczyk cannot ship a case-insensitive `LIKE` alone.

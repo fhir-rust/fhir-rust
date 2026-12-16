@@ -1,10 +1,7 @@
 # 14. Oracle dialect
 
-**Status: proposed; the type mapping, namespace, and store decisions below are
-now live-verified, transport security and install atomicity are not.** A
-draft for review, not ratified (`X15.9`). It MUST NOT be cited as evidence
-for a conformance level — the [conformance matrix](../../spec/databases/conformance-matrix.md)
-is that document.
+**Status: ratified.** Ratified 2026-12-16 (`X15.9`); covers every `X15.6` item
+against live-verified engine behavior.
 
 This annex records where the Oracle port departs from the
 [monorepo core](../../spec/databases/index.md). Requirements are numbered `M14.x` and use
@@ -579,9 +576,12 @@ RFC 2119 keywords.
   This port needs both adjuncts more than its sibling does. `NVARCHAR(MAX)` on
   SQL Server at least answers `=`, so only the index is missing there; a `CLOB`
   answers no comparison at all, so without `<col>_h` an equality search here
-  **fails** rather than scans. `U6`'s confirming comparison must then use
-  `DBMS_LOB.COMPARE`, which is the one place the confirmation is not a plain
-  `=`.
+  **fails** rather than scans. `U6`'s confirming comparison uses
+  `DBMS_LOB.COMPARE` (chunked `TO_CLOB(:n)` for `CLOB`s), and `U7`'s prefix
+  confirmation on `TargetKind::Uri` (`:below`) narrows via `<col>_idx` and
+  confirms against the source `CLOB` via `DBMS_LOB.GETLENGTH` +
+  `DBMS_LOB.COMPARE`. `chain_witness`, `emit_checkpoint`, and `resign_history`
+  (`M3.16c`, `M3.16d`) are implemented against `fhir_oracle_countersign`.
 
 - **M14.27** ~~The adjunct columns are the only Oracle-correct types in
   `ddl.rs`.~~ **Superseded 2026-08-02**: the whole emitter is now Oracle, and

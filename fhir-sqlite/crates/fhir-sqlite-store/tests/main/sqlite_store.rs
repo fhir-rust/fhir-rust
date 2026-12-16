@@ -2101,22 +2101,48 @@ async fn conditional_create_never_replaces_an_existing_id() {
         1
     );
 
-    // A deleted id is not free either: its history is still that record's.
+    // H5.4e (owner decision 2026-12-16): a deleted id has no active current
+    // row, so expected_version = 0 / conditional_create recreates it at v3
+    // while preserving the prior creation and deletion history.
     store.delete("Patient", "p1", &audit).await.expect("delete");
-    let err = store
+    match store
         .conditional_create_audited("Patient", &criteria, &other, &audit)
         .await
-        .expect_err("nor reuse a deleted id");
-    assert!(
-        matches!(err, StoreError::Conflict { expected: 0, .. }),
-        "{err:?}"
+        .expect("recreate deleted id")
+    {
+        CondCreate::Created(p) => {
+            assert_eq!(p.id, "p1");
+            assert_eq!(p.version_id, 3);
+            assert!(p.created);
+        }
+        other => panic!("expected Created, got {other:?}"),
+    }
+    assert_eq!(
+        store.get("Patient", "p1").await.expect("get"),
+        Some(other.clone())
+    );
+    assert_eq!(
+        store.history("Patient", "p1").await.expect("history").len(),
+        3
     );
 
-    // A new id with the same criteria is created.
+    // Now `p1` is active again with family=Lindqvist, so a conditional create
+    // with `family=lindqvist` returns Existing("p1"), while an unmatched
+    // criterion creates `p2` at v1.
     let mut fresh_id = other.clone();
     fresh_id["id"] = serde_json::json!("p2");
     match store
         .conditional_create_audited("Patient", &criteria, &fresh_id, &audit)
+        .await
+        .expect("matches recreated p1")
+    {
+        CondCreate::Existing(id) => assert_eq!(id, "p1"),
+        other => panic!("expected Existing(\"p1\"), got {other:?}"),
+    }
+    fresh_id["name"][0]["family"] = serde_json::json!("Muller");
+    let muller = vec![("family".to_string(), "muller".to_string())];
+    match store
+        .conditional_create_audited("Patient", &muller, &fresh_id, &audit)
         .await
         .expect("p2")
     {

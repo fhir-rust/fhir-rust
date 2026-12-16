@@ -62,7 +62,11 @@ impl Params {
     /// Refuse the first parameter not in `served`, by name (`SV2.13`).
     #[allow(clippy::result_large_err)]
     fn only(self, operation: &str, served: &[&str]) -> Result<Self, Refusal> {
-        if let Some((name, _)) = self.0.iter().find(|(n, _)| !served.contains(&n.as_str())) {
+        if let Some((name, _)) = self
+            .0
+            .iter()
+            .find(|(n, _)| n != "_format" && !served.contains(&n.as_str()))
+        {
             return Err(not_supported(&format!(
                 "{operation} does not serve the parameter `{name}`; served: {}",
                 served.join(", ")

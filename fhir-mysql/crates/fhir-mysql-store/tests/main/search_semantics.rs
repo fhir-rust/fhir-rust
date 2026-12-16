@@ -484,6 +484,11 @@ async fn numbers_and_uris() {
         "url", "http://example.org/vs/A" => ["v1"];
         "url", "http://example.org/vs/B" => ["v2"];
         "url", "http://example.org/vs" => [];
+        "url:below", "http://example.org/vs" => ["v1", "v2"];
+        "url:below", "http://example.org/vs/" => ["v1", "v2"];
+        "url:below", "http://example.org/vs/A" => ["v1"];
+        "url:below", "http://example.org/v" => [];
+        "url:below", "HTTP://EXAMPLE.ORG/VS" => [];
     );
     let page = s
         .search_full(

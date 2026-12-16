@@ -124,8 +124,8 @@ were diverging, and its absence is why they did.
   that includes unchanged lines is not one.
 - **X15.9** An annex MUST carry a status — **proposed** or **ratified** — and a
   proposed annex MUST NOT be cited as evidence for a conformance level
-  (`C0.9`). All six annexes are currently **proposed**, which is a fact worth
-  seeing in one place rather than discovering per file.
+  (`C0.9`). All six annexes are **ratified** as of 2026-12-16 (`fhir-postgresql`,
+  `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle`).
 
 ## Cross-engine interoperability
 

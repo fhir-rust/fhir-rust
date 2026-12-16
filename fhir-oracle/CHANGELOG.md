@@ -27,6 +27,20 @@
 
 ## 0.6.11 — unreleased
 
+- **Search (`U7`, `U8`, `Uri :below`):** `oracle_search.rs` now handles `:below`
+  on `TargetKind::Uri`, drives `<col>_idx` bounded range filters followed by
+  `confirm_source_prefix` against the source `CLOB` using UTF-16 code-unit
+  lengths for `AL16UTF16` `DBMS_LOB.GETLENGTH`/`DBMS_LOB.COMPARE` (and chunks
+  `>3,000`-byte literals left-to-right), and refuses `>450`-char folded `Str`
+  prefixes. Live-verified on Oracle Free 23 and mutation-checked (`T11.10`) via
+  `search::bounded_adjunct_collision_on_uri_below_is_rejected_by_source_clob_confirmation`.
+- **Audit (`M3.16c`, `M3.16d`, `T11.8`):** added `OracleStore::chain_witness`,
+  `OracleStore::emit_checkpoint` (including after `purge`), and atomic
+  `SERIALIZABLE` `OracleStore::resign_history` (with `ORA-00001` duplicate-key
+  idempotency avoiding `ORA-08176` on deferred-segment tables), live-verified on
+  Oracle Free 23 (`integrity::chain_witness_is_deterministic_keyed_and_detects_truncation`,
+  `integrity::resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains`).
+- **Spec (`X15.9`, `M14.26`):** ratified `spec/14-oracle-dialect.md`.
 - **Search (`U6`, `U8`):** `oracle_search.rs` now confirms every `<col>_h`
   digest equality predicate against its source `CLOB` via `DBMS_LOB.COMPARE`
   (`confirm_source_eq`, chunking strings above 3,000 UTF-8 bytes into `TO_CLOB`
