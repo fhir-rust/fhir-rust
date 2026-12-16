@@ -12,6 +12,25 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.15 — unreleased
+
+- **Shared `ords` capacity support (`M3.4a`, **F-177**).** Shared
+  `shred.rs` adds `ords_byte_len` and `ddl::ORDS_MAX_BYTES`; SQLite sets
+  `ORDS_MAX_BYTES = None` because `ords` is `TEXT`, keeping SQLite free of the
+  255-byte limit of the four bounded ports. `roundtrip_types` now verifies
+  live SQLite `put`/`get` round-trips for 255-, 256-, and 300-byte recursive
+  `QuestionnaireResponse` ordinal paths (`ordinal_paths_past_255_bytes_round_trip_in_sqlite`),
+  and shared `gen/tests/main/ords_bound.rs` covers 255/256/258-byte cases,
+  negative ordinals, and multi-digit indices.
+- **Fixed** (`V9.4`): `shred.rs` now validates structurally inside complex
+  elements (`walk_obj`) before running `check_coded`, so malformed `Coding` or
+  `CodeableConcept` inputs report their structural error rather than `(V9.4)`
+  (`gen/tests/main/required_bindings.rs`, mutation-checked).
+- **Tests:** added SQLite store round-trip coverage for `M3.12`–`M3.14`
+  (`primitive_extensions_contained_resources_and_spilled_cycles_round_trip`)
+  and a non-UTC `TZ` subprocess test (`TZ=Pacific/Kiritimati`,
+  `TZ=Pacific/Niue`) in `search_defects.rs` (`P6.2h`). No schema change.
+
 ## 0.6.14 — 2026-12-15
 
 - The store quickstart now refuses to reuse an existing scratch directory.

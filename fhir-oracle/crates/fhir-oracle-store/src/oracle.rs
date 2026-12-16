@@ -631,7 +631,7 @@ impl OracleStore {
                 if !data_bearing.is_empty() && !opts.reshred_moved {
                     return Err(StoreError::Other(format!(
                         "upgrade refuses {} moved column(s) holding data (O10.4b, F-90): {}. \
-                         allow_destructive does not cover relocation; re-put the affected \
+                         allow_destructive does not cover relocation; rerun with \
                          reshred_moved (O10.4c), re-put the affected resource types \
                          through this artifact, or reload",
                         data_bearing.len(),
@@ -1074,6 +1074,54 @@ where
 
 // ------------------------------------------------------------------- put
 
+struct PreparedPut<'a> {
+    rm: &'a fhir_oracle_map::model::ResourceMap,
+    out: fhir_oracle_map::shred::ShredOut,
+    id: String,
+    canon: String,
+    ts: String,
+    base: String,
+    hist: String,
+}
+
+fn prepare_put<'a>(
+    map: &'a RelMap,
+    resource: &serde_json::Value,
+) -> Result<PreparedPut<'a>, StoreError> {
+    let rtype = resource
+        .get("resourceType")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?
+        .to_string();
+    let rm = map
+        .resources
+        .get(&rtype)
+        .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+    let out = fhir_oracle_map::shred::shred(rm, resource)?;
+    let id = out
+        .id
+        .clone()
+        .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
+    let canon = fhir_oracle_map::canon::canonicalize(resource);
+    let ts = utc_micros(std::time::SystemTime::now());
+    let base = quote_ident(&rm.base_table().name);
+    let hist = qualified(
+        &map.schema,
+        &rm.find_table(fhir_oracle_map::model::TableKind::History)
+            .map(|(_, t)| t.name.clone())
+            .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
+    );
+    Ok(PreparedPut {
+        rm,
+        out,
+        id,
+        canon,
+        ts,
+        base,
+        hist,
+    })
+}
+
 impl OracleStore {
     /// Create or replace a resource, appending one history row (spec T1/T2).
     ///
@@ -1090,35 +1138,22 @@ impl OracleStore {
         let resource = resource.clone();
         let audit = audit.clone();
         tokio::task::spawn_blocking(move || {
-            let rtype = resource
-                .get("resourceType")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| StoreError::Other("resource has no resourceType".into()))?
-                .to_string();
-            let rm = map
-                .resources
-                .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
-            let out = fhir_oracle_map::shred::shred(rm, &resource)?;
-            let id = out
-                .id
-                .clone()
-                .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
-            let canon = fhir_oracle_map::canon::canonicalize(&resource);
-            let ts = utc_micros(std::time::SystemTime::now());
-
+            let prep = prepare_put(&map, &resource)?;
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
-            let base = quote_ident(&rm.base_table().name);
-            let hist = qualified(
-                &map.schema,
-                &rm.find_table(fhir_oracle_map::model::TableKind::History)
-                    .map(|(_, t)| t.name.clone())
-                    .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
-            );
 
             let outcome = put_in_tx(
-                &conn, &keys, &s, &base, &hist, rm, &out, &id, &canon, &ts, &audit,
+                &conn,
+                &keys,
+                &s,
+                &prep.base,
+                &prep.hist,
+                prep.rm,
+                &prep.out,
+                &prep.id,
+                &prep.canon,
+                &prep.ts,
+                &audit,
             );
             match &outcome {
                 Ok(_) => conn.commit().map_err(db_err)?,
@@ -3206,5 +3241,48 @@ mod failed_read_tests {
                 "DROP TABLE \"R5\".\"base\" CASCADE CONSTRAINTS",
             ]
         );
+    }
+
+    #[test]
+    fn prepare_put_accepts_255_bytes_and_refuses_256_before_pool_get() {
+        let mut map = RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|k, _| k == "QuestionnaireResponse");
+        map.schema = "R5".to_string();
+        let make_qr = |leaf_siblings: usize| {
+            let mut item = if leaf_siblings == 0 {
+                serde_json::json!({"linkId": "leaf"})
+            } else {
+                let children: Vec<_> = (1..=leaf_siblings)
+                    .map(|n| serde_json::json!({"linkId": format!("c{n}")}))
+                    .collect();
+                serde_json::json!({"linkId": "parent", "item": children})
+            };
+            let outer = if leaf_siblings == 0 { 85 } else { 84 };
+            for lvl in (1..outer).rev() {
+                item = serde_json::json!({"linkId": format!("l{lvl}"), "item": [item]});
+            }
+            serde_json::json!({
+                "resourceType": "QuestionnaireResponse",
+                "id": "q",
+                "status": "completed",
+                "questionnaire": "http://example.test/q",
+                "item": [item]
+            })
+        };
+        prepare_put(&map, &make_qr(0)).expect("255 bytes must pass pre-SQL check");
+        prepare_put(&map, &make_qr(9)).expect("255-byte leaf -9 must pass pre-SQL check");
+        let err = match prepare_put(&map, &make_qr(10)) {
+            Ok(_) => panic!("256-byte ordinal path must fail before pool.get()"),
+            Err(e) => e,
+        };
+        match err {
+            StoreError::Shred(e) => {
+                let msg = e.to_string();
+                assert!(msg.contains("QuestionnaireResponse"), "{msg}");
+                assert!(msg.contains("256 bytes"), "{msg}");
+                assert!(msg.contains("M3.4a"), "{msg}");
+            }
+            other => panic!("expected StoreError::Shred, got {other:?}"),
+        }
     }
 }

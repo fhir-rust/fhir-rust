@@ -136,6 +136,8 @@ schema per FHIR® version.
 - **M14.14** `M3.4a`'s three value-domain properties survive: negative ordinals
   appear verbatim in the image, the empty path is the two-byte string `{}`, and
   depth is bounded only by 255 bytes of image rather than by a fixed width.
+  Exceeding 255 bytes MUST fail loudly at shred time naming the resource and path
+  rather than reaching SQL (`F-177`).
 
 ## Index key limits
 

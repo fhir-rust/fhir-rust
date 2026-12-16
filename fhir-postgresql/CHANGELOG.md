@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.12 — unreleased
+
+- **Shared `ords` capacity support (`M3.4a`, **F-177**).** Shared
+  `shred.rs` adds `ords_byte_len` and `ddl::ORDS_MAX_BYTES`; PostgreSQL sets
+  `ORDS_MAX_BYTES = None` because `"ords"` is `smallint[]`, keeping PostgreSQL
+  free of the 255-byte limit of the four bounded ports. Shared
+  `gen/tests/main/ords_bound.rs` passed offline; `store_api::ordinal_paths_past_255_bytes_round_trip`
+  passed with the full live store suite against PostgreSQL 19 (83 passed, 0
+  failed; `gen` 14 passed).
+- **Fixed** (`V9.4`): `shred.rs` now validates structurally inside complex
+  elements (`walk_obj`) before running `check_coded`, so malformed `Coding` or
+  `CodeableConcept` inputs report their structural error rather than `(V9.4)`
+  (`gen/tests/main/required_bindings.rs`).
+- **Examples:** added runnable DSN-gated `examples/quickstart.rs` in
+  `fhir-postgresql-store` (`#![forbid(unsafe_code)]`; skips explicitly when
+  `FHIR_POSTGRESQL_TEST_DSN` and `FHIR_POSTGRESQL_TEST_DB` are unset) and
+  verified live against PostgreSQL 19.
+
 ## 0.6.11 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,

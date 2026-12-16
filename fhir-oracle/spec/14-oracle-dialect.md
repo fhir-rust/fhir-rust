@@ -227,9 +227,11 @@ RFC 2119 keywords.
   directly (`"ords" RAW(255) NOT NULL`); `VARBINARY`, the SQL Server answer,
   does not exist in Oracle, and `RAW` is Oracle's binary type, compared and
   indexed like any fixed column, never treated as a LOB.
-- **M14.14** Whichever is chosen, `M3.4a`'s three value-domain properties MUST
-  survive: negative ordinals verbatim, `{}` storable and distinct from null, and
-  unbounded depth.
+- **M14.14** `M3.4a`'s value-domain properties survive within `RAW(255)`'s width:
+  negative ordinals verbatim, `{}` storable and distinct from null, and depth
+  bounded by 255 bytes of image rather than unbounded (`C0.12` departure driven
+  by `M14.13`'s `RAW(255)` choice). Exceeding 255 bytes MUST fail loudly at
+  shred time naming the resource and path rather than reaching SQL (`F-177`).
 
   Oracle's treatment of the empty string deserves specific attention here, and
   is the reason this is called out rather than assumed: Oracle traditionally

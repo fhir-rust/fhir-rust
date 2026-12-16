@@ -666,6 +666,49 @@ async fn irregular_content_round_trips_exactly() {
     assert_eq!(got.resource, patient("rich", "Plain"));
 }
 
+/// PostgreSQL binds `ords` as `smallint[]`, so paths past the 255-byte limit
+/// of the bounded ports round-trip intact (`M3.4a`, F-177).
+#[tokio::test]
+async fn ordinal_paths_past_255_bytes_round_trip() {
+    let Some(store) = fresh("cov_ords_unbounded", &["QuestionnaireResponse"]).await else {
+        return;
+    };
+    let build_qr = |id: &str, outer_levels: usize, leaf_siblings: usize| {
+        let mut item = if leaf_siblings == 0 {
+            json!({"linkId": "leaf"})
+        } else {
+            let children: Vec<Value> = (1..=leaf_siblings)
+                .map(|n| json!({"linkId": format!("child-{n}")}))
+                .collect();
+            json!({"linkId": "parent", "item": children})
+        };
+        for lvl in (1..outer_levels).rev() {
+            item = json!({"linkId": format!("lvl-{lvl}"), "item": [item]});
+        }
+        json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": id,
+            "status": "completed",
+            "questionnaire": "http://example.org/q",
+            "item": [item]
+        })
+    };
+    for (id, outer, leaves) in [
+        ("ords-255", 84, 9),
+        ("ords-256", 84, 10),
+        ("ords-300", 100, 0),
+    ] {
+        let doc = build_qr(id, outer, leaves);
+        store.put(&doc).await.expect("put");
+        let got = store
+            .get("QuestionnaireResponse", id)
+            .await
+            .expect("get")
+            .expect("present");
+        assert_eq!(got.resource, doc, "{id} did not round-trip intact");
+    }
+}
+
 /// M3.18a: a tombstone records who erased what and why, so a later purge of
 /// the same id must not erase it.
 #[tokio::test]

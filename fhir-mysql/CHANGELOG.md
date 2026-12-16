@@ -12,6 +12,22 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.12 — unreleased
+
+- **Enforce `M14.11` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
+  `fhir-mysql-map::ddl::ORDS_MAX_BYTES` is `Some(255)` matching `VARBINARY(255)`,
+  and shared `shred.rs` refuses ordinal paths above 255 bytes before SQL,
+  naming the resource and element path. Verified offline via
+  `gen/tests/main/ords_bound.rs` (255/256/258 bytes, negative ordinals,
+  multi-digit indices, mutation-checked), `MySqlStore::put` unit test
+  `put_refuses_over_255_byte_ordinal_path_before_sql`, and live MySQL 8.4 store
+  suite (86 passed, 0 failed, including `store_contract::ordinal_path_255_fits_and_256_fails_before_sql`).
+- **Fixed** (`V9.4`): `shred.rs` now validates structurally inside complex
+  elements (`walk_obj`) before running `check_coded` (`gen/tests/main/required_bindings.rs`).
+- **Examples:** added runnable DSN-gated `examples/quickstart.rs` in
+  `fhir-mysql-store` (`#![forbid(unsafe_code)]`; skips explicitly when
+  `FHIR_MYSQL_TEST_DSN` is unset) and verified live against MySQL 8.4.
+
 ## 0.6.11 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,

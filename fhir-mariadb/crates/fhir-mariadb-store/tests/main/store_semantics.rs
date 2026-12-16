@@ -721,3 +721,61 @@ async fn dropping_a_resource_type_removes_all_its_tables() {
     new.upgrade("next", true).await.expect("drop Basic");
     s.drop_schema().await.expect("drop");
 }
+
+/// `M14.11` / `M3.4a` (**F-177**): a 255-byte ordinal path (`VARBINARY(255)`)
+/// stores and reconstructs intact, while 256 bytes fails before SQL with no
+/// rows written.
+#[tokio::test]
+async fn ordinal_path_255_fits_and_256_fails_before_sql() {
+    let sc = "fm_st_ords";
+    let map = sampled(sc, &["QuestionnaireResponse"]);
+    let Some(s) = installed(&map).await else {
+        return;
+    };
+    let build_qr = |id: &str, leaf_siblings: usize| {
+        let children: Vec<Value> = (1..=leaf_siblings)
+            .map(|n| json!({"linkId": format!("child-{n}")}))
+            .collect();
+        let mut item = json!({"linkId": "parent", "item": children});
+        for lvl in (1..84).rev() {
+            item = json!({"linkId": format!("lvl-{lvl}"), "item": [item]});
+        }
+        json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": id,
+            "status": "completed",
+            "questionnaire": "http://example.test/q",
+            "item": [item]
+        })
+    };
+
+    let fit = build_qr("ords-255", 9);
+    put(&s, fit.clone()).await;
+    let got = s
+        .get("QuestionnaireResponse", "ords-255")
+        .await
+        .expect("get")
+        .expect("present");
+    assert_eq!(
+        fhir_mariadb_map::canon::canonicalize(&got),
+        fhir_mariadb_map::canon::canonicalize(&fit)
+    );
+
+    let over = build_qr("ords-256", 10);
+    let err = s
+        .put(&over, &fhir_mariadb_store::Audit::default())
+        .await
+        .expect_err("256 bytes must fail before SQL");
+    assert!(
+        matches!(&err, StoreError::Shred(e) if e.to_string().contains("256 bytes")),
+        "{err:?}"
+    );
+    assert_eq!(
+        scalar(&format!(
+            "SELECT count(*) FROM {sc}.questionnaire_response_history"
+        ))
+        .await,
+        1
+    );
+    s.drop_schema().await.expect("drop");
+}

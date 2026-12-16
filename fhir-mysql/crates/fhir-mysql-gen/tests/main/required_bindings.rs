@@ -179,6 +179,22 @@ fn a_required_codeable_concept_needs_one_coding_in_the_set() {
         Some("clinicalStatus"),
         "a code in the set under another system is not in the set"
     );
+
+    // Malformed CodeableConcept / Coding structure must surface its structural
+    // error from `walk_obj`, never `(V9.4)`.
+    for (bad, want) in [
+        (
+            json!({"coding": [{"system": cs, "code": 5}]}),
+            "expected a string",
+        ),
+        (json!({"coding": ["not-an-object"]}), "expected objects"),
+    ] {
+        let err = shred(&map.resources["Condition"], &condition(bad))
+            .expect_err("malformed coded element");
+        let msg = err.to_string();
+        assert!(!msg.contains("(V9.4)"), "misclassified as V9.4: {msg}");
+        assert!(msg.contains(want), "unexpected error: {msg}");
+    }
 }
 
 #[test]

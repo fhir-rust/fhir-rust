@@ -639,3 +639,52 @@ fn tls_modes_configure_the_driver_as_named() {
         assert_eq!(o.root_certs().len(), 1, "{mode:?}");
     }
 }
+
+/// `M14.11` / `M3.4a` (**F-177**): a 255-byte ordinal path (`VARBINARY(255)`)
+/// stores and reconstructs intact, while 256 bytes fails before SQL with no
+/// rows written.
+#[tokio::test]
+async fn ordinal_path_255_fits_and_256_fails_before_sql() {
+    let Some((store, mut raw)) = fresh("fhir_mysql_c_ords", &["QuestionnaireResponse"]).await
+    else {
+        return;
+    };
+    let build_qr = |id: &str, leaf_siblings: usize| {
+        let children: Vec<Value> = (1..=leaf_siblings)
+            .map(|n| json!({"linkId": format!("child-{n}")}))
+            .collect();
+        let mut item = json!({"linkId": "parent", "item": children});
+        for lvl in (1..84).rev() {
+            item = json!({"linkId": format!("lvl-{lvl}"), "item": [item]});
+        }
+        json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": id,
+            "status": "completed",
+            "questionnaire": "http://example.test/q",
+            "item": [item]
+        })
+    };
+
+    let fit = build_qr("ords-255", 9);
+    store.put(&fit, &audit()).await.expect("255 bytes must fit");
+    let back = store
+        .get("QuestionnaireResponse", "ords-255")
+        .await
+        .expect("get")
+        .expect("present");
+    assert_eq!(back, fit);
+
+    let over = build_qr("ords-256", 10);
+    let err = store
+        .put(&over, &audit())
+        .await
+        .expect_err("256 bytes must fail before SQL");
+    assert!(
+        matches!(&err, StoreError::Shred(e) if e.to_string().contains("256 bytes")),
+        "{err:?}"
+    );
+    let hist = table_of(&store, "QuestionnaireResponse", TableKind::History);
+    assert_eq!(count(&mut raw, &hist).await, 1);
+    store.drop_schema().await.expect("drop");
+}

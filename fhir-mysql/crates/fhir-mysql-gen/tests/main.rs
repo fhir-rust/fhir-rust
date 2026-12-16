@@ -9,6 +9,8 @@ mod assets_current;
 mod corpus;
 #[path = "main/min_cardinality.rs"]
 mod min_cardinality;
+#[path = "main/ords_bound.rs"]
+mod ords_bound;
 #[path = "main/path_bound.rs"]
 mod path_bound;
 #[path = "main/proptest_roundtrip.rs"]

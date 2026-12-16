@@ -286,3 +286,49 @@ async fn a_failure_part_way_through_a_write_changes_nothing() {
 
     store.drop_schema().await.expect("drop");
 }
+
+/// `M14.14` / `M3.4a` (**F-177**): a 255-byte ordinal path (`VARBINARY(255)`)
+/// stores and reconstructs intact, while 256 bytes fails before SQL with no
+/// rows written.
+#[tokio::test]
+async fn ordinal_path_255_fits_and_256_fails_before_sql() {
+    let schema = "fhir_mssql_paths_ords";
+    let Some(store) = install(schema, &["QuestionnaireResponse"]).await else {
+        return;
+    };
+    let build_qr = |id: &str, leaf_siblings: usize| {
+        let children: Vec<Value> = (1..=leaf_siblings)
+            .map(|n| json!({"linkId": format!("child-{n}")}))
+            .collect();
+        let mut item = json!({"linkId": "parent", "item": children});
+        for lvl in (1..84).rev() {
+            item = json!({"linkId": format!("lvl-{lvl}"), "item": [item]});
+        }
+        json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": id,
+            "status": "completed",
+            "questionnaire": "http://example.test/q",
+            "item": [item]
+        })
+    };
+
+    round_trips(&store, &build_qr("ords-255", 9)).await;
+    let err = store
+        .put(&build_qr("ords-256", 10), &Audit::default())
+        .await
+        .expect_err("256 bytes must fail before SQL");
+    assert!(
+        matches!(&err, StoreError::Shred(e) if e.to_string().contains("256 bytes")),
+        "{err:?}"
+    );
+    assert_eq!(
+        store
+            .history("QuestionnaireResponse", "ords-256")
+            .await
+            .expect("history")
+            .len(),
+        0
+    );
+    store.drop_schema().await.expect("drop");
+}

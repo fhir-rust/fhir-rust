@@ -128,6 +128,13 @@ const ID_COL: &str = "VARCHAR2(64 CHAR)";
 /// this constant is in `ddl.rs`, which is the one file a dialect may own.
 pub const TEXT_ADJUNCTS: bool = true;
 
+/// Byte limit on the `{d1,d2,…}` ordinal image (`ords`) emitted below
+/// (`M14.13`, `M14.14`).
+///
+/// The shared shredder enforces this bound before any SQL executes, naming
+/// the resource and element path.
+pub const ORDS_MAX_BYTES: Option<usize> = Some(255);
+
 /// Can this dialect **not** index or compare a column of this type as bound?
 ///
 /// The second half of `U1a`'s trigger. The first — that a search reaches the
@@ -1256,5 +1263,42 @@ mod index_name_tests {
             got,
             "observation_component_value_codeable_concept_c_df43b93e8b10b8b8"
         );
+    }
+
+    #[test]
+    fn ords_max_bytes_matches_ddl_column_type() {
+        assert_eq!(super::ORDS_MAX_BYTES, Some(255));
+        let rm = crate::model::ResourceMap {
+            name: "Patient".into(),
+            tables: vec![crate::model::Table {
+                name: "patient".into(),
+                kind: crate::model::TableKind::Base,
+                path: "Patient".into(),
+                cols: vec![],
+                norm_cols: vec![],
+                adjunct_cols: vec![],
+            }],
+            nodes: vec![],
+            root: 0,
+            search: vec![],
+            path_bound: 0,
+            value_sets: vec![],
+        };
+        for (kind, name) in [
+            (crate::model::TableKind::Elem, "patient_item"),
+            (crate::model::TableKind::Ext, "patient_ext"),
+            (crate::model::TableKind::Deep, "patient_deep"),
+        ] {
+            let t = crate::model::Table {
+                name: name.into(),
+                kind,
+                path: String::new(),
+                cols: vec![],
+                norm_cols: vec![],
+                adjunct_cols: vec![],
+            };
+            let sql = super::create_table("r5", &rm, &t);
+            assert!(sql.contains("\"ords\" RAW(255) NOT NULL"), "{sql}");
+        }
     }
 }

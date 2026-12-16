@@ -54,11 +54,16 @@ dialect annex for what works. Nothing here speaks for a port.
   synthetic given names in order with the array subscript query.
 - [x] Confirmed F-103 in all six hosted live jobs and updated the
   [matrix](spec/databases/conformance-matrix.md#hosted-ci).
-- [ ] [F-177](spec/databases/audit.md#f-177). Test 255 and 256 bytes,
-  negative ordinals and multi-digit indices.
-  Enforce the MySQL and MariaDB `M14.11` error before SQL, and verify
-  oversized writes on all four bounded ports. Keep SQLite and PostgreSQL
-  free of this limit.
+- [x] [F-177](spec/databases/audit.md#f-177). Tested 255 and 256/258 bytes,
+  negative ordinals and multi-digit indices (`gen/tests/main/ords_bound.rs`
+  across all six ports, mutation-checked). Enforced `ddl::ORDS_MAX_BYTES = Some(255)`
+  before SQL on MySQL, MariaDB (`M14.11`), SQL Server (`M14.14`) and Oracle
+  (`M14.14`), verified offline in store pre-SQL unit tests; SQLite (`TEXT`) and
+  PostgreSQL (`smallint[]`) keep `None` and SQLite round-tripped 255/256/300
+  bytes live. All five server store suites and `--example quickstart` passed
+  against local containers on 2026-12-15 (0 failed, 0 ignored): PostgreSQL 19
+  (83, plus gen 14/14), MySQL 8.4 (86), MariaDB 11.4 (84), Azure SQL Edge on
+  arm64 (70; SQL Server 2022 runs in hosted CI), and Oracle Free 23 (74).
 
 ## Remaining work, written when the session stopped — 2026-12-14
 
@@ -199,7 +204,10 @@ the entries that follow.
 8. ~~Raise the model-side half of F-173 in `fhir/`~~ — done: `fhir/tasks.md`
    **T50** (open, owner decision: retype `id` in a major version, or a
    non-breaking check in the derive).
-9. Runnable examples for the five server ports (each skips without a DSN).
+9. ~~Runnable examples for the five server ports (each skips without a DSN).~~ — done
+   2026-12-15: `examples/quickstart.rs` added to all five server stores
+   (`#![forbid(unsafe_code)]`, explicit skip message when DSN/credentials unset;
+   skip paths run offline, live server execution unrun on this host).
 10. ~~Execute the typed-model recipe in `doc/examples.md`~~ — done
     2026-12-11: `check-tutorial-runs.sh` now runs both blocks against a fresh
     store and compares the printed `validate()` issue. Passed locally; not
@@ -210,8 +218,10 @@ the entries that follow.
     HTTP) passed live against the port's own `scripts/db.sh` container with
     the unreleased `fhir-postgresql` 0.6.11 mounted. The concurrency,
     `$export` and slow-client probes are still SQLite-only.
-12. [~] Added matrix rows for `O10.4` through `O10.4e` and `P6.2d`–`P6.2i`
-    on 2026-12-15. Next are `M3.12`–`M3.14`, `PR12.4` and `X15.10`.
+12. [x] Added matrix rows for `O10.4` through `O10.4e` and `P6.2d`–`P6.2i`,
+    plus `M3.12`–`M3.14`, `O10.2`, `PR12.4` and `X15.10` on 2026-12-15 (and
+    updated `M3.4a` for **F-177** and SQLite `P6.2h` for the non-UTC `TZ`
+    subprocess test).
 13. ~~Measure `fhir-axum`'s start-up in a release build~~ — 2026-12-11: 1.59,
     1.35 and 1.36 s from launch to the first `/metadata` answer, SQLite
     backend, tutorial 1's database, this machine; binary 19.2 MB. The 45 s
@@ -569,7 +579,10 @@ Still open from the handoff:
       and 396 s, 0 failed each, under heavy load; matrix cell is now `•`.)*
       Three consecutive full-parallelism `fhir-sqlite` runs (`T11.15`) before
       flipping it from `?` to `•` in the conformance matrix.
-- [ ] Optional: non-UTC process time-zone invariance subprocess test
+- [x] *(Done 2026-12-15: `search_defects::process_timezone_does_not_shift_date_search_or_sort_columns`
+      passed under `TZ=Pacific/Kiritimati` and `TZ=Pacific/Niue` subprocesses;
+      `P6.2h` matrix cell flipped to `•`.)*
+      Optional: non-UTC process time-zone invariance subprocess test
       (`TZ=Pacific/Kiritimati`, `TZ=Pacific/Niue`) in `search_defects.rs`.
 
 ## Update pass — 2026-12-10

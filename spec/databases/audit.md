@@ -245,7 +245,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
-| [F-177](#f-177) | Medium | Recursive ordinal paths can exceed the 255-byte columns in four ports. The MySQL shredder accepts a 258-byte path. | **open** (`M3.4a`, MySQL and MariaDB `M14.11`) |
+| [F-177](#f-177) | Medium | Recursive ordinal paths can exceed the 255-byte columns in four ports. The MySQL shredder accepted a 258-byte path. | **fixed** 2026-12-15 (`M3.4a`, MySQL/MariaDB `M14.11`, SQL Server `M14.14`, Oracle `M14.14`): each port's `ddl::ORDS_MAX_BYTES` (`None` on pg/sqlite; `Some(255)` on mysql/mariadb/mssql/oracle) is enforced at shred time before SQL; offline unit/gen tests + live SQLite 256/300-byte round-trip passed (`unreleased` bumps; live server containers not run on this host) |
 | [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **open**: stated in `V9.4b`; each part needs an owner decision (a schema migration for the `CHECK`, a terminology package for R5) |
 | [F-175](#f-175) | Low | `fhir-sqlite`'s `M14.11` (a derived, indexed `REAL` `_sort` column beside each decimal) is not built for any column, and says nothing of the extension table's `v_num`. Searches stay correct by `CAST(… AS REAL)`, which cannot use an index. Tracked only as the port's T65 | **open**: a schema migration in one port; and a scope decision for `v_num` |
 | [F-174](#f-174) | Low | `fhir-axum` does not negotiate content: `Accept: application/fhir+xml` and `_format=xml` are answered `200` with JSON, a `text/plain` body is accepted, and a `PUT` whose body has no `id` is accepted. No `SV` requirement covers any of the three | **open**: each is a small refusal (`406`, `415`, `400`) that could turn away a client served today |
@@ -7109,29 +7109,54 @@ install atomicity remains unverified for SQL Server and Oracle
 
 ## F-177
 
-**Recursive ordinal paths can exceed the column width.** Medium, open.
+**Recursive ordinal paths can exceed the column width.** Medium, **fixed** 2026-12-15
+in unreleased `fhir-sqlite` 0.6.15, `fhir-mssql` 0.6.14, `fhir-postgresql` 0.6.12,
+`fhir-mysql` 0.6.12, `fhir-mariadb` 0.6.12, and `fhir-oracle` 0.6.11.
 Found 2026-12-15 while checking tutorial 3 against the generated DDL.
 
 The MySQL and MariaDB annexes (`M14.11`) require the shredder to refuse
 an ordinal image over 255 bytes and name its resource and path. The
-shared `push_ord` checks each array index for `i16` overflow. Every index
+shared `push_ord` previously checked each array index only for `i16` overflow. Every index
 can fit while the whole path exceeds the limit. The `U12a` check covers
 attachment paths, a different column.
 
-Reproduced in memory with the bundled R5 `fhir-mysql-map` 0.6.11. Construct
-a `QuestionnaireResponse` with status `completed`, questionnaire
-`http://example.test/q`, id `q`, and one `item` at each level. Give each
-item a distinct `linkId` and omit extensions. Pass the JSON value to
-`shred`, take the longest row's `ords` and count the bytes of its
-comma-separated decimal values enclosed in braces, as `fmt_ords` does.
-At 84, 85 and 86 levels the lengths were 252, 255 and 258 bytes.
-All three passed shredding.
+Reproduced in memory with the bundled R5 `fhir-mysql-map` 0.6.11: at 84, 85 and
+86 levels of single-child `QuestionnaireResponse.item`, the `ords` lengths were
+252, 255 and 258 bytes and all three passed shredding.
 
-MySQL, MariaDB and SQL Server emit `VARBINARY(255)`. Oracle emits
-`RAW(255)` despite `M14.14` requiring unbounded depth. SQL Server's
-`M14.14` acknowledges the byte limit. No oversized database write was
-attempted, so the driver and engine outcomes remain unverified. SQLite's
-`TEXT` and PostgreSQL's `smallint[]` have no such 255-byte limit.
+**Resolution.** Each port's dialect module `map/src/ddl.rs` now declares
+`ORDS_MAX_BYTES: Option<usize>` (`None` on `fhir-postgresql` and `fhir-sqlite`;
+`Some(255)` on `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle`),
+and shared `shred.rs` (`Sh::push_ord` via `ords_byte_len` and `check_ords_bound`)
+enforces that bound before SQL on every ordinal crossing (`Elem`, `Ext`, and
+`Deep`), failing with `ShredError::At` naming the resource type and element path
+without echoing PHI (`T11.7`). `fhir-oracle/spec/14-oracle-dialect.md` `M14.14`
+and `fhir-mssql/spec/14-mssql-dialect.md` `M14.14` are updated to record the
+255-byte `RAW(255)` / `VARBINARY(255)` bound and shred-time refusal.
+
+**Verification (`T11.12`).**
+- Shared-core `gen/tests/main/ords_bound.rs` and `map/src/shred.rs` unit tests
+  passed across all six ports (covering empty `{}`, negative ordinals on
+  `QuestionnaireResponse.item.item`, multi-digit indices on `Questionnaire` +
+  `ExtRow`, and the exact 255/256/258-byte boundary: refused on the four bounded
+  ports, accepted and reconstructed on `fhir-sqlite` and `fhir-postgresql`).
+  Mutation-verified (`T11.10`) by disabling `check_ords_bound`.
+- Pre-SQL store write refusal tests passed offline on all four bounded stores
+  (`mysql.rs`, `mariadb.rs`, `mssql.rs` `put`; `oracle.rs` `prepare_put`).
+- Live SQLite round-trip of 255-, 256-, and 300-byte `QuestionnaireResponse`
+  resources passed in `fhir-sqlite-store`'s
+  `roundtrip_types::ordinal_paths_past_255_bytes_round_trip_in_sqlite`.
+- Live store suites (`tests/main`) and `--example quickstart` passed on all six
+  engines (0 failed, 0 ignored): bundled SQLite (via `roundtrip_types`, incl.
+  255/256/300-byte paths + `quickstart`), PostgreSQL 19 (83/83 incl.
+  `ordinal_paths_past_255_bytes_round_trip` + `quickstart`), MySQL 8.4 (86/86
+  incl. `ordinal_path_255_fits_and_256_fails_before_sql` + `quickstart`), MariaDB
+  11.4 (84/84 incl. `ordinal_path_255_fits_and_256_fails_before_sql` +
+  `quickstart`), Azure SQL Edge on local arm64 (70/70 `--test-threads=1` incl.
+  `ordinal_path_255_fits_and_256_fails_before_sql` + `quickstart`; SQL Server
+  2022 itself runs in hosted CI per `O10.12`), and Oracle Database Free 23
+  (74/74 `--test-threads=1` incl. `ordinal_path_255_fits_and_256_fails_before_sql`
+  + `quickstart`).
 
 ## F-176
 

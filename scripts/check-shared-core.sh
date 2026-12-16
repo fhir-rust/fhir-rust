@@ -190,7 +190,7 @@ done
 # `<engine>_ddl.rs` and the store suites are NOT here. They live in the map and
 # store crates, which are the two places a dialect is allowed to differ.
 # Folded into one binary (tests/main.rs); the modules live in tests/main/.
-GEN_TESTS=(main main/assets_current main/corpus main/proptest_roundtrip main/roundtrip main/adjuncts_in_ddl main/path_bound main/min_cardinality main/row_budget)
+GEN_TESTS=(main main/assets_current main/corpus main/proptest_roundtrip main/roundtrip main/adjuncts_in_ddl main/path_bound main/min_cardinality main/row_budget main/required_bindings main/ords_bound)
 for m in "${GEN_TESTS[@]}"; do
   base="$BASELINE/crates/$BASELINE-gen/tests/$m.rs"
   [ -f "$base" ] || { echo "  baseline missing $base" >&2; exit 2; }

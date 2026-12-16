@@ -25,6 +25,23 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.11 — unreleased
+
+- **Enforce `M14.14` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
+  Reconciled `M14.14` in `fhir-oracle/spec/14-oracle-dialect.md` with
+  `M14.13`'s `"ords" RAW(255)` column, set `fhir-oracle-map::ddl::ORDS_MAX_BYTES = Some(255)`,
+  and refused ordinal paths above 255 bytes at shred time before SQL, naming
+  the resource and element path. Verified offline via `gen/tests/main/ords_bound.rs`
+  and `prepare_put` unit test `prepare_put_accepts_255_bytes_and_refuses_256_before_pool_get`,
+  plus the live Oracle Database Free 23 store suite (74 passed, 0 failed,
+  including `integrity::ordinal_path_255_fits_and_256_fails_before_sql`).
+- **Fixed** (`V9.4`): `shred.rs` now validates structurally inside complex
+  elements (`walk_obj`) before running `check_coded` (`gen/tests/main/required_bindings.rs`),
+  and `upgrade_with` fixes a garbled `O10.4b` relocation error phrase (`rerun with reshred_moved`).
+- **Examples:** added runnable credential-gated `examples/quickstart.rs` in
+  `fhir-oracle-store` (`#![forbid(unsafe_code)]`; skips explicitly when Oracle
+  env vars are unset) and verified live against Oracle Database Free 23.
+
 ## 0.6.10 — 2026-12-13
 
 - **A code outside a `required` value set is refused on write (`V9.4`,

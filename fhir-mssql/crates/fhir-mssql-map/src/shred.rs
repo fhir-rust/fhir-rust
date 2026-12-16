@@ -299,14 +299,83 @@ fn jp(prefix: &str, seg: &str) -> String {
     }
 }
 
-fn push_ord(ords: &[i16], i: usize, neg: bool, path: &str) -> Result<Vec<i16>, ShredError> {
-    let o: i16 = i16::try_from(i).map_err(|_| ShredError::at(path, "array too long"))?;
-    let mut v = ords.to_vec();
-    v.push(if neg { -o } else { o });
-    Ok(v)
+/// Byte length of the `{d1,d2,…}` ordinal image (`M3.4b`), or `None` on
+/// `usize` overflow.
+#[must_use]
+pub fn ords_byte_len(ords: &[i16]) -> Option<usize> {
+    fn dec_len(n: i16) -> usize {
+        match n {
+            ..=-10_000 => 6,
+            -9_999..=-1_000 => 5,
+            -999..=-100 => 4,
+            -99..=-10 => 3,
+            -9..=-1 => 2,
+            0..=9 => 1,
+            10..=99 => 2,
+            100..=999 => 3,
+            1_000..=9_999 => 4,
+            10_000.. => 5,
+        }
+    }
+    let Some((&first, rest)) = ords.split_first() else {
+        return Some(2);
+    };
+    let mut len = 2_usize.checked_add(dec_len(first))?;
+    for &o in rest {
+        len = len.checked_add(1)?.checked_add(dec_len(o))?;
+    }
+    Some(len)
+}
+
+fn check_ords_bound(
+    resource: &str,
+    path: &str,
+    ords: &[i16],
+    max_bytes: Option<usize>,
+) -> Result<(), ShredError> {
+    let Some(bound) = max_bytes else {
+        return Ok(());
+    };
+    match ords_byte_len(ords) {
+        Some(bytes) if bytes <= bound => Ok(()),
+        Some(bytes) => Err(ShredError::at(
+            path,
+            format!(
+                "ordinal path for {resource} is {bytes} bytes, over this schema's \
+                 {bound}-byte column capacity (M3.4a)"
+            ),
+        )),
+        None => Err(ShredError::at(
+            path,
+            format!(
+                "ordinal path for {resource} exceeds this schema's \
+                 {bound}-byte column capacity (M3.4a)"
+            ),
+        )),
+    }
 }
 
 impl<'a> Sh<'a> {
+    fn push_ord(
+        &self,
+        ords: &[i16],
+        i: usize,
+        neg: bool,
+        path: &str,
+    ) -> Result<Vec<i16>, ShredError> {
+        let o: i16 = i16::try_from(i).map_err(|_| ShredError::at(path, "array too long"))?;
+        let signed = if neg {
+            o.checked_neg()
+                .ok_or_else(|| ShredError::at(path, "array too long"))?
+        } else {
+            o
+        };
+        let mut v = ords.to_vec();
+        v.push(signed);
+        check_ords_bound(&self.rm.name, path, &v, crate::ddl::ORDS_MAX_BYTES)?;
+        Ok(v)
+    }
+
     fn ensure_row(&mut self, table: u32, ords: &[i16]) -> usize {
         let key = (table, ords.to_vec());
         if let Some(&i) = self.idx.get(&key) {
@@ -437,7 +506,8 @@ impl<'a> Sh<'a> {
             // in that table's row.
             let (t, o): (u32, Vec<i16>) = match elem.table {
                 Some(t) => {
-                    let o = push_ord(ords, 1, false, jpath)?;
+                    let cpath = jp(jpath, &var.json);
+                    let o = self.push_ord(ords, 1, false, &cpath)?;
                     self.ensure_row(t, &o);
                     (t, o)
                 }
@@ -535,15 +605,15 @@ impl<'a> Sh<'a> {
                         return Err(ShredError::at(&epath, "empty array"));
                     }
                     for (i, item) in arr.iter().enumerate() {
-                        let o = push_ord(ords, i + 1, elem.neg_lane, &epath)?;
+                        let o = self.push_ord(ords, i + 1, elem.neg_lane, &epath)?;
                         let m = item
                             .as_object()
                             .ok_or_else(|| ShredError::at(&epath, "expected objects"))?;
                         if m.is_empty() {
                             return Err(ShredError::at(&epath, "empty object"));
                         }
-                        self.check_coded(elem.binding, m, &epath)?;
                         self.walk_obj(child, m, t, &o, &epath, false)?;
+                        self.check_coded(elem.binding, m, &epath)?;
                     }
                 } else {
                     let m = v
@@ -552,14 +622,14 @@ impl<'a> Sh<'a> {
                     if m.is_empty() {
                         return Err(ShredError::at(&epath, "empty object"));
                     }
-                    self.check_coded(elem.binding, m, &epath)?;
                     match elem.table {
                         Some(t) => {
-                            let o = push_ord(ords, 1, elem.neg_lane, &epath)?;
+                            let o = self.push_ord(ords, 1, elem.neg_lane, &epath)?;
                             self.walk_obj(child, m, t, &o, &epath, false)?;
                         }
                         None => self.walk_obj(child, m, table, ords, &epath, false)?,
                     }
+                    self.check_coded(elem.binding, m, &epath)?;
                 }
             }
             ElemKind::Spill => {
@@ -578,7 +648,7 @@ impl<'a> Sh<'a> {
                         return Err(ShredError::at(&epath, "empty array"));
                     }
                     for (i, item) in arr.iter().enumerate() {
-                        let o = push_ord(ords, i + 1, false, &epath)?;
+                        let o = self.push_ord(ords, i + 1, false, &epath)?;
                         for (leaf, val) in flatten(item, &epath, None)? {
                             self.deep.push(DeepRow {
                                 path: epath.clone(),
@@ -739,7 +809,7 @@ impl<'a> Sh<'a> {
             return Err(ShredError::at(epath, "empty array"));
         }
         for i in 0..len {
-            let o = push_ord(ords, i + 1, false, epath)?;
+            let o = self.push_ord(ords, i + 1, false, epath)?;
             let item = arr.get(i).unwrap_or(&Value::Null);
             let pitem = parr.get(i).unwrap_or(&Value::Null);
             if item.is_null() && pitem.is_null() {
@@ -1255,5 +1325,53 @@ mod tests {
             }
             other => panic!("expected ShredError::At, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn ords_byte_len_and_bound_handle_empty_negatives_and_multi_digit() {
+        let cases: &[&[i16]] = &[
+            &[],
+            &[1],
+            &[-1],
+            &[
+                1, -9, 10, -99, 100, -999, 1000, -9999, 10000, -10000, 32767, -32767, -32768,
+            ],
+        ];
+        for ords in cases {
+            let rendered = format!(
+                "{{{}}}",
+                ords.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            assert_eq!(ords_byte_len(ords), Some(rendered.len()), "{ords:?}");
+        }
+
+        // 85 single-character negative ordinals with sign `{1,-1,...,-1}`: 2 + 84*3 + 1 = 255 bytes.
+        let mut exact_255 = vec![1_i16];
+        exact_255.extend(std::iter::repeat_n(-1_i16, 84));
+        assert_eq!(ords_byte_len(&exact_255), Some(255));
+        check_ords_bound("QuestionnaireResponse", "item.item", &exact_255, Some(255))
+            .expect("255 bytes must fit");
+
+        // Replacing the final `-1` (2 bytes) with `-10` (3 bytes) makes 256 bytes.
+        let mut over_256 = vec![1_i16];
+        over_256.extend(std::iter::repeat_n(-1_i16, 83));
+        over_256.push(-10);
+        assert_eq!(ords_byte_len(&over_256), Some(256));
+        let err = check_ords_bound("QuestionnaireResponse", "item.item", &over_256, Some(255))
+            .expect_err("256 bytes must be refused");
+        match err {
+            ShredError::At { path, msg } => {
+                assert_eq!(path, "item.item");
+                assert!(msg.contains("QuestionnaireResponse"), "{msg}");
+                assert!(msg.contains("256 bytes"), "{msg}");
+                assert!(msg.contains("255-byte column capacity"), "{msg}");
+            }
+            other => panic!("expected ShredError::At, got {other:?}"),
+        }
+        check_ords_bound("QuestionnaireResponse", "item.item", &over_256, None)
+            .expect("unbounded schemas accept 256+ bytes");
     }
 }

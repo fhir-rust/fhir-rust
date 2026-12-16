@@ -3129,4 +3129,44 @@ mod stored_column_tests {
         assert!(op_char("").is_err());
         assert!(op_char("UP").is_err());
     }
+
+    #[tokio::test]
+    async fn put_refuses_over_255_byte_ordinal_path_before_sql() {
+        let mut map = RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|k, _| k == "QuestionnaireResponse");
+        let pool = bb8::Pool::builder()
+            .build_unchecked(pool::ConnectionManager::new(mssql_driver::Config::new()));
+        let store = MsSqlStore {
+            pool,
+            map: Arc::new(map),
+            keys: crate::chain::KeyRing::default(),
+        };
+        let children: Vec<_> = (1..=10)
+            .map(|n| serde_json::json!({"linkId": format!("c{n}")}))
+            .collect();
+        let mut item = serde_json::json!({"linkId": "parent", "item": children});
+        for lvl in (1..84).rev() {
+            item = serde_json::json!({"linkId": format!("l{lvl}"), "item": [item]});
+        }
+        let doc = serde_json::json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": "q",
+            "status": "completed",
+            "questionnaire": "http://example.test/q",
+            "item": [item]
+        });
+        let err = store
+            .put(&doc, &crate::Audit::default())
+            .await
+            .expect_err("256-byte ordinal path must fail before SQL");
+        match err {
+            StoreError::Shred(e) => {
+                let msg = e.to_string();
+                assert!(msg.contains("QuestionnaireResponse"), "{msg}");
+                assert!(msg.contains("256 bytes"), "{msg}");
+                assert!(msg.contains("M3.4a"), "{msg}");
+            }
+            other => panic!("expected StoreError::Shred, got {other:?}"),
+        }
+    }
 }

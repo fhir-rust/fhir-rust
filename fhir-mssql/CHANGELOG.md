@@ -24,6 +24,23 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.6.14 — unreleased
+
+- **Enforce `M14.14` 255-byte `ords` bound before SQL (`M3.4a`, closes **F-177**).**
+  `fhir-mssql-map::ddl::ORDS_MAX_BYTES` is `Some(255)` matching `[ords] VARBINARY(255)`,
+  and shared `shred.rs` refuses ordinal paths above 255 bytes before SQL,
+  naming the resource and element path (`fhir-mssql/spec/14-mssql-dialect.md`
+  `M14.14` updated). Verified offline via `gen/tests/main/ords_bound.rs` and
+  `MsSqlStore::put` unit test `put_refuses_over_255_byte_ordinal_path_before_sql`,
+  plus the live `azure-sql-edge` store suite on arm64 (70 passed, 0 failed,
+  including `store_paths::ordinal_path_255_fits_and_256_fails_before_sql`; SQL
+  Server 2022 runs in hosted CI per `O10.12`).
+- **Fixed** (`V9.4`): `shred.rs` now validates structurally inside complex
+  elements (`walk_obj`) before running `check_coded` (`gen/tests/main/required_bindings.rs`).
+- **Examples:** added runnable DSN-gated `examples/quickstart.rs` in
+  `fhir-mssql-store` (`#![forbid(unsafe_code)]`; skips explicitly when
+  `FHIR_MSSQL_TEST_DSN` is unset) and verified live against `azure-sql-edge`.
+
 ## 0.6.13 — 2026-12-15
 
 - Restored the live test for a failed install after the idempotent

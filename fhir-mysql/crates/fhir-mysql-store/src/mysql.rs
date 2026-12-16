@@ -1081,6 +1081,45 @@ mod tests {
         // An empty component is distinct from an absent one.
         assert_ne!(surrogate_key(&["a", ""]), surrogate_key(&["a"]));
     }
+
+    #[tokio::test]
+    async fn put_refuses_over_255_byte_ordinal_path_before_sql() {
+        let mut map = RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|k, _| k == "QuestionnaireResponse");
+        let pool = Pool::new(mysql_async::OptsBuilder::default());
+        let store = MySqlStore {
+            pool,
+            map: Arc::new(map),
+            keys: crate::chain::KeyRing::default(),
+        };
+        let children: Vec<_> = (1..=10)
+            .map(|n| serde_json::json!({"linkId": format!("c{n}")}))
+            .collect();
+        let mut item = serde_json::json!({"linkId": "parent", "item": children});
+        for lvl in (1..84).rev() {
+            item = serde_json::json!({"linkId": format!("l{lvl}"), "item": [item]});
+        }
+        let doc = serde_json::json!({
+            "resourceType": "QuestionnaireResponse",
+            "id": "q",
+            "status": "completed",
+            "questionnaire": "http://example.test/q",
+            "item": [item]
+        });
+        let err = store
+            .put(&doc, &crate::Audit::default())
+            .await
+            .expect_err("256-byte ordinal path must fail before SQL");
+        match err {
+            StoreError::Shred(e) => {
+                let msg = e.to_string();
+                assert!(msg.contains("QuestionnaireResponse"), "{msg}");
+                assert!(msg.contains("256 bytes"), "{msg}");
+                assert!(msg.contains("M3.4a"), "{msg}");
+            }
+            other => panic!("expected StoreError::Shred, got {other:?}"),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- write & read
