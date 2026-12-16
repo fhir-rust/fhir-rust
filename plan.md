@@ -80,15 +80,26 @@ The port matrix remains the source for cross-engine comparisons.
 
 ## Where the repository stands
 
-The 2026-12-15 release published six crates from `72e122b`.
-[SQLite 0.6.14](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-sqlite-v0.6.14)
-protects existing scratch directories in the quickstart.
-[SQL Server 0.6.13](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mssql-v0.6.13)
-restores the failed-install regression test. Neither release changes
-the schema. The [hosted jobs](spec/databases/conformance-matrix.md#hosted-ci)
-also establish multilingual search coverage across all six ports (F-103).
-The [audit register](spec/databases/audit.md#what-remains-and-why) tracks
-remaining work and owner decisions. The August baseline below is historical.
+The 2026-12-16 release published 21 crates across nine signed units from
+`cfc03f6`:
+[`fhir-derive-macros` 1.6.5](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-derive-macros-v1.6.5),
+[`fhir` 4.2.11](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-v4.2.11),
+Reference-level
+[`fhir-postgresql` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-postgresql-v0.6.12),
+Store-level
+[`fhir-sqlite` 0.6.15](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-sqlite-v0.6.15),
+[`fhir-mysql` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mysql-v0.6.12),
+[`fhir-mariadb` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mariadb-v0.6.12),
+[`fhir-mssql` 0.6.14](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mssql-v0.6.14),
+and
+[`fhir-oracle` 0.6.11](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-oracle-v0.6.11)
+(`map`, `gen`, and `store` each), plus
+[`fhir-axum` 0.4.5](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-axum-v0.4.5).
+All 34 publishable crates match crates.io (`0 mismatched, 0 skipped`). The
+[hosted jobs](spec/databases/conformance-matrix.md#hosted-ci) also establish
+multilingual search coverage across all six ports (F-103). The
+[audit register](spec/databases/audit.md#what-remains-and-why) tracks remaining
+work and owner decisions. The August baseline below is historical.
 
 ### Verified 2026-08-26, end of day
 

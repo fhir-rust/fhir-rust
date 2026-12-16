@@ -39,6 +39,23 @@ dialect annex for what works. Nothing here speaks for a port.
   [`fhir-oracle` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586511),
   and
   [`fhir-axum` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586411).
+- [x] Published all 21 crates across nine signed releases on 2026-12-16 from
+  `cfc03f6` with `--locked` and `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`:
+  [`fhir-derive-macros` 1.6.5](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-derive-macros-v1.6.5),
+  [`fhir` 4.2.11](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-v4.2.11),
+  [`fhir-postgresql` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-postgresql-v0.6.12),
+  [`fhir-sqlite` 0.6.15](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-sqlite-v0.6.15),
+  [`fhir-mysql` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mysql-v0.6.12),
+  [`fhir-mariadb` 0.6.12](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mariadb-v0.6.12),
+  [`fhir-mssql` 0.6.14](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-mssql-v0.6.14),
+  [`fhir-oracle` 0.6.11](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-oracle-v0.6.11),
+  and
+  [`fhir-axum` 0.4.5](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-axum-v0.4.5).
+  Verified all nine ED25519 tag signatures (`scripts/check-tags.sh`: 227
+  well-formed tags), attached CycloneDX SBOMs (`O10.10`) to all nine GitHub
+  Releases, pushed tags to GitHub, GitLab, and Codefloe, and verified
+  `scripts/check-published-match.sh` matches all 34 crates with 0 mismatches
+  and 0 skips (`O10.11`).
 
 ## Release checks — 2026-12-15
 
