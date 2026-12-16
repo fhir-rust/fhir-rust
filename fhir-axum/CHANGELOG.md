@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.4.5 — unreleased
+## 0.4.5 — 2026-12-16
 
 - **Fixed** (**F-174**, `SV2.3a`): enforced FHIR® HTTP content negotiation and
   `PUT` body identity rules:

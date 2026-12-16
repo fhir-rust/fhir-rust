@@ -22,6 +22,38 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-16 — search adjuncts, four-port audit witness/resign, strict HTTP negotiation (F-174), and `Resource.id` derive check (`T50b`)
+
+Released 2026-12-16: `fhir-derive-macros` 1.6.5, `fhir` 4.2.11,
+`fhir-postgresql` 0.6.12, `fhir-sqlite` 0.6.15, `fhir-mysql` 0.6.12,
+`fhir-mariadb` 0.6.12, `fhir-mssql` 0.6.14, `fhir-oracle` 0.6.11 (`map`,
+`gen`, and `store` each), and `fhir-axum` 0.4.5 (21 crates).
+
+- **Model (`fhir` 4.2.11 / `fhir-derive-macros` 1.6.5, `T50b`):**
+  `#[derive(Validate)]` now validates `Resource.id` syntax
+  (`[A-Za-z0-9\-\.]{1,64}`) on resource root structs while leaving
+  `Element.id` slice identifiers untouched.
+- **Database ports, shared core & dialect annexes (`M3.4a` / F-177, `V9.4`, `X15.9` / F-175, `X15.10`, `X15.11`):**
+  added `:below` on `TargetKind::Uri` across all six ports; added shared
+  `ords_byte_len` / `ddl::ORDS_MAX_BYTES` checks (`M3.4a`); ran structural
+  element validation before `V9.4` required-binding checks; ratified all six
+  dialect annexes (`X15.9`); and added external foreign-verifier audit chain
+  tests (`X15.10`, `X15.11`) across all six ports.
+- **`fhir-oracle` 0.6.11 (`U7`, `U8`) & `fhir-mssql` 0.6.14 (`M14.16`, `P6.4a`, `U4a`, `U6`–`U8`):**
+  Oracle `oracle_search.rs` adds `<col>_idx` prefix narrowing with UTF-16 `CLOB`
+  `confirm_source_prefix` confirmation; SQL Server `ddl::index_columns`
+  substitutes `<col>_idx` / `<col>_h` adjuncts, `upgrade` reconciles
+  missing adjunct indexes, and `mssql_search.rs` wires `_h` digest and `_idx`
+  prefix lookups with `NVARCHAR(MAX)` source confirmation.
+- **Audit `chain_witness`, `emit_checkpoint`, and `resign_history` (`M3.16c`, `M3.16d`):**
+  implemented and live-verified across `fhir-mysql` 0.6.12, `fhir-mariadb`
+  0.6.12, `fhir-mssql` 0.6.14, and `fhir-oracle` 0.6.11.
+- **`fhir-sqlite` 0.6.15 & `fhir-axum` 0.4.5 (`H5.4e`, `SV2.5a`, `SV2.3a`, F-174):**
+  unified `expected_version = 0` (`If-Match: W/"0"` / `conditional_create`)
+  recreation of deleted resource IDs (`v + 1`); enforced FHIR® HTTP
+  `Accept`/`_format` (`406`), `Content-Type` (`415`), and `PUT` omitted-`id`
+  (`400`) checks in `fhir-axum` 0.4.5.
+
 ## 2026-12-13 — required value-set bindings enforced (F-172), resource ids checked (F-173), negative search pages refused (F-171), and conditional create fixed on SQLite (F-170)
 
 Released 2026-12-13: `fhir-sqlite` 0.6.13, `fhir-postgresql` 0.6.11,

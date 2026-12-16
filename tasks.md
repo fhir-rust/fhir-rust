@@ -10,6 +10,36 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Release checks — 2026-12-16
+
+- [x] For the 21-crate release across nine versioned units (`fhir-derive-macros`
+  1.6.5, `fhir` 4.2.11, `fhir-postgresql` 0.6.12, `fhir-sqlite` 0.6.15,
+  `fhir-mysql` 0.6.12, `fhir-mariadb` 0.6.12, `fhir-mssql` 0.6.14,
+  `fhir-oracle` 0.6.11, and `fhir-axum` 0.4.5), pre-publication
+  `scripts/check-published-match.sh` matched 13 published crates and skipped
+  only the 21 new versions with 0 mismatches. Shared core passed across 130
+  files (`scripts/check-shared-core.sh`). All six ports passed
+  `regen-assets --check`, all nine workspaces passed `cargo deny check` and
+  `cargo audit`, and clean-worktree `cargo package --list --locked` verified
+  every asset-bearing crate (`fhir-derive-macros` and all six `fhir-*-map`
+  crates) from `c3379d3`. PostgreSQL remains at Reference level; SQLite,
+  MySQL, MariaDB, SQL Server, and Oracle remain at Store level; none has an
+  open High finding or publishing blocker (`agents/release.md` §§1–4).
+- [x] Approved all 21 crates under `agents/release.md` §§1–4 after all ten
+  hosted GitHub Actions workflows passed on `c3379d3`:
+  [repository gates](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586443)
+  (11/11 jobs),
+  [`fhir` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586267),
+  [`fhir` Security Audit](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586480),
+  [`fhir-postgresql` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586356),
+  [`fhir-sqlite` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586339),
+  [`fhir-mysql` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586305),
+  [`fhir-mariadb` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586244),
+  [`fhir-mssql` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586354),
+  [`fhir-oracle` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586511),
+  and
+  [`fhir-axum` CI](https://github.com/fhir-rust/fhir-rust/actions/runs/49746586411).
+
 ## Release checks — 2026-12-15
 
 - [x] For SQLite 0.6.14 and SQL Server 0.6.13, the pre-publication

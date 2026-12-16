@@ -25,7 +25,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.11 — unreleased
+## 0.6.11 — 2026-12-16
 
 - **Search (`U7`, `U8`, `Uri :below`):** `oracle_search.rs` now handles `:below`
   on `TargetKind::Uri`, drives `<col>_idx` bounded range filters followed by

@@ -24,7 +24,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.6.14 — unreleased
+## 0.6.14 — 2026-12-16
 
 - **Search & DDL (`M14.16`, `P6.4a`, `U4a`, `U6`, `U7`, `U8`, `Uri :below`):**
   `fhir-mssql-map::ddl::index_columns` now substitutes `<col>_idx` / `<col>_h`

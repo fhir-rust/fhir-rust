@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.15 — unreleased
+## 0.6.15 — 2026-12-16
 
 - **Fixed (`H5.4e`):** `SqliteStore`'s version check now lets
   `expected_version = 0` (`conditional_create` / `If-Match: W/"0"`) recreate

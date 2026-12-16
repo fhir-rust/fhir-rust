@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.6.12 — unreleased
+## 0.6.12 — 2026-12-16
 
 - **Audit (`M3.16c`, `M3.16d`, `T11.8`):** added `MySqlStore::chain_witness`,
   `MySqlStore::emit_checkpoint` (including after `purge`), and atomic

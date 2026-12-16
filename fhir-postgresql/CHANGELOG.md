@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.12 — unreleased
+## 0.6.12 — 2026-12-16
 
 - **Search (`Uri :below`):** `search.rs` now handles the `:below` modifier on
   `TargetKind::Uri` (`url = $n OR LIKE '<escaped>/%'` under binary comparison),
