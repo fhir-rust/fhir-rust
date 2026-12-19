@@ -167,6 +167,15 @@ local workflow, and `FHIR_<PORT>_REQUIRE_DB=1` — which every live CI job now
 sets — turns a skip into a failure, so a job that reached no server is red
 rather than green (`T11.12`, `T11.13`). See [`agents/testing.md`](agents/testing.md).
 
+## Local CI and git hooks
+
+Run cross-workspace local checks with [`bin/ci-local`](bin/ci-local) (or `make smoke`, `make test-changed`, `make ci-fast`; see [`spec/tests/optimizations/index.md`](spec/tests/optimizations/index.md)):
+
+- `./bin/ci-local --changed` classifies modified files via [`bin/ci-changes`](bin/ci-changes) and runs `--smoke` only on affected workspaces (docs/site-only edits run zero Cargo invocations).
+- `./bin/ci-local --smoke` runs cheap-first repo gates (`scripts/check-*.sh`, `bin/test-ci-local`), `cargo fmt --all --check`, single-pass `cargo clippy -- -D warnings`, and `--lib` unit tests via `cargo nextest --config-file .config/nextest.toml --profile smoke`.
+- `./bin/ci-local --fast` and `--full` add multi-release `fhir` checks, integration/request suites, doctests, `rustdoc` (`-D warnings`), doc-example/tutorial checks, and live server DB suites (when `*_TEST_DSN` is set).
+- `./bin/install-hooks` (`make install-hooks`) enables [`.githooks/pre-push`](.githooks/pre-push), which runs `bin/ci-local` for pushed changes (`CI_PRE_PUSH_MODE=changed|smoke|fast|full|off`) with SHA-256 stamp deduplication across `origin`'s four mirrors.
+
 ## Commit conventions
 
 - One logical change per commit. A shared-core change touching six ports is one

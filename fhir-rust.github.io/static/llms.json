@@ -33,6 +33,11 @@
 					"url": "https://fhir-rust.github.io/specs/"
 				},
 				{
+					"title": "spec/tests/optimizations/index.md",
+					"description": "Test and local CI optimizations: bin/ci-local, bin/ci-changes, .config/nextest.toml, and 4-mirror pre-push deduplication.",
+					"url": "https://github.com/fhir-rust/fhir-rust/blob/main/spec/tests/optimizations/index.md"
+				},
+				{
 					"title": "INSTALL.md",
 					"description": "These are libraries, not a CLI or server; how to add one to a Rust project.",
 					"url": "https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md"

@@ -16,6 +16,7 @@
         { "title": "CLAUDE.md", "path": "CLAUDE.md", "description": "Repo-specific orientation and documented traps: stale claims, name collisions, the shared-core rule." },
         { "title": "README.md", "path": "README.md", "description": "Project overview, the four families, status table." },
         { "title": "spec/index.md", "path": "spec/index.md", "description": "Root of every normative specification; the R4.x collision note; precedence rules." },
+        { "title": "spec/tests/optimizations/index.md", "path": "spec/tests/optimizations/index.md", "description": "Test and local CI optimizations: bin/ci-local, bin/ci-changes, .config/nextest.toml, and 4-mirror pre-push deduplication." },
         { "title": "INSTALL.md", "path": "INSTALL.md", "description": "These are libraries, not a CLI or server; how to add one to a Rust project." }
       ]
     },

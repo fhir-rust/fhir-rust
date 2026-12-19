@@ -1,0 +1,10 @@
+#!/bin/sh
+# Configure git to use the repository's versioned .githooks/ directory.
+set -eu
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+chmod +x .githooks/pre-push
+git config core.hooksPath .githooks
+echo "Installed git hooks from $root/.githooks (core.hooksPath=.githooks)."

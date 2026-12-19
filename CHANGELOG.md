@@ -22,6 +22,15 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-19 — local CI orchestration, change classification, root `nextest` smoke profile, and 4-mirror pre-push deduplication
+
+- **Local CI & Change Classification ([`bin/ci-local`](bin/ci-local), [`bin/ci-changes`](bin/ci-changes), [`Makefile`](Makefile), [`.config/nextest.toml`](.config/nextest.toml)):**
+  added unified local CI runner (`--smoke`, `--changed`, `--fast`, `--full`, `--list`, `--fail-fast`/`--keep-going`, `CARGO_NEXTEST=0`, clean-room `kache` sanitization) and path-dependency classifier across all 9 workspaces (`fhir`, `fhir-store`, `fhir-axum`, and the 6 database ports) with zero Cargo invocations on docs/site-only edits.
+- **Git Hooks & Self-Tests ([`.githooks/pre-push`](.githooks/pre-push), [`bin/install-hooks`](bin/install-hooks), [`bin/test-ci-local`](bin/test-ci-local)):**
+  added smoke/changed pre-push hook with SHA-256 stamp deduplication across `origin`'s 4 mirrors (`CI_PRE_PUSH_MODE=changed|smoke|fast|full|off`) and isolated verification harness.
+- **Specification ([`spec/tests/optimizations/index.md`](spec/tests/optimizations/index.md)):**
+  recorded non-weakening rules, measured baseline vs `--smoke`/`--changed` timings, and deferred `--fast`/`--full`/live DB suites (full `--fast`/`--full` end-to-end runs and live container DB suites remain unmeasured locally in this pass).
+
 ## 2026-12-16 — search adjuncts, four-port audit witness/resign, strict HTTP negotiation (F-174), and `Resource.id` derive check (`T50b`)
 
 Released 2026-12-16: `fhir-derive-macros` 1.6.5, `fhir` 4.2.11,

@@ -1,0 +1,251 @@
+#!/bin/sh
+# Self-test harness for bin/ci-changes, bin/ci-local, and .githooks/pre-push.
+set -eu
+
+unset $(git rev-parse --local-env-vars 2>/dev/null || true) 2>/dev/null || true
+unset CI_CRATES CI_RUN_SITE_SYNC CI_RUN_SCRIPT_TESTS CI_ALLOW_SKIP CI_KEEP_CACHE CARGO_NEXTEST 2>/dev/null || true
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmpdir="$(mktemp -d)"
+trap 'rm -rf "$tmpdir"' EXIT
+
+assert_eq() {
+  if [ "$1" != "$2" ]; then
+    echo "FAIL: $3: expected '$2', got '$1'" >&2
+    exit 1
+  fi
+}
+
+assert_contains() {
+  case "$1" in
+    *"$2"*) ;;
+    *)
+      echo "FAIL: $3: expected output to contain '$2'" >&2
+      printf '%s\n' "$1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+assert_not_contains() {
+  case "$1" in
+    *"$2"*)
+      echo "FAIL: $3: expected output NOT to contain '$2'" >&2
+      printf '%s\n' "$1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+classify() {
+  eval "$(printf '%s\n' "$1" | sh "$root/bin/ci-changes" --stdin --format=env)"
+}
+
+# 1. Single leaf database ports
+classify "fhir-mssql/crates/fhir-mssql-store/src/lib.rs"
+assert_eq "$rust" "true" "mssql rust"
+assert_eq "$crates" "fhir-mssql" "mssql crates"
+
+classify "fhir-mysql/crates/fhir-mysql-store/src/lib.rs"
+assert_eq "$rust" "true" "mysql rust"
+assert_eq "$crates" "fhir-mysql" "mysql crates"
+
+classify "fhir-mariadb/crates/fhir-mariadb-store/src/lib.rs"
+assert_eq "$rust" "true" "mariadb rust"
+assert_eq "$crates" "fhir-mariadb" "mariadb crates"
+
+classify "fhir-oracle/crates/fhir-oracle-store/src/lib.rs"
+assert_eq "$rust" "true" "oracle rust"
+assert_eq "$crates" "fhir-oracle" "oracle crates"
+
+# 2. Ports that fhir-axum depends on
+classify "fhir-sqlite/crates/fhir-sqlite-store/src/sqlite.rs"
+assert_eq "$rust" "true" "sqlite rust"
+assert_eq "$crates" "fhir-axum fhir-sqlite" "sqlite crates"
+
+classify "fhir-postgresql/crates/fhir-postgresql-store/src/lib.rs"
+assert_eq "$rust" "true" "postgresql rust"
+assert_eq "$crates" "fhir-axum fhir-postgresql" "postgresql crates"
+
+# 3. Shared model crate (fhir/) and persistence core (fhir-store/)
+classify "fhir/src/lib.rs"
+assert_eq "$rust" "true" "fhir rust"
+assert_eq "$crates" "fhir fhir-axum" "fhir crates"
+
+classify "fhir-store/src/lib.rs"
+assert_eq "$rust" "true" "fhir-store rust"
+assert_eq "$crates" "fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "fhir-store crates"
+
+classify "rust-toolchain.toml"
+assert_eq "$rust" "true" "rust-toolchain rust"
+assert_eq "$crates" "fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "rust-toolchain crates"
+
+# 4. Docs-only and site-only (rust=false)
+classify "README.md
+spec/index.md
+doc/tutorial-01-getting-started.md
+llms.txt
+fhir-mssql/CHANGELOG.md"
+assert_eq "$rust" "false" "docs-only rust"
+assert_eq "$crates" "" "docs-only crates"
+assert_eq "$docs" "true" "docs-only docs"
+
+classify "fhir-rust.github.io/static/llms.txt"
+assert_eq "$rust" "false" "site-only rust"
+assert_eq "$crates" "" "site-only crates"
+assert_eq "$site" "true" "site-only site"
+
+classify "doc/fhir-feature-support.md"
+assert_eq "$rust" "true" "feature-support rust"
+assert_eq "$crates" "fhir-axum" "feature-support crates"
+assert_eq "$docs" "true" "feature-support docs"
+
+# 5. Human output format
+human_out="$(printf '%s\n' "fhir-mssql/Cargo.toml" | sh "$root/bin/ci-changes" --stdin --format=human)"
+assert_contains "$human_out" "crates=fhir-mssql" "human format crates"
+
+# 6. Unknown file fallback
+classify "unclassified-new-config.toml"
+assert_eq "$rust" "true" "catch-all rust"
+assert_eq "$ci" "true" "catch-all ci"
+
+# 7. bin/ci-local --list modes
+smoke_list="$(sh "$root/bin/ci-local" --smoke --list)"
+assert_contains "$smoke_list" "check-forbid-unsafe" "smoke list forbid-unsafe"
+assert_contains "$smoke_list" "fmt-fhir" "smoke list fmt-fhir"
+assert_contains "$smoke_list" "clippy-fhir" "smoke list clippy-fhir"
+assert_contains "$smoke_list" "test-smoke-fhir" "smoke list test-smoke-fhir"
+assert_not_contains "$smoke_list" "check-doc-examples" "smoke omits doc-examples"
+assert_not_contains "$smoke_list" "doc-fhir" "smoke omits rustdoc"
+
+fast_list="$(sh "$root/bin/ci-local" --fast --list)"
+assert_contains "$fast_list" "doc-fhir" "fast includes rustdoc"
+assert_contains "$fast_list" "check-llms" "fast includes check-llms"
+
+full_list="$(sh "$root/bin/ci-local" --full --list)"
+assert_contains "$full_list" "check-doc-examples" "full includes doc-examples"
+assert_contains "$full_list" "live-db-fhir-postgresql" "full includes live-db"
+
+scoped_list="$(sh "$root/bin/ci-local" --crate fhir-mssql --smoke --list)"
+assert_contains "$scoped_list" "test-smoke-fhir-mssql" "scoped list mssql"
+assert_not_contains "$scoped_list" "test-smoke-fhir-sqlite" "scoped list omits sqlite"
+
+# 8. Docs-only zero-Cargo skip in isolated repo with failing cargo stub
+docs_repo="$tmpdir/docs-repo"
+mkdir -p "$docs_repo/bin" "$docs_repo/scripts" "$docs_repo/.config" "$tmpdir/stub-bin"
+cp "$root/bin/ci-changes" "$docs_repo/bin/ci-changes"
+cp "$root/bin/ci-local" "$docs_repo/bin/ci-local"
+cp "$root/.config/nextest.toml" "$docs_repo/.config/nextest.toml"
+chmod +x "$docs_repo/bin/ci-changes" "$docs_repo/bin/ci-local"
+for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-doc-links.sh check-site-sync.sh; do
+  printf '#!/bin/sh\nexit 0\n' >"$docs_repo/scripts/$s"
+  chmod +x "$docs_repo/scripts/$s"
+done
+printf '#!/bin/sh\necho "UNEXPECTED CARGO CALL" >&2\nexit 99\n' >"$tmpdir/stub-bin/cargo"
+chmod +x "$tmpdir/stub-bin/cargo"
+
+git -C "$docs_repo" init -q
+git -C "$docs_repo" config user.email "test@example.invalid"
+git -C "$docs_repo" config user.name "Test"
+printf '# Title\n' >"$docs_repo/README.md"
+git -C "$docs_repo" add README.md bin/ci-changes bin/ci-local .config/nextest.toml scripts
+git -C "$docs_repo" commit -q -m "init"
+printf '\nDocs tweak\n' >>"$docs_repo/README.md"
+docs_out="$(PATH="$tmpdir/stub-bin:$PATH" sh "$docs_repo/bin/ci-local" --changed 2>&1)"
+assert_contains "$docs_out" "crates=[none] docs=true" "docs-only skips cargo"
+
+# 9. Isolated 4-mirror .githooks/pre-push stamp deduplication
+hook_repo="$tmpdir/hook-repo"
+mkdir -p "$hook_repo/bin" "$hook_repo/.githooks" "$hook_repo/fhir-mssql/src" "$hook_repo/fhir-oracle/src"
+cp "$root/bin/ci-changes" "$hook_repo/bin/ci-changes"
+cp "$root/bin/install-hooks" "$hook_repo/bin/install-hooks"
+cp "$root/.githooks/pre-push" "$hook_repo/.githooks/pre-push"
+chmod +x "$hook_repo/bin/ci-changes" "$hook_repo/bin/install-hooks" "$hook_repo/.githooks/pre-push"
+
+runs_log="$tmpdir/pre-push-runs.log"
+fail_flag="$tmpdir/pre-push-fail"
+cat >"$tmpdir/fake-runner" <<EOF
+#!/bin/sh
+echo "\$1|crates=\$CI_CRATES|site=\$CI_RUN_SITE_SYNC|scripts=\$CI_RUN_SCRIPT_TESTS" >>"$runs_log"
+if [ -f "$fail_flag" ]; then
+  exit 1
+fi
+exit 0
+EOF
+chmod +x "$tmpdir/fake-runner"
+
+git -C "$hook_repo" init -q -b main
+git -C "$hook_repo" config user.email "test@example.invalid"
+git -C "$hook_repo" config user.name "Test"
+printf 'pub fn a() {}\n' >"$hook_repo/fhir-mssql/src/lib.rs"
+printf 'pub fn b() {}\n' >"$hook_repo/fhir-oracle/src/lib.rs"
+git -C "$hook_repo" add bin .githooks fhir-mssql/src/lib.rs fhir-oracle/src/lib.rs
+git -C "$hook_repo" commit -q -m "base"
+base_sha="$(git -C "$hook_repo" rev-parse HEAD)"
+
+for m in github gitlab codefloe codeberg; do
+  git init -q --bare "$tmpdir/$m.git"
+  git -C "$hook_repo" remote add "$m" "$tmpdir/$m.git"
+  git -C "$hook_repo" push -q --no-verify "$m" main
+done
+
+# Create an older mirror commit where oracle also changed in a prior commit.
+printf 'pub fn b2() {}\n' >"$hook_repo/fhir-oracle/src/lib.rs"
+git -C "$hook_repo" add fhir-oracle/src/lib.rs
+git -C "$hook_repo" commit -q -m "oracle change"
+for m in github gitlab codefloe; do
+  git -C "$hook_repo" push -q --no-verify "$m" main
+done
+# Note: codeberg stays behind at base_sha!
+
+# Now edit fhir-mssql only and push across all 4 mirrors.
+printf 'pub fn a2() {}\n' >"$hook_repo/fhir-mssql/src/lib.rs"
+git -C "$hook_repo" add fhir-mssql/src/lib.rs
+git -C "$hook_repo" commit -q -m "mssql change"
+head_sha="$(git -C "$hook_repo" rev-parse HEAD)"
+
+(cd "$hook_repo" && sh bin/install-hooks >/dev/null)
+assert_eq "$(git -C "$hook_repo" config --get core.hooksPath)" ".githooks" "install-hooks sets core.hooksPath"
+
+# Dry run must not invoke runner.
+dry_out="$(cd "$hook_repo" && printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$(git -C "$hook_repo" rev-parse github/main)" | CI_PRE_PUSH_DRY_RUN=1 sh .githooks/pre-push github "$tmpdir/github.git")"
+assert_contains "$dry_out" "crates=fhir-mssql" "pre-push dry-run"
+assert_eq "$([ -f "$runs_log" ] && wc -l <"$runs_log" | tr -d ' ' || echo 0)" "0" "dry-run makes zero runner calls"
+
+# Push to mirrors 1, 2, 3 (github, gitlab, codefloe): runner invoked ONCE for fhir-mssql.
+for m in github gitlab codefloe; do
+  CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q "$m" main 2>/dev/null
+done
+assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "1" "4-mirror dedup runs once across github/gitlab/codefloe"
+assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir-mssql" "first mirror runs fhir-mssql"
+
+# Push to lagging mirror 4 (codeberg at base_sha): needs mssql+oracle, runs ONLY missing delta fhir-oracle!
+CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q codeberg main 2>/dev/null
+assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "2" "lagging mirror runs missing delta"
+assert_eq "$(sed -n '2p' "$runs_log")" "--smoke|crates=fhir-oracle|site=false|scripts=false" "delta runs only fhir-oracle"
+
+# Untracked file edit invalidates stamp!
+printf 'untracked\n' >"$hook_repo/scratch.txt"
+CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh -c "cd '$hook_repo' && printf 'refs/heads/main %s refs/heads/main %s\n' '$head_sha' '$base_sha' | sh .githooks/pre-push github '$tmpdir/github.git'" 2>/dev/null
+assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "3" "untracked file invalidates stamp"
+rm -f "$hook_repo/scratch.txt"
+
+# CI_PRE_PUSH_NO_CACHE=1 bypasses stamp even for identical state.
+CI_PRE_PUSH_NO_CACHE=1 CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh -c "cd '$hook_repo' && printf 'refs/heads/main %s refs/heads/main %s\n' '$head_sha' '$base_sha' | sh .githooks/pre-push github '$tmpdir/github.git'" 2>/dev/null
+assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "4" "NO_CACHE forces fresh run"
+
+# Failing runner clears stamp so subsequent push re-runs.
+touch "$fail_flag"
+if CI_PRE_PUSH_NO_CACHE=1 CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh -c "cd '$hook_repo' && printf 'refs/heads/main %s refs/heads/main %s\n' '$head_sha' '$base_sha' | sh .githooks/pre-push github '$tmpdir/github.git'" 2>/dev/null; then
+  echo "FAIL: failing runner should exit non-zero" >&2
+  exit 1
+fi
+rm -f "$fail_flag"
+stamp_file="$hook_repo/.git/ci-local-pre-push.stamp"
+[ ! -f "$stamp_file" ] || { echo "FAIL: failed push must clear stamp" >&2; exit 1; }
+
+# Mode off skips cleanly.
+CI_PRE_PUSH_MODE=off CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh -c "cd '$hook_repo' && printf 'refs/heads/main %s refs/heads/main %s\n' '$head_sha' '$base_sha' | sh .githooks/pre-push github '$tmpdir/github.git'" 2>/dev/null
+assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "5" "mode=off skips runner"
+
+echo "OK: test-ci-local passed all assertions."

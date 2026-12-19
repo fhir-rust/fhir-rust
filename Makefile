@@ -2,7 +2,27 @@
 # (cargo covers the Rust crates; this covers cross-cutting operations on the
 # monorepo as a whole).
 
-.PHONY: github-pages ci-minimum-supported-rust-version test-benchmarks test-coverage
+.PHONY: github-pages ci-minimum-supported-rust-version test-benchmarks test-coverage smoke test-changed ci-fast test-ci-local install-hooks
+
+# Fast cheap-first local smoke checks across repo gates and Rust workspaces.
+smoke:
+	./bin/ci-local --smoke
+
+# Run smoke checks scoped strictly to changed workspaces/docs/site/scripts.
+test-changed:
+	./bin/ci-local --changed
+
+# Full non-DB local CI suite (fmt, multi-release clippy, full non-DB tests, doctests, rustdoc).
+ci-fast:
+	./bin/ci-local --fast
+
+# Self-tests for bin/ci-changes, bin/ci-local, and .githooks/pre-push.
+test-ci-local:
+	./bin/test-ci-local
+
+# Install git hooks from .githooks/ (core.hooksPath=.githooks).
+install-hooks:
+	./bin/install-hooks
 
 # Publish fhir-rust.github.io/ (a monorepo subtree, spec/monorepo-github-pages/)
 # to the standalone, read-only GitHub Pages export repo. See bin/make-github-pages

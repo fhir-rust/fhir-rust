@@ -114,7 +114,10 @@ numbers round-tripping losslessly through JSON), and
 [`node-current-version/`](node-current-version/index.md) (the Node.js®
 version this repository's own family carries no code for, but a sibling
 site repository does — `fhir-rust.github.io`'s `deploy.yml`, `package.json`,
-`.npmrc`, `.nvmrc`, `.tool-versions`).
+`.npmrc`, `.nvmrc`, `.tool-versions`), and
+[`tests/optimizations/`](tests/optimizations/index.md) (test and local CI
+optimizations: `bin/ci-changes`, `bin/ci-local`, root `.config/nextest.toml`,
+and 4-mirror `.githooks/pre-push` deduplication).
 
 ### Databases — `spec/databases/`
 

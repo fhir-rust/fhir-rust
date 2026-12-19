@@ -23,6 +23,7 @@ by the file it appears in.
 - [CLAUDE.md](https://github.com/fhir-rust/fhir-rust/blob/main/CLAUDE.md): repo-specific orientation and documented traps (stale claims, name collisions, the shared-core rule)
 - [README.md](https://fhir-rust.github.io/overview/): project overview, the four families, status table
 - [spec/index.md](https://fhir-rust.github.io/specs/): root of every normative specification; the `R4.x` collision note; precedence rules
+- [spec/tests/optimizations/index.md](https://github.com/fhir-rust/fhir-rust/blob/main/spec/tests/optimizations/index.md): test and local CI optimizations (`bin/ci-local`, `bin/ci-changes`, `.config/nextest.toml`, `.githooks/pre-push`)
 - [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md): these are libraries, not a CLI or server — how to add one to a Rust project
 
 ## Model — FHIR® resources and datatypes as Rust types

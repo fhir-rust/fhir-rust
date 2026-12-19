@@ -1,0 +1,224 @@
+#!/bin/sh
+# Smoke-first pre-push verification with 4-mirror SHA-256 stamp deduplication.
+#
+# Classifies files changed between the remote commit and local commit via
+# `bin/ci-changes` and invokes `bin/ci-local` (default mode: `changed`, which
+# runs `--smoke` scoped to the affected crates/docs/site/scripts).
+#
+# Environment:
+#   CI_PRE_PUSH_MODE=changed|smoke|fast|full|off  (default: changed)
+#   CI_PRE_PUSH_NO_CACHE=1                        ignore/refresh stamp cache
+#   CI_PRE_PUSH_DRY_RUN=1                         print classified targets and exit 0
+#   CI_PRE_PUSH_STAMP=<path>                      override stamp file path
+#   CI_PRE_PUSH_RUNNER=<cmd>                      override `bin/ci-local` (for tests)
+#
+# Skip once with `git push --no-verify` or `CI_PRE_PUSH_MODE=off`.
+# Install with `./bin/install-hooks` (or `make install-hooks`).
+set -eu
+
+root="$(git rev-parse --show-toplevel)"
+git_dir="$(git rev-parse --git-dir)"
+case "$git_dir" in
+  /*) ;;
+  *) git_dir="$root/$git_dir" ;;
+esac
+cd "$root"
+
+mode="${CI_PRE_PUSH_MODE:-changed}"
+case "$mode" in
+  off)
+    echo "pre-push: skipped (CI_PRE_PUSH_MODE=off)" >&2
+    exit 0
+    ;;
+  changed | smoke | fast | full) ;;
+  *)
+    echo "pre-push: unknown CI_PRE_PUSH_MODE '$mode' (use changed, smoke, fast, full, or off)" >&2
+    exit 64
+    ;;
+esac
+
+all_zero() {
+  case "$1" in
+    *[!0]*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+changed_files=""
+everything=no
+saw_ref=no
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  all_zero "$local_sha" && continue
+  saw_ref=yes
+  if all_zero "$remote_sha"; then
+    base="$(git merge-base "$local_sha" origin/main 2>/dev/null || git merge-base "$local_sha" main 2>/dev/null || true)"
+  else
+    base="$remote_sha"
+  fi
+  if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+    diff_out="$(git diff --name-only "$base" "$local_sha")"
+    if [ -n "$diff_out" ]; then
+      changed_files="$changed_files
+$diff_out"
+    fi
+  else
+    everything=yes
+  fi
+done
+
+# Nothing pushed (e.g., branch deletion only or empty push).
+[ "$saw_ref" = yes ] || exit 0
+
+ALL_CRATES="fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle"
+
+if [ "$everything" = yes ]; then
+  rust=true
+  crates="$ALL_CRATES"
+  docs=true
+  site=true
+  scripts=true
+  ci=true
+elif [ -n "$(printf '%s' "$changed_files" | tr -d '[:space:]')" ]; then
+  eval_out="$(printf '%s\n' "$changed_files" | sh "$root/bin/ci-changes" --stdin --format=env)"
+  eval "$eval_out"
+else
+  exit 0
+fi
+
+# Always mark repo gates when commits are pushed.
+needed="repo"
+[ "$docs" = true ] && needed="$needed docs"
+[ "$site" = true ] && needed="$needed site"
+[ "$scripts" = true ] && needed="$needed scripts"
+[ "$ci" = true ] && needed="$needed ci"
+for c in $crates; do
+  needed="$needed $c"
+done
+
+if [ "${CI_PRE_PUSH_DRY_RUN:-}" = "1" ]; then
+  printf 'mode=%s crates=%s needed=%s\n' "$mode" "${crates:-none}" "$needed"
+  exit 0
+fi
+
+fingerprint_inputs() {
+  git rev-parse HEAD &&
+    git diff --binary --no-ext-diff --no-textconv HEAD -- &&
+    printf '\0' &&
+    git status --porcelain=v1 -z --no-renames --untracked-files=all &&
+    printf '\0'
+}
+
+compute_fingerprint() {
+  python3 -IS -c '
+import hashlib, os, stat, sys
+
+def file_digest(path):
+    st = os.lstat(path).st_mode
+    if stat.S_ISLNK(st):
+        return hashlib.sha256(b"link\0" + os.readlink(path)).digest()
+    if not stat.S_ISREG(st):
+        raise OSError("unsupported untracked file type")
+    d = hashlib.sha256(b"executable\0" if st & stat.S_IXUSR else b"file\0")
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(128 * 1024), b""):
+            d.update(chunk)
+    return d.digest()
+
+def git_inputs(src):
+    tracked = hashlib.sha256()
+    for chunk in iter(lambda: src.read(128 * 1024), b""):
+        patch, sep, rem = chunk.partition(b"\0")
+        tracked.update(patch)
+        if sep:
+            status = rem + src.read()
+            if status == b"\0" or status.endswith(b"\0\0"):
+                return tracked.digest(), status
+            break
+    raise OSError("incomplete Git output")
+
+try:
+    h = hashlib.sha256()
+    for arg in sys.argv[1:]:
+        h.update(os.fsencode(arg) + b"\0")
+    tracked, status = git_inputs(sys.stdin.buffer)
+    h.update(tracked)
+    h.update(hashlib.sha256(status).digest())
+    for entry in status.split(b"\0"):
+        if entry.startswith(b"?? "):
+            h.update(file_digest(entry[3:]))
+    print(h.hexdigest())
+except OSError as err:
+    sys.exit(f"pre-push: cannot fingerprint working tree: {err}")
+' "$mode" "${CI_ALLOW_SKIP:-}" "${CI_KEEP_CACHE:-}" "${CARGO_NEXTEST:-}"
+}
+
+if ! fingerprint="$(fingerprint_inputs | compute_fingerprint)"; then
+  echo "pre-push: running gates without mirror stamp cache." >&2
+  fingerprint=""
+fi
+
+stamp="${CI_PRE_PUSH_STAMP:-$git_dir/ci-local-pre-push.stamp}"
+run_needed="$needed"
+merged_needed="$needed"
+
+if [ -n "$fingerprint" ] && [ "${CI_PRE_PUSH_NO_CACHE:-}" != "1" ] && [ -f "$stamp" ]; then
+  if { IFS= read -r stamped_fp && IFS= read -r stamped_targets; } <"$stamp" && [ "$stamped_fp" = "$fingerprint" ]; then
+    missing=""
+    for t in $needed; do
+      case " $stamped_targets " in
+        *" $t "*) ;;
+        *) missing="$missing $t" ;;
+      esac
+    done
+    missing="${missing# }"
+    if [ -z "$missing" ]; then
+      echo "pre-push: already verified ($mode) for: $needed; skipping duplicate run for ${2:-${1:-remote}}." >&2
+      exit 0
+    fi
+    run_needed="$missing"
+    merged_needed="$stamped_targets $missing"
+  fi
+fi
+
+run_crates=""
+run_site_flag=false
+run_script_flag=false
+for t in $run_needed; do
+  case "$t" in
+    repo | docs | ci) ;;
+    site) run_site_flag=true ;;
+    scripts) run_script_flag=true ;;
+    *) run_crates="$run_crates $t" ;;
+  esac
+done
+run_crates="${run_crates# }"
+[ -n "$run_crates" ] || run_crates="none"
+
+# Warn if any checked workspace has uncommitted tracked changes (working tree != pushed commits).
+dirty=""
+for c in $run_crates; do
+  [ "$c" = "none" ] && continue
+  [ -n "$(git status --porcelain --untracked-files=no -- "$c")" ] && dirty="$dirty $c"
+done
+[ -z "$dirty" ] || echo "pre-push: uncommitted tracked changes in:$dirty (gates check the working tree, not committed blobs)." >&2
+
+local_flag="--smoke"
+case "$mode" in
+  changed | smoke) local_flag="--smoke" ;;
+  fast) local_flag="--fast" ;;
+  full) local_flag="--full" ;;
+esac
+
+echo "pre-push: running bin/ci-local $local_flag (crates: $run_crates) for ${2:-${1:-remote}}" >&2
+runner="${CI_PRE_PUSH_RUNNER:-sh \"$root/bin/ci-local\"}"
+if ! CI_CRATES="$run_crates" CI_RUN_SITE_SYNC="$run_site_flag" CI_RUN_SCRIPT_TESTS="$run_script_flag" sh -c "$runner $local_flag"; then
+  rm -f "$stamp"
+  echo "pre-push: gate failed (logs in target/ci-local/). Fix it, or skip once with git push --no-verify." >&2
+  exit 1
+fi
+
+[ -n "$fingerprint" ] || exit 0
+mkdir -p "$(dirname "$stamp")"
+printf '%s\n%s\n' "$fingerprint" "$merged_needed" >"$stamp.tmp.$$"
+mv "$stamp.tmp.$$" "$stamp"

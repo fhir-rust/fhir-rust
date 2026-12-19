@@ -1,0 +1,295 @@
+#!/bin/sh
+# Classify changed files in the fhir-rust monorepo into affected targets.
+#
+# Usage:
+#   bin/ci-changes [--stdin | --base REF] [--format=env|human]
+#
+# Input modes:
+#   (default)   working tree changes (staged, unstaged, and untracked non-ignored files)
+#   --stdin     read repository-relative paths, one per line, from stdin
+#   --base REF  diff REF..HEAD plus working tree changes (`upstream` resolves @{upstream} or origin/main merge-base)
+#
+# Output formats:
+#   --format=env    POSIX-sh variable assignments (default):
+#                     rust=true|false
+#                     crates='...'
+#                     docs=true|false
+#                     site=true|false
+#                     scripts=true|false
+#                     ci=true|false
+#   --format=human  human-readable summary
+set -eu
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+input_mode="worktree"
+base_ref=""
+output_format="env"
+
+usage() {
+  echo "usage: bin/ci-changes [--stdin | --base REF] [--format=env|human]" >&2
+  exit 64
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --stdin)
+      input_mode="stdin"
+      ;;
+    --base)
+      [ $# -ge 2 ] || usage
+      shift
+      input_mode="base"
+      base_ref="$1"
+      ;;
+    --format=env)
+      output_format="env"
+      ;;
+    --format=human)
+      output_format="human"
+      ;;
+    --format)
+      [ $# -ge 2 ] || usage
+      shift
+      case "$1" in
+        env | human) output_format="$1" ;;
+        *) usage ;;
+      esac
+      ;;
+    -h | --help)
+      usage
+      ;;
+    *)
+      usage
+      ;;
+  esac
+  shift
+done
+
+ALL_CRATES="fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle"
+
+collect_worktree() {
+  {
+    git -C "$root" diff --name-only HEAD 2>/dev/null || true
+    git -C "$root" diff --cached --name-only 2>/dev/null || true
+    git -C "$root" ls-files --others --exclude-standard 2>/dev/null || true
+  } | awk 'NF && !seen[$0]++'
+}
+
+if [ "$input_mode" = "stdin" ]; then
+  paths="$(cat)"
+elif [ "$input_mode" = "base" ]; then
+  resolved="$base_ref"
+  if [ "$base_ref" = "upstream" ]; then
+    resolved="$(git -C "$root" rev-parse --verify '@{upstream}' 2>/dev/null || git -C "$root" merge-base HEAD origin/main 2>/dev/null || true)"
+    [ -n "$resolved" ] || {
+      echo "ci-changes: --base upstream: no @{upstream} or origin/main merge-base found" >&2
+      exit 64
+    }
+  else
+    git -C "$root" cat-file -e "$resolved^{commit}" 2>/dev/null || {
+      echo "ci-changes: unknown base revision '$base_ref'" >&2
+      exit 64
+    }
+  fi
+  paths="$({
+    git -C "$root" diff --name-only "$resolved" HEAD 2>/dev/null || true
+    collect_worktree
+  } | awk 'NF && !seen[$0]++')"
+else
+  paths="$(collect_worktree)"
+fi
+
+rust=false
+docs=false
+site=false
+scripts=false
+ci=false
+
+c_fhir=false
+c_store=false
+c_axum=false
+c_sqlite=false
+c_postgresql=false
+c_mysql=false
+c_mariadb=false
+c_mssql=false
+c_oracle=false
+
+mark_all_crates() {
+  rust=true
+  c_fhir=true
+  c_store=true
+  c_axum=true
+  c_sqlite=true
+  c_postgresql=true
+  c_mysql=true
+  c_mariadb=true
+  c_mssql=true
+  c_oracle=true
+}
+
+# Normalize optional leading ./ and classify each path.
+# Path dependency fan-out (from */Cargo.toml and .github/workflows/*-ci.yml):
+#   - fhir/           -> fhir, fhir-axum (dev-dependency)
+#   - fhir-store/     -> fhir-store + all 6 database ports + fhir-axum
+#   - fhir-sqlite/    -> fhir-sqlite + fhir-axum
+#   - fhir-postgresql/-> fhir-postgresql + fhir-axum
+#   - fhir-{mysql,mariadb,mssql,oracle}/ -> that single port only
+#   - fhir-axum/      -> fhir-axum only
+classified_lines="$(printf '%s\n' "$paths" | while IFS= read -r raw; do
+  path="${raw#./}"
+  [ -n "$path" ] || continue
+  printf '%s\n' "$path"
+done)"
+
+OLD_IFS="$IFS"
+IFS='
+'
+for path in $classified_lines; do
+  IFS="$OLD_IFS"
+  case "$path" in
+    # Crate-independent documentation and metadata: zero Cargo invocations.
+    README.md | index.md | CHANGELOG.md | NEWS.md | CONTRIBUTING.md | CODE_OF_CONDUCT.md | \
+    SECURITY.md | PHI.md | GOVERNANCE.md | MAINTAINERS.md | BENCHMARKS.md | COMPARISONS.md | \
+    RFC.md | AI_STATEMENT.md | plan.md | tasks.md | INSTALL.md | CLAUDE.md | AGENTS.md | \
+    LICENSE.md | CITATION.cff | CODEOWNERS | llms.txt | llms.json | persistence.code-workspace | \
+    LICENSES/* | audits/* | help/* | spec/* | agents/* | fhir-skill/* | fhir-rust-maintainer-skill/*)
+      docs=true
+      ;;
+    # doc/fhir-feature-support.md is read by fhir-axum's CapabilityStatement test (F-57/U11a).
+    doc/fhir-feature-support.md)
+      docs=true
+      rust=true
+      c_axum=true
+      ;;
+    doc/*)
+      docs=true
+      ;;
+    # Vendored static website subtree.
+    fhir-rust.github.io/*)
+      site=true
+      ;;
+    # Rust release-crate READMEs are embedded via #[doc = include_str!("../README.md")].
+    fhir/fhir-r*/README.md | fhir/README.md)
+      docs=true
+      rust=true
+      c_fhir=true
+      ;;
+    # Markdown/book/spec files inside crate trees that do not alter compiled Rust targets.
+    fhir/spec/* | fhir/book/* | fhir/CHANGELOG.md | fhir/AGENTS.md | fhir/CLAUDE.md | fhir/fhir.md | \
+    fhir/*.md | fhir-*/*.md | fhir-*/spec/* | fhir-*/book/*)
+      docs=true
+      ;;
+    # Repo scripts, hooks, Makefile, and nextest config.
+    scripts/* | bin/* | .githooks/* | Makefile | .config/nextest.toml)
+      scripts=true
+      ;;
+    # GitHub Actions workflows and repo metadata.
+    .github/*)
+      ci=true
+      scripts=true
+      ;;
+    # Toolchain pin affects every Rust workspace.
+    rust-toolchain.toml)
+      mark_all_crates
+      ci=true
+      ;;
+    # Model workspace (fhir-axum dev-depends on ../fhir).
+    fhir/*)
+      rust=true
+      c_fhir=true
+      c_axum=true
+      ;;
+    # Persistence core workspace (all 6 ports and fhir-axum depend on ../fhir-store).
+    fhir-store/*)
+      rust=true
+      c_store=true
+      c_sqlite=true
+      c_postgresql=true
+      c_mysql=true
+      c_mariadb=true
+      c_mssql=true
+      c_oracle=true
+      c_axum=true
+      ;;
+    # Ports that fhir-axum depends on.
+    fhir-sqlite/*)
+      rust=true
+      c_sqlite=true
+      c_axum=true
+      ;;
+    fhir-postgresql/*)
+      rust=true
+      c_postgresql=true
+      c_axum=true
+      ;;
+    # Leaf database ports (no other workspace depends on them).
+    fhir-mysql/*)
+      rust=true
+      c_mysql=true
+      ;;
+    fhir-mariadb/*)
+      rust=true
+      c_mariadb=true
+      ;;
+    fhir-mssql/*)
+      rust=true
+      c_mssql=true
+      ;;
+    fhir-oracle/*)
+      rust=true
+      c_oracle=true
+      ;;
+    # HTTP surface (leaf workspace).
+    fhir-axum/*)
+      rust=true
+      c_axum=true
+      ;;
+    # Hidden editor/agent metadata or unknown root files: fail-safe conservative catch-all.
+    .gitignore)
+      docs=true
+      scripts=true
+      ;;
+    *)
+      mark_all_crates
+      docs=true
+      site=true
+      scripts=true
+      ci=true
+      ;;
+  esac
+done
+IFS="$OLD_IFS"
+
+crates=""
+for name in $ALL_CRATES; do
+  case "$name" in
+    fhir) [ "$c_fhir" = true ] && crates="$crates fhir" ;;
+    fhir-store) [ "$c_store" = true ] && crates="$crates fhir-store" ;;
+    fhir-axum) [ "$c_axum" = true ] && crates="$crates fhir-axum" ;;
+    fhir-sqlite) [ "$c_sqlite" = true ] && crates="$crates fhir-sqlite" ;;
+    fhir-postgresql) [ "$c_postgresql" = true ] && crates="$crates fhir-postgresql" ;;
+    fhir-mysql) [ "$c_mysql" = true ] && crates="$crates fhir-mysql" ;;
+    fhir-mariadb) [ "$c_mariadb" = true ] && crates="$crates fhir-mariadb" ;;
+    fhir-mssql) [ "$c_mssql" = true ] && crates="$crates fhir-mssql" ;;
+    fhir-oracle) [ "$c_oracle" = true ] && crates="$crates fhir-oracle" ;;
+  esac
+done
+crates="${crates# }"
+
+if [ "$output_format" = "human" ]; then
+  printf 'rust=%s\n' "$rust"
+  printf 'crates=%s\n' "${crates:-none}"
+  printf 'docs=%s\n' "$docs"
+  printf 'site=%s\n' "$site"
+  printf 'scripts=%s\n' "$scripts"
+  printf 'ci=%s\n' "$ci"
+else
+  printf 'rust=%s\n' "$rust"
+  printf "crates='%s'\n" "$crates"
+  printf 'docs=%s\n' "$docs"
+  printf 'site=%s\n' "$site"
+  printf 'scripts=%s\n' "$scripts"
+  printf 'ci=%s\n' "$ci"
+fi

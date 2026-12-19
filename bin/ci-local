@@ -1,0 +1,409 @@
+#!/bin/sh
+# One local CI/CD entry point for the fhir-rust monorepo (9 workspaces + repo gates).
+#
+# Usage:
+#   bin/ci-local [--smoke | --fast | --full] [--changed [BASE]] [--list] [--fail-fast | --keep-going] [--crate NAME]...
+#
+# Modes:
+#   --smoke   (default) cheap-first fail-fast gates: fast repo scripts, cargo fmt --check,
+#             single-pass clippy (-D warnings), and unit (--lib) tests via cargo-nextest
+#             with --config-file "$root/.config/nextest.toml" --profile smoke.
+#             Defers fhir-sqlite's 62s corrupted_schema_objects test, multi-release fhir
+#             matrices, integration/request suites, doctests, rustdoc, doc-examples,
+#             tutorial runs, and live server DB suites to --fast / --full / GitHub CI.
+#   --changed [BASE]
+#             classify changed files via bin/ci-changes (dirty worktree, else HEAD~1..HEAD,
+#             or BASE..HEAD + worktree) and run only affected workspaces/gates.
+#             Docs/site-only changes run zero Cargo commands.
+#   --fast    adds full non-DB workspace tests, doctests, rustdoc (-D warnings),
+#             multi-release fhir clippy, and script self-tests.
+#   --full    adds doc-examples, cross-port conformance, tutorial runs, multi-release
+#             fhir feature tests, and live DB suites when DSNs are configured.
+#   --list    print selected gate names without running them.
+#
+# Environment:
+#   CARGO_NEXTEST=0   force `cargo test` fallback instead of `cargo nextest`.
+#   CI_KEEP_CACHE=1   keep kache shims / RUSTC_WRAPPER / runner env vars.
+#   CI_ALLOW_SKIP=1   exit 0 even if a gate emits SKIP (table still shows SKIP).
+#   CI_CRATES="..."   space-separated workspace list override, or "none" for 0 crates.
+set -u
+
+# Clear git hook env vars so child git repos (e.g. test-ci-local) never mutate this repo.
+unset $(git rev-parse --local-env-vars 2>/dev/null || true) 2>/dev/null || true
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+logs="$root/target/ci-local"
+
+ALL_CRATES="fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle"
+
+usage() {
+  echo "usage: bin/ci-local [--smoke | --fast | --full] [--changed [BASE]] [--list] [--fail-fast | --keep-going] [--crate NAME]..." >&2
+  exit 64
+}
+
+mode=""
+list_only=no
+changed=no
+changed_base=""
+fail_fast=""
+cli_crates=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --smoke | --fast | --full)
+      [ -z "$mode" ] || usage
+      mode="$1"
+      ;;
+    --list)
+      list_only=yes
+      ;;
+    --changed)
+      changed=yes
+      if [ $# -ge 2 ]; then
+        case "$2" in
+          -*) ;;
+          *) shift; changed_base="$1" ;;
+        esac
+      fi
+      ;;
+    --fail-fast)
+      fail_fast=yes
+      ;;
+    --keep-going)
+      fail_fast=no
+      ;;
+    --crate)
+      [ $# -ge 2 ] || usage
+      shift
+      cli_crates="$cli_crates $1"
+      ;;
+    -h | --help)
+      usage
+      ;;
+    *)
+      usage
+      ;;
+  esac
+  shift
+done
+
+[ -n "$mode" ] || mode="--smoke"
+if [ -z "$fail_fast" ]; then
+  if [ "$mode" = "--smoke" ]; then
+    fail_fast=yes
+  else
+    fail_fast=no
+  fi
+fi
+
+# Clean-room compiler wrapper sanitization: avoid stale kache libraries and
+# avoid triggering cc-rs CC/CXX env invalidation across consecutive shell runs.
+if [ "${CI_KEEP_CACHE:-}" != "1" ]; then
+  PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'kache/shims' | paste -sd: -)"
+  export PATH
+  unset RUSTC_WRAPPER CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER CC_KNOWN_WRAPPER_CUSTOM
+  case "${CC:-}" in *kache*) unset CC ;; esac
+  case "${CXX:-}" in *kache*) unset CXX ;; esac
+  case "${HOST_CC:-}" in *kache*) unset HOST_CC ;; esac
+  case "${HOST_CXX:-}" in *kache*) unset HOST_CXX ;; esac
+fi
+
+use_nextest=yes
+if [ "${CARGO_NEXTEST:-1}" = "0" ] || ! command -v cargo-nextest >/dev/null 2>&1; then
+  use_nextest=no
+fi
+
+selected_crates="$ALL_CRATES"
+run_docs=true
+run_site=true
+run_scripts=true
+run_ci=true
+run_shared_core=true
+
+collect_worktree_changes() {
+  {
+    git -C "$root" diff --name-only HEAD 2>/dev/null || true
+    git -C "$root" diff --cached --name-only 2>/dev/null || true
+    git -C "$root" ls-files --others --exclude-standard 2>/dev/null || true
+  } | awk 'NF && !seen[$0]++'
+}
+
+if [ -n "$cli_crates" ]; then
+  selected_crates="${cli_crates# }"
+  run_docs=false
+  run_site=false
+  run_scripts=false
+  run_ci=false
+  run_shared_core=false
+elif [ -n "${CI_CRATES:-}" ]; then
+  if [ "$CI_CRATES" = "none" ]; then
+    selected_crates=""
+  else
+    selected_crates="$CI_CRATES"
+  fi
+  run_docs=true
+  run_site="${CI_RUN_SITE_SYNC:-true}"
+  run_scripts="${CI_RUN_SCRIPT_TESTS:-false}"
+  run_ci=false
+  run_shared_core=false
+  for c in $selected_crates; do
+    case "$c" in
+      fhir-sqlite | fhir-postgresql | fhir-mysql | fhir-mariadb | fhir-mssql | fhir-oracle)
+        run_shared_core=true ;;
+    esac
+  done
+elif [ "$changed" = yes ]; then
+  changed_files=""
+  changed_scope=""
+  if [ -n "$changed_base" ]; then
+    changed_scope="$changed_base..HEAD + working tree"
+    eval_out="$(sh "$root/bin/ci-changes" --base "$changed_base" --format=env)" || exit $?
+    eval "$eval_out"
+  else
+    wt="$(collect_worktree_changes)"
+    if [ -n "$wt" ]; then
+      changed_scope="working tree"
+      eval_out="$(printf '%s\n' "$wt" | sh "$root/bin/ci-changes" --stdin --format=env)" || exit $?
+      eval "$eval_out"
+    elif git -C "$root" rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+      changed_scope="HEAD~1..HEAD"
+      changed_files="$(git -C "$root" diff --name-only HEAD~1 HEAD | awk 'NF && !seen[$0]++')"
+      eval_out="$(printf '%s\n' "$changed_files" | sh "$root/bin/ci-changes" --stdin --format=env)" || exit $?
+      eval "$eval_out"
+    else
+      [ "$list_only" = yes ] || echo "ci-local: no parent commit (HEAD~1) and working tree is clean; nothing to run." >&2
+      exit 0
+    fi
+  fi
+
+  if [ "$rust" = false ] && [ "$docs" = false ] && [ "$site" = false ] && [ "$scripts" = false ] && [ "$ci" = false ]; then
+    [ "$list_only" = yes ] || echo "ci-local: no changed files ($changed_scope); nothing to run." >&2
+    exit 0
+  fi
+
+  selected_crates="$crates"
+  run_docs="$docs"
+  run_site="$site"
+  run_scripts="$scripts"
+  run_ci="$ci"
+  run_shared_core=false
+  if [ "$scripts" = true ] || [ "$ci" = true ]; then
+    run_shared_core=true
+  else
+    for c in $selected_crates; do
+      case "$c" in
+        fhir-sqlite | fhir-postgresql | fhir-mysql | fhir-mariadb | fhir-mssql | fhir-oracle)
+          run_shared_core=true ;;
+      esac
+    done
+  fi
+
+  if [ "$list_only" = no ]; then
+    printf 'ci-local (%s, %s): crates=[%s] docs=%s site=%s scripts=%s ci=%s\n' \
+      "$mode" "$changed_scope" "${selected_crates:-none}" "$run_docs" "$run_site" "$run_scripts" "$run_ci" >&2
+  fi
+fi
+
+# Validate selected crate names.
+for c in $selected_crates; do
+  case " $ALL_CRATES " in
+    *" $c "*) ;;
+    *)
+      echo "ci-local: unknown crate workspace '$c'" >&2
+      exit 64
+      ;;
+  esac
+done
+
+rows=""
+failed=0
+skipped=0
+
+record() { # name, result, seconds, note
+  rows="$rows$(printf '%-30s %-5s %6s  %s' "$1" "$2" "$3" "$4")
+"
+  [ "$list_only" = yes ] || printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >>"$logs/results.tsv"
+}
+
+gate() { # name, directory, command
+  if [ "$list_only" = yes ]; then
+    printf '%s\n' "$1"
+    return
+  fi
+  if [ "$fail_fast" = yes ] && [ "$failed" -gt 0 ]; then
+    return
+  fi
+  printf '%s ... ' "$1" >&2
+  start=$(date +%s)
+  if (cd "$2" && sh -c "$3") >"$logs/$1.log" 2>&1; then
+    result=pass
+  else
+    result=FAIL
+    failed=$((failed + 1))
+  fi
+  seconds=$(($(date +%s) - start))
+  printf '%s (%ss)\n' "$result" "$seconds" >&2
+  record "$1" "$result" "$seconds" ""
+}
+
+skip() { # name, why
+  if [ "$list_only" = yes ]; then
+    printf '%s\n' "$1"
+    return
+  fi
+  if [ "$fail_fast" = yes ] && [ "$failed" -gt 0 ]; then
+    return
+  fi
+  printf '%s ... SKIP: %s\n' "$1" "$2" >&2
+  skipped=$((skipped + 1))
+  record "$1" SKIP - "$2"
+}
+
+[ "$list_only" = yes ] || { mkdir -p "$logs" && : >"$logs/results.tsv"; }
+
+# ---------------------------------------------------------------------------
+# Stage 1: Cheap-first repository gates & formatting
+# ---------------------------------------------------------------------------
+gate check-forbid-unsafe "$root" "./scripts/check-forbid-unsafe.sh"
+gate check-trademarks "$root" "./scripts/check-trademarks.sh"
+gate check-crypto-inventory "$root" "./scripts/check-crypto-inventory.sh"
+if [ "$run_shared_core" = true ] || [ "$mode" != "--smoke" ]; then
+  gate check-shared-core "$root" "./scripts/check-shared-core.sh"
+fi
+gate check-no-saturation "$root" "./scripts/check-no-saturation.sh"
+gate check-no-input-substitution "$root" "./scripts/check-no-input-substitution.sh"
+gate check-actions-pinned "$root" "./scripts/check-actions-pinned.sh"
+gate check-doc-links "$root" "./scripts/check-doc-links.sh"
+
+if [ "$run_site" = true ] || [ "$run_docs" = true ] || [ "$run_scripts" = true ] || [ "$mode" != "--smoke" ]; then
+  if [ "$list_only" = yes ] || [ -d "$root/fhir-rust.github.io/node_modules" ] || [ ! -d "$root/fhir-rust.github.io" ]; then
+    gate check-site-sync "$root" "./scripts/check-site-sync.sh"
+  else
+    skip check-site-sync "fhir-rust.github.io/node_modules missing (run pnpm --dir fhir-rust.github.io install --frozen-lockfile)"
+  fi
+fi
+
+if [ "$run_scripts" = true ] || [ "$run_ci" = true ] || [ "$mode" != "--smoke" ]; then
+  gate test-ci-local "$root" "./bin/test-ci-local"
+fi
+
+if [ "$mode" != "--smoke" ]; then
+  gate test-check-no-saturation "$root" "./scripts/test-check-no-saturation.sh"
+  gate test-check-published-match "$root" "./scripts/test-check-published-match.sh"
+  gate check-llms "$root" "./fhir/bin/check-llms"
+fi
+
+for ws in $selected_crates; do
+  gate "fmt-$ws" "$root/$ws" "cargo fmt --all --check"
+done
+
+# ---------------------------------------------------------------------------
+# Stage 2: Single-pass Clippy (-D warnings)
+# ---------------------------------------------------------------------------
+for ws in $selected_crates; do
+  if [ "$ws" = "fhir" ]; then
+    if [ "$mode" = "--smoke" ]; then
+      gate "clippy-$ws" "$root/$ws" "cargo clippy --all-targets -- -D warnings"
+    else
+      gate "clippy-$ws" "$root/$ws" 'cargo clippy --all-targets --features "xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings'
+    fi
+  else
+    gate "clippy-$ws" "$root/$ws" "cargo clippy --workspace --all-targets -- -D warnings"
+  fi
+done
+
+# ---------------------------------------------------------------------------
+# Stage 3: Tests (unit/smoke in --smoke; full non-DB + doc + rustdoc in --fast/--full)
+# ---------------------------------------------------------------------------
+if [ "$mode" = "--smoke" ]; then
+  for ws in $selected_crates; do
+    case "$ws" in
+      fhir)
+        if [ "$use_nextest" = yes ]; then
+          gate "test-smoke-$ws" "$root/$ws" "cargo nextest run --config-file '$root/.config/nextest.toml' --profile smoke -p fhir -p fhir-core --lib"
+        else
+          gate "test-smoke-$ws" "$root/$ws" "cargo test -p fhir --lib && cargo test -p fhir-core --lib"
+        fi
+        ;;
+      fhir-sqlite)
+        if [ "$use_nextest" = yes ]; then
+          gate "test-smoke-$ws" "$root/$ws" "cargo nextest run --config-file '$root/.config/nextest.toml' --profile smoke --workspace --lib -E 'not test(corrupted_schema_objects_surface_specific_read_and_audit_errors)'"
+        else
+          gate "test-smoke-$ws" "$root/$ws" "cargo test --workspace --lib -- --skip corrupted_schema_objects_surface_specific_read_and_audit_errors"
+        fi
+        ;;
+      *)
+        if [ "$use_nextest" = yes ]; then
+          gate "test-smoke-$ws" "$root/$ws" "cargo nextest run --config-file '$root/.config/nextest.toml' --profile smoke --workspace --lib"
+        else
+          gate "test-smoke-$ws" "$root/$ws" "cargo test --workspace --lib"
+        fi
+        ;;
+    esac
+  done
+else
+  for ws in $selected_crates; do
+    if [ "$ws" = "fhir" ]; then
+      if [ "$use_nextest" = yes ]; then
+        gate "test-$ws" "$root/$ws" "cargo nextest run --locked && cargo nextest run -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo nextest run -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked"
+      else
+        gate "test-$ws" "$root/$ws" "cargo test --locked && cargo test -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo test -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked"
+      fi
+      gate "doc-$ws" "$root/$ws" "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps"
+    else
+      if [ "$use_nextest" = yes ]; then
+        gate "test-$ws" "$root/$ws" "cargo nextest run --workspace --locked && cargo test --workspace --doc --locked"
+      else
+        gate "test-$ws" "$root/$ws" "cargo test --workspace --locked"
+      fi
+      gate "doc-$ws" "$root/$ws" "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --workspace"
+    fi
+  done
+
+  if [ "$mode" = "--full" ]; then
+    gate check-doc-examples "$root" "./scripts/check-doc-examples.sh"
+    gate check-cross-port-conformance "$root" "./scripts/check-cross-port-conformance.sh"
+    gate check-tutorial-runs "$root" "./scripts/check-tutorial-runs.sh"
+    gate check-tutorial-server "$root" "./scripts/check-tutorial-server.sh"
+
+    for ws in $selected_crates; do
+      case "$ws" in
+        fhir)
+          gate "features-$ws" "$root/$ws" 'cargo test --features xml --locked && cargo test --features client --locked && cargo test --no-default-features --features "r4 xml client" --lib --locked && cargo test --no-default-features --features "r3 xml client" --lib --locked'
+          ;;
+        fhir-postgresql | fhir-mysql | fhir-mariadb | fhir-mssql | fhir-oracle)
+          engine="${ws#fhir-}"
+          upper="$(printf '%s' "$engine" | tr '[:lower:]' '[:upper:]')"
+          dsn_var="FHIR_${upper}_TEST_DSN"
+          eval "dsn_val=\${$dsn_var:-}"
+          if [ "$list_only" = yes ] || [ -n "$dsn_val" ]; then
+            gate "live-db-$ws" "$root/$ws" "FHIR_${upper}_REQUIRE_DB=1 cargo test --workspace --locked -- --test-threads=1"
+          else
+            skip "live-db-$ws" "$dsn_var not set (start container with $ws/scripts/db.sh up)"
+          fi
+          ;;
+      esac
+    done
+  fi
+fi
+
+[ "$list_only" = no ] || exit 0
+
+printf '\n%-30s %-5s %6s  %s\n' gate result secs note
+printf '%s' "$rows"
+
+if [ "$failed" -gt 0 ]; then
+  printf '\n%s failed, %s skipped. Logs: target/ci-local/\n' "$failed" "$skipped"
+  exit 1
+fi
+
+if [ "$skipped" -gt 0 ] && [ "${CI_ALLOW_SKIP:-}" != "1" ]; then
+  printf '\n%s skipped; rerun with CI_ALLOW_SKIP=1 or install/start missing prerequisites.\n' "$skipped"
+  exit 2
+fi
+
+if [ "$mode" = "--smoke" ]; then
+  printf '\nSmoke gates passed. Multi-release fhir matrices, fhir-sqlite corrupted_schema_objects, integration suites, doctests, rustdoc, doc-examples, tutorials, and live server DB suites are deferred to --fast / --full / GitHub CI.\n'
+else
+  printf '\nAll selected %s gates passed on this machine. GitHub CI remains the independent witness.\n' "$mode"
+fi
