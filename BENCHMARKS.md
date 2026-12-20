@@ -27,17 +27,17 @@ repository-level summary.
 
 ## Measured — `fhir-store` audit chain
 
-**Apple Silicon development machine, release (bench) profile, 2026-11-17,
+**Apple Silicon development machine, release (bench) profile, 2026-12-20,
 Criterion 0.8.** Pure CPU: no database, so these say nothing about any engine.
 Not produced by hosted CI. Reproduce with `make test-benchmarks`.
 
 | Operation | 256 B | 4 KiB | 64 KiB |
 | --- | --- | --- | --- |
-| SHA-256 + SHA3-256 link, one row | 0.55 µs | 6.0 µs | 94 µs |
-| HMAC-SHA-256 tag, one row | 1.2 µs | 2.7 µs | 37 µs |
+| SHA-256 + SHA3-256 link, one row | 529.3 ns (`587.3 MiB/s`) | 5.87 µs (`676.5 MiB/s`) | 92.1 µs (`679.1 MiB/s`) |
+| HMAC-SHA-256 tag, one row | 331.3 ns (`938.5 MiB/s`) | 1.88 µs (`2.07 GiB/s`) | 26.5 µs (`2.30 GiB/s`) |
 
-Verifying a history (link + tag per 1 KiB row) runs at roughly 200,000 rows/s
-(1,000 rows in about 4.6 ms) — far below any store's own per-row cost.
+Verifying a history runs at ~410,500 rows/s (1,000 rows in `2.44 ms`; 10 rows
+in `23.3 µs`) — far below any store's own per-row cost.
 
 ## Measured — `fhir-axum` SNOMED CT® expansion paging
 
@@ -74,7 +74,7 @@ wrapper adds roughly `55–120 µs`. See
 ## Measured — line coverage
 
 **Apple Silicon development machine, live databases for the server ports.**
-`fhir-store` and `fhir-axum` measured **2026-12-08** (`cargo-llvm-cov 0.9.2`); all
+`fhir-store` and `fhir-axum` measured **2026-12-20** (`cargo-llvm-cov 0.9.2`); all
 other rows measured **2026-12-03** (`cargo-llvm-cov 0.9.1`). Not produced by
 hosted CI. Reproduce with `make test-coverage WORKSPACE=all` (`bin/test-coverage`
 fails under 95 %).
@@ -83,7 +83,7 @@ fails under 95 %).
 | --- | --- | --- |
 | `fhir` | 96.31 % | none |
 | `fhir-store` | 96.40 % | none |
-| `fhir-axum` | 95.05 % | SQLite (the ignored PostgreSQL test not run) |
+| `fhir-axum` | 95.37 % | SQLite (the ignored PostgreSQL test ran separately live and passed) |
 | `fhir-sqlite` | 96.99 % | SQLite |
 | `fhir-postgresql` | 95.96 % | PostgreSQL 18 |
 | `fhir-mysql` | 95.74 % | MySQL 8.4 |

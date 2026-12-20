@@ -22,7 +22,7 @@ Non-normative summary; each port's annex is authoritative for its own row.
 
 | Port | Engine | Declared floor | Namespace mechanism |
 | --- | --- | --- | --- |
-| `fhir-postgresql` | PostgreSQL | 18 | `CREATE SCHEMA r5` |
+| `fhir-postgresql` | PostgreSQL | 19 | `CREATE SCHEMA r5` |
 | `fhir-sqlite` | SQLite | 3.35+ | one database file, or `ATTACH` per version |
 | `fhir-mysql` | MySQL | 8.4 | database (`CREATE DATABASE r5`) |
 | `fhir-mariadb` | MariaDB | 11.4 | database (`CREATE DATABASE r5`) |

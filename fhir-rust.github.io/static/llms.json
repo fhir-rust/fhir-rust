@@ -33,9 +33,29 @@
 					"url": "https://fhir-rust.github.io/specs/"
 				},
 				{
+					"title": "spec/post-quantum-cryptography/index.md",
+					"description": "Cross-family post-quantum cryptography standards, inventory rules, and migration order.",
+					"url": "https://fhir-rust.github.io/specs/post-quantum-cryptography/"
+				},
+				{
+					"title": "spec/licenses/index.md",
+					"description": "Seven-way SPDX license choice (including CC-BY-SA-4.0).",
+					"url": "https://fhir-rust.github.io/specs/licenses/"
+				},
+				{
+					"title": "spec/rust-checked-arithmetic/index.md",
+					"description": "Checked arithmetic and no-silent-saturation rules.",
+					"url": "https://fhir-rust.github.io/specs/rust-checked-arithmetic/"
+				},
+				{
+					"title": "spec/monorepo-github-pages/index.md",
+					"description": "How fhir-rust.github.io lives inside the monorepo and exports to GitHub Pages.",
+					"url": "https://fhir-rust.github.io/specs/monorepo-github-pages/"
+				},
+				{
 					"title": "spec/tests/optimizations/index.md",
 					"description": "Test and local CI optimizations: bin/ci-local, bin/ci-changes, .config/nextest.toml, and 4-mirror pre-push deduplication.",
-					"url": "https://github.com/fhir-rust/fhir-rust/blob/main/spec/tests/optimizations/index.md"
+					"url": "https://fhir-rust.github.io/specs/tests-optimizations/"
 				},
 				{
 					"title": "INSTALL.md",
@@ -201,6 +221,21 @@
 					"title": "doc/choosing-an-engine.md",
 					"description": "The six ports compared: status, type bindings, costs.",
 					"url": "https://fhir-rust.github.io/docs/choosing-an-engine/"
+				},
+				{
+					"title": "doc/fhir-feature-support.md",
+					"description": "Which interactions, search features, and operations are served, limited, or refused.",
+					"url": "https://fhir-rust.github.io/docs/fhir-feature-support/"
+				},
+				{
+					"title": "doc/implementation-guides.md",
+					"description": "Task-oriented workflows for Patient search, history, audit/purge, and fhir-axum.",
+					"url": "https://fhir-rust.github.io/docs/implementation-guides/"
+				},
+				{
+					"title": "doc/post-quantum-cryptography.md",
+					"description": "Hybrid TLS (X25519MLKEM768) inventory and post-quantum cryptography status.",
+					"url": "https://fhir-rust.github.io/docs/post-quantum-cryptography/"
 				},
 				{
 					"title": "doc/storage-model.md",

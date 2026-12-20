@@ -34,11 +34,11 @@ What it looks like when it goes wrong. Every port's README carried this until
 > every installed version with CRUD, history, ETag concurrency, search, and
 > all-or-nothing transaction Bundles.
 
-In `fhir-mssql` and `fhir-oracle` there is **no store crate implementation at
-all**, and no CLI crate exists in any port. Nothing round-tripped through either
-engine. That paragraph was a claim about clinical software, made in a product's
-own name, that nothing substantiated (**F-01**, since fixed — the `book/`
-directories still carry it).
+At the time, `fhir-mssql` and `fhir-oracle` had **no store crate
+implementation at all**, and no CLI crate exists in any port. Nothing
+round-tripped through either engine. That paragraph was a claim about clinical
+software, made in a product's own name, that nothing substantiated (**F-01**,
+and the `book/` directories were rewritten 2026-08-03/04, **F-56**).
 
 The same substitution produced `fhir-oracle`'s `ddl.rs`, which emits MySQL types
 (**F-08**), and the MSSQL and Oracle dialect annexes, which are the MySQL annex

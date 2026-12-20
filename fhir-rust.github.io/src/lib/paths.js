@@ -54,20 +54,28 @@ export function routeFor(path) {
 			return '/specs/git-tags-name-published-versions/';
 		case 'spec/hl7-trademarks-fair-use/index.md':
 			return '/specs/hl7-trademarks-fair-use/';
+		case 'spec/licenses/index.md':
+			return '/specs/licenses/';
 		case 'spec/llms-json-and-llms-txt/index.md':
 			return '/specs/llms-json-and-llms-txt/';
 		case 'spec/monorepo-github-pages/index.md':
 			return '/specs/monorepo-github-pages/';
 		case 'spec/node-current-version/index.md':
 			return '/specs/node-current-version/';
+		case 'spec/post-quantum-cryptography/index.md':
+			return '/specs/post-quantum-cryptography/';
 		case 'spec/professionalization/index.md':
 			return '/specs/professionalization/';
+		case 'spec/rust-checked-arithmetic/index.md':
+			return '/specs/rust-checked-arithmetic/';
 		case 'spec/rust-msrv-n-minus-2/index.md':
 			return '/specs/rust-msrv-n-minus-2/';
 		case 'spec/serde-json-float-roundtrip-arbitrary-precision/index.md':
 			return '/specs/serde-json-float-roundtrip-arbitrary-precision/';
 		case 'spec/special-files-for-public-repos/index.md':
 			return '/specs/special-files-for-public-repos/';
+		case 'spec/tests/optimizations/index.md':
+			return '/specs/tests-optimizations/';
 		case 'spec/trusted-publishing/index.md':
 			return '/specs/trusted-publishing/';
 		// The database core keeps the routes it always had: /spec/… predates

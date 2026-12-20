@@ -34,9 +34,9 @@ done
 ```
 
 `scripts/check-shared-core.sh` gates this (**F-10** fixed) — the loop above is
-what it automates, across 110 files including `gen/tests/`. It runs from
-`.github/workflows/gates.yml`, the one workflow in this repository that is in a
-directory GitHub reads (**F-49**). Note that the
+what it automates, across 130 files including `gen/tests/`. It runs from
+`.github/workflows/gates.yml`, alongside the per-family `*-ci.yml` workflows
+at the repository root (**F-49**). Note that the
 script compares *tokens*, not lines, which the loop above does not: rustfmt
 wraps by crate-name length, so two ports can differ by whitespace with no code
 difference (`X15.1a`, **F-48**). It currently carries **no exemptions**: `fhir-postgresql-map`

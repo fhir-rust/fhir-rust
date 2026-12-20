@@ -1,6 +1,7 @@
 <script>
 	import { Card, SectionHeading } from '@lilydesignsystem/svelte-headless';
-	import { REPOSITORY, SITE_URL } from '#lib/site.js';
+	import { REPOSITORY, SITE_NAME, SITE_URL } from '#lib/site.js';
+	import { jsonLdScript } from '#lib/schema.js';
 
 	let { data } = $props();
 
@@ -24,7 +25,7 @@
 		{
 			name: 'fhir-sqlite',
 			engine: 'SQLite 3',
-			level: 'Store, nearing Reference',
+			level: 'Store',
 			note: 'native, embeddable, no server'
 		},
 		{ name: 'fhir-mysql', engine: 'MySQL 8.4', level: 'Store', note: '' },
@@ -33,18 +34,48 @@
 			name: 'fhir-mssql',
 			engine: 'SQL Server',
 			level: 'Store',
-			note: 'live-verified'
+			note: 'live-verified incl. upgrade'
 		},
 		{
 			name: 'fhir-oracle',
 			engine: 'Oracle Database',
 			level: 'Store',
-			note: 'live-verified; snapshot reads open (R4.5)'
+			note: 'live-verified incl. upgrade and snapshot reads (M14.19)'
 		}
 	];
 
 	const description =
-		'FHIR in Rust: the complete R2–R6 data model as typed, serde-serializable Rust, and six database libraries that store resources as real relational tables — not JSON blobs — and give them back losslessly.';
+		'FHIR® in Rust: the complete R2–R6 data model as typed, serde-serializable Rust, and six database libraries that store resources as real relational tables — not JSON blobs — and give them back losslessly.';
+
+	const structuredData = {
+		'@context': 'https://schema.org',
+		'@graph': [
+			{
+				'@type': 'WebSite',
+				'@id': `${SITE_URL}/#website`,
+				name: SITE_NAME,
+				url: `${SITE_URL}/`,
+				description,
+				inLanguage: 'en'
+			},
+			{
+				'@type': 'SoftwareSourceCode',
+				'@id': `${SITE_URL}/#software`,
+				name: 'fhir-rust',
+				url: `${SITE_URL}/`,
+				codeRepository: REPOSITORY,
+				programmingLanguage: 'Rust',
+				runtimePlatform: 'Rust 1.98+',
+				license: 'https://spdx.org/licenses/MIT.html',
+				maintainer: {
+					'@type': 'Person',
+					name: 'Joel Parker Henderson',
+					identifier: 'https://orcid.org/0009-0000-4681-282X'
+				},
+				description
+			}
+		]
+	};
 </script>
 
 <svelte:head>
@@ -55,12 +86,13 @@
 	<meta property="og:description" content={description} />
 	<meta property="og:type" content="website" />
 	<meta property="og:url" content={`${SITE_URL}/`} />
+	{@html jsonLdScript(structuredData)}
 </svelte:head>
 
 <div class="home-hero">
-	<h1>FHIR in Rust</h1>
+	<h1>FHIR® in Rust</h1>
 	<p class="home-hero-lead">
-		Model <a href="https://hl7.org/fhir/" rel="noopener noreferrer">FHIR</a> in typed Rust —
+		Model <a href="https://hl7.org/fhir/" rel="noopener noreferrer">HL7® FHIR®</a> in typed Rust —
 		five releases, R2 through R6 — and store it in a SQL database as
 		<strong>real relational tables</strong> — typed columns, child tables, foreign keys, check
 		constraints — not JSON blobs. Get it back losslessly.
@@ -131,9 +163,10 @@
 
 		<Card heading="fhir-axum — the server" href="/server/" headingLevel={3} class="home-card">
 			<p>
-				A FHIR RESTful API — Rust, Loco, Axum — mounted over a store. CRUD, vread, history,
-				search, CapabilityStatement, PASETO authentication. The split is the point: storage
-				guarantees live in the libraries, HTTP lives here.
+				A FHIR RESTful API — Axum, Axa, Tokio, Hyper — mounted over <code>fhir-sqlite</code> (by
+				default) or <code>fhir-postgresql</code>. CRUD, vread, history, search, CapabilityStatement,
+				PASETO authentication. The split is the point: storage guarantees live in the libraries,
+				HTTP lives here.
 			</p>
 			<p class="card-links">
 				<a href="/server/">Overview</a> · <a href="/server/spec/">Specification</a>
@@ -242,11 +275,12 @@
 	<SectionHeading
 		heading="On crates.io, and in one repository"
 		eyebrow="Use it"
-		subtitle="The model family is published; the database ports are pre-release."
+		subtitle="All 34 publishable crates across all four families are on crates.io."
 	/>
 	<p>
 		The model is <code>fhir = "4"</code> — five releases behind cargo features, <code>r5</code> on
-		by default. The database ports and the server are pre-release in
+		by default. All 34 publishable crates — model, persistence core, six database ports, and
+		<code>fhir-axum</code> — are published from
 		<a href={REPOSITORY}>the fhir-rust repository</a>, each at the conformance level the matrix
 		states.
 	</p>

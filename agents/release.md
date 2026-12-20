@@ -20,10 +20,8 @@ actual upload.
 
 Versions keep moving independently per port (`W16.11`), so "current" is a
 moving target — read it from source rather than this file:
-`grep '^version' fhir-<engine>/Cargo.toml` (as of 2026-09-04:
-`fhir-postgresql` `0.6.2`; `fhir-sqlite`/`fhir-mysql`/`fhir-mariadb`/`fhir-mssql`
-`0.6.1`; `fhir-oracle` `0.6.0`; `fhir-store` `0.3.2`, `fhir-axum`
-`0.3.4`). The question for a release is no
+`grep '^version' fhir-<engine>/Cargo.toml` (and `fhir-store/Cargo.toml`,
+`fhir-axum/Cargo.toml`, `fhir/Cargo.toml`). The question for a release is no
 longer "has this ever been published" — it has — but whether the tree's
 version has moved past what crates.io already holds for that crate, which is
 exactly what `check-published-match.sh` (below) answers.
@@ -83,13 +81,12 @@ retrofit.
   docs.rs — read by exactly the person who has not looked at the code yet.
   `fhir-mssql` and `fhir-oracle`, the two ports that were Scaffold at the time,
   were made to say so in the description itself.
-- That description now needs updating again: `fhir-mssql` and `fhir-oracle` are
-  no longer Scaffold. Both reached **Store** (`fhir-mssql`: **F-65**;
+- That description is now updated: `fhir-mssql` and `fhir-oracle` are no
+  longer Scaffold. Both reached **Store** (`fhir-mssql`: **F-65**;
   `fhir-oracle`: **F-68**) per the [conformance
   matrix](../spec/databases/conformance-matrix.md), and no port sits below
-  Store today. A crate's `description` must track its level as it moves —
-  publishing a Scaffold-era description after the port has earned Store is the
-  same understatement as the reverse claim, just less dangerous.
+  Store today. Keep every crate's `description` aligned with its level as it
+  moves.
 - All six READMEs claimed the reference port's results (**F-01**, fixed). The
   per-port `book/` directories were rewritten to source-verified content on
   2026-08-03/04 (**F-56**); keep checking new prose for the same substitution
@@ -100,14 +97,14 @@ retrofit.
 Both forges run the same gates deliberately: a change that passes on one and
 fails on the other is a bug in the pipelines, not a property of the forge.
 
-| Gate | GitHub Actions | Woodpecker (Codeberg) |
+| Gate | GitHub Actions (`.github/workflows/`) | Woodpecker (Codeberg) |
 | --- | --- | --- |
-| fmt, clippy, unit tests, book | `ci.yml` (`test`) | `.woodpecker/ci.yaml` |
-| MSRV | `ci.yml` (`msrv`) | `.woodpecker/ci.yaml` |
-| Live database suite | `ci.yml` (`database`) | `.woodpecker/database.yaml` |
-| Advisories, licenses, SBOM | `ci.yml` (`supply-chain`) | `.woodpecker/supply-chain.yaml` |
-| TLS-only database | `ci.yml` (`tls-database`) | — |
-| Tag → artifacts | `release.yml` | `.woodpecker/release.yaml` |
+| fmt, clippy, unit tests, book | `fhir-<engine>-ci.yml` (`test`) | `.woodpecker/ci.yaml` |
+| MSRV | `fhir-<engine>-ci.yml` (`msrv`) | `.woodpecker/ci.yaml` |
+| Live database suite | `fhir-<engine>-ci.yml` (`database`) | `.woodpecker/database.yaml` |
+| Cross-port & doc gates | `gates.yml` | — |
+| Advisories, licenses, SBOM | `fhir-security.yml` (`supply-chain`) | `.woodpecker/supply-chain.yaml` |
+| TLS-only database | `fhir-<engine>-ci.yml` (`tls-database`) | — |
 | crates.io | a documented laptop step (`spec/publishing.md`) — decided 2026-08-26; no publish workflow | — |
 
 The unit-test job passes with no database and no FHIR® packages, because those

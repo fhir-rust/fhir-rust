@@ -9,7 +9,7 @@ applies — in particular its five rules, which are the ones that get broken.
 
 ## The one-paragraph orientation
 
-Three families in one monorepo, plus two supporting crates. [`fhir/`](fhir/)
+Four families in one monorepo. [`fhir/`](fhir/)
 is the FHIR® **model** — every resource and datatype as Rust types, generated
 from the specification packages, with its own spec and its own `AGENTS.md`.
 Six `fhir-<engine>/` directories are the **database** ports: they store FHIR
@@ -22,9 +22,9 @@ the name and despite what an earlier revision of this file said — it is a
 small shared **library** (the tamper-evident audit chain, `Audit`,
 `AccessRecord`, and the other engine-agnostic value types every port
 returns), extracted from ~860 duplicated lines across the six ports
-(**F-45**) and has no spec of its own. The actual HTTP surface is
+(**F-45**) and governed by `spec/databases/` (`M3.16`, `PR12.x`). The actual HTTP surface is
 [`fhir-axum/`](fhir-axum/), a separate crate that mounts a FHIR REST API
-over `fhir-sqlite` — it inherited the name `fhir-store` briefly before being
+over `fhir-sqlite` (by default) or `fhir-postgresql` — it inherited the name `fhir-store` briefly before being
 renamed (**F-37**, fixed 2026-08-02), and the name was then reused for the
 unrelated library crate a few days later (**F-45**), which is exactly the
 kind of history a name collision leaves behind for the next reader to trip
@@ -44,7 +44,7 @@ on.
 
 ## Traps specific to this repository
 
-**The READMEs were wrong, and are now right — the books still are not.** Every
+**Both the READMEs and the books were wrong, and both have since been rewritten — keep checking for regressions.** Every
 port's `README.md` used to describe a CLI (`fhir-<engine> serve`) and claim
 7,399 FHIR example resources round-tripped, in ports where none of it was true;
 three were even titled "FHIR in PostgreSQL" while targeting another engine. All
@@ -160,7 +160,10 @@ ls fhir-<engine>/crates/*-store/tests/
 grep -rn "TEST_DSN\|return Ok(())" fhir-<engine>/crates/*/tests/
 
 # Does CI provision the right engine?
-grep -n "image:" fhir-<engine>/.github/workflows/ci.yml
+grep -n "image:" .github/workflows/fhir-<engine>-ci.yml
+
+# Local fast verification
+./bin/ci-local --changed   # or --smoke
 ```
 
 If the answer is "the code is shared from a port where it works", that is `?` in

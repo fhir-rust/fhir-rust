@@ -33,7 +33,7 @@ things. Qualify the citation (`db:R4.2`, `model:R4.2`); neither family may
 renumber (`C0.5`).
 
 The rest of this file is about the **database family**, the largest of the
-three. For the model crate work from [`fhir/AGENTS.md`](fhir/AGENTS.md) and
+four. For the model crate work from [`fhir/AGENTS.md`](fhir/AGENTS.md) and
 [`fhir/agents/`](fhir/agents/architecture.md) instead.
 
 ## The database ports
@@ -75,7 +75,7 @@ price of the duplication being impossible rather than merely visible.
 
 There is **no server crate and no CLI crate** in any port (`C0.17`, `C0.18`).
 The REST server is a separate crate, [`fhir-axum`](fhir-axum/) — Axum, Axa,
-Tokio, Hyper — mounted over `fhir-sqlite`. Endpoint work goes there, not into a
+Tokio, Hyper — mounted over `fhir-sqlite` (by default) or `fhir-postgresql`. Endpoint work goes there, not into a
 port; a port's job is the store API the server calls.
 
 That is settled, and it settled **F-27** class 1: the ports' REST milestones
@@ -91,7 +91,7 @@ were misattributed rather than unfinished.
    core — `model.rs`, `shred.rs`, `reconstruct.rs`, `value.rs`, `fold.rs`,
    `canon.rs`, `error.rs`, and all of `gen/` **including its tests** — is
    identical across all six ports and must stay that way (`X15.1`). Check with
-   `./scripts/check-shared-core.sh` — 110 files. It compares tokens rather than
+   `./scripts/check-shared-core.sh` — 130 files. It compares tokens rather than
    lines (`X15.1a`), because rustfmt wraps by crate-name length and a line-based
    gate reports that as a divergence nobody can fix.
    **Run it yourself before pushing.** `.github/workflows/gates.yml` at the
@@ -104,7 +104,7 @@ were misattributed rather than unfinished.
    requirement it amends. An undeclared departure is a defect, not an
    amendment.
 4. **Do not claim above the port's level** (`C0.11`). All six READMEs did until
-   2026-07-31 (**F-01**); the per-port books still do.
+   2026-07-31 (**F-01**), and the per-port books did too until 2026-08-04 (**F-56**).
 5. **Say what you did not verify.** A skipped test, an unset DSN, an untried
    engine — all of it goes in the commit message and, if it persists, in
    [`spec/audit.md`](spec/databases/audit.md). `T11.12` exists because a silent skip reads

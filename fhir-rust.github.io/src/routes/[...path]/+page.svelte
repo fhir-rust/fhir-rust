@@ -12,6 +12,7 @@
 		PaginationListItem
 	} from '@lilydesignsystem/svelte-headless';
 	import { REPOSITORY, SITE_URL } from '#lib/site.js';
+	import { jsonLdScript } from '#lib/schema.js';
 
 	let { data } = $props();
 
@@ -29,6 +30,57 @@
 	);
 	// A page that *is* its own parent gets no self-referential rung.
 	const showParent = $derived(parent.href !== doc.route);
+
+	const structuredData = $derived.by(() => {
+		const breadcrumbItems = [
+			{ '@type': 'ListItem', position: 1, name: 'Home', item: `${SITE_URL}/` }
+		];
+		if (showParent) {
+			breadcrumbItems.push({
+				'@type': 'ListItem',
+				position: 2,
+				name: parent.label,
+				item: `${SITE_URL}${parent.href}`
+			});
+		}
+		breadcrumbItems.push({
+			'@type': 'ListItem',
+			position: breadcrumbItems.length + 1,
+			name: doc.title,
+			item: url
+		});
+
+		const graph = [
+			{
+				'@type': 'TechArticle',
+				headline: doc.title,
+				description: doc.summary,
+				url,
+				inLanguage: 'en',
+				isPartOf: { '@id': `${SITE_URL}/#website` }
+			},
+			{
+				'@type': 'BreadcrumbList',
+				itemListElement: breadcrumbItems
+			}
+		];
+
+		if (doc.faqs?.length) {
+			graph.push({
+				'@type': 'FAQPage',
+				mainEntity: doc.faqs.map((faq) => ({
+					'@type': 'Question',
+					name: faq.question,
+					acceptedAnswer: {
+						'@type': 'Answer',
+						text: faq.answer
+					}
+				}))
+			});
+		}
+
+		return { '@context': 'https://schema.org', '@graph': graph };
+	});
 </script>
 
 <svelte:head>
@@ -39,6 +91,7 @@
 	<meta property="og:description" content={doc.summary} />
 	<meta property="og:type" content="article" />
 	<meta property="og:url" content={url} />
+	{@html jsonLdScript(structuredData)}
 </svelte:head>
 
 <BreadcrumbNav label="Breadcrumb" class="doc-breadcrumb">

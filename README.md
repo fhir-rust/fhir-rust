@@ -94,7 +94,8 @@ socket. It exists because `chain.rs` alone was 618 lines byte-identical in all
 six ports, and unwatched by the shared-core gate.
 
 [`fhir-axum/`](fhir-axum/) is a FHIR RESTful API server — Axum, Axa, Tokio and
-Hyper — over `fhir-sqlite`. The ports deliberately ship no
+Hyper — over `fhir-sqlite` by default, or `fhir-postgresql` via
+`FHIR_AXUM_BACKEND=postgresql`. The ports deliberately ship no
 server so that a program wanting FHIR storage does not also acquire a web
 framework; this is where that surface lives, and its job is narrow: translate
 HTTP to store calls and get the status codes right, so that a resource which was

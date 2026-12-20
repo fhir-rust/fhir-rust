@@ -13,7 +13,7 @@ stacked one way (model knows nothing of databases; ports carry no HTTP):
 | Model | `fhir/` (+ `fhir-core`, `fhir-r2` ... `fhir-r6`) | Every resource, datatype, primitive newtype and code system as serde Rust types; one cargo feature per FHIR release |
 | Persistence core | `fhir-store/` | Engine-agnostic audit chain, `Audit`/`AccessRecord`, shared result types. A library, NOT an HTTP server |
 | Databases | `fhir-postgresql` (reference), `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle` | FHIR stored as real relational tables (typed columns, child tables, constraints), read back losslessly |
-| HTTP surface | `fhir-axum/` | A FHIR RESTful API server (Axum/Axa/Tokio) over a store; mounts over `fhir-sqlite` |
+| HTTP surface | `fhir-axum/` | A FHIR RESTful API server (Axum/Axa/Tokio) over a store; mounts `fhir-sqlite` (default) or `fhir-postgresql` (`FHIR_AXUM_BACKEND=postgresql`) |
 
 ## Pick a model release
 
@@ -55,9 +55,11 @@ wrapped in `Coded::Known(..)`.
 - Choose by the conformance matrix, not by the code looking plausible:
   `spec/databases/conformance-matrix.md`. PostgreSQL is the reference; others are
   "Store" level. Levels are defined in `spec/databases/00-conformance.md`.
-- Guides: `doc/choosing-an-engine.md`, `doc/storage-model.md`,
-  `doc/trust-boundary.md`, `doc/tutorial-01-getting-started.md`,
-  `doc/tutorial-02-storage-model.md`, `doc/tutorial-03-querying-sql.md`, `doc/faq.md`.
+- Guides: `doc/choosing-an-engine.md`, `doc/fhir-feature-support.md`,
+  `doc/implementation-guides.md`, `doc/post-quantum-cryptography.md`,
+  `doc/storage-model.md`, `doc/trust-boundary.md`,
+  `doc/tutorial-01-getting-started.md`, `doc/tutorial-02-storage-model.md`,
+  `doc/tutorial-03-querying-sql.md`, `doc/faq.md`.
 - Each port has its own README and `book/`. SQLite is embeddable (no server); the
   others need a running engine - a port's `scripts/db.sh up` starts one in a
   container (e.g. `fhir-postgresql/scripts/db.sh`).

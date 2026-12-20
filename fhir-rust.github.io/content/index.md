@@ -23,6 +23,7 @@ says which one governs which code.
 | [FHIR® feature support](doc/fhir-feature-support.md) | which interactions, search parameters, modifiers, and operations are served today |
 | [The storage model](doc/storage-model.md) | how a FHIR® resource becomes tables |
 | [Trust boundary](doc/trust-boundary.md) | what is guaranteed, what your deployment must add |
+| [Post-quantum cryptography](doc/post-quantum-cryptography.md) | hybrid TLS (`X25519MLKEM768`) inventory and crypto status |
 | [PHI.md](PHI.md) | the same question in plain language, for a privacy or security review |
 | [FAQ](doc/faq.md) | the questions that come up first |
 
@@ -77,6 +78,7 @@ says which one governs which code.
 | [Publishing readiness](spec/publishing.md) | how all 34 crates reach crates.io — a documented laptop step, by decision |
 | [Trusted Publishing](spec/trusted-publishing/index.md) | why not yet, checked against each forge's actual support rather than assumed |
 | [Database core](spec/databases/index.md) | the normative core, sections 0–16 |
+| [Post-quantum cryptography guidance](spec/post-quantum-cryptography/index.md) | cross-family PQC standards, inventory rules, and migration order |
 | [Compliance mapping](spec/databases/13-compliance-mapping.md) | regulation → requirement → evidence |
 | [Conformance matrix](spec/databases/conformance-matrix.md) | per-port status |
 
@@ -128,9 +130,8 @@ Each has its own index, dialect annex, book, and work breakdown.
 
 All six annexes are now real — the MSSQL and Oracle ones were the MySQL annex
 with three lines changed until 2026-07-31, and both were rewritten from the
-`X15.6` checklist ([`audit.md`](spec/databases/audit.md) **F-16**). All six are still
-marked *proposed* (`X15.9`), so none may be cited as evidence for a conformance
-level yet.
+`X15.6` checklist ([`audit.md`](spec/databases/audit.md) **F-16**). All six were
+ratified on 2026-12-16 (`X15.9`) against live-verified engine behavior.
 
 ## The model crate
 

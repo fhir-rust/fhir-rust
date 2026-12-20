@@ -10,6 +10,72 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Update and verification — 2026-12-20
+
+Local, uncommitted/unpushed pending maintainer approval (`AGENTS.md`: ask before
+pushing/publishing).
+
+- [x] **Dependencies and lockfiles (`O10.11`, `W16.11`):** bumped `fhir-sqlite`
+  to `0.6.16` (`rusqlite` `0.44` bundled) and `fhir-axum` to `0.4.6` (`axa`
+  `0.26.1`, `snomed` `0.60.0`, dev `rusqlite` `0.44`, sibling path floors
+  aligned). Updated `Cargo.lock` only across the other seven workspaces (`jiff`
+  `jiff` `1.1.1`, `rustls` `0.23.49` — kept at `0.23.48` in `fhir-mysql` and
+  `fhir-mariadb` because `0.23.49` deprecates `ClientConfig::builder()`, called
+  in `src/ssl.rs`'s `#[cfg(test)]` mirror of `mysql_async` under `-D warnings`;
+  migrate to `builder_with_provider()` on their next source bump — `aws-lc-rs`
+  `1.20.0`, `tokio` `1.54.2`, etc.) so
+  already-published source archives stay unchanged (`check-published-match.sh`:
+  30 matched, 0 mismatched, 4 skipped).
+- [x] **Test organization and `SV2.3a` coverage (`fhir-axum`):** folded
+  stateless suites (`config.rs`, `terminology_identity.rs`) and `requests` into
+  `fhir-axum/tests/main.rs` (keeping `mount.rs` and the ten `app::boot`
+  binaries separate because `STORES`, `VERIFIER`, and `TERMINOLOGY` are
+  process-lifetime `OnceLock`s); fixed `tests/export_restart.rs` stdout parsing
+  under Rust `1.98`; added `controllers::fhir::negotiation_tests` covering
+  `SV2.3a` (**F-174**) refusal and precedence branches.
+- [x] **MSRV and toolchain (`RV1.1`–`RV1.5`):** confirmed Rust stable is
+  `1.100.1` (`N-2` = `1.98`, `N-1` = `1.99.1`). Verified `cargo check
+  --workspace --all-targets --locked` and `cargo test --workspace --locked`
+  across all nine workspaces on `1.98` and `1.99.1`, plus `cargo +1.100.1 check
+  --workspace --all-targets --locked` across all nine workspaces. Updated
+  [`spec/rust-msrv-n-minus-2/index.md`](spec/rust-msrv-n-minus-2/index.md).
+- [x] **Benchmarks, coverage, and live checks (`W16.10`):** ran
+  `make test-benchmarks` (`fhir-store` Criterion `0.8` audit chain) and
+  `make test-coverage` (`cargo-llvm-cov 0.9.2`: `fhir-store` `96.40 %`,
+  `fhir-axum` `95.37 %`). Ran `fhir-axum`'s `pg_backend` test live against
+  PostgreSQL 19 (`6.21 s`). Recorded updated numbers in
+  [`BENCHMARKS.md`](BENCHMARKS.md).
+- [x] **Security, supply chain, and GitHub posture:** verified
+  `scripts/check-crypto-inventory.sh` (16 lockfiles OK), `cargo deny check`
+  (all 9 workspaces OK), `cargo audit` (all 9 workspaces: 0 vulnerabilities,
+  only existing allowed warnings for `chrono` RUSTSEC-2026-0543 and `paste`
+  RUSTSEC-2024-0436), `cargo sweep --recursive --installed` / `--time 14`
+  (0 B cleaned), Private Vulnerability Reporting `enabled: true`, and 0 open
+  Dependabot alerts. Triaged 23 unread `fhir-rust/fhir-rust` GitHub
+  notifications (all Dependabot PRs) and 7 open Dependabot PRs (`#177`–`#183`),
+  all superseded by these updates; closing PRs and marking notifications done
+  awaits maintainer push/publish approval. PR `#142` remains open for owner
+  reply.
+- [x] **Specs, docs, agents, skills, `llms.*`, and website:** aligned
+  PostgreSQL 19 floor (`spec/databases/01-scope.md`,
+  `spec/post-quantum-cryptography/index.md`, `fhir-postgresql/tasks.md`,
+  `doc/faq.md`), `spec/index.md` (`X15.9` closed 2026-12-16, 13 cross-family
+  docs), `index.md`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `agents/*.md`,
+  `llms.json`, `llms.txt`, `fhir-skill/SKILL.md`, and
+  `fhir-rust-maintainer-skill/SKILL.md` (all `< 40k` bytes). Upgraded
+  `fhir-rust.github.io` (`@lilydesignsystem/svelte-headless` `0.23.0` fixing
+  the `0.13.1` deprecation warning, `@lilydesignsystem/svelte-text-size-picker`
+  `0.4.1`, Svelte `5.61.1`, SvelteKit `3.5.3`, Vite `8.4.4`, `marked`
+  `18.4.2`), removed completed `MIGRATION_TASKS.md`, pinned deploy workflow
+  SHAs, added Schema.org JSON-LD (`WebSite`, `SoftwareSourceCode`,
+  `TechArticle`, `BreadcrumbList`, `FAQPage`), and added per-locale split
+  search index (`/search-index/en.json`).
+- [ ] **Not re-run in full locally (`AGENTS.md` rule 5):** the five
+  server-engine full live test suites (`fhir-postgresql`, `fhir-mysql`,
+  `fhir-mariadb`, `fhir-mssql`, `fhir-oracle`) had lockfile-only changes and
+  were not re-run in full locally (`fhir-axum`'s `pg_backend` test did pass
+  live against PostgreSQL 19).
+
 ## Release checks — 2026-12-16
 
 - [x] For the 21-crate release across nine versioned units (`fhir-derive-macros`
@@ -692,13 +758,16 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
       and HL7®'s own value sets. No `mimalloc`, `chrono` (only via
       `axum-test`, dev), `cron` or `tarpaulin` in use; `ring` only through
       `fhir-mssql`'s driver (tracked in the PQC section).
-- [ ] **Fold `fhir-axum`'s 14 integration test binaries into `tests/main.rs`.**
-      Not done on purpose: `in_process`, `overload`, `terminology_releases`
-      and `pg_backend` mutate process-wide environment variables (for example
-      `FHIR_AXUM_EXPORT_MAX_JOBS=0`), and `export_restart` re-executes its own
-      binary by test name. In one process they race. First make each
-      env-mutating test `#[serial]` and restore the environment it changed,
-      then fold, then update `fhir-axum-ci.yml`'s `--test pg_backend`.
+- [x] **Fold stateless `fhir-axum` integration suites into `tests/main.rs`.**
+      Done 2026-12-20: folded `config.rs`, `terminology_identity.rs`, and
+      `requests` (formerly `tests/mod.rs`) into `fhir-axum/tests/main.rs`. The
+      eleven `OnceLock`-initializing binaries (`mount.rs` via `store::init`,
+      and the ten `app::boot` binaries: `cli.rs`, `clinical_acceptance.rs`,
+      `conditional_delete_and_paging.rs`, `export_restart.rs`, `in_process.rs`,
+      `overload.rs`, `pg_backend.rs`, `purge_surface.rs`,
+      `terminology_bench.rs`, `terminology_releases.rs`) intentionally remain
+      separate because `STORES`, `VERIFIER`, and `TERMINOLOGY` are
+      process-lifetime `OnceLock`s.
 - [ ] **`fhir-mssql` live suite not re-run locally this pass**: port 11433 is
       held by an unrelated SSH tunnel on the development machine (so the suite
       dials the wrong server), and an Azure SQL Edge container on 11434 timed
@@ -1171,8 +1240,9 @@ The server, port, model and supply-chain items follow.
 - [x] **Refresh the conformance matrix (A-29):** done 2026-12-05 from the
       hosted logs at `e924fff`: `O10.12` is met on all six, current counts are
       under "Hosted CI", and `M14.31` records the SQL Server 2022 run.
-- [ ] **Ratify or revise the six dialect annexes (A-29, `X15.9`);** all say
-      *proposed*. Owner's decision.
+- [x] **Ratify or revise the six dialect annexes (A-29, `X15.9`);** all six
+      `fhir-<engine>/spec/14-<engine>-dialect.md` annexes ratified 2026-12-16
+      against live-verified engine behavior.
 
 Already listed elsewhere in this file: escaped `\|` (A-18b), the publish-match
 gate (F-130), release tags and the website's divergence (A-29).
@@ -1244,19 +1314,20 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
 - [ ] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
       `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
       and write-safety fixes.
-- [ ] **Run tests, not only checks, on Rust 1.98 and 1.99**
-      (`make ci-minimum-supported-rust-version`). *Partial 2026-12-09: verified
-      `RUSTUP_TOOLCHAIN=1.98` and `1.99.1` `--locked` checks + lib/unit tests
-      passing across 8 of 9 workspaces (`fhir`, `fhir-store`, `fhir-axum`,
-      `fhir-postgresql`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`,
-      `fhir-oracle`); `fhir-sqlite` remaining (see the `2026-12-09` handoff
-      above).*
+- [x] **Run tests, not only checks, on Rust 1.98 and 1.99**
+      Verified 2026-12-20: all nine workspaces passed both `cargo check
+      --workspace --all-targets --locked` and `cargo test --workspace --locked`
+      on Rust `1.98` and `1.99.1`, plus `cargo +1.100.1 check --workspace
+      --all-targets --locked` across all nine workspaces. (The five
+      server-engine live suites self-skipped without `*_TEST_DSN`; `fhir-axum`
+      `pg_backend` passed separately against live PostgreSQL 19.)
 
 - [x] **F-131: SQLite attached databases are not in WAL mode** (`M14.20`):
       fixed 2026-12-05; existing files convert on first use.
       - [ ] Try the conversion while a published release holds the file open.
-- [ ] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
-      id (PostgreSQL recreates or answers `204`; SQLite conflicts). Decide one.
+- [x] **PostgreSQL and SQLite differ** on `expected_version = 0` for a deleted
+      id — resolved 2026-12-16 (`H5.4e`, `SV2.5a`): both recreate at `v + 1`
+      and answer `201`.
 - [x] **F-119: partial-precision point dates** were compared as their first
       instant (all six ports): fixed 2026-12-06, owner decision "containment"
       ([F-119](spec/databases/audit.md#f-112-to-f-119), `P6.2i`). No schema
@@ -1271,8 +1342,9 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       2026-12-05, in search ([F-152](spec/databases/audit.md#f-152)) and in id
       lookup, where it let `p1 ` overwrite and delete `p1`
       ([F-151](spec/databases/audit.md#f-151)).
-- [ ] **No port checks the FHIR® id syntax on write** (found with F-151).
-      Refusing other ids would reject data accepted today.
+- [x] **No port checks the FHIR® id syntax on write** (found with F-151) —
+      resolved 2026-12-12 (`db:R4.6a`, **F-173**): all six ports refuse bad
+      ids on write; stored rows remain readable and deletable.
 - [x] **PostgreSQL `date` columns compared with `timestamptz` bounds:**
       confirmed and fixed 2026-12-05
       ([F-153](spec/databases/audit.md#f-153), `P6.2h`).
@@ -1303,7 +1375,7 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       publishes in `agents/release.md` §5 (updated 2026-12-08).
 - [ ] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27 and is
       still open on GitHub; closing it with credit is the owner's.
-- [ ] **`fhir-loco` stays on edition 2021**: 2024 makes `set_var` unsafe,
+- [ ] **`fhir-axum` stays on edition 2021**: 2024 makes `set_var` unsafe,
       which its tests use under `forbid(unsafe_code)`.
 
 ## Coverage — 2026-11-26 (macOS arm64, cargo-llvm-cov 0.9.1)

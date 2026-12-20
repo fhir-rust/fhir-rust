@@ -16,6 +16,10 @@
         { "title": "CLAUDE.md", "path": "CLAUDE.md", "description": "Repo-specific orientation and documented traps: stale claims, name collisions, the shared-core rule." },
         { "title": "README.md", "path": "README.md", "description": "Project overview, the four families, status table." },
         { "title": "spec/index.md", "path": "spec/index.md", "description": "Root of every normative specification; the R4.x collision note; precedence rules." },
+        { "title": "spec/post-quantum-cryptography/index.md", "path": "spec/post-quantum-cryptography/index.md", "description": "Cross-family post-quantum cryptography standards, inventory rules, and migration order." },
+        { "title": "spec/licenses/index.md", "path": "spec/licenses/index.md", "description": "Seven-way SPDX license choice (including CC-BY-SA-4.0)." },
+        { "title": "spec/rust-checked-arithmetic/index.md", "path": "spec/rust-checked-arithmetic/index.md", "description": "Checked arithmetic and no-silent-saturation rules." },
+        { "title": "spec/monorepo-github-pages/index.md", "path": "spec/monorepo-github-pages/index.md", "description": "How fhir-rust.github.io lives inside the monorepo and exports to GitHub Pages." },
         { "title": "spec/tests/optimizations/index.md", "path": "spec/tests/optimizations/index.md", "description": "Test and local CI optimizations: bin/ci-local, bin/ci-changes, .config/nextest.toml, and 4-mirror pre-push deduplication." },
         { "title": "INSTALL.md", "path": "INSTALL.md", "description": "These are libraries, not a CLI or server; how to add one to a Rust project." }
       ]
@@ -70,6 +74,9 @@
         { "title": "doc/tutorial-06-porting.md", "path": "doc/tutorial-06-porting.md", "description": "Porting the core to a new database engine." },
         { "title": "doc/tutorial-07-http-server.md", "path": "doc/tutorial-07-http-server.md", "description": "Minting a token, starting fhir-axum, the first HTTP request." },
         { "title": "doc/choosing-an-engine.md", "path": "doc/choosing-an-engine.md", "description": "The six ports compared: status, type bindings, costs." },
+        { "title": "doc/fhir-feature-support.md", "path": "doc/fhir-feature-support.md", "description": "Which interactions, search features, and operations are served, limited, or refused." },
+        { "title": "doc/implementation-guides.md", "path": "doc/implementation-guides.md", "description": "Task-oriented workflows for Patient search, history, audit/purge, and fhir-axum." },
+        { "title": "doc/post-quantum-cryptography.md", "path": "doc/post-quantum-cryptography.md", "description": "Hybrid TLS (X25519MLKEM768) inventory and post-quantum cryptography status." },
         { "title": "doc/storage-model.md", "path": "doc/storage-model.md", "description": "Conceptual reference for the storage model, for lookup rather than reading through." },
         { "title": "doc/trust-boundary.md", "path": "doc/trust-boundary.md", "description": "What these libraries guarantee about PHI, and what a deployment must provide." },
         { "title": "doc/faq.md", "path": "doc/faq.md", "description": "Frequently asked questions." },

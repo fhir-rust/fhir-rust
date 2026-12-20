@@ -39,7 +39,7 @@ input is not drift.
 store records at `init` and compares at `upgrade`. Measure before you commit:
 if the column set is unchanged, an installed database stays structurally valid
 and only the checksum moves; if columns appear, it is a schema migration
-(`L12`, `O10.4a`) and four ports have no `upgrade` to carry one (**F-15**).
+(`L12`, `O10.4a`) and all six ports have `upgrade` to carry one (**F-15**, closed 2026-08-09).
 
 ## Running one locally
 
@@ -58,10 +58,9 @@ Podman if installed, Docker otherwise. Nothing writes outside the container or
 
 `fhir-mssql/scripts/db.sh` now starts SQL Server 2022 (set
 `FHIR_MSSQL_IMAGE=mcr.microsoft.com/azure-sql-edge` on Apple silicon).
-`fhir-oracle/scripts/db.sh` **refuses**, with an explanation and exit code 1,
-because that port has no Oracle DDL, no driver, and no store — starting a
-substitute is what it did until 2026-07-31, and it made every local run look
-like evidence (**F-06**, `O10.12`).
+`fhir-oracle/scripts/db.sh` starts `gvenzl/oracle-free` and runs the live
+suite (until 2026-07-31 it started a substitute engine — **F-06**, `O10.12`,
+fixed 2026-08-12).
 
 ## Where dialect lives
 
@@ -121,8 +120,9 @@ column renders. What remains is narrower: `jsonb` can alter a value on the way
 
 `ords` is a path of ordinals — `{1}`, `{}`, `{-1,3}` — identifying an element's
 position through every repeating ancestor. Only PostgreSQL has a native array
-type; the rest store the literal as text (`M3.4b`), and that is sufficient
-because **the database never orders, compares, subscripts, or unnests it**.
+type; the rest store the literal as `TEXT` (SQLite) or bounded binary
+(`VARBINARY(255)` on MySQL, MariaDB, and SQL Server; `RAW(255)` on Oracle —
+`M3.4a`, **F-177**), and that is sufficient because **the database never orders, compares, subscripts, or unnests it**.
 There is no `ORDER BY ords`, no `@>`, no `unnest`; child tables correlate on
 `rid` alone; reconstruction is order-insensitive because rows land in hash maps
 keyed on `ords` before anything is rebuilt. The database enforces uniqueness as
@@ -152,14 +152,13 @@ and is a prefix match on the text image, not a typed subscript.
 1. **Copy a port whose shape matches** — `fhir-mysql` for a client/server SQL
    engine, `fhir-sqlite` for an embedded one.
 2. **Rename crates and directories** (`W16.2`), and fix every `description`
-   (`W16.3`) — not fixing them is **F-02**, present in all six today.
+   (`W16.3`) — not fixing them was **F-02** (since fixed across all six ports).
 3. **Write `ddl.rs`.** This is the real work. Start at `col_sql` and the three
    bindings above.
 4. **Write the annex** against the twelve-item `X15.6` checklist, before the
    store. This is the step `fhir-mssql` and `fhir-oracle` skipped; the result
-   was two annexes specifying MySQL, since rewritten (**F-16**). Read
-   [`fhir-oracle`'s](../fhir-oracle/spec/14-oracle-dialect.md) for what an annex
-   looks like when nothing has been decided yet — a decision list, not a blank.
+   was two annexes specifying MySQL, since rewritten (**F-16**), and all six
+   dialect annexes are now ratified (`X15.9`, 2026-12-16).
 5. **Point CI and `scripts/db.sh` at the real engine** (`O10.12`).
 6. **Then the store**, following the parallel-module pattern.
 7. **Do not touch the shared core** (`X15.1`). If you think you must, you have

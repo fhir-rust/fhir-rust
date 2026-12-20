@@ -92,8 +92,10 @@ started requiring a newer toolchain than the policy allows.
 
 ## Where the tree stands
 
-Non-normative, measured 2026-11-17 (`rustc 1.100.0`, so `N-2` is **1.98**)
-across all 41 `[package]` manifests, all nine workspaces:
+Non-normative, re-verified 2026-12-20 (`rustc 1.100.1`, so `N-2` is **1.98**;
+checked and tested across all nine workspaces on Rust `1.98` and `1.99.1`, and
+checked `--all-targets --locked` on Rust `1.100.1`) across all 41 `[package]`
+manifests, all nine workspaces:
 
 | Crates | Declared | Under `RV1.1` |
 | --- | --- | --- |

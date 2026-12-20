@@ -43,11 +43,13 @@ connected to nothing — the 0.00s was the only tell.
 live GitHub Actions job since 2026-08-12. Its GitHub live job does set
 `FHIR_ORACLE_REQUIRE_DB`.
 
-## Faster local runs with cargo-nextest
+## Faster local runs with `bin/ci-local` and `cargo-nextest`
 
-Optional and local; CI still runs `cargo test`. Each of the nine workspaces
-(`fhir/`, `fhir-store/`, `fhir-axum/`, the six ports) has a
-`.config/nextest.toml`, so from the workspace directory:
+For routine cross-workspace checks, use [`bin/ci-local`](../bin/ci-local)
+(`--changed`, `--smoke`, `--fast`, `--full`; see
+[`spec/tests/optimizations/index.md`](../spec/tests/optimizations/index.md)).
+Each of the nine workspaces (`fhir/`, `fhir-store/`, `fhir-axum/`, the six
+ports) also has a `.config/nextest.toml`, so from a workspace directory:
 
 ```sh
 cargo nextest run --no-fail-fast   # unit and integration tests, one process each
@@ -66,9 +68,13 @@ under nextest against ~110s under `cargo test` (`fhir-sqlite` and
 **`fhir-axum`'s request suite (`requests::*`, 24 of 56 tests) runs under
 nextest too**: the default profile has no filter, so nothing is silently
 skipped. The suite shares a process-global store and a scratch database that
-every test process rebuilds, so it runs serially (`axum-scratch` group,
+every test process rebuilds, so it runs serially (`loco-scratch` group,
 `max-threads = 1`) and takes ~17 minutes against ~25 seconds under
-`cargo test`. Prefer `cargo test` for quick local runs of this crate.
+`cargo test`. Stateless suites (`config`, `terminology_identity`) and
+`requests` are folded into `tests/main.rs`; the eleven `OnceLock`-initializing
+suites (`mount.rs` and the ten `app::boot` binaries) remain separate because
+`STORES`, `VERIFIER`, and `TERMINOLOGY` are process-lifetime `OnceLock`s. Prefer `cargo test` (or `./bin/ci-local --smoke`
+for parallel `--lib` tests) for quick local runs of this crate.
 `requests::home::can_get_home` is order-independent (commit `22ba5e5`).
 
 ## The four rules that are easy to break

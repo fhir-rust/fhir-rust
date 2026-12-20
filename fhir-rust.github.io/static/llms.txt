@@ -23,7 +23,11 @@ by the file it appears in.
 - [CLAUDE.md](https://github.com/fhir-rust/fhir-rust/blob/main/CLAUDE.md): repo-specific orientation and documented traps (stale claims, name collisions, the shared-core rule)
 - [README.md](https://fhir-rust.github.io/overview/): project overview, the four families, status table
 - [spec/index.md](https://fhir-rust.github.io/specs/): root of every normative specification; the `R4.x` collision note; precedence rules
-- [spec/tests/optimizations/index.md](https://github.com/fhir-rust/fhir-rust/blob/main/spec/tests/optimizations/index.md): test and local CI optimizations (`bin/ci-local`, `bin/ci-changes`, `.config/nextest.toml`, `.githooks/pre-push`)
+- [spec/post-quantum-cryptography/index.md](https://fhir-rust.github.io/specs/post-quantum-cryptography/): cross-family post-quantum cryptography standards, inventory rules, and migration order
+- [spec/licenses/index.md](https://fhir-rust.github.io/specs/licenses/): seven-way SPDX license choice (including `CC-BY-SA-4.0`)
+- [spec/rust-checked-arithmetic/index.md](https://fhir-rust.github.io/specs/rust-checked-arithmetic/): checked arithmetic and no-silent-saturation rules
+- [spec/monorepo-github-pages/index.md](https://fhir-rust.github.io/specs/monorepo-github-pages/): how `fhir-rust.github.io/` lives inside the monorepo and exports to GitHub Pages
+- [spec/tests/optimizations/index.md](https://fhir-rust.github.io/specs/tests-optimizations/): test and local CI optimizations (`bin/ci-local`, `bin/ci-changes`, `.config/nextest.toml`, `.githooks/pre-push`)
 - [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md): these are libraries, not a CLI or server — how to add one to a Rust project
 
 ## Model — FHIR® resources and datatypes as Rust types
@@ -67,6 +71,9 @@ by the file it appears in.
 - [doc/tutorial-06-porting.md](https://fhir-rust.github.io/docs/tutorial-06-porting/): porting the core to a new database engine
 - [doc/tutorial-07-http-server.md](https://fhir-rust.github.io/docs/tutorial-07-http-server/): minting a token, starting fhir-axum, the first HTTP request
 - [doc/choosing-an-engine.md](https://fhir-rust.github.io/docs/choosing-an-engine/): the six ports compared — status, type bindings, costs
+- [doc/fhir-feature-support.md](https://fhir-rust.github.io/docs/fhir-feature-support/): which interactions, search features, and operations are served, limited, or refused
+- [doc/implementation-guides.md](https://fhir-rust.github.io/docs/implementation-guides/): task-oriented workflows for Patient search, history, audit/purge, and `fhir-axum`
+- [doc/post-quantum-cryptography.md](https://fhir-rust.github.io/docs/post-quantum-cryptography/): hybrid TLS (`X25519MLKEM768`) inventory and post-quantum cryptography status
 - [doc/storage-model.md](https://fhir-rust.github.io/docs/storage-model/): conceptual reference for the storage model, for lookup rather than reading through
 - [doc/trust-boundary.md](https://fhir-rust.github.io/docs/trust-boundary/): what these libraries guarantee about PHI, and what a deployment must provide
 - [doc/faq.md](https://fhir-rust.github.io/docs/faq/): frequently asked questions

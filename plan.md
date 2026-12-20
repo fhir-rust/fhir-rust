@@ -27,7 +27,7 @@ running `fhir-sqlite` store and a running `fhir-axum`? The fixes shipped on
 | Priority | Finding | Deployment decision |
 | --- | --- | --- |
 | First, what is accepted | A store checks structure, not content it is specified to check. A code outside a `required` value set was stored (`"gender": "banana"`), and so was a resource id the FHIR® id syntax forbids (`PUT /r5/Patient/a%2Fb` answered `201`). Both are refused in all six ports since 2026-12-12 and 2026-12-13, with what was already stored left readable and deletable (`db:R4.6a`, `V9.4a`). Bindings a release cannot enumerate are still not checked (**F-176**). | Check which bindings the validator covers before writing. The model recipe shows `Patient.gender`. External terminology still needs separate validation. [F-176](spec/databases/audit.md#f-176), [F-172](spec/databases/audit.md#f-172), [F-173](spec/databases/audit.md#f-173), [recipe](doc/examples.md#typed-resources-the-model-and-a-store-together) |
-| First, conditional create | On SQLite, a conditional create that matched nothing replaced an existing resource of the same id. Fixed in `fhir-sqlite` 0.6.13, released 2026-12-13. Over a *deleted* id the two ports still differ (PostgreSQL writes, SQLite refuses), pending a decision. | On 0.6.12 or earlier, do not supply an id of your own to `conditional_create_audited`; `fhir-axum` assigns a fresh one and is not affected. [F-170](spec/databases/audit.md#f-170) |
+| First, conditional create | On SQLite, a conditional create that matched nothing replaced an existing resource of the same id. Fixed in `fhir-sqlite` 0.6.13, released 2026-12-13. Over a *deleted* id both PostgreSQL and SQLite now recreate at `v + 1` and answer `201` (`H5.4e`, `SV2.5a`, resolved 2026-12-16). | On 0.6.12 or earlier, do not supply an id of your own to `conditional_create_audited`; `fhir-axum` assigns a fresh one and is not affected. [F-170](spec/databases/audit.md#f-170) |
 | Before an audit | The libraries write a disclosure record only when the caller asks (`log_access`). `fhir-axum` asks on every read and fails closed; a program using a library directly must do the same. The `async` and `off` modes and the counters the specification describes do not exist. | If reads reach a library without `fhir-axum`, call `log_access` on each. [F-169](spec/databases/audit.md#f-169) |
 | For the documents | Tutorials 2 to 5 each described something that does not exist; all are corrected and state what was run. Tutorials 1, 3, 4, 5 and 7, a quickstart example and the README program are now executed by gates; relative links and anchors are checked. | A page is verified when a gate runs it. All three gates passed in [hosted run 48754099904](https://github.com/fhir-rust/fhir-rust/actions/runs/48754099904). [Tasks](tasks.md#tutorials-2-to-5-run-as-written--2026-12-10-third-session) |
 
@@ -80,6 +80,12 @@ The port matrix remains the source for cross-engine comparisons.
 
 ## Where the repository stands
 
+Local unreleased bumps prepared on 2026-12-20: `fhir-sqlite` `0.6.16`
+(`rusqlite` `0.44`) and `fhir-axum` `0.4.6` (`axa` `0.26.1`, `snomed`
+`0.60.0`, `rusqlite` `0.44`, stateless integration suites folded into
+`tests/main.rs`), alongside `Cargo.lock` updates across the other seven
+workspaces (`O10.11`).
+
 The 2026-12-16 release published 21 crates across nine signed units from
 `cfc03f6`:
 [`fhir-derive-macros` 1.6.5](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-derive-macros-v1.6.5),
@@ -126,10 +132,10 @@ posture. Open items for each are in `tasks.md`.
 
 1. **Governance.** The document set is complete and candid (single
    maintainer, no escalation path beyond the maintainer, forking as the
-   continuity guarantee). Remaining work is accuracy, not existence: the
-   duplicated and divergent AI_STATEMENT.md (the LICENSE.md counts and the
-   special-files status line were fixed 2026-08-26 — see `tasks.md`). In a
-   repository whose
+   continuity guarantee). `spec/special-files-for-public-repos/AI_STATEMENT.md`
+   is the generic cross-repo template; root `AI_STATEMENT.md` (v1.2.0) is this
+   repository's tailored statement (the LICENSE.md counts and the special-files
+   status line were fixed 2026-08-26 — see `tasks.md`). In a repository whose
    code-of-conduct makes overstating capability a conduct matter, the
    governance files must survive their own standard.
 

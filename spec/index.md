@@ -26,7 +26,7 @@ conformance model.
 | --- | --- | --- | --- | --- |
 | **Model** | [`fhir/`](../fhir/) | [`fhir/spec/index.md`](../fhir/spec/index.md) — 14 sections | `R1.x`–`R14.x` | specified, versioned (see [`fhir/Cargo.toml`](../fhir/Cargo.toml) for the current version) |
 | **Persistence core** | [`fhir-store/`](../fhir-store/) | governed by [`spec/databases/`](databases/index.md) — `M3.16`, `PR12.x` | shares the database ids | specified |
-| **Databases** | [`fhir-postgresql/`](../fhir-postgresql/) and five sibling ports | [`spec/databases/index.md`](databases/index.md) — sections 0–16 | see table below | specified, pre-release |
+| **Databases** | [`fhir-postgresql/`](../fhir-postgresql/) and five sibling ports | [`spec/databases/index.md`](databases/index.md) — sections 0–16 | see table below | specified; all 18 crates published (PostgreSQL Reference, five others Store) |
 | **HTTP surface** | [`fhir-axum/`](../fhir-axum/) | [`fhir-axum/spec/index.md`](../fhir-axum/spec/index.md) — 4 sections | `SV1.x`–`SV4.x` | specified 2026-08-03 |
 
 They compose in one direction only:
@@ -86,7 +86,7 @@ release surface as a whole, as is the layout it is released from; precedence
 rule 4 above is about family-to-family bindings and does not exempt a family
 from `AG1.x` or `RV1.x`.
 
-Nine further documents at this level bind the repository as a process
+Thirteen further documents at this level bind the repository as a process
 rather than any family's code, and carry prose rules instead of requirement
 ids:
 [`professionalization/`](professionalization/index.md) (what "professional"
@@ -114,7 +114,15 @@ numbers round-tripping losslessly through JSON), and
 [`node-current-version/`](node-current-version/index.md) (the Node.js®
 version this repository's own family carries no code for, but a sibling
 site repository does — `fhir-rust.github.io`'s `deploy.yml`, `package.json`,
-`.npmrc`, `.nvmrc`, `.tool-versions`), and
+`.npmrc`, `.nvmrc`, `.tool-versions`),
+[`monorepo-github-pages/`](monorepo-github-pages/index.md) (how
+`fhir-rust.github.io/` lives inside the monorepo and exports to Pages),
+[`licenses/`](licenses/index.md) (the seven-way SPDX license choice including
+`CC-BY-SA-4.0`),
+[`post-quantum-cryptography/`](post-quantum-cryptography/index.md) (hybrid
+post-quantum TLS and algorithm-agility guidance),
+[`rust-checked-arithmetic/`](rust-checked-arithmetic/index.md) (checked
+arithmetic and no-silent-saturation rules enforced by `scripts/check-no-saturation.sh`), and
 [`tests/optimizations/`](tests/optimizations/index.md) (test and local CI
 optimizations: `bin/ci-changes`, `bin/ci-local`, root `.config/nextest.toml`,
 and 4-mirror `.githooks/pre-push` deduplication).
@@ -237,8 +245,10 @@ oversight a reader has to infer:
   requirements met weeks earlier as still unmet. `SV4.2` load shedding was
   implemented on 2026-12-08; read `fhir-axum/spec/` directly for current
   status rather than trusting this sentence as it ages.
-- **All six dialect annexes are still marked *proposed*** (`X15.9`), so none may
-  be cited as evidence for a conformance level.
+- ~~**All six dialect annexes are still marked *proposed*** (`X15.9`), so none may
+  be cited as evidence for a conformance level.~~ **Closed 2026-12-16.** All
+  six `fhir-<engine>/spec/14-<engine>-dialect.md` annexes are now ratified
+  against live-verified engine behavior.
 
 ## Where to start
 

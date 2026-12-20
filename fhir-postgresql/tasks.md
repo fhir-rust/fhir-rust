@@ -502,7 +502,7 @@ guarantees, P2 items are reach.
 - [x] **T60 Local container testing (`scripts/db.sh`, `doc/containers.md`).**
   The live suite is where most of this project's guarantees are actually
   checked, and it previously needed a hand-rolled server. `scripts/db.sh` now
-  starts the same pinned image CI uses (`docker.io/library/postgres:18`), waits until it genuinely
+  starts the same pinned image CI uses (`docker.io/library/postgres:19`, upgraded from `postgres:18` on 2026-12-10, `M14.3`), waits until it genuinely
   answers, lays out the FHIR definitions and example corpus, and runs the suite.
   Podman by default, Docker if that is what is installed.
   *Two defects found and fixed while building it:* the readiness probe accepted

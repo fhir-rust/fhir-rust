@@ -19,7 +19,7 @@ Spec says what must be true; `AGENTS.md` says how to work; when they conflict th
 ## Layout
 
 - `fhir/` model workspace (members `fhir-core`, `fhir-r1`..`fhir-r6`, name reservations `fhir-r7`..`r10`, `fhir-derive-macros`); `fhir-store/` shared library; `fhir-{postgresql,sqlite,mysql,mariadb,mssql,oracle}/` each its own workspace with `crates/*`, `book/`, `scripts/db.sh`; `fhir-axum/` server.
-- Root: `scripts/` gates, `bin/` (`make-ci-minimum-supported-rust-version`, `make-github-pages`, `test-benchmarks`, `test-coverage`), `Makefile` (targets: `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`), `doc/`, `docs/audits`, `audits/`, `fhir-rust.github.io/` (site), `plan.md`, `tasks.md`, `llms.txt`/`llms.json`.
+- Root: `scripts/` gates, `bin/` (`ci-local`, `ci-changes`, `install-hooks`, `test-ci-local`, `make-ci-minimum-supported-rust-version`, `make-github-pages`, `test-benchmarks`, `test-coverage`), `Makefile` (targets: `smoke`, `test-changed`, `ci-fast`, `test-ci-local`, `install-hooks`, `github-pages`, `ci-minimum-supported-rust-version`, `test-benchmarks`, `test-coverage`), `doc/`, `audits/`, `fhir-rust.github.io/` (site), `plan.md`, `tasks.md`, `llms.txt`/`llms.json`.
 - There is no root Cargo workspace: build and test inside each crate directory (`cd fhir-sqlite && cargo test`).
 
 ## The five rules (from AGENTS.md, as actions)
@@ -38,9 +38,15 @@ cargo build && cargo test   # passes with no database; proves little for ports
 scripts/db.sh up && scripts/db.sh test    # the real gate for a port (live engine in a container)
 cargo clippy --all-targets -- -D warnings && cargo fmt --check
 
-# repo root gates
-./scripts/check-shared-core.sh --diff   # six-port identity of shared files
+# repo root gates and local CI
+./bin/ci-local --changed                # scoped smoke run for modified paths
+./bin/ci-local --smoke                  # fast repo gates, fmt, clippy, --lib tests
+./scripts/check-shared-core.sh --diff   # six-port identity of shared files (130 files)
+./scripts/check-cross-port-conformance.sh
 ./scripts/check-doc-examples.sh         # doc samples compile/match
+./scripts/check-doc-links.sh            # relative markdown links and anchors
+./scripts/check-tutorial-runs.sh        # tutorial 1/3/4/5 + recipes executed
+./scripts/check-tutorial-server.sh      # tutorial 7 executed against fhir-axum
 ./scripts/check-forbid-unsafe.sh
 ./scripts/check-trademarks.sh           # HL7(R)/FHIR(R) fair use
 ./scripts/check-tags.sh                 # tag naming (TG1.x)
@@ -51,12 +57,16 @@ make test-coverage WORKSPACE=all        # cargo-llvm-cov, 95% line floor; ports 
 ```
 
 Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/main/<stem>.rs`
-wired with `#[path]`. Run one with `cargo test --test main -- <module>::` (fhir-axum keeps `--test pg_backend`).
+wired with `#[path]`. Run one with `cargo test --test main -- <module>::`. In `fhir-axum`,
+stateless suites (`config`, `terminology_identity`) and `requests` live in `tests/main.rs`;
+the eleven `OnceLock`-initializing suites (`mount.rs` and the ten `app::boot` binaries,
+including `pg_backend`) remain separate because `STORES`, `VERIFIER`, and `TERMINOLOGY`
+are process-lifetime `OnceLock`s.
 A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_TESTS` in `scripts/check-shared-core.sh`.
 
 ## Release and versioning
 
-- Each port/crate versions independently (`W16.11`); read current versions from `Cargo.toml` (e.g. `fhir` 4.2.x, `fhir-store` 0.3.x, `fhir-axum` 0.3.x), not from docs.
+- Each port/crate versions independently (`W16.11`); read current versions from `Cargo.toml` (e.g. `fhir` 4.2.x, `fhir-store` 0.3.x, `fhir-axum` 0.4.x), not from docs.
 - The gate that matters most (`O10.11`): a published version must match the source that claims it. Adding/moving a `tests/` file changes the packaged crate - bump the version instead of editing toward the published copy.
 - Trusted publishing, tags and publishing history: `agents/release.md`, `spec/publishing.md`, `spec/trusted-publishing`, `spec/git-tags-name-published-versions`. Per `AGENTS.md`, ask before pushing.
 - Cross-cutting policies each have a spec dir under `spec/` (rust-checked-arithmetic, rust-msrv-n-minus-2, licenses, dependabot, llms-json-and-llms-txt, professionalization, agent-skills).

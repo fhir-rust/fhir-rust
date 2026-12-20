@@ -35,7 +35,8 @@ predicates, and the path-to-identifier index. Nobody writes or maintains a table
 definition by hand, and nobody is expected to know the names; you look them up
 in the generated index or read them off the element path.
 
-Installing them takes about 9.5 seconds on PostgreSQL 18.
+Installing them takes about 9.5 seconds on PostgreSQL 18 (measured prior to the
+2026-12-10 move to the PostgreSQL 19 floor, `M14.3`).
 
 ## Is this a FHIR server?
 

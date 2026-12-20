@@ -89,9 +89,10 @@ Rules that are easy to get wrong:
   deployment.
 - Zeroize on drop. Freed memory is not scrubbed, and a key otherwise lingers in
   the heap and in any core dump.
-- Generate with `chain-key-new`, never `openssl rand > key`: the shell applies
-  the umask (commonly `022`, producing a file that must be refused) and leaves
-  the secret world-readable in the window before `chmod`.
+- Generate with `(umask 077 && openssl rand 32 > key)`, never `openssl rand > key`:
+  the default umask (commonly `022`) produces a file that must be refused and
+  leaves the secret world-readable in the window before `chmod`. (No crate in
+  this repository ships a `chain-key-new` binary.)
 
 ## What never goes in a log
 

@@ -43,6 +43,9 @@ const GUIDE_ORDER = [
 	'doc/tutorial-06-porting.md',
 	'doc/tutorial-07-http-server.md',
 	'doc/choosing-an-engine.md',
+	'doc/fhir-feature-support.md',
+	'doc/implementation-guides.md',
+	'doc/post-quantum-cryptography.md',
 	'doc/storage-model.md',
 	'doc/trust-boundary.md',
 	'doc/examples.md',
@@ -118,6 +121,35 @@ export function routes() {
 }
 
 /**
+ * Extract FAQ question/answer pairs from `doc/faq.md` for Schema.org `FAQPage` JSON-LD.
+ *
+ * @param {string} markdown
+ * @returns {Array<{ question: string, answer: string }>}
+ */
+function extractFaqs(markdown) {
+	const sections = markdown.split(/^##\s+/m).slice(1);
+	const faqs = [];
+	for (const section of sections) {
+		const nl = section.indexOf('\n');
+		if (nl === -1) continue;
+		const question = section.slice(0, nl).trim();
+		if (!question || question === 'Trademarks') continue;
+		const rawBody = section
+			.slice(nl + 1)
+			.replace(/```[\s\S]*?```/g, '')
+			.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+			.replace(/`([^`]+)`/g, '$1')
+			.replace(/\*\*([^*]+)\*\*/g, '$1')
+			.replace(/\*([^*]+)\*/g, '$1')
+			.replace(/^[-*]\s+/gm, '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		if (rawBody) faqs.push({ question, answer: rawBody });
+	}
+	return faqs;
+}
+
+/**
  * Render one document for a page load.
  *
  * @param {string} route e.g. "/docs/storage-model/"
@@ -137,6 +169,8 @@ export function document(route) {
 		return index === -1 || !step ? null : { title: step.title, route: step.route };
 	};
 
+	const faqs = item.file === 'doc/faq.md' ? extractFaqs(sources[item.file]) : [];
+
 	return {
 		route,
 		file: item.file,
@@ -144,6 +178,7 @@ export function document(route) {
 		summary: rendered.summary,
 		html: rendered.html,
 		headings: rendered.headings,
+		faqs,
 		section: sequence?.label ?? 'Documentation',
 		previous: sibling(-1),
 		next: sibling(1)

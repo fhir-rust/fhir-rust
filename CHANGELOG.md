@@ -22,6 +22,21 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-20 — dependency updates, `fhir-axum` test folding, docs/spec/site harmonization (unreleased)
+
+- **`fhir-sqlite` 0.6.16:** bumped `rusqlite` (`bundled`) from `0.43` to
+  `0.44` and updated `Cargo.lock` (superseding Dependabot PR #178).
+- **`fhir-axum` 0.4.6:** bumped `axa` to `0.26.1`, `snomed` to `0.60.0`,
+  dev-dependency `rusqlite` (`bundled`) to `0.44`, aligned sibling path
+  dependency versions, updated `Cargo.lock` (including `jiff` `1.1.1`,
+  superseding Dependabot PRs #180–#183), and folded stateless integration
+  suites (`config.rs`, `terminology_identity.rs`) plus `requests` into
+  `tests/main.rs` (keeping `mount.rs` and the ten `app::boot` `OnceLock` test
+  binaries separate).
+- **Other seven workspaces:** updated `Cargo.lock` only (including `jiff`
+  `1.1.1` in `fhir-mssql` and `fhir-oracle`, superseding Dependabot PRs #177
+  and #179) so published source archives stay byte-identical (`O10.11`).
+
 ## 2026-12-19 — local CI orchestration, change classification, root `nextest` smoke profile, and 4-mirror pre-push deduplication
 
 - **Local CI & Change Classification ([`bin/ci-local`](bin/ci-local), [`bin/ci-changes`](bin/ci-changes), [`Makefile`](Makefile), [`.config/nextest.toml`](.config/nextest.toml)):**
@@ -120,7 +135,7 @@ Released 2026-12-10 (second release of the day): the versions below.
   added pure RF2 `ModuleDependency` (`900000000000534007`) inspection
   (`detect_release_identity`, `check_version_evidence`) with reproducible
   `Match` / `Contradiction` / `InsufficientEvidence` fixtures
-  ([`terminology_identity.rs`](fhir-axum/tests/terminology_identity.rs),
+  ([`terminology_identity.rs`](fhir-axum/tests/main/terminology_identity.rs),
   mutation-verified) and [release-identity decision](spec/lessons/ferrohealth/release-identity.md);
   measured deterministic two-size `$expand` (`count=10`) paging in
   [`terminology_bench.rs`](fhir-axum/tests/terminology_bench.rs) ([`BENCHMARKS.md`](BENCHMARKS.md),
