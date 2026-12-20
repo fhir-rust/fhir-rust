@@ -2498,3 +2498,343 @@ pub fn routes() -> Routes {
             .add("/{version}/{rtype}/{id}/_history/{vid}", get(vread)),
     )
 }
+
+#[cfg(test)]
+mod negotiation_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use axum::routing::any;
+    use axum::Router;
+    use tower::ServiceExt;
+
+    fn test_router() -> Router {
+        Router::new()
+            .route("/r5/Patient", any(|| async { (StatusCode::OK, "ok") }))
+            .route(
+                "/r5/$export-file/job/Patient",
+                any(|| async { (StatusCode::OK, "ok") }),
+            )
+            .layer(axum::middleware::from_fn(negotiate_content))
+    }
+
+    async fn send(
+        app: &Router,
+        method: Method,
+        uri: &str,
+        headers: &[(&str, HeaderValue)],
+    ) -> AxumResponse {
+        let mut req = Request::builder().method(method).uri(uri);
+        for (k, v) in headers {
+            req = req.header(*k, v.clone());
+        }
+        app.clone()
+            .oneshot(req.body(Body::empty()).expect("request"))
+            .await
+            .expect("oneshot")
+    }
+
+    #[tokio::test]
+    async fn negotiate_content_handles_format_query_and_export_ndjson() {
+        let app = test_router();
+
+        let dup_fmt = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?_format=json&_format=json",
+            &[],
+        )
+        .await;
+        assert_eq!(dup_fmt.status(), StatusCode::NOT_ACCEPTABLE);
+
+        let xml_fmt = send(&app, Method::GET, "/r5/Patient?_format=xml", &[]).await;
+        assert_eq!(xml_fmt.status(), StatusCode::NOT_ACCEPTABLE);
+
+        let valid_fmt = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?_format=application/fhir+json;charset=utf-8",
+            &[],
+        )
+        .await;
+        assert_eq!(valid_fmt.status(), StatusCode::OK);
+
+        let bad_charset = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?_format=application/fhir+json;charset=latin1",
+            &[],
+        )
+        .await;
+        assert_eq!(bad_charset.status(), StatusCode::NOT_ACCEPTABLE);
+
+        let bad_param = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?_format=application/fhir+json;badparam",
+            &[],
+        )
+        .await;
+        assert_eq!(bad_param.status(), StatusCode::NOT_ACCEPTABLE);
+
+        // Query string without `_format` falls through to `Accept` negotiation.
+        let html_accept = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?name=smith",
+            &[("accept", HeaderValue::from_static("text/html"))],
+        )
+        .await;
+        assert_eq!(html_accept.status(), StatusCode::NOT_ACCEPTABLE);
+
+        let json_accept = send(
+            &app,
+            Method::GET,
+            "/r5/Patient?name=smith",
+            &[("accept", HeaderValue::from_static("application/fhir+json"))],
+        )
+        .await;
+        assert_eq!(json_accept.status(), StatusCode::OK);
+
+        // Export NDJSON routes accept NDJSON formats/headers and refuse JSON.
+        let ndjson_fmt = send(
+            &app,
+            Method::GET,
+            "/r5/$export-file/job/Patient?_format=ndjson",
+            &[],
+        )
+        .await;
+        assert_eq!(ndjson_fmt.status(), StatusCode::OK);
+
+        let ndjson_accept = send(
+            &app,
+            Method::GET,
+            "/r5/$export-file/job/Patient",
+            &[(
+                "accept",
+                HeaderValue::from_static("application/fhir+ndjson"),
+            )],
+        )
+        .await;
+        assert_eq!(ndjson_accept.status(), StatusCode::OK);
+
+        let ndjson_wrong_fmt = send(
+            &app,
+            Method::GET,
+            "/r5/$export-file/job/Patient?_format=json",
+            &[],
+        )
+        .await;
+        assert_eq!(ndjson_wrong_fmt.status(), StatusCode::NOT_ACCEPTABLE);
+
+        let ndjson_wrong_accept = send(
+            &app,
+            Method::GET,
+            "/r5/$export-file/job/Patient",
+            &[("accept", HeaderValue::from_static("application/fhir+json"))],
+        )
+        .await;
+        assert_eq!(ndjson_wrong_accept.status(), StatusCode::NOT_ACCEPTABLE);
+
+        // POST/PUT require a supported UTF-8 Content-Type.
+        let missing_ct = send(&app, Method::POST, "/r5/Patient", &[]).await;
+        assert_eq!(missing_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+        let valid_put = send(
+            &app,
+            Method::PUT,
+            "/r5/Patient",
+            &[(
+                "content-type",
+                HeaderValue::from_static("application/fhir+json; charset=\"UTF-8\""),
+            )],
+        )
+        .await;
+        assert_eq!(valid_put.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn supported_format_validates_params_and_media_types() {
+        assert!(supported_format(
+            "application/fhir+json; charset=UTF-8",
+            false
+        ));
+        assert!(supported_format("application/fhir json", false));
+        assert!(supported_format(
+            "application/fhir+json; profile=http://example.org",
+            false
+        ));
+        assert!(!supported_format(
+            "application/fhir+json; charset=latin1",
+            false
+        ));
+        assert!(!supported_format("application/fhir+json; bare", false));
+        assert!(supported_format("application/x-ndjson", true));
+        assert!(!supported_format("application/fhir+json", true));
+    }
+
+    #[test]
+    fn check_accept_handles_malformed_weights_and_precedence() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_bytes(b"\xff\xfe").expect("raw bytes"),
+        );
+        assert_eq!(
+            check_accept(&h, false).unwrap_err().status(),
+            StatusCode::NOT_ACCEPTABLE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(header::ACCEPT, HeaderValue::from_static(" , "));
+        assert_eq!(
+            check_accept(&h, false).unwrap_err().status(),
+            StatusCode::NOT_ACCEPTABLE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static(", application/fhir+json;"),
+        );
+        assert!(check_accept(&h, false).is_ok());
+
+        let mut h = HeaderMap::new();
+        h.insert(header::ACCEPT, HeaderValue::from_static("json"));
+        assert_eq!(
+            check_accept(&h, false).unwrap_err().status(),
+            StatusCode::NOT_ACCEPTABLE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("application/fhir+json;q=abc"),
+        );
+        assert_eq!(
+            check_accept(&h, false).unwrap_err().status(),
+            StatusCode::NOT_ACCEPTABLE
+        );
+
+        for bad_q in ["1.5", "-0.1", "NaN"] {
+            let mut h = HeaderMap::new();
+            let val = format!("application/fhir+json;q={bad_q}");
+            h.insert(
+                header::ACCEPT,
+                HeaderValue::from_str(&val).expect("header value"),
+            );
+            assert_eq!(
+                check_accept(&h, false).unwrap_err().status(),
+                StatusCode::NOT_ACCEPTABLE,
+                "q={bad_q}"
+            );
+        }
+
+        // Wildcard specificity and q-value tie-breaking.
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("application/*;q=0.5, */*;q=0.8"),
+        );
+        assert!(check_accept(&h, false).is_ok());
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static(
+                "application/fhir+json;q=0, application/json;q=0, application/json+fhir;q=0, application/*;q=0.9",
+            ),
+        );
+        assert_eq!(
+            check_accept(&h, false).unwrap_err().status(),
+            StatusCode::NOT_ACCEPTABLE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("application/fhir+json;q=0.2, application/fhir+json;q=0.9"),
+        );
+        assert!(check_accept(&h, false).is_ok());
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("application/fhir+json;q=0.9, application/fhir+json;q=0.2"),
+        );
+        assert!(check_accept(&h, false).is_ok());
+    }
+
+    #[test]
+    fn check_content_type_rejects_duplicates_bad_bytes_and_charsets() {
+        assert_eq!(
+            check_content_type(&HeaderMap::new()).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.append(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/fhir+json"),
+        );
+        h.append(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        assert_eq!(
+            check_content_type(&h).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_bytes(b"\xff").expect("raw bytes"),
+        );
+        assert_eq!(
+            check_content_type(&h).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+        assert_eq!(
+            check_content_type(&h).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/fhir+json;"),
+        );
+        assert!(check_content_type(&h).is_ok());
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/fhir+json; utf-8"),
+        );
+        assert_eq!(
+            check_content_type(&h).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/fhir+json; charset=iso-8859-1"),
+        );
+        assert_eq!(
+            check_content_type(&h).unwrap_err().status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE
+        );
+
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/fhir+json; version=4.0"),
+        );
+        assert!(check_content_type(&h).is_ok());
+    }
+}

@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.15"
+version = "0.6.16"
 keywords = ["fhir", "healthcare", "sqlite", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
@@ -19,8 +19,8 @@ repository = "https://github.com/fhir-rust/fhir-rust/"
 rust-version = "1.98"
 
 [workspace.dependencies]
-fhir-sqlite-map = { path = "crates/fhir-sqlite-map", version = "0.6.15" }
-fhir-sqlite-gen = { path = "crates/fhir-sqlite-gen", version = "0.6.15" }
+fhir-sqlite-map = { path = "crates/fhir-sqlite-map", version = "0.6.16" }
+fhir-sqlite-gen = { path = "crates/fhir-sqlite-gen", version = "0.6.16" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"
@@ -39,7 +39,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 # whatever the host ships: the generated DDL depends on version-specific
 # behaviour, so the engine is pinned the same way doc/containers.md pins the
 # sqlite3 CLI. Sync API, so calls are wrapped in spawn_blocking.
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 tracing = "0.1"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

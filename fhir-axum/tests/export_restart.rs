@@ -253,7 +253,12 @@ fn extract_line(stdout: &str, key: &str) -> String {
     let prefix = format!("{key}=");
     stdout
         .lines()
-        .find_map(|line| line.strip_prefix(&prefix))
+        .find_map(|line| {
+            line.strip_prefix(&prefix).or_else(|| {
+                line.rsplit_once(" ... ")
+                    .and_then(|(_, rest)| rest.strip_prefix(&prefix))
+            })
+        })
         .unwrap_or_else(|| panic!("missing {key}= in child stdout:\n{stdout}"))
         .trim()
         .to_string()

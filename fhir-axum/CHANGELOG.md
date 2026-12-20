@@ -9,6 +9,24 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.6 — 2026-12-20
+
+- **Dependencies:** bumped `axa` from `0.25` to `0.26.1`, `snomed` from
+  `0.59.0` to `0.60.0`, dev-dependency `rusqlite` (`bundled`) from `0.43` to
+  `0.44`, and sibling path dependency floors (`fhir` `4.2.11`,
+  `fhir-sqlite-{map,store}` `0.6.16`, `fhir-postgresql-{map,store}` `0.6.12`),
+  and updated `Cargo.lock` (including `jiff` `1.1.1`; superseding Dependabot
+  PRs #180–#183).
+- **Tests:** folded stateless integration test suites (`config.rs`,
+  `terminology_identity.rs`) and `requests` into `tests/main.rs`. The eleven
+  `OnceLock`-initializing suites (`mount.rs` via `store::init` and the ten
+  `app::boot` binaries) remain separate because `STORES`, `VERIFIER`, and
+  `TERMINOLOGY` are process-lifetime `OnceLock`s. Fixed
+  `tests/export_restart.rs` parsing when libtest prints the `... ` prefix on
+  the same line as child `JOB_ID=` stdout under Rust `1.98`, and added unit
+  tests in `controllers::fhir::negotiation_tests` covering `SV2.3a` refusal and
+  precedence branches.
+
 ## 0.4.5 — 2026-12-16
 
 - **Fixed** (**F-174**, `SV2.3a`): enforced FHIR® HTTP content negotiation and

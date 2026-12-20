@@ -4,7 +4,7 @@
 //! Runs in its own integration test binary so the process-global `STORES` and
 //! `TERMINOLOGY` `OnceLock`s mount `/r3`, `/r4`, and `/r5` together with a
 //! synthetic RF2 Snapshot carrying an active `TEXT_DEFINITION` row, leaving
-//! `--test mod`'s unmounted `/r4` checks untouched.
+//! `--test main`'s unmounted `/r4` checks untouched.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

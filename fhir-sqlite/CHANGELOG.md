@@ -12,6 +12,12 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.16 — 2026-12-20
+
+- **Dependencies:** bumped `rusqlite` (`bundled`) from `0.43` to `0.44`
+  (superseding Dependabot PR #178) and updated `Cargo.lock` dependencies to
+  latest Rust `1.98`-compatible versions.
+
 ## 0.6.15 — 2026-12-16
 
 - **Fixed (`H5.4e`):** `SqliteStore`'s version check now lets
