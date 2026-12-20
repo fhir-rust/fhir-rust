@@ -12,20 +12,30 @@ dialect annex for what works. Nothing here speaks for a port.
 
 ## Update and verification — 2026-12-20
 
-Local, uncommitted/unpushed pending maintainer approval (`AGENTS.md`: ask before
-pushing/publishing).
+Published on 2026-12-20 from `cb16de4` (`f850189`, `41b6d5d`, `cb16de4`):
+`fhir-sqlite-map` 0.6.16, `fhir-sqlite-gen` 0.6.16, `fhir-sqlite-store`
+0.6.16, and `fhir-axum` 0.4.6 (`--locked`,
+`CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`), with SSH-signed tags
+[`fhir-sqlite-v0.6.16`](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-sqlite-v0.6.16)
+and
+[`fhir-axum-v0.4.6`](https://github.com/fhir-rust/fhir-rust/releases/tag/fhir-axum-v0.4.6)
+pushed to GitHub, GitLab, and CodeFloe (Codeberg failed with `Cannot find
+repository`), GitHub Releases created, `scripts/check-tags.sh` passing (`229`
+well-formed tags), and `scripts/check-published-match.sh --diff` matching
+`34/34` (`0` mismatched, `0` skipped).
 
 - [x] **Dependencies and lockfiles (`O10.11`, `W16.11`):** bumped `fhir-sqlite`
   to `0.6.16` (`rusqlite` `0.44` bundled) and `fhir-axum` to `0.4.6` (`axa`
   `0.26.1`, `snomed` `0.60.0`, dev `rusqlite` `0.44`, sibling path floors
   aligned). Updated `Cargo.lock` only across the other seven workspaces (`jiff`
-  `jiff` `1.1.1`, `rustls` `0.23.49` — kept at `0.23.48` in `fhir-mysql` and
+  `1.1.1`, `rustls` `0.23.49` — kept at `0.23.48` in `fhir-mysql` and
   `fhir-mariadb` because `0.23.49` deprecates `ClientConfig::builder()`, called
   in `src/ssl.rs`'s `#[cfg(test)]` mirror of `mysql_async` under `-D warnings`;
   migrate to `builder_with_provider()` on their next source bump — `aws-lc-rs`
   `1.20.0`, `tokio` `1.54.2`, etc.) so
   already-published source archives stay unchanged (`check-published-match.sh`:
-  30 matched, 0 mismatched, 4 skipped).
+  30 matched, 0 mismatched, 4 skipped pre-publish; 34 matched, 0 mismatched,
+  0 skipped post-publish).
 - [x] **Test organization and `SV2.3a` coverage (`fhir-axum`):** folded
   stateless suites (`config.rs`, `terminology_identity.rs`) and `requests` into
   `fhir-axum/tests/main.rs` (keeping `mount.rs` and the ten `app::boot`
@@ -53,9 +63,11 @@ pushing/publishing).
   (0 B cleaned), Private Vulnerability Reporting `enabled: true`, and 0 open
   Dependabot alerts. Triaged 23 unread `fhir-rust/fhir-rust` GitHub
   notifications (all Dependabot PRs) and 7 open Dependabot PRs (`#177`–`#183`),
-  all superseded by these updates; closing PRs and marking notifications done
-  awaits maintainer push/publish approval. PR `#142` remains open for owner
-  reply.
+  all superseded by these updates; after pushing `main`, Dependabot
+  auto-closed `#177`–`#180` and `#182` and updated `#181` (`axa 0.26.1 ->
+  0.27.0`) and `#183` (`snomed 0.60.0 -> 0.62.0`) to newer bumps (left open
+  alongside their two notifications). Marked the 21 handled Dependabot
+  notifications done. PR `#142` remains open for owner reply.
 - [x] **Specs, docs, agents, skills, `llms.*`, and website:** aligned
   PostgreSQL 19 floor (`spec/databases/01-scope.md`,
   `spec/post-quantum-cryptography/index.md`, `fhir-postgresql/tasks.md`,

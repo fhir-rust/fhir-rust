@@ -80,8 +80,10 @@ The port matrix remains the source for cross-engine comparisons.
 
 ## Where the repository stands
 
-Local unreleased bumps prepared on 2026-12-20: `fhir-sqlite` `0.6.16`
-(`rusqlite` `0.44`) and `fhir-axum` `0.4.6` (`axa` `0.26.1`, `snomed`
+The 2026-12-20 release published 4 crates across two signed units from
+`cb16de4` (`fhir-sqlite` `0.6.16` and `fhir-axum` `0.4.6`, with GitHub
+Releases and `34/34` `check-published-match.sh` parity): `fhir-sqlite`
+`0.6.16` (`rusqlite` `0.44`) and `fhir-axum` `0.4.6` (`axa` `0.26.1`, `snomed`
 `0.60.0`, `rusqlite` `0.44`, stateless integration suites folded into
 `tests/main.rs`), alongside `Cargo.lock` updates across the other seven
 workspaces (`O10.11`).

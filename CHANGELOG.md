@@ -22,7 +22,12 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
-## 2026-12-20 — dependency updates, `fhir-axum` test folding, docs/spec/site harmonization (unreleased)
+## 2026-12-20 — dependency updates, `fhir-axum` test folding, docs/spec/site harmonization
+
+Released 2026-12-20: `fhir-sqlite` 0.6.16 (`map`, `gen`, and `store`) and
+`fhir-axum` 0.4.6 (4 crates). Signed tags `fhir-sqlite-v0.6.16` and
+`fhir-axum-v0.4.6` point to `cb16de4`; `check-published-match.sh` verified
+34/34 published crates match source.
 
 - **`fhir-sqlite` 0.6.16:** bumped `rusqlite` (`bundled`) from `0.43` to
   `0.44` and updated `Cargo.lock` (superseding Dependabot PR #178).
