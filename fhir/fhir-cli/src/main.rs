@@ -2,16 +2,16 @@
 //!
 //! Generates seeded, reproducible, **random FHIR resources and message
 //! Bundles** that pass the [`fhir`] model's own validation, as JSON or NDJSON.
-//! The generation itself is the [`fhir_random`] library; this binary is its
+//! The generation itself is the [`fhir_fake`] library; this binary is its
 //! command line.
 //!
 //! ```sh
 //! cargo install fhir-cli               # installs the `fhir` binary
 //!
-//! fhir random Patient                  # one R5 Patient, pretty JSON
-//! fhir random -r r4 -n 100 -f ndjson   # 100 R4 resources of random types, NDJSON
-//! fhir random -s 42 Observation        # reproducible: seed 42 always gives this one
-//! fhir random --message --focus 2      # a message Bundle with two focus resources
+//! fhir fake Patient                  # one R5 Patient, pretty JSON
+//! fhir fake -r r4 -n 100 -f ndjson   # 100 R4 resources of random types, NDJSON
+//! fhir fake -s 42 Observation        # reproducible: seed 42 always gives this one
+//! fhir fake --message --focus 2      # a message Bundle with two focus resources
 //! fhir types -r r4                     # the resource types R4 defines
 //! fhir releases                        # the releases this build supports
 //! ```
@@ -28,7 +28,7 @@
 //! Every resource carries the HL7 `HTEST` ("test health data") security
 //! label and a `synthetic-random` tag in `meta`; text is built from nature
 //! words, never names. Valid structure does not make it clinically plausible —
-//! see the `fhir-random` documentation.
+//! see the `fhir-fake` documentation.
 //!
 //! ## Exit status
 //!
@@ -46,13 +46,13 @@
 #![warn(clippy::pedantic)]
 
 use std::io::{self, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use fhir_random::{Generator, Options, RandomRelease};
+use fhir_fake::{FakeRelease, Generator, Options};
 
-/// Generate random, valid FHIR® test data.
+/// Generate fake, valid FHIR® test data.
 ///
 /// Every resource passes the fhir crate's validation and is labelled as test
 /// data (meta.security HTEST). Structurally valid; not clinically plausible.
@@ -65,9 +65,9 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Generate random resources or message Bundles.
-    #[command(after_help = RANDOM_EXAMPLES)]
-    Random(RandomArgs),
+    /// Generate fake (random) resources or message Bundles.
+    #[command(after_help = FAKE_EXAMPLES)]
+    Fake(FakeArgs),
     /// List the resource types a release defines.
     Types {
         /// The FHIR release.
@@ -78,16 +78,16 @@ enum Command {
     Releases,
 }
 
-const RANDOM_EXAMPLES: &str = "\
+const FAKE_EXAMPLES: &str = "\
 Examples:
-  fhir random Patient                     one R5 Patient, pretty JSON
-  fhir random -n 3 Patient Observation    three, each a Patient or an Observation
-  fhir random -r r4 -n 1000 -f ndjson     a bulk-data style NDJSON file of R4
-  fhir random -s 42 --fill 0.9 Encounter  a densely populated, reproducible Encounter
-  fhir random --message --focus 2         a FHIR message Bundle";
+  fhir fake Patient                     one R5 Patient, pretty JSON
+  fhir fake -n 3 Patient Observation    three, each a Patient or an Observation
+  fhir fake -r r4 -n 1000 -f ndjson     a bulk-data style NDJSON file of R4
+  fhir fake -s 42 --fill 0.9 Encounter  a densely populated, reproducible Encounter
+  fhir fake --message --focus 2         a FHIR message Bundle";
 
 #[derive(Debug, Args)]
-struct RandomArgs {
+struct FakeArgs {
     /// Resource types to draw from (e.g. Patient Observation). Each item is a
     /// uniformly chosen one of them; with none, any type the release defines.
     #[arg(value_name = "TYPE")]
@@ -111,11 +111,11 @@ struct RandomArgs {
     fill: f64,
 
     /// Levels of nesting at which optional elements are still considered.
-    #[arg(long, default_value_t = Options::default().max_depth)]
+    #[arg(long, default_value_t = Options::default().max_depth, value_parser = parse_max_depth)]
     max_depth: usize,
 
     /// Most entries a repeating element gets.
-    #[arg(long, default_value_t = Options::default().max_repeat)]
+    #[arg(long, default_value_t = Options::default().max_repeat, value_parser = parse_max_repeat)]
     max_repeat: usize,
 
     /// Generate FHIR message Bundles (type "message") instead of resources.
@@ -124,7 +124,7 @@ struct RandomArgs {
     message: bool,
 
     /// Focus resources per message, when no TYPE is given.
-    #[arg(long, default_value_t = 1, requires = "message")]
+    #[arg(long, default_value_t = 1, requires = "message", value_parser = parse_focus)]
     focus: usize,
 
     /// Output format.
@@ -174,16 +174,13 @@ type Failure = Box<dyn std::error::Error>;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
-        Command::Random(args) => random(&args),
+        Command::Fake(args) => fake(&args),
         Command::Types { release } => types(release),
-        Command::Releases => {
-            releases();
-            Ok(())
-        }
+        Command::Releases => releases(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        // A reader that stops early (`fhir random -n 1000 | head`) is not an
+        // A reader that stops early (`fhir fake -n 1000 | head`) is not an
         // error: the user got what they asked for.
         Err(e) if is_broken_pipe(e.as_ref()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -234,8 +231,8 @@ macro_rules! with_release {
     }};
 }
 
-/// `fhir random`: pick the release, then run generically over it.
-fn random(args: &RandomArgs) -> Result<(), Failure> {
+/// `fhir fake`: pick the release, then run generically over it.
+fn fake(args: &FakeArgs) -> Result<(), Failure> {
     let seed = args.seed.unwrap_or_else(clock_seed);
     if args.seed.is_none() && !args.quiet {
         eprintln!("fhir: seed {seed} (pass --seed {seed} to reproduce)");
@@ -248,22 +245,65 @@ fn random(args: &RandomArgs) -> Result<(), Failure> {
 }
 
 /// Generate `args.count` items for release `R` and write them.
-fn generate<R: RandomRelease>(
-    args: &RandomArgs,
-    seed: u64,
-    options: Options,
-) -> Result<(), Failure> {
+fn generate<R: FakeRelease>(args: &FakeArgs, seed: u64, options: Options) -> Result<(), Failure> {
     let mut generator = Generator::<R>::with_options(seed, options);
     let types: Vec<&str> = args.types.iter().map(String::as_str).collect();
 
-    let sink: Box<dyn Write> = match &args.output {
-        Some(path) => {
-            Box::new(std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        }
-        None => Box::new(io::stdout().lock()),
-    };
-    let mut out = BufWriter::new(sink);
+    if let Some(path) = &args.output {
+        write_file(path, |out| emit(args, &mut generator, &types, out))
+    } else {
+        let mut out = BufWriter::new(io::stdout().lock());
+        emit(args, &mut generator, &types, &mut out)?;
+        out.flush()?;
+        Ok(())
+    }
+}
 
+/// Run `write` against `path` without harming what is there if it fails.
+///
+/// A regular or absent target is written beside itself and renamed into place
+/// on success. Anything else (`/dev/null`, a FIFO) is opened and written.
+fn write_file(
+    path: &Path,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let failed = |e: io::Error| format!("{}: {e}", path.display());
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+        let mut out = BufWriter::new(std::fs::File::create(path).map_err(failed)?);
+        write(&mut out)?;
+        out.flush()?;
+        return Ok(());
+    }
+    // Follow a symlink, so that its target is replaced and the link survives.
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut name = target.clone().into_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = PathBuf::from(name);
+    let file = std::fs::File::create_new(&temporary).map_err(failed)?;
+    let result = (|| {
+        let mut out = BufWriter::new(file);
+        write(&mut out)?;
+        out.flush()?;
+        if let Ok(existing) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&temporary, existing.permissions()).map_err(failed)?;
+        }
+        std::fs::rename(&temporary, &target).map_err(failed)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        // Best effort: the first error is the one worth reporting.
+        let _ = std::fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// Write the requested items to `out`.
+fn emit<R: FakeRelease>(
+    args: &FakeArgs,
+    generator: &mut Generator<R>,
+    types: &[&str],
+    mut out: &mut dyn Write,
+) -> Result<(), Failure> {
     // Arrays are opened and closed by hand so a large --count streams
     // instead of being collected in memory first.
     let array = args.count != 1 && args.format != Format::Ndjson;
@@ -275,10 +315,10 @@ fn generate<R: RandomRelease>(
             if types.is_empty() {
                 generator.message(args.focus)?
             } else {
-                generator.message_with(&types)?
+                generator.message_with(types)?
             }
         } else {
-            generator.one_of(&types)?
+            generator.one_of(types)?
         };
         if array && i > 0 {
             out.write_all(b",")?;
@@ -307,7 +347,6 @@ fn generate<R: RandomRelease>(
     if args.format != Format::Ndjson {
         out.write_all(b"\n")?;
     }
-    out.flush()?;
     Ok(())
 }
 
@@ -323,7 +362,8 @@ fn types(release: Release) -> Result<(), Failure> {
 }
 
 /// `fhir releases`: the compiled-in releases, one per line.
-fn releases() {
+fn releases() -> Result<(), Failure> {
+    let mut out = io::stdout().lock();
     for (name, label, compiled) in [
         ("r2", "DSTU2 1.0.2", cfg!(feature = "r2")),
         ("r3", "STU3 3.0.2", cfg!(feature = "r3")),
@@ -333,9 +373,10 @@ fn releases() {
         ("r6", "R6 6.0.0-ballot3 (draft)", cfg!(feature = "r6")),
     ] {
         if compiled {
-            println!("{name}\t{label}");
+            writeln!(out, "{name}\t{label}")?;
         }
     }
+    Ok(())
 }
 
 /// The error for a release this binary was built without.
@@ -360,6 +401,33 @@ fn clock_seed() -> u64 {
             u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or(0)
                 ^ u64::try_from(nanos >> 64).unwrap_or(0)
         })
+}
+
+/// The most each size option accepts. Far beyond any useful test instance,
+/// and low enough that a typing slip fails instead of exhausting memory.
+const MAX_DEPTH: usize = 16;
+const MAX_REPEAT: usize = Options::MAX_REPEAT;
+const MAX_FOCUS: usize = 1000;
+
+fn parse_max_depth(s: &str) -> Result<usize, String> {
+    parse_at_most(s, MAX_DEPTH)
+}
+
+fn parse_max_repeat(s: &str) -> Result<usize, String> {
+    parse_at_most(s, MAX_REPEAT)
+}
+
+fn parse_focus(s: &str) -> Result<usize, String> {
+    parse_at_most(s, MAX_FOCUS)
+}
+
+fn parse_at_most(s: &str, max: usize) -> Result<usize, String> {
+    let n: usize = s.parse().map_err(|e| format!("{e}"))?;
+    if n <= max {
+        Ok(n)
+    } else {
+        Err(format!("{n} is more than {max}"))
+    }
 }
 
 /// `--fill` must be a probability.
@@ -402,7 +470,7 @@ mod tests {
 
     #[test]
     fn focus_requires_message() {
-        assert!(Cli::try_parse_from(["fhir", "random", "--focus", "2"]).is_err());
-        assert!(Cli::try_parse_from(["fhir", "random", "--message", "--focus", "2"]).is_ok());
+        assert!(Cli::try_parse_from(["fhir", "fake", "--focus", "2"]).is_err());
+        assert!(Cli::try_parse_from(["fhir", "fake", "--message", "--focus", "2"]).is_ok());
     }
 }

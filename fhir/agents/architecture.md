@@ -73,8 +73,8 @@ conversion the compiler performs on your behalf cannot deliver one.
 fhir (root package)          library (the facade)
 ├── fhir-derive-macros       proc-macro crate: #[derive(Validate, FhirChoice, Builder)]
 ├── fhir-codegen             library + binary: the generator; publish = false
-├── fhir-random              seeded random resources that pass Validate
-└── fhir-cli                 the `fhir` binary (clap) over fhir-random
+├── fhir-fake              seeded random resources that pass Validate
+└── fhir-cli                 the `fhir` binary (clap) over fhir-fake
 ```
 
 The root package depends on `fhir-derive-macros` by path. `fhir-derive-macros` uses `syn`,

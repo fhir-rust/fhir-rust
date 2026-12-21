@@ -1,6 +1,6 @@
 [package]
 name = "fhir"
-version = "5.0.0"
+version = "5.0.1"
 edition = "2024"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fast Healthcare Interoperability Resources (FHIR®) data model for Rust: the complete FHIR R2-R6 resources, datatypes, and code systems as serde-serializable types, plus cross-release conversion and a spec-driven code generator. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -102,7 +102,7 @@ members = [
     "fhir-codegen",
     # Seeded random resources and messages that pass Validate, and the `fhir`
     # command-line tool that serves them.
-    "fhir-random",
+    "fhir-fake",
     "fhir-cli",
 ]
 # The fuzz crate needs nightly-only libfuzzer-sys, so it stays out of the

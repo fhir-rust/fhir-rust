@@ -1,8 +1,8 @@
 //! One random R5 `Patient`, printed as pretty FHIR JSON.
 //!
 //! ```sh
-//! cargo run -p fhir-random --example random_patient          # seed 1
-//! cargo run -p fhir-random --example random_patient -- 99    # another seed
+//! cargo run -p fhir-fake --example fake_patient          # seed 1
+//! cargo run -p fhir-fake --example fake_patient -- 99    # another seed
 //! ```
 //!
 //! The output passes `fhir`'s own validation, carries the HL7 `HTEST`
@@ -10,7 +10,7 @@
 //! data: names are nature words such as `SyntheticCedar`.
 
 use fhir::r5::R5;
-use fhir_random::Generator;
+use fhir_fake::Generator;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The seed is the whole story: the same seed prints the same Patient.

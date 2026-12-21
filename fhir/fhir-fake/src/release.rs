@@ -1,7 +1,7 @@
 //! Which FHIR® releases the generator can draw for, and what it needs from each.
 //!
 //! Every release crate already implements [`fhir::release::Release`], which
-//! supplies its `meta` table and its `Resource` enum. [`RandomRelease`] adds
+//! supplies its `meta` table and its `Resource` enum. [`FakeRelease`] adds
 //! the three things generation needs on top:
 //!
 //! - the concrete resource types (from the generated tables, `src/tables/`),
@@ -28,14 +28,14 @@ mod private {
 ///
 /// ```
 /// use fhir::r5::R5;
-/// use fhir_random::{Generator, RandomRelease};
+/// use fhir_fake::{Generator, FakeRelease};
 ///
 /// assert!(R5::resource_types().contains(&"Patient"));
 /// let mut generator = Generator::<R5>::new(1);
 /// let patient = generator.resource("Patient").unwrap();
 /// # let _ = patient;
 /// ```
-pub trait RandomRelease: Release + private::Sealed + Sized {
+pub trait FakeRelease: Release + private::Sealed + Sized {
     /// The coding system for the HL7 v3 `ActReason` code `HTEST` ("test health
     /// data"), which every generated resource carries in `meta.security`.
     ///
@@ -58,7 +58,7 @@ pub trait RandomRelease: Release + private::Sealed + Sized {
     ///
     /// ```
     /// use fhir::r5::R5;
-    /// use fhir_random::RandomRelease;
+    /// use fhir_fake::FakeRelease;
     ///
     /// let codes = R5::codes("http://hl7.org/fhir/ValueSet/administrative-gender|5.0.0").unwrap();
     /// assert_eq!(codes, ["male", "female", "other", "unknown"]);
@@ -83,14 +83,14 @@ pub trait RandomRelease: Release + private::Sealed + Sized {
     fn validate(resource: &Self::Resource) -> Vec<ValidationIssue>;
 }
 
-/// Implement [`RandomRelease`] for one release, behind its feature.
+/// Implement [`FakeRelease`] for one release, behind its feature.
 macro_rules! random_release {
     ($feature:literal, $module:ident, $marker:ident, $act_reason:literal) => {
         #[cfg(feature = $feature)]
         impl private::Sealed for fhir::$module::$marker {}
 
         #[cfg(feature = $feature)]
-        impl RandomRelease for fhir::$module::$marker {
+        impl FakeRelease for fhir::$module::$marker {
             const ACT_REASON_SYSTEM: &'static str = $act_reason;
 
             fn resource_types() -> &'static [&'static str] {

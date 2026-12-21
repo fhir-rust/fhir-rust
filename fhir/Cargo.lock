@@ -460,7 +460,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "fhir-codegen",
  "fhir-core",
@@ -483,11 +483,11 @@ dependencies = [
 
 [[package]]
 name = "fhir-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "fhir",
- "fhir-random",
+ "fhir-fake",
  "serde",
  "serde_json",
 ]
@@ -528,6 +528,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "fhir-fake"
+version = "0.1.0"
+dependencies = [
+ "fhir",
+ "rand_chacha",
+ "serde_json",
 ]
 
 [[package]]
@@ -629,15 +638,6 @@ version = "0.0.6"
 [[package]]
 name = "fhir-r9"
 version = "0.0.6"
-
-[[package]]
-name = "fhir-random"
-version = "0.1.0"
-dependencies = [
- "fhir",
- "rand_chacha",
- "serde_json",
-]
 
 [[package]]
 name = "find-msvc-tools"

@@ -22,6 +22,12 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-21 — `fhir-random` renamed `fhir-fake`; `fhir fake`
+
+- **Breaking:** crate `fhir-random` is now `fhir-fake` (0.1.0), and the
+  command `fhir random` is now `fhir fake` (`fhir-cli` 0.2.0). `fhir`
+  5.0.1 carries the updated README.
+
 ## 2026-12-21 — `fhir` 5.0.0: `fhir-codegen` extracted; `fhir-random` and the `fhir` CLI
 
 Released 2026-12-21: `fhir` 5.0.0, `fhir-r2`/`r3`/`r4`/`r4b` 4.2.7,

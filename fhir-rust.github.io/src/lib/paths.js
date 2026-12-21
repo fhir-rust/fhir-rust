@@ -94,9 +94,9 @@ export function routeFor(path) {
 			return '/model/spec/';
 		case 'fhir/spec/README.md':
 			return '/model/spec/about/';
-		// The model's companions: random test data, and the `fhir` command.
-		case 'fhir/fhir-random/README.md':
-			return '/model/random/';
+		// The model's companions: fake test data, and the `fhir` command.
+		case 'fhir/fhir-fake/README.md':
+			return '/model/fake/';
 		case 'fhir/fhir-cli/README.md':
 			return '/model/cli/';
 		// The HTTP surface and the shared persistence core.

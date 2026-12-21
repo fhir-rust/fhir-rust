@@ -3,7 +3,7 @@
 Goal: a production-grade, spec-driven Rust monorepo for the HL7® FHIR®
 standard — the `fhir/` model family, six `fhir-<engine>/` database ports
 governed by one normative core, `fhir-store/` (shared library), and
-`fhir-axum/` (HTTP surface); 34 crates on crates.io — professionalized for
+`fhir-axum/` (HTTP surface); published on crates.io — professionalized for
 its real audience: healthcare professionals and the engineers who serve them,
 worldwide, in settings where a wrong claim has clinical cost.
 

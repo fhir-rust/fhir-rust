@@ -10,6 +10,23 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## `fhir-fake` rename and review of the 5.0.0 work — 2026-12-21
+
+Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
+
+- [x] Renamed `fhir-random` to `fhir-fake` and `fhir random` to `fhir fake`
+  (`fhir-cli` 0.2.0, `fhir` 5.0.1). The installed `fhir` runs it.
+- [x] Fixed nine review findings in the CLI, the generator, `bin/ci-local`,
+  the MSRV job, `check-tags.sh` and stale crate counts (`fhir/CHANGELOG.md`).
+- [x] `fhir-axum` 0.4.8: `main`'s CI was red because 0.4.7's changelog entry
+  was committed after publishing.
+- [x] Live suites, local: PostgreSQL 19 173 passed; MySQL 8.4 211 (1 ignored);
+  MariaDB 11.4 209 (1 ignored); Oracle Free 23 200; Azure SQL Edge 188, on
+  port 11444 because an SSH tunnel holds 11433. No failures.
+- [ ] **Owner:** publish `fhir` 5.0.1, `fhir-fake` 0.1.0, `fhir-cli` 0.2.0 and
+  `fhir-axum` 0.4.8, in that order; decide whether to yank `fhir-random`
+  0.1.0 and `fhir-cli` 0.1.0.
+
 ## Update and verification — 2026-12-20
 
 Published on 2026-12-20 from `cb16de4` (`f850189`, `41b6d5d`, `cb16de4`):
@@ -82,7 +99,7 @@ well-formed tags), and `scripts/check-published-match.sh --diff` matching
   SHAs, added Schema.org JSON-LD (`WebSite`, `SoftwareSourceCode`,
   `TechArticle`, `BreadcrumbList`, `FAQPage`), and added per-locale split
   search index (`/search-index/en.json`).
-- [ ] **Not re-run in full locally (`AGENTS.md` rule 5):** the five
+- [x] **Run in full 2026-12-21 (above). Not run on 2026-12-20:** the five
   server-engine full live test suites (`fhir-postgresql`, `fhir-mysql`,
   `fhir-mariadb`, `fhir-mssql`, `fhir-oracle`) had lockfile-only changes and
   were not re-run in full locally (`fhir-axum`'s `pg_backend` test did pass

@@ -1,7 +1,7 @@
 //! Random R4 Observations as NDJSON — the FHIR Bulk Data file format.
 //!
 //! ```sh
-//! cargo run -p fhir-random --features r4 --example r4_observations > obs.ndjson
+//! cargo run -p fhir-fake --features r4 --example r4_observations > obs.ndjson
 //! ```
 //!
 //! Each line is one complete resource, the shape `$export` produces and most
@@ -11,7 +11,7 @@
 use std::io::Write as _;
 
 use fhir::r4::R4;
-use fhir_random::Generator;
+use fhir_fake::Generator;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = Generator::<R4>::new(4);

@@ -73,9 +73,9 @@ fhir-codegen/src/     # the generator; publish = false (its inputs never ship)
   lib.rs, *.rs        # the release-parameterized generator (spec JSON -> Rust)
   main.rs             # thin binary: cargo run -p fhir-codegen -- <release>
   r5/parse/           # legacy R5-only generator + splicing generators
-  random_tables_gen.rs # emits fhir-random/src/tables/<release>.rs (--random-tables)
+  fake_tables_gen.rs # emits fhir-fake/src/tables/<release>.rs (--fake-tables)
 
-fhir-random/src/      # seeded random resources/messages that pass Validate
+fhir-fake/src/      # seeded random resources/messages that pass Validate
   generator.rs        # the meta-table walk; tables/ is generated, never hand-edit
 fhir-cli/src/main.rs  # the `fhir` command (clap): random, types, releases
 

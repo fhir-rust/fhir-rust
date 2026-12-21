@@ -40,8 +40,8 @@ This is a workspace, not a single crate:
 | `fhir-r1`, `fhir-r7` … `fhir-r10` | Name reservations at `0.0.1`. No such specifications exist (or, for R1/DSTU1, none is modelled); they contain no model |
 | `fhir-derive-macros` | `#[derive(Validate)]`, `Builder`, `FhirChoice` |
 | `fhir-codegen` | The generator and its binary (`cargo run -p fhir-codegen -- r4`). `publish = false`: it reads `doc/fhir-specifications/`, which no package ships |
-| `fhir-random` | Seeded random resources and message Bundles that pass `Validate`. Its `src/tables/` are generated: `cargo run -p fhir-codegen -- r4 --random-tables` |
-| `fhir-cli` | The `fhir` command (clap): `fhir random`, `fhir types`, `fhir releases` |
+| `fhir-fake` | Seeded random resources and message Bundles that pass `Validate`. Its `src/tables/` are generated: `cargo run -p fhir-codegen -- r4 --fake-tables` |
+| `fhir-cli` | The `fhir` command (clap): `fhir fake`, `fhir types`, `fhir releases` |
 
 The models are separate crates so that compiling all of them is several
 `rustc` processes rather than one: peak memory is the largest crate, not the

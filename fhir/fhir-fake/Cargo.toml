@@ -1,14 +1,14 @@
 [package]
-name = "fhir-random"
+name = "fhir-fake"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
-description = "Seeded, reproducible random FHIR® resources and message Bundles that pass the fhir crate's own validation — structurally valid synthetic test data, not clinically plausible records. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
+description = "Fake data for FHIR®: seeded, reproducible random FHIR resources and message Bundles that pass the fhir crate's own validation — structurally valid synthetic test data, not clinically plausible records. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
 repository = "https://github.com/fhir-rust/fhir-rust/"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
-keywords = ["fhir", "hl7", "healthcare", "testing", "random"]
+keywords = ["fhir", "hl7", "healthcare", "testing", "fake"]
 categories = ["development-tools::testing", "science"]
 include = ["/src/**", "/examples/**", "/README.md", "/LICENSE.md"]
 
@@ -43,7 +43,7 @@ serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_r
 unsafe_code = "forbid"
 
 [[example]]
-name = "random_patient"
+name = "fake_patient"
 required-features = ["r5"]
 
 [[example]]

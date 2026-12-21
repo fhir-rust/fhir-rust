@@ -35,7 +35,7 @@ use serde_json::{Map, Value, json};
 
 use crate::primitive::{self, Context, EXAMPLE_BASE};
 use crate::rng::Rng;
-use crate::{Error, Options, RandomRelease};
+use crate::{Error, FakeRelease, Options};
 
 /// Elements never generated, at any depth.
 ///
@@ -66,7 +66,7 @@ const UCUM: &str = "http://unitsofmeasure.org";
 
 /// The `meta.tag` system marking a resource as made by this crate. An
 /// identifier, not a promise that the URL resolves.
-pub const SYNTHETIC_TAG_SYSTEM: &str = "https://fhir-rust.github.io/fhir-random/synthetic";
+pub const SYNTHETIC_TAG_SYSTEM: &str = "https://fhir-rust.github.io/fhir-fake/synthetic";
 
 /// The `meta.tag` code marking a resource as made by this crate.
 pub const SYNTHETIC_TAG_CODE: &str = "synthetic-random";
@@ -84,7 +84,7 @@ const HARD_DEPTH_MARGIN: usize = 8;
 /// ```
 /// use fhir::r5::R5;
 /// use fhir::r5::resources::Resource;
-/// use fhir_random::Generator;
+/// use fhir_fake::Generator;
 ///
 /// let mut generator = Generator::<R5>::new(2026);
 /// let patient = generator.resource("Patient")?;
@@ -93,14 +93,14 @@ const HARD_DEPTH_MARGIN: usize = 8;
 /// // Every resource is marked as test data, with the HL7 security label for it.
 /// let json = serde_json::to_value(&patient).unwrap();
 /// assert_eq!(json["meta"]["security"][0]["code"], "HTEST");
-/// # Ok::<(), fhir_random::Error>(())
+/// # Ok::<(), fhir_fake::Error>(())
 /// ```
 ///
 /// A generator is a stream: each call advances it, so the n-th value depends on
 /// everything drawn before it. Two generators with the same seed and
 /// [`Options`] produce the same sequence for the same calls.
 #[derive(Debug, Clone)]
-pub struct Generator<R: RandomRelease> {
+pub struct Generator<R: FakeRelease> {
     rng: Rng,
     options: Options,
     /// Content-reference targets and datatypes being expanded, innermost last;
@@ -120,7 +120,7 @@ enum Kind {
     Datatype(&'static str, &'static TypeRef),
 }
 
-impl<R: RandomRelease> Generator<R> {
+impl<R: FakeRelease> Generator<R> {
     /// A generator seeded with `seed`, using [`Options::default`].
     #[must_use]
     pub fn new(seed: u64) -> Self {
@@ -185,8 +185,13 @@ impl<R: RandomRelease> Generator<R> {
     ///
     /// # Errors
     ///
-    /// As [`resource`](Self::resource).
+    /// [`Error::UnknownResourceType`] if any listed name is unknown, whether
+    /// or not it would have been the one chosen; otherwise as
+    /// [`resource`](Self::resource).
     pub fn one_of(&mut self, resource_types: &[&str]) -> Result<R::Resource, Error> {
+        for name in resource_types {
+            Self::lookup(name)?;
+        }
         match self.rng.pick(resource_types) {
             Some(name) => self.resource(name),
             None => self.any_resource(),
@@ -201,14 +206,14 @@ impl<R: RandomRelease> Generator<R> {
     ///
     /// As [`message_with`](Self::message_with).
     pub fn message(&mut self, focus: usize) -> Result<R::Resource, Error> {
-        let types: Vec<&'static str> = (0..focus)
-            .map(|_| {
-                self.rng
-                    .pick(R::resource_types())
-                    .copied()
-                    .unwrap_or("Patient")
-            })
+        // A message does not focus on its own envelope.
+        let candidates: Vec<&'static str> = R::resource_types()
+            .iter()
+            .copied()
             .filter(|t| !matches!(*t, "Bundle" | "MessageHeader"))
+            .collect();
+        let types: Vec<&'static str> = (0..focus)
+            .map(|_| self.rng.pick(&candidates).copied().unwrap_or("Patient"))
             .collect();
         self.message_with(&types)
     }
@@ -356,7 +361,7 @@ impl<R: RandomRelease> Generator<R> {
             "tag": [{
                 "system": SYNTHETIC_TAG_SYSTEM,
                 "code": SYNTHETIC_TAG_CODE,
-                "display": "Randomly generated synthetic data (fhir-random)",
+                "display": "Randomly generated synthetic data (fhir-fake)",
             }],
         })
     }
@@ -395,7 +400,9 @@ impl<R: RandomRelease> Generator<R> {
     /// could not be produced (so an optional ancestor must be left out
     /// instead, or the draw abandoned).
     fn object(&mut self, path: &'static str, depth: usize) -> Option<Map<String, Value>> {
-        if depth > self.options.max_depth + HARD_DEPTH_MARGIN {
+        // A limit too large to add the margin to is one no depth can pass.
+        let limit = self.options.max_depth.checked_add(HARD_DEPTH_MARGIN);
+        if limit.is_some_and(|limit| depth > limit) {
             return None;
         }
         let root = depth == 0;
@@ -544,7 +551,10 @@ impl<R: RandomRelease> Generator<R> {
                 Err(_) => u64::MAX,
             },
         };
-        let wanted = u64::try_from(self.options.max_repeat).unwrap_or(u64::MAX);
+        // The field is public, so the limit is applied here as well as in the
+        // setter.
+        let limit = self.options.max_repeat.min(Options::MAX_REPEAT);
+        let wanted = u64::try_from(limit).unwrap_or(u64::MAX);
         let hi = wanted.max(lo).min(cap.max(lo));
         usize::try_from(self.rng.between(lo, hi)).unwrap_or(1)
     }
@@ -782,7 +792,7 @@ mod tests {
 
     /// `repeat` treats a `max` that is neither `*` nor a count as unbounded;
     /// this proves no compiled-in table contains one.
-    fn max_is_a_count_or_star<R: RandomRelease>() {
+    fn max_is_a_count_or_star<R: FakeRelease>() {
         for element in R::elements() {
             assert!(
                 element.max == "*" || element.max.parse::<u64>().is_ok(),

@@ -1,10 +1,10 @@
 [package]
 name = "fhir-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
-description = "The `fhir` command-line tool: seeded random FHIR® resources and message Bundles, validated against the fhir crate's model, as JSON or NDJSON. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
+description = "The `fhir` command-line tool: seeded fake (random) FHIR® resources and message Bundles, validated against the fhir crate's model, as JSON or NDJSON. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
 repository = "https://github.com/fhir-rust/fhir-rust/"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
@@ -22,17 +22,17 @@ path = "src/main.rs"
 # unlike the libraries, where you compile only what you use. `r6` is a ballot
 # draft and stays opt-in, as everywhere else in the family.
 default = ["r2", "r3", "r4", "r4b", "r5"]
-r2 = ["fhir/r2", "fhir-random/r2"]
-r3 = ["fhir/r3", "fhir-random/r3"]
-r4 = ["fhir/r4", "fhir-random/r4"]
-r4b = ["fhir/r4b", "fhir-random/r4b"]
-r5 = ["fhir/r5", "fhir-random/r5"]
-r6 = ["fhir/r6", "fhir-random/r6"]
+r2 = ["fhir/r2", "fhir-fake/r2"]
+r3 = ["fhir/r3", "fhir-fake/r3"]
+r4 = ["fhir/r4", "fhir-fake/r4"]
+r4b = ["fhir/r4b", "fhir-fake/r4b"]
+r5 = ["fhir/r5", "fhir-fake/r5"]
+r6 = ["fhir/r6", "fhir-fake/r6"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] } # Argument parsing, help and errors.
 fhir = { path = "..", version = "5.0.0", default-features = false }
-fhir-random = { path = "../fhir-random", version = "0.1.0", default-features = false }
+fhir-fake = { path = "../fhir-fake", version = "0.1.0", default-features = false }
 serde = { version = "~1.0.230" }
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 

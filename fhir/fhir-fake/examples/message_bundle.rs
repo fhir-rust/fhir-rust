@@ -1,7 +1,7 @@
 //! A FHIR message: a `Bundle` of `type: message`, header first.
 //!
 //! ```sh
-//! cargo run -p fhir-random --example message_bundle
+//! cargo run -p fhir-fake --example message_bundle
 //! ```
 //!
 //! FHIR messaging packs a `MessageHeader` and the resources it is about (its
@@ -9,7 +9,7 @@
 //! with random focus types, and shows how the header points at its focus.
 
 use fhir::r5::R5;
-use fhir_random::Generator;
+use fhir_fake::Generator;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = Generator::<R5>::new(5);

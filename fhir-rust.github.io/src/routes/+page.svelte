@@ -120,12 +120,12 @@
 				The complete HL7 FHIR data model as Rust types — five releases (R2–R6) as separate
 				crates, generated from the official specification, with validation, builders, choice
 				enums, an XML bridge, a REST client, and cross-release conversion with a loss report.
-				Plus seeded random test data that passes validation, from Rust or the <code>fhir</code>
+				Plus seeded fake test data that passes validation, from Rust or the <code>fhir</code>
 				command.
 			</p>
 			<p class="card-links">
 				<a href="/model/">Overview</a> · <a href="/model/spec/">Specification</a> ·
-				<a href="/examples/">Examples</a> · <a href="/model/random/">Random data</a> ·
+				<a href="/examples/">Examples</a> · <a href="/model/fake/">Fake data</a> ·
 				<a href="/model/cli/">CLI</a>
 			</p>
 		</Card>
@@ -278,11 +278,11 @@
 	<SectionHeading
 		heading="On crates.io, and in one repository"
 		eyebrow="Use it"
-		subtitle="All 34 publishable crates across all four families are on crates.io."
+		subtitle="Crates from all four families are on crates.io."
 	/>
 	<p>
 		The model is <code>fhir = "4"</code> — five releases behind cargo features, <code>r5</code> on
-		by default. All 34 publishable crates — model, persistence core, six database ports, and
+		by default. The publishable crates — model, persistence core, six database ports, and
 		<code>fhir-axum</code> — are published from
 		<a href={REPOSITORY}>the fhir-rust repository</a>, each at the conformance level the matrix
 		states.
