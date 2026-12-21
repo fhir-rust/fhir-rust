@@ -9,6 +9,12 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.7 — 2026-12-21
+
+- **Dependencies:** dev-dependency `fhir` from `4.2.11` to `5.0.0` (the
+  generator left the library; no API this crate used changed). No change to
+  the crate's own code.
+
 ## 0.4.6 — 2026-12-20
 
 - **Dependencies:** bumped `axa` from `0.25` to `0.26.1`, `snomed` from

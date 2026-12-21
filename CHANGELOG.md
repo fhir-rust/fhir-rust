@@ -22,6 +22,23 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-21 — `fhir` 5.0.0: `fhir-codegen` extracted; `fhir-random` and the `fhir` CLI
+
+Released 2026-12-21: `fhir` 5.0.0, `fhir-r2`/`r3`/`r4`/`r4b` 4.2.7,
+`fhir-r5`/`r6` 4.2.8, `fhir-r7`/`r8`/`r9` 0.0.6, the new crates `fhir-random`
+0.1.0 and `fhir-cli` 0.1.0 (binary `fhir`), and `fhir-axum` 0.4.7 (14 crates).
+Signed tags point to `9844e77`. See [`fhir/CHANGELOG.md`](fhir/CHANGELOG.md).
+
+- **Breaking (`fhir` 5.0.0):** `fhir::codegen`, `fhir::r5::parse`,
+  `DEFINITIONS_DIR` and `SourceCodeString` moved to the unpublished workspace
+  crate `fhir-codegen`; the model is unchanged.
+- **New:** `fhir-random` — seeded, reproducible random resources and message
+  Bundles for R2–R6, each validated and labelled `HTEST`; `fhir-cli` — `fhir
+  random`, `fhir types`, `fhir releases`.
+- **Fixed (`fhir-r5` 4.2.8):** two `0..*` lists that refused valid JSON
+  omitting them, found by the generator.
+- **Site:** new pages `/model/random/` and `/model/cli/`.
+
 ## 2026-12-20 — dependency updates, `fhir-axum` test folding, docs/spec/site harmonization
 
 Released 2026-12-20: `fhir-sqlite` 0.6.16 (`map`, `gen`, and `store`) and
