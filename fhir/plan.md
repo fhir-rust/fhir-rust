@@ -82,7 +82,7 @@ Tracked as discrete tasks in [`tasks.md`](tasks.md); the plan-level view:
    breaking changes are majors, batched, with migration notes. (The old
    "breaking changes are batched per minor since the crate is pre-1.0" is
    history.)
-3. **Generator-first.** Mass model changes are made in `src/codegen/` and
+3. **Generator-first.** Mass model changes are made in `fhir-codegen/src/` and
    regenerated — `fhir-r2/-3/-4/-6/src` are generated trees;
    `fhir-r5/src` is hand-documented, protected by `tests/r5_drift.rs`
    (generate-and-compare with a sanctioned-differences table), and must never

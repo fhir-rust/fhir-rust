@@ -2,7 +2,7 @@
 //! them (model R6.15). The documents are read with `quick_xml` directly, not
 //! with this repository's reader, and the order comes from the specification.
 
-use fhir::codegen::spec::ElementDefinition;
+use fhir_codegen::spec::ElementDefinition;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
@@ -121,7 +121,7 @@ macro_rules! release_test {
             use fhir::$module::resources::Resource;
 
             crate::common::with_large_stack(|| {
-                let spec = Spec::load(fhir::codegen::Version::$version);
+                let spec = Spec::load(fhir_codegen::Version::$version);
                 let mut failures = std::collections::BTreeSet::new();
                 for name in &spec.resources {
                     for round in 0..spec.rounds(name) {
@@ -163,7 +163,7 @@ fn a_resource_held_as_json_keeps_the_order() {
     });
     let xml = fhir::r5::xml::to_xml(&json, "Observation");
 
-    let spec = Spec::load(fhir::codegen::Version::R5);
+    let spec = Spec::load(fhir_codegen::Version::R5);
     let mut failures = Vec::new();
     check(
         &spec,
@@ -200,7 +200,7 @@ fn embedded_resources_and_primitive_extensions_keep_the_order() {
     .expect("bundle");
     let xml = fhir::r5::xml::to_xml(&bundle, "Bundle");
 
-    let spec = Spec::load(fhir::codegen::Version::R5);
+    let spec = Spec::load(fhir_codegen::Version::R5);
     let mut failures = Vec::new();
     check(&spec, &tree(&xml), "Bundle", "Bundle", &mut failures);
     assert!(failures.is_empty(), "{failures:?}\n{xml}");

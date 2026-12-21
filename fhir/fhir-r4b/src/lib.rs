@@ -12,8 +12,8 @@
 //!   [`Validate`](crate::validate::Validate) trait.
 //!
 //! Unlike [`crate::r5`], every model module here is **generated** from the
-//! official R4B definition JSON by [`crate::codegen`]; regenerate with
-//! `cargo run -- r4b` rather than editing `fhir-r4b/src/types` or `fhir-r4b/src/resources`
+//! official R4B definition JSON by the repository's `fhir-codegen` generator; regenerate with
+//! `cargo run -p fhir-codegen -- r4b` rather than editing `fhir-r4b/src/types` or `fhir-r4b/src/resources`
 //! by hand.
 //!
 //! # R4B is not R5

@@ -903,24 +903,21 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "4.2.11"
+version = "5.0.0"
 dependencies = [
- "convert_case",
  "fhir-core",
  "fhir-derive-macros",
  "fhir-r3",
  "fhir-r4",
  "fhir-r5",
- "indoc",
  "serde",
  "serde_json",
- "serde_with",
  "vec1",
 ]
 
 [[package]]
 name = "fhir-axum"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "async-trait",
  "axa",
@@ -1010,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1022,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.2.6"
+version = "4.2.7"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1034,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.2.7"
+version = "4.2.8"
 dependencies = [
  "convert_case",
  "fhir-core",
@@ -1545,15 +1542,6 @@ dependencies = [
  "hashbrown 0.17.2",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "indoc"
-version = "2.0.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]

@@ -1,8 +1,8 @@
 //! # FHIR® for Rust
 //!
-//! `fhir` is a Rust implementation of the **HL7® FHIR®** data model, together
-//! with a code generator that produces it from the official FHIR specification
-//! JSON files. Five releases are modelled: **R5** (5.0.0) under [`r5`],
+//! `fhir` is a Rust implementation of the **HL7® FHIR®** data model, generated
+//! from the official FHIR specification JSON files by the repository's
+//! `fhir-codegen` tool (not part of this crate). Five releases are modelled: **R5** (5.0.0) under [`r5`],
 //! **R4** (4.0.1) under [`r4`], **R3** (3.0.2, also called STU3) under
 //! [`r3`], **R2** (1.0.2, also called DSTU2) under `r2`, and the **R6**
 //! ballot draft (6.0.0-ballot3) under `r6`.
@@ -23,8 +23,6 @@
 //!   resource whose type you do not know ahead of time.
 //! - **Lightweight validation** via the [`Validate`](validate::Validate) trait
 //!   and `#[derive(Validate)]`.
-//! - **A code generator** under [`codegen`] that reads the specification JSON
-//!   for a release and emits its Rust model.
 //!
 //! ## Trademarks
 //!
@@ -257,7 +255,6 @@
 //! - [`coded`], [`builder`], [`meta`], [`temporal`], [`summary`] — the machinery each release binds to its own types.
 //! - [`release`] — the [`Release`](release::Release) trait, for code generic over a release.
 //! - [`client`] — the async REST client (feature `client`).
-//! - [`codegen`] — the generator that turns specification JSON into a release model.
 
 // Enable Clippy's pedantic lint group across the whole crate.
 // A data model has no business dereferencing raw pointers (spec R13.14).
@@ -272,10 +269,9 @@
 // would harm readability without adding value, so allow these doc lints.
 #![allow(clippy::doc_markdown)]
 #![allow(clippy::doc_link_with_quotes)]
-// The generated/parse modules deliberately glob-import their sibling namespace
-// (`use crate::r5::parse::…::*;`) as a convenience; keep that pattern.
+// Glob imports of a sibling namespace are a deliberate convenience here.
 #![allow(clippy::wildcard_imports)]
-// These fire only on the work-in-progress code-generator helpers (which unwrap
+// These fired on the code-generator helpers that lived here until 5.0 (which unwrap
 // freely and return owned values). Documenting every panic/`Result`/`#[must_use]`
 // on WIP internals is premature churn; revisit once the generator API stabilizes.
 #![allow(clippy::must_use_candidate)]
@@ -320,21 +316,9 @@ pub mod prelude;
 #[cfg(feature = "r6")]
 pub use ::fhir_r6 as r6;
 
+/// The FHIR Release 5 (5.0.0) model (feature `r5`).
 #[cfg(feature = "r5")]
-pub mod r5 {
-    //! The FHIR R5 model (feature `r5`).
-    //!
-    //! The model itself lives in the `fhir-r5` crate and is re-exported here
-    //! wholesale, so `fhir::r5::types::Patient` is unchanged. `parse` stays
-    //! in this crate: it is work-in-progress generator machinery that reads
-    //! this repository's specification files through
-    //! [`DEFINITIONS_DIR`](crate::DEFINITIONS_DIR), which a published model
-    //! crate has no business carrying.
-    pub use ::fhir_r5::*;
-
-    /// Work-in-progress helpers that parse the FHIR specification.
-    pub mod parse;
-}
+pub use ::fhir_r5 as r5;
 
 /// The FHIR Release 4 (4.0.1) model (feature `r4`).
 #[cfg(feature = "r4")]
@@ -396,24 +380,3 @@ pub use ::fhir_core::release;
 
 /// Converting a resource between releases, with an explicit loss report.
 pub mod convert;
-
-/// The spec-JSON to Rust code generator, parameterized by FHIR release.
-pub mod codegen;
-
-/// Absolute path to the directory holding the FHIR R5 specification JSON files
-/// that ship with this crate.
-///
-/// This names R5 specifically, for the R5-only code that predates multi-release
-/// support. For a directory chosen by release, use
-/// [`Version::definitions_dir`](codegen::Version::definitions_dir).
-pub static DEFINITIONS_DIR: std::sync::LazyLock<std::path::PathBuf> =
-    std::sync::LazyLock::new(|| {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("doc")
-            .join("fhir-specifications")
-            .join("r5")
-            .join("fhir-definitions-json")
-    });
-
-/// Literate programming: a block of generated Rust source code, as a string.
-pub type SourceCodeString = String;

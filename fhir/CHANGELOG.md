@@ -5,6 +5,30 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.0.0 / 4.2.7 (fhir-r2, r3, r4, r4b) / 4.2.8 (fhir-r5, fhir-r6) / 0.0.6 (fhir-r7, r8, r9) / 0.1.0 (fhir-random, fhir-cli) — 2026-12-21
+
+- **Breaking** (`fhir` 5.0.0): the code generator left the library. `fhir::codegen`,
+  `fhir::r5::parse`, `fhir::DEFINITIONS_DIR` and `fhir::SourceCodeString` are
+  gone, and so is the `fhir` package's binary. They now live in the unpublished
+  workspace crate `fhir-codegen` (`cargo run -p fhir-codegen -- r4`): its
+  inputs, `doc/fhir-specifications/`, never shipped in any package, so the
+  published API could not be used outside a checkout. Dropping it also drops
+  `indoc`, `convert_case` and `serde_with` from `fhir`'s dependencies. The
+  model (`fhir::r2` … `fhir::r6`) is unchanged.
+- **Added** `fhir-random` 0.1.0: seeded, reproducible random resources and
+  message Bundles for every release, each validated against the model and
+  labelled `HTEST` test data. Its resource-type and required-value-set tables
+  are generated (`cargo run -p fhir-codegen -- rN --random-tables`, gated by a
+  test that compares them with the committed files).
+- **Added** `fhir-cli` 0.1.0: the `fhir` command (`fhir random`, `fhir types`,
+  `fhir releases`), using clap.
+- **Fixed** (`fhir-r5` 4.2.8): `AdministrableProductDefinition.routeOfAdministration.targetSpecies.withdrawalPeriod`
+  and `MedicationKnowledge.indicationGuideline.dosingGuideline.patientCharacteristic`
+  are `0..*` but were required `Vec`s with no `serde(default)`, so valid JSON
+  omitting them failed to parse. Found by `fhir-random`; pinned by its tests.
+- Release crates: doc comments and generated headers name `fhir-codegen`
+  (generated output otherwise byte-identical).
+
 ## 4.2.11 / 1.6.5 (fhir-derive-macros) — 2026-12-16
 
 - **Fixed** (`T50b`): `#[derive(Validate)]` now validates `Resource.id`

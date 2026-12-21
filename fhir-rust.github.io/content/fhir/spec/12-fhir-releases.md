@@ -166,8 +166,8 @@ the two trees must be edited differently.
    function bounded on it accepts values of all of them).
 4. No release crate duplicates a `fhir-core` implementation rather than
    re-exporting it.
-5. `cargo run -- r5` without `--out` exits non-zero without writing to `fhir-r5/src`.
-6. `cargo run -- r2`, `cargo run -- r3`, `cargo run -- r4` and `cargo run -- r6`
+5. `cargo run -p fhir-codegen -- r5` without `--out` exits non-zero without writing to `fhir-r5/src`.
+6. `cargo run -p fhir-codegen -- r2`, `cargo run -p fhir-codegen -- r3`, `cargo run -p fhir-codegen -- r4` and `cargo run -p fhir-codegen -- r6`
    are idempotent: running any of them twice leaves `git status` clean.
 7. The curated official examples for every release round-trip exactly.
 

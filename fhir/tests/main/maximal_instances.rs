@@ -28,7 +28,7 @@ macro_rules! release_tests {
             use super::{CHECKS, Spec, common};
 
             fn spec() -> Spec {
-                Spec::load(fhir::codegen::Version::$version)
+                Spec::load(fhir_codegen::Version::$version)
             }
 
             fn parse(resource: &str, json: Value) -> Resource {

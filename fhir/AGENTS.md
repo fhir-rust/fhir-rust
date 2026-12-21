@@ -49,9 +49,9 @@ This distinction governs how you edit each one:
 - **`fhir-r5/src/` carries hand-written prose documentation** on top of generated
   shapes. Never blind-regenerate it. Change it with the metadata-driven splicing
   generators described in [`agents/code-generation.md`](agents/code-generation.md),
-  or by hand. `cargo run -- r5` refuses to write there for this reason.
+  or by hand. `cargo run -p fhir-codegen -- r5` refuses to write there for this reason.
 - **`fhir-r2/src/`, `fhir-r3/src/`, `fhir-r4/src/` and
-  `fhir-r6/src/` are entirely generated** by `cargo run -- r2` … `-- r6`.
+  `fhir-r6/src/` are entirely generated** by `cargo run -p fhir-codegen -- r2` … `-- r6`.
   Do not hand-edit them; change the generator and regenerate. (Their few
   hand-written support modules — `validate.rs`, `choice.rs`,
   `bundle_util.rs`, `prelude.rs`, … — are not generated and are edited
@@ -65,11 +65,19 @@ core and a thin facade.
 ```text
 Cargo.toml            # workspace root; also the package `fhir` (the facade)
 src/
-  main.rs             # thin binary: runs the code generator
   lib.rs              # facade: re-exports fhir-core and the release crates
   prelude.rs          # common imports (feature `r5`)
-  codegen/            # the release-parameterized generator (spec JSON -> Rust)
+  convert.rs          # cross-release conversion
+
+fhir-codegen/src/     # the generator; publish = false (its inputs never ship)
+  lib.rs, *.rs        # the release-parameterized generator (spec JSON -> Rust)
+  main.rs             # thin binary: cargo run -p fhir-codegen -- <release>
   r5/parse/           # legacy R5-only generator + splicing generators
+  random_tables_gen.rs # emits fhir-random/src/tables/<release>.rs (--random-tables)
+
+fhir-random/src/      # seeded random resources/messages that pass Validate
+  generator.rs        # the meta-table walk; tables/ is generated, never hand-edit
+fhir-cli/src/main.rs  # the `fhir` command (clap): random, types, releases
 
 fhir-core/src/        # release-independent. One implementation, shared by all.
   decimal.rs          # FHIR `decimal`, preserving the precision it was given
@@ -123,8 +131,8 @@ split untouched.
 | Lint every release | `cargo clippy --all-targets --features "r3 r4 xml client" -- -D warnings` |
 | Docs (deny warnings) | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --features "r3 r4 xml client"` |
 | Feature builds | `cargo test --features client` / `--features xml` / `cargo build --features precise-decimal` |
-| Regenerate a release | `cargo run -- r2` … `cargo run -- r4`, `cargo run -- r6` |
-| Regenerate R5 to compare | `cargo run -- r5 --out tmp/out/r5` (never over `fhir-r5/src`) |
+| Regenerate a release | `cargo run -p fhir-codegen -- r2` … `cargo run -p fhir-codegen -- r4`, `cargo run -p fhir-codegen -- r6` |
+| Regenerate R5 to compare | `cargo run -p fhir-codegen -- r5 --out tmp/out/r5` (never over `fhir-r5/src`) |
 | Build only the proc-macro | `cargo build -p fhir-derive-macros` |
 | Publish dry-run | `cargo publish --dry-run -p fhir-derive-macros` |
 
@@ -168,7 +176,7 @@ mdBook build, and the proc-macro publish dry-run.
 - **Follow the conventions exactly.** Every datatype/resource struct uses the
   same serde derives, `rename_all = "camelCase"`, `skip_serializing_none`, and
   cardinality mapping. See [`agents/conventions.md`](agents/conventions.md).
-- **Prefer the generator over hand-editing generated shapes.** `src/codegen/`
+- **Prefer the generator over hand-editing generated shapes.** `fhir-codegen/src/`
   produces a whole release's Rust from the spec JSON. See
   [`agents/code-generation.md`](agents/code-generation.md).
 - **Put release-independent code in `fhir-core`.** If it does not mention a

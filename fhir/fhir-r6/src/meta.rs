@@ -9,8 +9,8 @@
 //!
 //! The table's types are shared with every other release and live in
 //! [`::fhir_core::meta`]; the data is **generated** from the specification JSON by
-//! [`crate::codegen::meta_gen`] into [`mod@self::generated`]. Do not hand-edit
-//! it — regenerate with `cargo run -- r6`.
+//! `fhir_codegen::meta_gen` into [`mod@self::generated`]. Do not hand-edit
+//! it — regenerate with `cargo run -p fhir-codegen -- r6`.
 //!
 //! Elements are keyed by their full FHIR path, e.g. `"Patient.gender"`,
 //! `"Observation.value[x]"`, `"Patient.contact.name"`.

@@ -8,14 +8,14 @@ them rather than hand-writing model shapes. The normative contract is
 There are **two** generators, for historical reasons, and it matters which one
 you are working with:
 
-| | `crate::codegen` | `crate::r5::parse` |
+| | `fhir_codegen` | `fhir_codegen::r5::parse` |
 | --- | --- | --- |
 | Releases | any (`Version::R2` … `R6`) | R5 only |
 | Emits | the **finished** module tree | a rough **starting point** |
 | Output | `fhir-rN/src/…` | `tmp/out/*.rs` |
 | Used for | all of `fhir-r2/-3/-4/-6/src` | the original authoring of `fhir-r5/src` |
 
-New work belongs in `codegen`. `r5::parse` is kept because the shipped R5 model
+New work belongs in `fhir_codegen`. `r5::parse` is kept because the shipped R5 model
 was authored through it and its splicing generators are still how R5 is edited
 in bulk.
 
@@ -56,12 +56,12 @@ produced no `Coded<E>` fields at all.
 ## Running it
 
 ```sh
-cargo run -- r3                    # rewrite fhir-r3/src from the R3 definitions
-cargo run -- r4                    # rewrite fhir-r4/src from the R4 definitions
-cargo run -- r5 --out tmp/out/r5   # emit R5 somewhere safe, to compare
+cargo run -p fhir-codegen -- r3                  # rewrite fhir-r3/src from the R3 definitions
+cargo run -p fhir-codegen -- r4                  # rewrite fhir-r4/src from the R4 definitions
+cargo run -p fhir-codegen -- r5 --out tmp/out/r5 # emit R5 somewhere safe, to compare
 ```
 
-`cargo run -- r5` with no `--out` **refuses to run**. `fhir-r5/src` carries
+`cargo run -p fhir-codegen -- r5` with no `--out` **refuses to run**. `fhir-r5/src` carries
 hand-written prose that regeneration would destroy; emitting elsewhere and
 diffing is how you check the generator against the shipped model.
 
@@ -155,7 +155,7 @@ fix-ups, or reverted to a compiling state first.
 - Anything that differs between releases must be reachable from
   `codegen::Version`. A `match` on the release anywhere else is a smell.
 - After any generator change, regenerate **every** release it can affect:
-  `cargo run -- r3 && cargo run -- r4`, run the green gate with
+  `cargo run -p fhir-codegen -- r3 && cargo run -p fhir-codegen -- r4`, run the green gate with
   `--features "r3 r4 xml client"`, then check `git diff --stat fhir-r3/src fhir-r4/src`
   looks like what you meant.
 - Validate against reality with the official examples:

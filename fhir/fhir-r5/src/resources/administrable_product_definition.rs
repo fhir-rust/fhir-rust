@@ -309,6 +309,7 @@ pub struct AdministrableProductDefinitionRouteOfAdministrationTargetSpecies {
     pub code: types::CodeableConcept,
 
     /// A species specific time during which consumption of animal product is not appropriate
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub withdrawal_period:
         Vec<AdministrableProductDefinitionRouteOfAdministrationTargetSpeciesWithdrawalPeriod>,
 }

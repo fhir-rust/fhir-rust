@@ -110,9 +110,9 @@ generators are still how R5 is edited in bulk. New work goes in `codegen`.
 
 ## Acceptance criteria
 
-1. `cargo run -- r4` regenerates `fhir-r4/src` without error, and a second run
+1. `cargo run -p fhir-codegen -- r4` regenerates `fhir-r4/src` without error, and a second run
    produces no diff.
-2. `cargo run -- r5` without `--out` exits non-zero and writes nothing.
+2. `cargo run -p fhir-codegen -- r5` without `--out` exits non-zero and writes nothing.
 3. Generated field types, cardinalities, choice expansions, keyword escaping and
    serde renames match spec 06.
 4. Generated backbone elements are named nested structs, never flattened.

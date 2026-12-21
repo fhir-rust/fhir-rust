@@ -9,8 +9,8 @@
 
 use std::collections::BTreeMap;
 
-use fhir::codegen::Version;
-use fhir::codegen::spec::{ElementDefinition, StructureDefinition, read_structure_definitions};
+use fhir_codegen::Version;
+use fhir_codegen::spec::{ElementDefinition, StructureDefinition, read_structure_definitions};
 use serde_json::{Map, Value, json};
 
 /// How deeply complex datatypes are expanded before only required elements

@@ -20,10 +20,10 @@
 //!
 //! 1. Put the official definition bundles in
 //!    `doc/fhir-specifications/r7/fhir-definitions-json/`.
-//! 2. Add `Version::R7` to `src/codegen/version.rs` (module, label, version
+//! 2. Add `Version::R7` to `fhir-codegen/src/version.rs` (module, label, version
 //!    string, spec URL, parse tokens).
 //! 3. Add `"r7"` to `KNOWN_VERSIONS` in `fhir-derive-macros`.
-//! 4. Run `cargo run -- r7`, which writes the model into `fhir-r7/src`.
+//! 4. Run `cargo run -p fhir-codegen -- r7`, which writes the model into `fhir-r7/src`.
 //! 5. Copy the per-release support modules from the nearest release and
 //!    adapt whatever that release actually changed.
 //!

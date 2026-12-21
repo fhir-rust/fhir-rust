@@ -1,0 +1,67 @@
+[package]
+name = "fhir-random"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
+description = "Seeded, reproducible random FHIR® resources and message Bundles that pass the fhir crate's own validation — structurally valid synthetic test data, not clinically plausible records. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
+readme = "README.md"
+repository = "https://github.com/fhir-rust/fhir-rust/"
+license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
+keywords = ["fhir", "hl7", "healthcare", "testing", "random"]
+categories = ["development-tools::testing", "science"]
+include = ["/src/**", "/examples/**", "/README.md", "/LICENSE.md"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Which FHIR releases to generate for. Each forwards to the `fhir` feature of
+# the same name, so you compile only the models you use. Like `fhir`, `r5` is
+# the default and `r6` (a ballot draft) is off.
+default = ["r5"]
+r2 = ["fhir/r2"]
+r3 = ["fhir/r3"]
+r4 = ["fhir/r4"]
+r4b = ["fhir/r4b"]
+r5 = ["fhir/r5"]
+r6 = ["fhir/r6"]
+
+[dependencies]
+# The model: its `meta` tables are what the generator walks, and its
+# `Validate` is what every output must pass before it is returned.
+fhir = { path = "..", version = "5.0.0", default-features = false }
+# `arbitrary_precision` keeps a generated decimal's lexeme (`12.50`) intact,
+# and the model requires it anyway (R2.2).
+serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
+
+# No `rand`: the generator's PRNG is SplitMix64, a dozen lines in `rng.rs`. A
+# test-data generator's whole value is that a seed reproduces its output, and
+# a stream defined here cannot change under a dependency upgrade.
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[[example]]
+name = "random_patient"
+required-features = ["r5"]
+
+[[example]]
+name = "reproducible"
+required-features = ["r5"]
+
+[[example]]
+name = "message_bundle"
+required-features = ["r5"]
+
+[[example]]
+name = "every_resource_type"
+required-features = ["r5"]
+
+[[example]]
+name = "tuning_options"
+required-features = ["r5"]
+
+[[example]]
+name = "r4_observations"
+required-features = ["r4"]
