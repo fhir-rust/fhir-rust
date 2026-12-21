@@ -529,8 +529,23 @@ impl<R: RandomRelease> Generator<R> {
     /// How many entries to write for a repeating element.
     fn repeat(&mut self, element: &ElementMeta) -> usize {
         let lo = u64::from(element.min.max(1));
-        let cap = element.max.parse::<u64>().unwrap_or(u64::MAX);
-        let hi = (self.options.max_repeat as u64).max(lo).min(cap.max(lo));
+        // `max` is a count or `*` (unbounded). Anything else would be a
+        // defect in the compiled-in table; treat it as unbounded rather than
+        // guess, since the model's validation still has the last word.
+        #[expect(
+            clippy::manual_unwrap_or,
+            reason = "RCA-IN-3: the invalid case is spelled out, not folded into a default; \
+                      max_cardinality_is_a_count_or_star proves it unreachable"
+        )]
+        let cap = match element.max {
+            "*" => u64::MAX,
+            count => match count.parse::<u64>() {
+                Ok(n) => n,
+                Err(_) => u64::MAX,
+            },
+        };
+        let wanted = u64::try_from(self.options.max_repeat).unwrap_or(u64::MAX);
+        let hi = wanted.max(lo).min(cap.max(lo));
         usize::try_from(self.rng.between(lo, hi)).unwrap_or(1)
     }
 
@@ -764,6 +779,36 @@ fn fix_invariants(path: &str, object: &mut Map<String, Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `repeat` treats a `max` that is neither `*` nor a count as unbounded;
+    /// this proves no compiled-in table contains one.
+    fn max_is_a_count_or_star<R: RandomRelease>() {
+        for element in R::elements() {
+            assert!(
+                element.max == "*" || element.max.parse::<u64>().is_ok(),
+                "{} {}: max {:?}",
+                R::LABEL,
+                element.path,
+                element.max
+            );
+        }
+    }
+
+    #[test]
+    fn max_cardinality_is_a_count_or_star() {
+        #[cfg(feature = "r2")]
+        max_is_a_count_or_star::<fhir::r2::R2>();
+        #[cfg(feature = "r3")]
+        max_is_a_count_or_star::<fhir::r3::R3>();
+        #[cfg(feature = "r4")]
+        max_is_a_count_or_star::<fhir::r4::R4>();
+        #[cfg(feature = "r4b")]
+        max_is_a_count_or_star::<fhir::r4b::R4B>();
+        #[cfg(feature = "r5")]
+        max_is_a_count_or_star::<fhir::r5::R5>();
+        #[cfg(feature = "r6")]
+        max_is_a_count_or_star::<fhir::r6::R6>();
+    }
 
     #[test]
     fn leaves_and_system_types() {

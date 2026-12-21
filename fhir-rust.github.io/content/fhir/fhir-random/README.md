@@ -30,8 +30,8 @@ and run `fhir random Patient`.
   under three option presets and checks first-draw failures stay under 2%
   (measured: under 1%).
 - **Reproducible.** Same seed + same options + same calls = the same bytes, on
-  every platform. The PRNG (SplitMix64) lives in this crate; no dependency can
-  change it. Within a crate version.
+  every platform. The PRNG is ChaCha8 (`rand_chacha`), whose stream is fixed by
+  the algorithm and documented as portable. Within a crate version.
 - **Marked as test data.** `meta.security` carries the HL7® v3 ActReason
   `HTEST` label, and `meta.tag` a `synthetic-random` tag. Text is nature
   words, never names; URLs are under `example.org`.
