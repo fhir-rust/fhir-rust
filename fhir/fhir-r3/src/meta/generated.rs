@@ -1,7 +1,7 @@
 //! Generated element-metadata table — DO NOT EDIT.
 //!
-//! Produced from the FHIR R3 specification JSON by `crate::codegen::meta_gen`.
-//! Regenerate with `cargo run -- r3`.
+//! Produced from the FHIR R3 specification JSON by `fhir_codegen::meta_gen`.
+//! Regenerate with `cargo run -p fhir-codegen -- r3`.
 
 use crate::meta::{BindingMeta, BindingStrength, ElementMeta, TypeRef};
 

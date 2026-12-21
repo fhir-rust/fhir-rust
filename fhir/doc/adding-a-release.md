@@ -28,7 +28,7 @@ deliberate: builds and installs must never require fetching a specification.
 
 ## 2. Teach the generator
 
-In `src/codegen/version.rs`, add the variant and extend five things:
+In `fhir-codegen/src/version.rs`, add the variant and extend five things:
 `ALL`, `parse`, `module`, `label`, `version_string`, `spec_url`. The compiler
 finds every match arm you miss.
 
@@ -45,7 +45,7 @@ every generated type.
 ## 3. Generate
 
 ```sh
-cargo run --release -- rN     # writes fhir-rN/src
+cargo run --release -p fhir-codegen -- rN        # writes fhir-rN/src
 ```
 
 This emits the model only: `types/`, `resources/`, `codes.rs`,

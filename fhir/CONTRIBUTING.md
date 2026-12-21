@@ -57,13 +57,13 @@ Known gaps are tracked in [`tasks-roundtrip-failures.md`](tasks-roundtrip-failur
 
 The model under `src/<release>/{types,resources,codes.rs}` is **generated** from
 that release's official FHIR specification JSON in
-`doc/fhir-specifications/<release>/`. The generator lives in `src/codegen/` and
-is driven by the thin binary in `src/main.rs`. `src/r4` is entirely generated;
+`doc/fhir-specifications/<release>/`. The generator lives in `fhir-codegen/src/` and
+is driven by the thin binary in `fhir-codegen/src/main.rs`. `fhir-r4/src` is entirely generated;
 `src/r5` carries hand-written prose and must not be regenerated over:
 
 ```sh
-cargo run -- r4                    # rewrite src/r4 from the R4 definitions
-cargo run -- r5 --out tmp/out/r5   # emit R5 elsewhere, to compare
+cargo run -p fhir-codegen -- r4                  # rewrite fhir-r4/src from the R4 definitions
+cargo run -p fhir-codegen -- r5 --out tmp/out/r5 # emit R5 elsewhere, to compare
 ```
 
 **Prefer changing the generator over hand-editing generated shapes.** When you

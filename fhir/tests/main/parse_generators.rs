@@ -1,4 +1,4 @@
-//! The one-shot source-splicing helpers in `fhir::r5::parse`.
+//! The one-shot source-splicing helpers in `fhir_codegen::r5::parse`.
 //!
 //! Each rewrites model source text. They are exercised here on small synthetic
 //! sources only: their `apply_group` entry points write into `fhir-r5/src`,
@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use fhir::r5::parse::{choice_gen, coded_gen, meta, option_vec_gen, siblings, vec1_gen};
+use fhir_codegen::r5::parse::{choice_gen, coded_gen, meta, option_vec_gen, siblings, vec1_gen};
 
 #[test]
 fn siblings_are_planned_for_primitives_only_and_only_once() {

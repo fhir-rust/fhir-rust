@@ -1,0 +1,202 @@
+//! The `fhir` binary end to end: what it prints, how it fails, and that a seed
+//! reproduces its output.
+
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn fhir(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fhir"))
+        .args(args)
+        .output()
+        .expect("run fhir")
+}
+
+fn stdout(output: &Output) -> String {
+    assert!(
+        output.status.success(),
+        "exit {:?}: {}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout.clone()).expect("utf-8")
+}
+
+#[test]
+fn one_resource_is_a_marked_json_object() {
+    let json: Value =
+        serde_json::from_str(&stdout(&fhir(&["random", "-s", "1", "Patient"]))).unwrap();
+    assert_eq!(json["resourceType"], "Patient");
+    assert_eq!(json["meta"]["security"][0]["code"], "HTEST");
+}
+
+#[test]
+fn a_seed_reproduces_the_output_and_its_absence_is_reported() {
+    let a = stdout(&fhir(&["random", "-s", "42", "-n", "3"]));
+    let b = stdout(&fhir(&["random", "-s", "42", "-n", "3"]));
+    assert_eq!(a, b);
+
+    // Without --seed the chosen one goes to stderr, never into the data.
+    let unseeded = fhir(&["random", "Patient"]);
+    let note = String::from_utf8_lossy(&unseeded.stderr);
+    assert!(note.contains("pass --seed"), "{note}");
+    let data: Value = serde_json::from_str(&stdout(&unseeded)).unwrap();
+    assert_eq!(data["resourceType"], "Patient");
+
+    let quiet = fhir(&["random", "-q", "Patient"]);
+    assert!(quiet.stderr.is_empty());
+}
+
+#[test]
+fn count_gives_an_array_and_ndjson_gives_lines() {
+    let array: Value = serde_json::from_str(&stdout(&fhir(&[
+        "random", "-s", "2", "-n", "4", "-f", "json",
+    ])))
+    .unwrap();
+    assert_eq!(array.as_array().map(Vec::len), Some(4));
+
+    let pretty: Value =
+        serde_json::from_str(&stdout(&fhir(&["random", "-s", "2", "-n", "2"]))).unwrap();
+    assert_eq!(pretty.as_array().map(Vec::len), Some(2));
+
+    let ndjson = stdout(&fhir(&[
+        "random",
+        "-s",
+        "2",
+        "-n",
+        "5",
+        "-f",
+        "ndjson",
+        "Observation",
+    ]));
+    let lines: Vec<&str> = ndjson.lines().collect();
+    assert_eq!(lines.len(), 5);
+    for line in lines {
+        let v: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(v["resourceType"], "Observation");
+    }
+}
+
+#[test]
+fn types_restrict_the_draw() {
+    let out = stdout(&fhir(&[
+        "random",
+        "-s",
+        "3",
+        "-n",
+        "20",
+        "-f",
+        "ndjson",
+        "Patient",
+        "Encounter",
+    ]));
+    for line in out.lines() {
+        let t = serde_json::from_str::<Value>(line).unwrap()["resourceType"].clone();
+        assert!(t == "Patient" || t == "Encounter", "{t}");
+    }
+}
+
+#[test]
+fn messages_are_bundles_headed_by_a_message_header() {
+    let json: Value = serde_json::from_str(&stdout(&fhir(&[
+        "random",
+        "-s",
+        "4",
+        "--message",
+        "--focus",
+        "2",
+    ])))
+    .unwrap();
+    assert_eq!(json["type"], "message");
+    assert_eq!(
+        json["entry"][0]["resource"]["resourceType"],
+        "MessageHeader"
+    );
+    assert_eq!(json["entry"].as_array().map(Vec::len), Some(3));
+
+    let chosen: Value = serde_json::from_str(&stdout(&fhir(&[
+        "random",
+        "-s",
+        "4",
+        "--message",
+        "Patient",
+    ])))
+    .unwrap();
+    assert_eq!(chosen["entry"][1]["resource"]["resourceType"], "Patient");
+}
+
+#[test]
+fn other_releases_are_selectable() {
+    let r4: Value = serde_json::from_str(&stdout(&fhir(&[
+        "random", "-r", "r4", "-s", "5", "Patient",
+    ])))
+    .unwrap();
+    assert_eq!(
+        r4["meta"]["security"][0]["system"],
+        "http://terminology.hl7.org/CodeSystem/v3-ActReason"
+    );
+    let r3: Value = serde_json::from_str(&stdout(&fhir(&[
+        "random", "-r", "r3", "-s", "5", "Patient",
+    ])))
+    .unwrap();
+    assert_eq!(
+        r3["meta"]["security"][0]["system"],
+        "http://hl7.org/fhir/v3/ActReason"
+    );
+}
+
+#[test]
+fn types_and_releases_list_what_is_built_in() {
+    let types = stdout(&fhir(&["types", "-r", "r4"]));
+    assert!(types.lines().any(|l| l == "Patient"));
+    assert_eq!(types.lines().count(), 146);
+
+    let releases = stdout(&fhir(&["releases"]));
+    assert!(releases.lines().any(|l| l.starts_with("r5\t")));
+}
+
+#[test]
+fn errors_are_one_line_and_exit_non_zero() {
+    let unknown = fhir(&["random", "NotAResource"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    let err = String::from_utf8_lossy(&unknown.stderr);
+    assert!(
+        err.contains("has no resource type named \"NotAResource\""),
+        "{err}"
+    );
+
+    // Usage errors are clap's: exit 2.
+    let bad_fill = fhir(&["random", "--fill", "3"]);
+    assert_eq!(bad_fill.status.code(), Some(2));
+
+    #[cfg(not(feature = "r6"))]
+    {
+        let r6 = fhir(&["random", "-r", "r6"]);
+        assert_eq!(r6.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&r6.stderr).contains("--features r6"));
+    }
+}
+
+#[test]
+fn output_can_go_to_a_file() {
+    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("fhir-cli-output.json");
+    let _ = std::fs::remove_file(&path);
+    let out = fhir(&[
+        "random",
+        "-q",
+        "-s",
+        "6",
+        "-o",
+        path.to_str().unwrap(),
+        "Patient",
+    ]);
+    assert!(stdout(&out).is_empty());
+    let json: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["resourceType"], "Patient");
+}
+
+#[test]
+fn help_shows_examples() {
+    let help = stdout(&fhir(&["random", "--help"]));
+    assert!(help.contains("fhir random -s 42"), "{help}");
+}

@@ -48,6 +48,8 @@ const files = [
 	'spec/index.md',
 	'spec/publishing.md',
 	'fhir/README.md',
+	'fhir/fhir-random/README.md',
+	'fhir/fhir-cli/README.md',
 	'fhir-axum/README.md',
 	'fhir-store/README.md'
 ];

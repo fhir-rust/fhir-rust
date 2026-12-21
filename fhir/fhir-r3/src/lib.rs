@@ -11,7 +11,7 @@
 //!   [`Validate`](crate::validate::Validate) trait.
 //!
 //! Every model module here is **generated** from the official R3 definition
-//! JSON by [`crate::codegen`]; regenerate with `cargo run -- r3` rather than
+//! JSON by the repository's `fhir-codegen` generator; regenerate with `cargo run -p fhir-codegen -- r3` rather than
 //! editing `fhir-r3/src/types` or `fhir-r3/src/resources` by hand.
 //!
 //! # R3 is not R5

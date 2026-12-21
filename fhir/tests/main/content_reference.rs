@@ -183,7 +183,7 @@ fn resolve(release: &Release) -> BTreeMap<String, Resolved> {
         if !path.exists() {
             continue;
         }
-        let Ok(defs) = fhir::codegen::spec::read_structure_definitions(&path) else {
+        let Ok(defs) = fhir_codegen::spec::read_structure_definitions(&path) else {
             continue;
         };
         for sd in &defs {

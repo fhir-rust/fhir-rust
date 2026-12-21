@@ -158,7 +158,7 @@ fn r5_matches_the_generator_except_where_stated() {
     }
     let tmp = std::env::temp_dir().join(format!("fhir-r5-drift-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
-    if fhir::codegen::generate_into(fhir::codegen::Version::R5, &tmp).is_err() {
+    if fhir_codegen::generate_into(fhir_codegen::Version::R5, &tmp).is_err() {
         eprintln!("skipping: generator could not run");
         return;
     }

@@ -55,8 +55,8 @@ all use terms the same way.
 
 - **The model** — a release's Rust types under `<release>::{types, resources,
   codes}`.
-- **The generator** — `crate::codegen`, which turns a release's spec JSON into
-  its finished `fhir-rN/src` tree (`cargo run -- r2` … `cargo run -- r6`).
+- **The generator** — `fhir_codegen`, which turns a release's spec JSON into
+  its finished `fhir-rN/src` tree (`cargo run -p fhir-codegen -- r2` … `cargo run -p fhir-codegen -- r6`).
 - **The legacy parse layer** — `r5::parse`, the original R5-only generator,
   which emits a rough starting point to `tmp/out/*.rs`, plus the splicing
   generators that edit `fhir-r5/src` in place.

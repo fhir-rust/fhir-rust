@@ -120,10 +120,13 @@
 				The complete HL7 FHIR data model as Rust types — five releases (R2–R6) as separate
 				crates, generated from the official specification, with validation, builders, choice
 				enums, an XML bridge, a REST client, and cross-release conversion with a loss report.
+				Plus seeded random test data that passes validation, from Rust or the <code>fhir</code>
+				command.
 			</p>
 			<p class="card-links">
 				<a href="/model/">Overview</a> · <a href="/model/spec/">Specification</a> ·
-				<a href="/examples/">Examples</a>
+				<a href="/examples/">Examples</a> · <a href="/model/random/">Random data</a> ·
+				<a href="/model/cli/">CLI</a>
 			</p>
 		</Card>
 

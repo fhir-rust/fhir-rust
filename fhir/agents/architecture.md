@@ -70,8 +70,11 @@ conversion the compiler performs on your behalf cannot deliver one.
 ## Workspace
 
 ```text
-fhir (root package)          library + binary
-└── fhir-derive-macros              proc-macro crate: #[derive(Validate, FhirChoice, Builder)]
+fhir (root package)          library (the facade)
+├── fhir-derive-macros       proc-macro crate: #[derive(Validate, FhirChoice, Builder)]
+├── fhir-codegen             library + binary: the generator; publish = false
+├── fhir-random              seeded random resources that pass Validate
+└── fhir-cli                 the `fhir` binary (clap) over fhir-random
 ```
 
 The root package depends on `fhir-derive-macros` by path. `fhir-derive-macros` uses `syn`,
@@ -81,13 +84,17 @@ provides three derives: `Validate` (recursive + cardinality + invariant checks),
 
 ## Library vs binary
 
-- `src/lib.rs` is the **library root**. It owns the module tree, the
+- `src/lib.rs` is the **library root**. It owns the module tree and the
   crate-level lint configuration (`#![warn(clippy::pedantic)]` plus documented
-  allows), the `DEFINITIONS_DIR` static (path to the spec JSON), and the
-  `SourceCodeString` type alias.
-- `src/main.rs` is a **thin binary** that calls the generator.
+  allows). Since 5.0 the `fhir` package has **no binary** and no generator.
+- `fhir-codegen` holds the generator (its crate root), the legacy
+  `r5::parse` layer, the `DEFINITIONS_DIR` static (path to the spec JSON) and
+  the `SourceCodeString` alias, and `fhir-codegen/src/main.rs`, a **thin
+  binary** that calls the generator. It is `publish = false`: its inputs live in
+  `doc/fhir-specifications/`, which no package ships, so an installed copy
+  would have nothing to read (`R13.15`).
 
-The crate must remain a library (not binary-only): doctests only run for a
+The `fhir` crate must remain a library (not binary-only): doctests only run for a
 library target, and this crate has ~200 of them. Import path is `fhir::…`.
 
 ## A release module tree

@@ -1,0 +1,29 @@
+[package]
+name = "fhir-codegen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "The spec-JSON to Rust code generator for the fhir model crates. Repository tooling: it reads specification bundles that only exist in the repository, so it is never published."
+license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
+repository = "https://github.com/fhir-rust/fhir-rust/"
+# Never published (R13.15): the generator's inputs are the specification
+# bundles under `../doc/fhir-specifications/`, which no package ships, so an
+# installed copy would have nothing to read.
+publish = false
+
+[[bin]]
+name = "fhir-codegen"
+path = "src/main.rs"
+
+[dependencies]
+# The R5 model, for the WIP `r5::parse` helpers that read its `meta` table.
+fhir-r5 = { path = "../fhir-r5" }
+serde = { version = "~1.0.230", features = ["derive"] }
+serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
+indoc = { version = "2.0" } # Indented string literals for emitted source.
+convert_case = { version = "0.12" } # FHIR names to Rust identifiers.
+serde_with = { version = "3.25" } # `skip_serializing_none` on the parse structs.
+fhir-core = { path = "../fhir-core" } # `util` helpers used by the parse layer.
+
+[lints.rust]
+unsafe_code = "forbid"

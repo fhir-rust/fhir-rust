@@ -39,6 +39,9 @@ This is a workspace, not a single crate:
 | `fhir` | The facade: re-exports the above behind features `r2`…`r6` |
 | `fhir-r1`, `fhir-r7` … `fhir-r10` | Name reservations at `0.0.1`. No such specifications exist (or, for R1/DSTU1, none is modelled); they contain no model |
 | `fhir-derive-macros` | `#[derive(Validate)]`, `Builder`, `FhirChoice` |
+| `fhir-codegen` | The generator and its binary (`cargo run -p fhir-codegen -- r4`). `publish = false`: it reads `doc/fhir-specifications/`, which no package ships |
+| `fhir-random` | Seeded random resources and message Bundles that pass `Validate`. Its `src/tables/` are generated: `cargo run -p fhir-codegen -- r4 --random-tables` |
+| `fhir-cli` | The `fhir` command (clap): `fhir random`, `fhir types`, `fhir releases` |
 
 The models are separate crates so that compiling all of them is several
 `rustc` processes rather than one: peak memory is the largest crate, not the
@@ -56,7 +59,7 @@ cargo clippy --all-targets --features "r2 r3 r4 r4b r6 xml client" -- -D warning
 ## Which tree you are editing
 
 - **`fhir-r2/src` … `fhir-r4/src`, and `fhir-r4b/src`, are generated.**
-  Change `src/codegen/`, then `cargo run -- r2` … `cargo run -- r4b`.
+  Change `fhir-codegen/src/`, then `cargo run -p fhir-codegen -- r2` … `cargo run -p fhir-codegen -- r4b`.
 - **`fhir-r5/src` is hand-documented.** Never regenerate over it; `cargo run
   -- r5` refuses without an explicit `--out`.
 - **`fhir-r6/src` is generated from a ballot draft** (6.0.0-ballot3). Its

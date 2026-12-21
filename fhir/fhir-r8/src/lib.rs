@@ -19,10 +19,10 @@
 //!
 //! 1. Put the official definition bundles in
 //!    `doc/fhir-specifications/r8/fhir-definitions-json/`.
-//! 2. Add `Version::R8` to `src/codegen/version.rs` (module, label, version
+//! 2. Add `Version::R8` to `fhir-codegen/src/version.rs` (module, label, version
 //!    string, spec URL, parse tokens).
 //! 3. Add `"r8"` to `KNOWN_VERSIONS` in `fhir-derive-macros`.
-//! 4. Run `cargo run -- r8`, which writes the model into `fhir-r8/src`.
+//! 4. Run `cargo run -p fhir-codegen -- r8`, which writes the model into `fhir-r8/src`.
 //! 5. Copy the per-release support modules from the nearest release and
 //!    adapt whatever that release actually changed.
 //!

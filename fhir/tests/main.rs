@@ -18,8 +18,6 @@ mod content_reference;
 mod convert_releases;
 #[path = "main/facade_features.rs"]
 mod facade_features;
-#[path = "main/generator_cli.rs"]
-mod generator_cli;
 #[path = "main/invariants_corpus.rs"]
 mod invariants_corpus;
 #[path = "main/mandatory_choices.rs"]

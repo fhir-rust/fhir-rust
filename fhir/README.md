@@ -14,7 +14,7 @@ Fast Healthcare Interoperability Resources (FHIR, pronounced "fire") is the HL7
 standard for exchanging electronic health records. This crate lets you build,
 parse, validate, and round-trip FHIR resources in idiomatic Rust with `serde`.
 
-> **Status:** stable (4.2). All five release models (resources, datatypes,
+> **Status:** stable (5.0). All five release models (resources, datatypes,
 > primitives, code systems, validation) are implemented and green, and the API
 > follows semantic versioning.
 
@@ -42,7 +42,25 @@ Per release, under `fhir::r5`, `fhir::r4`, `fhir::r3`, `fhir::r2`, and
 - Optional **async REST client** (`client`) and **FHIR XML** (`xml`).
 
 And a **code generator** that reads the bundled specification JSON for a release
-and emits that release's Rust model.
+and emits that release's Rust model (the unpublished `fhir-codegen` crate in
+this workspace — since 5.0 it is no longer part of the library).
+
+## Random test data: `fhir-random` and the `fhir` command
+
+Two companion crates generate seeded, reproducible, **random resources and
+message Bundles that pass this crate's validation**, every one labelled as test
+data (`meta.security` `HTEST`). Structurally valid, not clinically plausible.
+
+```sh
+cargo install fhir-cli
+fhir random Patient                    # one R5 Patient
+fhir random -r r4 -n 1000 -f ndjson    # a bulk-data style file
+fhir random --message --focus 2 -s 42  # a reproducible message Bundle
+```
+
+From Rust, [`fhir-random`](fhir-random/README.md):
+`fhir_random::Generator::<fhir::r5::R5>::new(42).resource("Patient")`. The
+command line is [`fhir-cli`](fhir-cli/README.md).
 
 ## Installation
 
@@ -52,21 +70,21 @@ features: you compile only what you use. `r5` is on by default.
 ```toml
 [dependencies]
 # R5 only (the default)
-fhir = "4"
+fhir = "5"
 
 # R5 plus older releases
-# fhir = { version = "4", features = ["r4"] }
-# fhir = { version = "4", features = ["r2", "r3", "r4"] }
+# fhir = { version = "5", features = ["r4"] }
+# fhir = { version = "5", features = ["r2", "r3", "r4"] }
 
 # One older release on its own — no two releases compile unless you ask for both
-# fhir = { version = "4", default-features = false, features = ["r4"] }
-# fhir = { version = "4", default-features = false, features = ["r2"] }
+# fhir = { version = "5", default-features = false, features = ["r4"] }
+# fhir = { version = "5", default-features = false, features = ["r2"] }
 
 # The R6 ballot draft — outside the semver promise until R6 is final
-# fhir = { version = "4", default-features = false, features = ["r6"] }
+# fhir = { version = "5", default-features = false, features = ["r6"] }
 
 # Optional capabilities
-# fhir = { version = "4", features = ["xml", "client"] }
+# fhir = { version = "5", features = ["xml", "client"] }
 
 serde_json = "1" # or any other serde data format
 ```
@@ -349,16 +367,16 @@ rather than the sum, and it needs **5.0 GB**.
 Each release's `types`, `resources`, `codes`, and `meta` modules are derived
 from that release's official specification JSON in
 `doc/fhir-specifications/<release>/fhir-definitions-json/`. The generator lives
-under `src/codegen`; the binary in `src/main.rs` drives it:
+under `fhir-codegen/src`; the binary in `fhir-codegen/src/main.rs` drives it:
 
 ```sh
-cargo run -- r3                    # rewrite fhir-r3/src from the R3 definitions
-cargo run -- r4                    # rewrite fhir-r4/src from the R4 definitions
-cargo run -- r5 --out tmp/out/r5   # emit R5 elsewhere, to compare
+cargo run -p fhir-codegen -- r3                  # rewrite fhir-r3/src from the R3 definitions
+cargo run -p fhir-codegen -- r4                  # rewrite fhir-r4/src from the R4 definitions
+cargo run -p fhir-codegen -- r5 --out tmp/out/r5 # emit R5 elsewhere, to compare
 ```
 
 `fhir-r3/src` and `fhir-r4/src` are entirely generated and safe to rewrite. `fhir-r5/src` is not: it carries
-hand-written prose on top of generated shapes, so `cargo run -- r5` refuses to
+hand-written prose on top of generated shapes, so `cargo run -p fhir-codegen -- r5` refuses to
 write there without an explicit `--out`. See [`AGENTS.md`](AGENTS.md) and
 [`spec/`](spec/) for the generator's design and conventions.
 

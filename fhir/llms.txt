@@ -1,7 +1,8 @@
 # fhir
 
-> A Rust implementation of the HL7® FHIR® data model, plus a spec-driven code
-> generator that produces it from the official FHIR specification JSON.
+> A Rust implementation of the HL7® FHIR® data model, generated from the
+> official FHIR specification JSON by a spec-driven code generator (the
+> repository's unpublished `fhir-codegen` crate, not part of this package).
 
 HL7®, and FHIR® are the registered trademarks of Health Level Seven
 International and their use of these trademarks does not constitute an
@@ -63,13 +64,13 @@ the transaction/batch builder), `extension_ext` (`ExtensionExt`/
 `ModifierExtensionExt`: `extension(url)`, `set_extension`, …), `summary`
 (the `_summary=true` view), `temporal` (date/time parsing and
 precision-aware comparison), `xml` (feature `xml`: `to_xml`/`from_xml`),
-`parse`/`codegen`/`abstract_types`/`properties`/`todo` (the spec-JSON to
-Rust generator and its internals).
+`abstract_types`/`properties`/`todo` (generator support modules; the
+generator itself is `fhir-codegen`).
 
 Release-independent, at the crate root: `prelude` (re-exports the
 most-used resources, datatypes, `Validate`, `Coded`, `ExtensionExt`),
 `convert` (cross-release conversion with a `LossReport`), `client`
-(feature `client`: the async REST client), `choice`/`types`/`codegen`.
+(feature `client`: the async REST client), `choice`/`types`.
 
 ## Machine-readable
 

@@ -469,6 +469,7 @@ pub struct MedicationKnowledgeIndicationGuidelineDosingGuideline {
     pub administration_treatment: Option<types::CodeableConcept>,
 
     /// Characteristics of the patient that are relevant to the administration guidelines
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub patient_characteristic:
         Vec<MedicationKnowledgeIndicationGuidelineDosingGuidelinePatientCharacteristic>,
 }

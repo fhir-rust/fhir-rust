@@ -8,15 +8,15 @@ contributors.
 
 ## The pipeline
 
-The generator lives under `src/codegen/` (in the `fhir` facade crate) and is
-driven by the thin binary in `src/main.rs`:
+The generator lives under `fhir-codegen/src/` (the unpublished `fhir-codegen` crate, not the `fhir` facade) and is
+driven by the thin binary in `fhir-codegen/src/main.rs`:
 
 ```sh
-cargo run -- r2                    # rewrite fhir-r2/src from the R2 (DSTU2) definitions
-cargo run -- r3                    # rewrite fhir-r3/src from the R3 definitions
-cargo run -- r4                    # rewrite fhir-r4/src from the R4 definitions
-cargo run -- r6                    # rewrite fhir-r6/src from the R6 ballot definitions
-cargo run -- r5 --out tmp/out/r5   # emit R5 elsewhere, to compare
+cargo run -p fhir-codegen -- r2                  # rewrite fhir-r2/src from the R2 (DSTU2) definitions
+cargo run -p fhir-codegen -- r3                  # rewrite fhir-r3/src from the R3 definitions
+cargo run -p fhir-codegen -- r4                  # rewrite fhir-r4/src from the R4 definitions
+cargo run -p fhir-codegen -- r6                  # rewrite fhir-r6/src from the R6 ballot definitions
+cargo run -p fhir-codegen -- r5 --out tmp/out/r5 # emit R5 elsewhere, to compare
 ```
 
 It deserializes the `StructureDefinition` bundles with serde structs mirroring
@@ -28,13 +28,13 @@ cardinality mapping).
 `fhir-r2/src`, `fhir-r3/src`, `fhir-r4/src`, and
 `fhir-r6/src` are entirely generated and safe to rewrite.
 `fhir-r5/src` is not: it carries hand-written prose on top of generated
-shapes, so `cargo run -- r5` refuses to write there without an explicit
+shapes, so `cargo run -p fhir-codegen -- r5` refuses to write there without an explicit
 `--out`. Everything that varies by release is reachable from
 `codegen::Version`.
 
 ## The metadata table
 
-`src/codegen/meta_gen.rs` extracts a compile-time table (`fhir::r5::meta`,
+`fhir-codegen/src/meta_gen.rs` extracts a compile-time table (`fhir::r5::meta`,
 `fhir::r4::meta`, and so on per release) of per-element facts — cardinality,
 coded-value bindings, `value[x]` type lists, reference target profiles, and
 summary membership — keyed by FHIR path. This table is the foundation the
@@ -54,7 +54,7 @@ ignored test and the metadata table:
 - `choice_gen.rs` — the `value[x]` choice enums (`#[derive(FhirChoice)]`).
 - `coded_gen.rs` — `required`-binding fields retyped to `Coded<Enum>`.
 
-R2, R3, R4, and R6 need none of this: one `cargo run -- <release>` emits the
+R2, R3, R4, and R6 need none of this: one `cargo run -p fhir-codegen -- <release>` emits the
 finished shape directly.
 
 ## The green gate
