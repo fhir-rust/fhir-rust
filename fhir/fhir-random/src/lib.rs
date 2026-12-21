@@ -49,8 +49,8 @@
 //!
 //! A [`Generator`] is a deterministic stream seeded by a `u64`. The same
 //! seed, [`Options`] and sequence of calls produce byte-for-byte the same
-//! resources, on every platform — the PRNG (SplitMix64) is defined in this
-//! crate, so no dependency upgrade can change it. Record the seed with a
+//! resources, on every platform — the PRNG is ChaCha8 from `rand_chacha`, whose
+//! stream is fixed by the algorithm and documented as portable. Record the seed with a
 //! failing test and you can replay it exactly:
 //!
 //! ```
@@ -135,7 +135,7 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::pedantic)]
 #![warn(missing_docs)]
-// Long-form prose names algorithms and specifications (SplitMix64, FHIRPath)
+// Long-form prose names algorithms and specifications (ChaCha8, FHIRPath)
 // that are not code; backticking them would not help a reader.
 #![allow(clippy::doc_markdown)]
 

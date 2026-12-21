@@ -1,36 +1,36 @@
 //! The generator's pseudo-random number source.
 //!
-//! SplitMix64 (Steele, Lea & Flood, *Fast splittable pseudorandom number
-//! generators*, OOPSLA 2014): one 64-bit word of state, a Weyl-sequence step and
-//! a finalizing mix. It passes BigCrush, is the seeding function `java.util`'s
-//! `SplittableRandom` and xoshiro use, and — the property this crate actually
-//! needs — it is defined *here*, so the stream a seed produces cannot change
-//! because a dependency changed.
+//! The bits come from `rand_chacha`'s ChaCha8 — a vetted dependency, as
+//! `spec/rust-checked-arithmetic` requires of any random generator
+//! (`RCA-EXC-3`): it forbids the wrapping arithmetic every PRNG is made of in
+//! workspace code. ChaCha's output is fixed by the algorithm, and `rand_chacha`
+//! documents its stream as portable and reproducible, so a seed still gives
+//! the same output on every platform. A change of `rand_chacha` major version
+//! would be a change to this crate's seeded output, and is recorded as such.
 //!
-//! It is **not** cryptographically secure, and nothing here needs it to be:
-//! the output is test data, and the point is that anyone can reproduce it.
+//! It is **not** used here for secrecy — the output is test data, and the
+//! point is that anyone can reproduce it.
 
-/// A seeded SplitMix64 stream.
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::{RngCore, SeedableRng};
+
+/// A seeded, reproducible stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rng {
-    state: u64,
+    inner: ChaCha8Rng,
 }
 
 impl Rng {
     /// A stream starting from `seed`. Equal seeds give equal streams.
     pub(crate) fn new(seed: u64) -> Self {
-        Self { state: seed }
+        Self {
+            inner: ChaCha8Rng::seed_from_u64(seed),
+        }
     }
 
     /// The next 64 uniformly distributed bits.
     pub(crate) fn next_u64(&mut self) -> u64 {
-        // The golden-ratio increment makes the state a Weyl sequence, which
-        // visits every 64-bit value once before repeating.
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        self.inner.next_u64()
     }
 
     /// A value in `0..n`; `0` when `n` is zero.
@@ -38,9 +38,12 @@ impl Rng {
     /// Lemire's multiply-shift: the high word of a 64×64-bit product. Its bias
     /// is at most `n / 2^64`, which no test-data consumer can observe.
     pub(crate) fn below(&mut self, n: u64) -> u64 {
-        let wide = u128::from(self.next_u64()) * u128::from(n);
-        // The high half of a 128-bit product of two 64-bit values fits in 64.
-        u64::try_from(wide >> 64).unwrap_or(0)
+        // A product of two 64-bit values always fits in 128 bits, and its high
+        // half in 64; the fallback 0 is unreachable but keeps the bound visible.
+        u128::from(self.next_u64())
+            .checked_mul(u128::from(n))
+            .and_then(|wide| u64::try_from(wide >> 64).ok())
+            .unwrap_or(0)
     }
 
     /// A value in `lo..=hi` (or `lo` when `hi < lo`).
@@ -48,7 +51,13 @@ impl Rng {
         if hi <= lo {
             return lo;
         }
-        lo + self.below(hi - lo + 1)
+        // `hi - lo` cannot underflow (checked above). The span `hi - lo + 1`
+        // overflows only for the full 0..=u64::MAX range, where every u64 is
+        // in range and a raw draw is the answer.
+        let Some(span) = (hi - lo).checked_add(1) else {
+            return self.next_u64();
+        };
+        lo.checked_add(self.below(span)).unwrap_or(hi)
     }
 
     /// An index into a collection of `len` items.
@@ -93,6 +102,12 @@ impl Rng {
 mod tests {
     use super::*;
 
+    const PINNED: [u64; 3] = [
+        13_080_132_717_333_068_652,
+        8_594_738_769_458_413_623,
+        12_896_916_468_484_187_878,
+    ];
+
     #[test]
     fn equal_seeds_give_equal_streams() {
         let mut a = Rng::new(42);
@@ -107,14 +122,20 @@ mod tests {
         assert_ne!(Rng::new(1).next_u64(), Rng::new(2).next_u64());
     }
 
-    /// The published SplitMix64 reference values for seed 0, so a refactor
+    /// Pins the stream for seed 0, so a refactor or a dependency upgrade
     /// cannot silently change every seed's output.
     #[test]
-    fn matches_the_reference_stream() {
+    fn matches_the_pinned_stream() {
         let mut rng = Rng::new(0);
-        assert_eq!(rng.next_u64(), 0xE220_A839_7B1D_CDAF);
-        assert_eq!(rng.next_u64(), 0x6E78_9E6A_A1B9_65F4);
-        assert_eq!(rng.next_u64(), 0x06C4_5D18_8009_454F);
+        let first: Vec<u64> = (0..3).map(|_| rng.next_u64()).collect();
+        assert_eq!(first, PINNED);
+    }
+
+    #[test]
+    fn between_handles_the_full_range() {
+        let mut rng = Rng::new(1);
+        let _ = rng.between(0, u64::MAX);
+        assert_eq!(rng.between(u64::MAX, u64::MAX), u64::MAX);
     }
 
     #[test]

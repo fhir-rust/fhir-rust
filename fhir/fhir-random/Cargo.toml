@@ -28,6 +28,9 @@ r5 = ["fhir/r5"]
 r6 = ["fhir/r6"]
 
 [dependencies]
+# The PRNG (ChaCha8): random generators must come from a vetted dependency,
+# not workspace code (spec/rust-checked-arithmetic RCA-EXC-3).
+rand_chacha = { version = "0.9", default-features = false }
 # The model: its `meta` tables are what the generator walks, and its
 # `Validate` is what every output must pass before it is returned.
 fhir = { path = "..", version = "5.0.0", default-features = false }
@@ -35,9 +38,6 @@ fhir = { path = "..", version = "5.0.0", default-features = false }
 # and the model requires it anyway (R2.2).
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 
-# No `rand`: the generator's PRNG is SplitMix64, a dozen lines in `rng.rs`. A
-# test-data generator's whole value is that a seed reproduces its output, and
-# a stream defined here cannot change under a dependency upgrade.
 
 [lints.rust]
 unsafe_code = "forbid"
