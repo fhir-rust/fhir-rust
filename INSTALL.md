@@ -5,7 +5,7 @@ port (`C0.17`, `C0.18`) — you add a crate to a Rust project and call it. The o
 exception is [`fhir-axum`](fhir-axum/), a separate crate that mounts a FHIR® REST
 API over a store; it is a binary you run.
 
-All 34 crates are published on crates.io. Nothing needs to be built from source,
+The crates are published on crates.io. Nothing needs to be built from source,
 and no FHIR specification package needs downloading: the relational maps are
 compiled into the map crates.
 

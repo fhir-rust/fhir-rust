@@ -1,4 +1,4 @@
-//! # fhir-random
+//! # fhir-fake
 //!
 //! Seeded, reproducible, **random FHIR® resources and messages** that pass the
 //! [`fhir`] crate's own validation — for tests, fuzzing, load generation,
@@ -7,12 +7,12 @@
 //!
 //! ```
 //! use fhir::r5::R5;
-//! use fhir_random::Generator;
+//! use fhir_fake::Generator;
 //!
 //! let mut generator = Generator::<R5>::new(42);
 //! let observation = generator.resource("Observation")?;
 //! println!("{}", serde_json::to_string_pretty(&observation).unwrap());
-//! # Ok::<(), fhir_random::Error>(())
+//! # Ok::<(), fhir_fake::Error>(())
 //! ```
 //!
 //! ## What you get, and what you don't
@@ -55,12 +55,12 @@
 //!
 //! ```
 //! use fhir::r5::R5;
-//! use fhir_random::Generator;
+//! use fhir_fake::Generator;
 //!
 //! let a = Generator::<R5>::new(7).resource("Encounter")?;
 //! let b = Generator::<R5>::new(7).resource("Encounter")?;
 //! assert_eq!(a, b);
-//! # Ok::<(), fhir_random::Error>(())
+//! # Ok::<(), fhir_fake::Error>(())
 //! ```
 //!
 //! Reproducibility is promised for a given version of this crate. A new
@@ -75,7 +75,7 @@
 //!
 //! ```
 //! use fhir::r5::R5;
-//! use fhir_random::Generator;
+//! use fhir_fake::Generator;
 //!
 //! let mut generator = Generator::<R5>::new(1);
 //! let bundle = generator.message_with(&["Patient", "Encounter"])?;
@@ -83,7 +83,7 @@
 //! assert_eq!(json["type"], "message");
 //! assert_eq!(json["entry"][0]["resource"]["resourceType"], "MessageHeader");
 //! assert_eq!(json["entry"].as_array().unwrap().len(), 3);
-//! # Ok::<(), fhir_random::Error>(())
+//! # Ok::<(), fhir_fake::Error>(())
 //! ```
 //!
 //! ## Tuning
@@ -94,14 +94,14 @@
 //!
 //! ```
 //! use fhir::r5::R5;
-//! use fhir_random::{Generator, Options};
+//! use fhir_fake::{Generator, Options};
 //!
 //! let mut sparse = Generator::<R5>::with_options(3, Options::minimal());
 //! let mut dense = Generator::<R5>::with_options(3, Options::dense());
 //! let small = serde_json::to_string(&sparse.resource("Patient")?).unwrap();
 //! let large = serde_json::to_string(&dense.resource("Patient")?).unwrap();
 //! assert!(small.len() < large.len());
-//! # Ok::<(), fhir_random::Error>(())
+//! # Ok::<(), fhir_fake::Error>(())
 //! ```
 //!
 //! ## Releases and features
@@ -110,7 +110,7 @@
 //! the same name: `r2` (DSTU2), `r3` (STU3), `r4`, `r4b`, `r5` (the
 //! default) and `r6` (the 6.0.0-ballot3 draft, off by default and outside the
 //! semver promise, as in `fhir`). Name a release by its marker type —
-//! `fhir::r4::R4`, `fhir::r5::R5`, … — which implements [`RandomRelease`].
+//! `fhir::r4::R4`, `fhir::r5::R5`, … — which implements [`FakeRelease`].
 //!
 //! ## How it works
 //!
@@ -124,7 +124,7 @@
 //! source file walk through the four steps (walk, shape, mark, check).
 //!
 //! The `fhir` command-line tool (crate `fhir-cli`) puts all of this behind
-//! `fhir random`.
+//! `fhir fake`.
 //!
 //! ## Trademarks
 //!
@@ -148,7 +148,7 @@
     feature = "r6"
 )))]
 compile_error!(
-    "fhir-random needs at least one FHIR release: enable one of the features r2, r3, r4, r4b, r5, r6"
+    "fhir-fake needs at least one FHIR release: enable one of the features r2, r3, r4, r4b, r5, r6"
 );
 
 mod error;
@@ -162,4 +162,4 @@ mod tables;
 pub use error::Error;
 pub use generator::{Generator, SYNTHETIC_TAG_CODE, SYNTHETIC_TAG_SYSTEM};
 pub use options::Options;
-pub use release::RandomRelease;
+pub use release::FakeRelease;

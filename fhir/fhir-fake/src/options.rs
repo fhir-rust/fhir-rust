@@ -6,7 +6,7 @@
 /// depth. These settings govern only the optional ones.
 ///
 /// ```
-/// use fhir_random::Options;
+/// use fhir_fake::Options;
 ///
 /// // Mostly-empty resources: little beyond what FHIR requires.
 /// let sparse = Options::minimal();
@@ -32,7 +32,7 @@ pub struct Options {
     pub max_depth: usize,
     /// The most entries a repeating (`0..*`/`1..*`) element gets. Each
     /// populated repeating element gets between its minimum (at least one) and
-    /// this many.
+    /// this many. Values above [`MAX_REPEAT`](Self::MAX_REPEAT) count as it.
     pub max_repeat: usize,
     /// How many draws to make before giving up on one resource. Every draw is
     /// deserialized into the typed model and validated; one that fails is
@@ -54,6 +54,9 @@ impl Default for Options {
 }
 
 impl Options {
+    /// The largest [`max_repeat`](Self::max_repeat) the generator honours.
+    pub const MAX_REPEAT: usize = 1000;
+
     /// Only what FHIR requires: no optional element is ever populated.
     #[must_use]
     pub fn minimal() -> Self {
@@ -91,11 +94,12 @@ impl Options {
         Self { max_depth, ..self }
     }
 
-    /// Set [`max_repeat`](Self::max_repeat), at least one.
+    /// Set [`max_repeat`](Self::max_repeat), clamped to
+    /// `1..=`[`MAX_REPEAT`](Self::MAX_REPEAT).
     #[must_use]
     pub fn with_max_repeat(self, max_repeat: usize) -> Self {
         Self {
-            max_repeat: max_repeat.max(1),
+            max_repeat: max_repeat.clamp(1, Self::MAX_REPEAT),
             ..self
         }
     }
@@ -123,6 +127,8 @@ mod tests {
         assert_eq!(o.fill, 1.0);
         assert_eq!(o.max_repeat, 1);
         assert_eq!(o.max_attempts, 1);
+        let huge = Options::default().with_max_repeat(usize::MAX);
+        assert_eq!(huge.max_repeat, Options::MAX_REPEAT);
         assert_eq!(Options::default().with_fill(f64::NAN).fill, 0.0);
         assert_eq!(Options::default().with_fill(-1.0).fill, 0.0);
     }

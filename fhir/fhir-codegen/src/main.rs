@@ -3,11 +3,11 @@
 //! ```sh
 //! cargo run -p fhir-codegen -- r4                  # regenerate fhir-r4/src from the R4 definitions
 //! cargo run -p fhir-codegen -- r5 --out tmp/out/r5 # regenerate R5 somewhere safe, to compare
-//! cargo run -p fhir-codegen -- r4 --random-tables  # regenerate fhir-random/src/tables/r4.rs
+//! cargo run -p fhir-codegen -- r4 --fake-tables  # regenerate fhir-fake/src/tables/r4.rs
 //! ```
 //!
 //! See the [`fhir_codegen`] library for what the generator emits and how, and
-//! [`fhir_codegen::random_tables_gen`] for the `fhir-random` tables.
+//! [`fhir_codegen::fake_tables_gen`] for the `fhir-fake` tables.
 // Nothing here has any business dereferencing a raw pointer: this code
 // parses and reshapes untrusted clinical data, and memory safety is the
 // property that keeps a malformed resource from becoming a vulnerability.
@@ -16,15 +16,15 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use fhir_codegen::{self as codegen, Version, random_tables_gen};
+use fhir_codegen::{self as codegen, Version, fake_tables_gen};
 
 /// What to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
     /// The release's model: `fhir-rN/src`.
     Model,
-    /// The release's lookup tables for `fhir-random`.
-    RandomTables,
+    /// The release's lookup tables for `fhir-fake`.
+    FakeTables,
 }
 
 /// How to run the generator.
@@ -65,13 +65,13 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Target::RandomTables => {
+        Target::FakeTables => {
             println!(
                 "Generating {} random-generation tables into {}",
                 options.version.label(),
                 options.out.display()
             );
-            match random_tables_gen::write_into(options.version, &options.out) {
+            match fake_tables_gen::write_into(options.version, &options.out) {
                 Ok(tables) => {
                     println!(
                         "{}: {} resource types, {} required value sets",
@@ -91,18 +91,18 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "\
-Usage: cargo run -p fhir-codegen -- <release> [--out <path>] [--random-tables]
+Usage: cargo run -p fhir-codegen -- <release> [--out <path>] [--fake-tables]
 
   <release>        r2, r3, r4, r4b, r5, or r6 (also accepts dstu2/stu3 and
                    version numbers like 1.0.2, 6.0.0-ballot3)
   --out <path>     where to write (default: fhir-rN/src for the model,
-                   fhir-random/src/tables/rN.rs for --random-tables)
-  --random-tables  write the release's lookup tables for fhir-random (its
+                   fhir-fake/src/tables/rN.rs for --fake-tables)
+  --fake-tables  write the release's lookup tables for fhir-fake (its
                    resource types and required value sets) instead of its model
 
 R5 has no default output directory for its model: the shipped fhir-r5/src
 modules carry hand-written documentation that regeneration would overwrite, so
-an explicit --out is required for it. Its --random-tables have a default.";
+an explicit --out is required for it. Its --fake-tables have a default.";
 
 /// Parse the command line, defaulting the output path where it is safe to.
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -117,7 +117,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 let dir = rest.next().ok_or("--out needs a directory")?;
                 out = Some(PathBuf::from(dir));
             }
-            "--random-tables" => target = Target::RandomTables,
+            "--fake-tables" => target = Target::FakeTables,
             "-h" | "--help" => return Err("Showing usage.".to_string()),
             other => {
                 version = Some(
@@ -131,7 +131,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let out = match (out, target, version) {
         (Some(path), _, _) => path,
         // The tables are wholly generated, R5's included.
-        (None, Target::RandomTables, _) => random_tables_gen::default_path(version),
+        (None, Target::FakeTables, _) => fake_tables_gen::default_path(version),
         // R5 is the one release whose modules carry hand-written prose that
         // regeneration would destroy.
         (None, Target::Model, Version::R5) => {

@@ -1,7 +1,7 @@
 //! How [`Options`] shape the output: sparse, default and dense.
 //!
 //! ```sh
-//! cargo run -p fhir-random --example tuning_options
+//! cargo run -p fhir-fake --example tuning_options
 //! ```
 //!
 //! Required elements are always written. `fill` is the chance each optional
@@ -9,7 +9,7 @@
 //! and `max_repeat` the most entries a repeating element gets.
 
 use fhir::r5::R5;
-use fhir_random::{Generator, Options};
+use fhir_fake::{Generator, Options};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let presets = [

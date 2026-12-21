@@ -41,14 +41,9 @@ fn bad_command_lines_fail_with_the_reason_and_usage() {
 }
 
 #[test]
-fn random_tables_reproduce_the_committed_file() {
-    let out = scratch("generator-cli-random-tables-r4.rs");
-    let output = fhir(&[
-        "r4",
-        "--random-tables",
-        "--out",
-        out.to_str().expect("utf-8"),
-    ]);
+fn fake_tables_reproduce_the_committed_file() {
+    let out = scratch("generator-cli-fake-tables-r4.rs");
+    let output = fhir(&["r4", "--fake-tables", "--out", out.to_str().expect("utf-8")]);
     assert!(
         output.status.success(),
         "{}",
@@ -56,7 +51,7 @@ fn random_tables_reproduce_the_committed_file() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("R4 random-generation tables"), "{stdout}");
-    let committed = fhir_codegen::random_tables_gen::default_path(fhir_codegen::Version::R4);
+    let committed = fhir_codegen::fake_tables_gen::default_path(fhir_codegen::Version::R4);
     let read = |p: &PathBuf| std::fs::read_to_string(p).expect("read tables");
     assert!(
         read(&out) == read(&committed),
@@ -65,12 +60,12 @@ fn random_tables_reproduce_the_committed_file() {
 }
 
 #[test]
-fn random_tables_for_r5_need_no_out() {
+fn fake_tables_for_r5_need_no_out() {
     // Unlike the model, R5's tables are wholly generated, so there is no
     // hand-written prose to protect and no --out to insist on. Write them to
     // the default path only after checking the arguments parse: the run
     // itself rewrites nothing when the committed file is current (R8.12).
-    let output = fhir(&["r5", "--random-tables"]);
+    let output = fhir(&["r5", "--fake-tables"]);
     assert!(
         output.status.success(),
         "{}",

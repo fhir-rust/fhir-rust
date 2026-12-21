@@ -45,21 +45,21 @@ And a **code generator** that reads the bundled specification JSON for a release
 and emits that release's Rust model (the unpublished `fhir-codegen` crate in
 this workspace — since 5.0 it is no longer part of the library).
 
-## Random test data: `fhir-random` and the `fhir` command
+## Fake test data: `fhir-fake` and the `fhir` command
 
-Two companion crates generate seeded, reproducible, **random resources and
+Two companion crates generate seeded, reproducible, **fake (random) resources and
 message Bundles that pass this crate's validation**, every one labelled as test
 data (`meta.security` `HTEST`). Structurally valid, not clinically plausible.
 
 ```sh
 cargo install fhir-cli
-fhir random Patient                    # one R5 Patient
-fhir random -r r4 -n 1000 -f ndjson    # a bulk-data style file
-fhir random --message --focus 2 -s 42  # a reproducible message Bundle
+fhir fake Patient                    # one R5 Patient
+fhir fake -r r4 -n 1000 -f ndjson    # a bulk-data style file
+fhir fake --message --focus 2 -s 42  # a reproducible message Bundle
 ```
 
-From Rust, [`fhir-random`](fhir-random/README.md):
-`fhir_random::Generator::<fhir::r5::R5>::new(42).resource("Patient")`. The
+From Rust, [`fhir-fake`](fhir-fake/README.md):
+`fhir_fake::Generator::<fhir::r5::R5>::new(42).resource("Patient")`. The
 command line is [`fhir-cli`](fhir-cli/README.md).
 
 ## Installation

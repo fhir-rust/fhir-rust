@@ -66,11 +66,11 @@ use std::path::Path;
 
 pub mod codes_gen;
 pub mod extension_ext_gen;
+pub mod fake_tables_gen;
 pub mod meta_gen;
 pub mod naming;
 pub mod plan;
 pub mod primitives;
-pub mod random_tables_gen;
 pub mod reference_gen;
 pub mod render;
 pub mod spec;

@@ -3,7 +3,7 @@
 Random, valid, reproducible FHIR® test data on the command line: resources,
 message Bundles, JSON or NDJSON, for DSTU2 through R5 (and the R6 ballot with
 `--features r6`). The generation is the
-[`fhir-random`](https://crates.io/crates/fhir-random) library.
+[`fhir-fake`](https://crates.io/crates/fhir-fake) library.
 
 ```sh
 cargo install fhir-cli            # installs the binary `fhir`
@@ -12,15 +12,15 @@ cargo install fhir-cli            # installs the binary `fhir`
 ## Usage
 
 ```sh
-fhir random Patient                       # one R5 Patient, pretty JSON
-fhir random -n 3 Patient Observation      # three, each a Patient or an Observation
-fhir random -r r4 -n 1000 -f ndjson > r4.ndjson   # bulk-data style file
-fhir random -s 42 --fill 0.9 Encounter    # reproducible, densely populated
-fhir random --message --focus 2           # a FHIR message Bundle
-fhir random --message Patient Encounter   # a message with chosen focus types
+fhir fake Patient                       # one R5 Patient, pretty JSON
+fhir fake -n 3 Patient Observation      # three, each a Patient or an Observation
+fhir fake -r r4 -n 1000 -f ndjson > r4.ndjson   # bulk-data style file
+fhir fake -s 42 --fill 0.9 Encounter    # reproducible, densely populated
+fhir fake --message --focus 2           # a FHIR message Bundle
+fhir fake --message Patient Encounter   # a message with chosen focus types
 fhir types -r r4                          # the 146 resource types R4 defines
 fhir releases                             # releases compiled into this build
-fhir random --help                        # every option
+fhir fake --help                        # every option
 ```
 
 | Option | Meaning |

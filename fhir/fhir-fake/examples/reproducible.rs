@@ -1,7 +1,7 @@
 //! Reproducing a draw from its seed — the property a failing test relies on.
 //!
 //! ```sh
-//! cargo run -p fhir-random --example reproducible
+//! cargo run -p fhir-fake --example reproducible
 //! ```
 //!
 //! A [`Generator`] is a stream: each call advances it. Two generators with the
@@ -9,7 +9,7 @@
 //! So when a randomized test fails, logging the seed is enough to replay it.
 
 use fhir::r5::R5;
-use fhir_random::Generator;
+use fhir_fake::Generator;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = 20_261_221;

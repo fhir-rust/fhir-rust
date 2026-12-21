@@ -303,9 +303,9 @@ done
 for ws in $selected_crates; do
   if [ "$ws" = "fhir" ]; then
     if [ "$mode" = "--smoke" ]; then
-      gate "clippy-$ws" "$root/$ws" "cargo clippy --all-targets -- -D warnings"
+      gate "clippy-$ws" "$root/$ws" "cargo clippy --all-targets -- -D warnings && cargo clippy -p fhir-codegen -p fhir-fake -p fhir-cli --all-targets -- -D warnings"
     else
-      gate "clippy-$ws" "$root/$ws" 'cargo clippy --all-targets --features "xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings'
+      gate "clippy-$ws" "$root/$ws" 'cargo clippy --all-targets --features "xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings && cargo clippy -p fhir-codegen -p fhir-fake -p fhir-cli --all-targets -- -D warnings'
     fi
   else
     gate "clippy-$ws" "$root/$ws" "cargo clippy --workspace --all-targets -- -D warnings"
@@ -320,9 +320,9 @@ if [ "$mode" = "--smoke" ]; then
     case "$ws" in
       fhir)
         if [ "$use_nextest" = yes ]; then
-          gate "test-smoke-$ws" "$root/$ws" "cargo nextest run --config-file '$root/.config/nextest.toml' --profile smoke -p fhir -p fhir-core --lib"
+          gate "test-smoke-$ws" "$root/$ws" "cargo nextest run --config-file '$root/.config/nextest.toml' --profile smoke -p fhir -p fhir-core --lib && cargo test -p fhir-codegen -p fhir-fake -p fhir-cli"
         else
-          gate "test-smoke-$ws" "$root/$ws" "cargo test -p fhir --lib && cargo test -p fhir-core --lib"
+          gate "test-smoke-$ws" "$root/$ws" "cargo test -p fhir --lib && cargo test -p fhir-core --lib && cargo test -p fhir-codegen -p fhir-fake -p fhir-cli"
         fi
         ;;
       fhir-sqlite)
@@ -345,9 +345,9 @@ else
   for ws in $selected_crates; do
     if [ "$ws" = "fhir" ]; then
       if [ "$use_nextest" = yes ]; then
-        gate "test-$ws" "$root/$ws" "cargo nextest run --locked && cargo nextest run -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo nextest run -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked"
+        gate "test-$ws" "$root/$ws" "cargo nextest run --locked && cargo nextest run -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo nextest run -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked && cargo test -p fhir-codegen -p fhir-fake -p fhir-cli --locked"
       else
-        gate "test-$ws" "$root/$ws" "cargo test --locked && cargo test -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo test -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked"
+        gate "test-$ws" "$root/$ws" "cargo test --locked && cargo test -p fhir-core --lib --locked && cargo test -p fhir-core --doc --locked && cargo test -p fhir-r5 --lib --locked && cargo test -p fhir-r5 --doc --locked && cargo test -p fhir-codegen -p fhir-fake -p fhir-cli --locked"
       fi
       gate "doc-$ws" "$root/$ws" "RUSTDOCFLAGS='-D warnings' cargo doc --no-deps"
     else

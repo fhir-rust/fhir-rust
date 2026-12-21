@@ -38,8 +38,9 @@ for d in fhir/fhir-*/; do
 done
 
 # `fhir-loco` became `fhir-axum` on 2026-12-06. Its tags name published
-# versions, so they stay and stay valid.
-known=" ${UNIT_NAME[*]} fhir-loco "
+# versions, so they stay and stay valid. So does `fhir-random`, renamed
+# `fhir-fake`.
+known=" ${UNIT_NAME[*]} fhir-loco fhir-random "
 fail=0
 
 # 1. Every tag is well-formed and names a known unit.

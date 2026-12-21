@@ -1,6 +1,6 @@
-//! Generating the lookup tables `fhir-random` needs and the model cannot give it.
+//! Generating the lookup tables `fhir-fake` needs and the model cannot give it.
 //!
-//! `fhir-random` builds instances by walking each release's compiled-in
+//! `fhir-fake` builds instances by walking each release's compiled-in
 //! `meta` table, which says what elements exist and how many of each. Two facts
 //! are missing from that table, and both are needed to produce instances that
 //! pass `Validate`:
@@ -16,12 +16,12 @@
 //!    resources, datatypes, and abstract bases (`DomainResource`), and nothing
 //!    in a path says which is which.
 //!
-//! The output is one file per release, `fhir-random/src/tables/<release>.rs`,
+//! The output is one file per release, `fhir-fake/src/tables/<release>.rs`,
 //! committed like every other generated file and checked for drift by this
 //! crate's tests.
 //!
 //! ```sh
-//! cargo run -p fhir-codegen -- r4 --random-tables   # writes fhir-random/src/tables/r4.rs
+//! cargo run -p fhir-codegen -- r4 --fake-tables   # writes fhir-fake/src/tables/r4.rs
 //! ```
 
 use std::collections::BTreeMap;
@@ -44,11 +44,11 @@ pub struct Tables {
     pub value_sets: BTreeMap<String, Vec<String>>,
 }
 
-/// Where a release's tables are written: `fhir-random/src/tables/<module>.rs`.
+/// Where a release's tables are written: `fhir-fake/src/tables/<module>.rs`.
 #[must_use]
 pub fn default_path(version: Version) -> PathBuf {
     crate::workspace_root()
-        .join("fhir-random")
+        .join("fhir-fake")
         .join("src")
         .join("tables")
         .join(format!("{}.rs", version.module()))
@@ -104,17 +104,17 @@ pub fn collect(version: Version) -> std::io::Result<Tables> {
     })
 }
 
-/// Render the tables as the Rust module `fhir-random` compiles.
+/// Render the tables as the Rust module `fhir-fake` compiles.
 #[must_use]
 pub fn render(tables: &Tables, version: Version) -> String {
     let label = version.label();
     let module = version.module();
     let mut out = format!(
-        "//! Generated lookup tables for `fhir-random` — DO NOT EDIT.\n\
+        "//! Generated lookup tables for `fhir-fake` — DO NOT EDIT.\n\
          //!\n\
          //! Produced from the FHIR {label} specification JSON by\n\
-         //! `fhir_codegen::random_tables_gen`. Regenerate with\n\
-         //! `cargo run -p fhir-codegen -- {module} --random-tables`.\n\
+         //! `fhir_codegen::fake_tables_gen`. Regenerate with\n\
+         //! `cargo run -p fhir-codegen -- {module} --fake-tables`.\n\
          \n\
          /// Every concrete resource type FHIR {label} defines, sorted.\n\
          pub(crate) static RESOURCE_TYPES: &[&str] = &[\n"
@@ -170,7 +170,7 @@ mod tests {
         assert!(out.contains(
             "(\"http://hl7.org/fhir/ValueSet/administrative-gender\", &[\"male\", \"female\"]),"
         ));
-        assert!(out.contains("cargo run -p fhir-codegen -- r4 --random-tables"));
+        assert!(out.contains("cargo run -p fhir-codegen -- r4 --fake-tables"));
     }
 
     #[test]
@@ -185,7 +185,7 @@ mod tests {
 
     /// The committed tables are what the generator produces now (`R8.11`).
     /// A failure means the specification or the planner changed: regenerate
-    /// with `cargo run -p fhir-codegen -- <release> --random-tables`.
+    /// with `cargo run -p fhir-codegen -- <release> --fake-tables`.
     #[test]
     fn committed_tables_match_the_generator() {
         for version in [

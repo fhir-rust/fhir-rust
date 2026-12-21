@@ -5,6 +5,21 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.0.1 (fhir) / 0.1.0 (fhir-fake) / 0.2.0 (fhir-cli) — 2026-12-21
+
+- **Breaking:** the `fhir-random` crate is renamed `fhir-fake` (fake data
+  generation), starting again at 0.1.0, and the command `fhir random` is now
+  `fhir fake` (`fhir-cli` 0.2.0). In the library, `RandomRelease` is
+  `FakeRelease` and the synthetic-data tag system URL ends
+  `/fhir-fake/synthetic`. `fhir-random` 0.1.0 stays on crates.io.
+- `fhir` 5.0.1: README and changelog only.
+- **Fixed** (`fhir-cli` 0.2.0): `fhir releases` panicked on a closed pipe; a
+  failed run with `-o` emptied the target file; `--max-depth`,
+  `--max-repeat` and `--focus` were unbounded (now at most 16, 1000, 1000).
+- **Fixed** (in `fhir-fake`, present in `fhir-random` 0.1.0): a misspelt type
+  in a list was refused only when drawn; `message(n)` could return fewer than
+  `n` focus resources; a huge `max_depth` or `max_repeat` panicked.
+
 ## 5.0.0 / 4.2.7 (fhir-r2, r3, r4, r4b) / 4.2.8 (fhir-r5, fhir-r6) / 0.0.6 (fhir-r7, r8, r9) / 0.1.0 (fhir-random, fhir-cli) — 2026-12-21
 
 - **Breaking** (`fhir` 5.0.0): the code generator left the library. `fhir::codegen`,

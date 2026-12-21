@@ -148,9 +148,9 @@ jobs:
         run: cargo test -p fhir-codegen
       # Every resource type of every release, drawn under three presets and
       # validated; --release because the sweep is ~2,000 draws per release.
-      - name: fhir-random tests
+      - name: fhir-fake tests
         if: matrix.name == 'r5'
-        run: cargo test --release -p fhir-random --all-features
+        run: cargo test --release -p fhir-fake --all-features
       - name: fhir-cli tests
         if: matrix.name == 'r5'
         run: cargo test -p fhir-cli
@@ -253,7 +253,7 @@ jobs:
       - run: cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings
       - run: cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings
       - run: cargo clippy -p fhir-codegen --all-targets -- -D warnings
-      - run: cargo clippy -p fhir-random --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p fhir-fake --all-targets --all-features -- -D warnings
       - run: cargo clippy -p fhir-cli --all-targets -- -D warnings
 
   msrv:
@@ -282,6 +282,7 @@ jobs:
           key: msrv-${{ steps.msrv.outputs.version }}
       - run: cargo build --all-targets --locked
       - run: cargo test --locked
+      - run: cargo test -p fhir-codegen -p fhir-fake -p fhir-cli --locked
 
   llms:
     name: llms.txt sync
@@ -354,7 +355,7 @@ jobs:
       - run: cargo doc --no-deps
       - run: cargo doc --no-deps --features "r3 r4 xml client"
       - run: cargo doc --no-deps -p fhir-codegen
-      - run: cargo doc --no-deps -p fhir-random --all-features
+      - run: cargo doc --no-deps -p fhir-fake --all-features
       - run: cargo doc --no-deps -p fhir-cli
 
   publish-dry-run:
@@ -390,7 +391,7 @@ jobs:
       # an even bigger blind spot, and wired it to the shared script instead
       # of duplicating a narrower one here).
       - name: A published version must match what is published
-        run: ../scripts/check-published-match.sh --diff fhir fhir-core fhir-r1 fhir-r2 fhir-r3 fhir-r4 fhir-r4b fhir-r5 fhir-r6 fhir-r7 fhir-r8 fhir-r9 fhir-r10 fhir-derive-macros fhir-random fhir-cli
+        run: ../scripts/check-published-match.sh --diff fhir fhir-core fhir-r1 fhir-r2 fhir-r3 fhir-r4 fhir-r4b fhir-r5 fhir-r6 fhir-r7 fhir-r8 fhir-r9 fhir-r10 fhir-derive-macros fhir-fake fhir-cli
       # The proc-macro crate has no path deps, so its dry-run must be green.
       - run: cargo publish --dry-run -p fhir-derive-macros
       # fhir-core has no unpublished path dependencies, so its dry-run must

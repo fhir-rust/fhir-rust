@@ -3,11 +3,9 @@
 //! marked synthetic; and the walk is right first time nearly always, so the
 //! retry loop is a safety net rather than the mechanism.
 //!
-//! Run all releases with `cargo test -p fhir-random --all-features`.
+//! Run all releases with `cargo test -p fhir-fake --all-features`.
 
-use fhir_random::{
-    Error, Generator, Options, RandomRelease, SYNTHETIC_TAG_CODE, SYNTHETIC_TAG_SYSTEM,
-};
+use fhir_fake::{Error, FakeRelease, Generator, Options, SYNTHETIC_TAG_CODE, SYNTHETIC_TAG_SYSTEM};
 use serde_json::Value;
 
 /// The presets every type is drawn under.
@@ -16,7 +14,7 @@ fn presets() -> [Options; 3] {
 }
 
 /// Draw every type of `R` under every preset for `seeds` seeds.
-fn every_type_validates<R: RandomRelease>(seeds: u64) {
+fn every_type_validates<R: FakeRelease>(seeds: u64) {
     for (p, preset) in presets().into_iter().enumerate() {
         for seed in 0..seeds {
             let mut generator = Generator::<R>::with_options(seed * 7 + p as u64, preset);
@@ -37,7 +35,7 @@ fn every_type_validates<R: RandomRelease>(seeds: u64) {
 }
 
 /// How often a single draw (no retries) fails, across every type and preset.
-fn first_attempt_failure_rate<R: RandomRelease>() -> f64 {
+fn first_attempt_failure_rate<R: FakeRelease>() -> f64 {
     let (mut failed, mut total) = (0_u32, 0_u32);
     for (p, preset) in presets().into_iter().enumerate() {
         let mut generator =
@@ -52,7 +50,7 @@ fn first_attempt_failure_rate<R: RandomRelease>() -> f64 {
     f64::from(failed) / f64::from(total)
 }
 
-fn messages_are_well_formed<R: RandomRelease>() {
+fn messages_are_well_formed<R: FakeRelease>() {
     let mut generator = Generator::<R>::new(9);
     for focus in 0..4 {
         let bundle = generator
@@ -86,7 +84,7 @@ fn messages_are_well_formed<R: RandomRelease>() {
     }
 }
 
-fn output_is_reproducible_and_marked<R: RandomRelease>() {
+fn output_is_reproducible_and_marked<R: FakeRelease>() {
     let draw = |seed| {
         let mut generator = Generator::<R>::new(seed);
         (0..5)
@@ -106,7 +104,7 @@ fn output_is_reproducible_and_marked<R: RandomRelease>() {
     }
 }
 
-fn unknown_types_are_reported<R: RandomRelease>() {
+fn unknown_types_are_reported<R: FakeRelease>() {
     let mut generator = Generator::<R>::new(0);
     match generator.resource("NotAResource") {
         Err(Error::UnknownResourceType { release, name }) => {
@@ -195,4 +193,37 @@ fn r5_optional_lists_found_by_the_generator_stay_optional() {
     });
     let parsed: Result<fhir::r5::resources::Resource, _> = serde_json::from_value(json);
     assert!(parsed.is_ok(), "{parsed:?}");
+}
+
+#[test]
+fn a_misspelt_type_is_refused_even_when_another_would_be_chosen() {
+    for seed in 0..20 {
+        let mut generator = Generator::<fhir::r5::R5>::new(seed);
+        let result = generator.one_of(&["Patient", "Pateint"]);
+        assert!(
+            matches!(result, Err(Error::UnknownResourceType { .. })),
+            "seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn a_message_has_as_many_focus_resources_as_asked() {
+    for seed in 0..100 {
+        let mut generator = Generator::<fhir::r5::R5>::with_options(seed, Options::minimal());
+        let message = serde_json::to_value(generator.message(2).unwrap()).unwrap();
+        assert_eq!(message["entry"].as_array().unwrap().len(), 3, "seed {seed}");
+    }
+}
+
+#[test]
+fn an_absurd_repeat_limit_set_directly_is_not_honoured() {
+    let options = Options {
+        fill: 0.2,
+        max_depth: 1,
+        max_repeat: usize::MAX,
+        ..Options::default()
+    };
+    let mut generator = Generator::<fhir::r5::R5>::with_options(1, options);
+    generator.resource("Patient").unwrap();
 }

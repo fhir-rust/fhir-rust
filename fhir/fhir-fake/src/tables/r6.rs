@@ -1,8 +1,8 @@
-//! Generated lookup tables for `fhir-random` — DO NOT EDIT.
+//! Generated lookup tables for `fhir-fake` — DO NOT EDIT.
 //!
 //! Produced from the FHIR R6 specification JSON by
-//! `fhir_codegen::random_tables_gen`. Regenerate with
-//! `cargo run -p fhir-codegen -- r6 --random-tables`.
+//! `fhir_codegen::fake_tables_gen`. Regenerate with
+//! `cargo run -p fhir-codegen -- r6 --fake-tables`.
 
 /// Every concrete resource type FHIR R6 defines, sorted.
 pub(crate) static RESOURCE_TYPES: &[&str] = &[

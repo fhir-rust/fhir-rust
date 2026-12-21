@@ -40,7 +40,7 @@ is welcome.
 
 ## What is in scope
 
-- Any of the 34 published crates.
+- Any of the published crates.
 - Loss of the integrity guarantees: the tamper-evident chain (`M3.16`–`M3.16e`),
   append-only history (`M3.17`), erasure with a tombstone (`M3.18`).
 - **PHI in a log at default level** — `O10.2` forbids it and `T11.7` tests it. A

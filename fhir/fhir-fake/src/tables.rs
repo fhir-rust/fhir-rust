@@ -1,6 +1,6 @@
 //! The generated per-release tables: resource types and required value sets.
 //!
-//! Each file is written by `cargo run -p fhir-codegen -- <release> --random-tables`
+//! Each file is written by `cargo run -p fhir-codegen -- <release> --fake-tables`
 //! from the release's specification JSON and committed. `fhir-codegen`'s test
 //! `committed_tables_match_the_generator` fails when one is stale.
 
