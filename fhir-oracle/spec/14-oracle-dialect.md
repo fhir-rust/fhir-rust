@@ -709,6 +709,9 @@ Three requirements are this engine's own:
   annex's `M14.35` is one transaction, the MySQL annex's `M14.35` is
   reported-partial; this port is partial-but-rerunnable.
 
+  **Not fully met (2026-12-22):** after the first moved column is dropped, a
+  rerun fails while probing that column ([F-179](../../spec/databases/audit.md#f-179)).
+
 - **M14.36** **A meta value longer than the string bind limit MUST be
   chunked.** The map asset `upgrade` diffs against is ~1 MB of hex, and
   binding it as a single string parameter fails with `ORA-01461: can bind a

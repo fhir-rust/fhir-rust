@@ -10,6 +10,184 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Audit of 2026-12-22
+
+Work from [the audit](docs/audits/2026-12-22.md), in order. Each item closes
+when its test exists, fails without the fix (`T11.10`) and passes with it, on
+every engine named. A change to the shared core is made in all six ports at
+once (`W16.7`).
+
+### Before the next release
+
+- [ ] **`fhir-axum` locks a dependency with two new advisories, so its
+      security gate fails** ([F-210](spec/databases/audit.md#f-210), High).
+      `cargo update -p orion` in `fhir-axum`. `fhir/Cargo.lock` already has
+      0.18.2. *Test:* `cargo deny check` passes in all nine workspaces.
+- [ ] **The new release workflow should fail to build both Linux binaries**
+      ([F-204](spec/databases/audit.md#f-204), High). Set `RUSTUP_TOOLCHAIN:
+      stable` for the job, or add the target to the pinned toolchain. *Test:*
+      run the workflow by dispatch before the next `fhir-cli-v*` tag.
+- [ ] **The minimum-version jobs do not test the minimum version**
+      ([F-206](spec/databases/audit.md#f-206), Medium). Set `RUSTUP_TOOLCHAIN`
+      on the job and assert `rustc --version`. *Test:* a 1.99-only feature
+      makes the job fail.
+- [ ] **Released binaries have no checksums, SBOM or provenance**
+      ([F-205](spec/databases/audit.md#f-205), Medium). Build with a read-only
+      token, upload from a separate job with `SHA256SUMS`, an SBOM and an
+      attestation, and verify them in both scripts. *Test:* both scripts
+      refuse an altered archive.
+
+### Upgrades
+
+- [ ] **An interrupted `upgrade` cannot be rerun, though the annexes say
+      rerunning resumes** ([F-179](spec/databases/audit.md#f-179), High).
+      Filter adds, drops and the moved-column probe against the live
+      catalogue, and exempt upgrades from the statement timeout. *Test:* stop
+      an upgrade after each phase (adds, re-shred, first drop), rerun it, and
+      compare the schema with a fresh install, on all four engines.
+- [ ] **`upgrade` records success before the search columns are backfilled**
+      ([F-186](spec/databases/audit.md#f-186), Medium). Record
+      `backfill_pending` with the checksum, clear it afterwards, and make
+      `init` and the server's mount check resume or refuse while it is set.
+      *Test:* fail the backfill, then assert that the store will not serve
+      searches until it completes.
+- [ ] **An upgrade that drops an indexed column always fails**
+      ([F-188](spec/databases/audit.md#f-188), Medium). Drop the dependent
+      indexes, found through `sys.index_columns`, first. *Test:* upgrade a
+      schema whose moved column is an indexed reference.
+
+### Storing, finding and converting data
+
+- [ ] **`fhir-postgresql` refuses a valid resource whose searchable text is
+      long** ([F-178](spec/databases/audit.md#f-178), High). Index a bounded
+      expression (`left(col, n)`) or an adjunct and add the matching predicate
+      to the search builder. Existing schemas need an index migration. *Test:*
+      a `ValueSet` with an 8,000-character description is stored, found by
+      prefix, and returned equal.
+- [ ] **A Greek name typed in capitals is not found when the prefix ends in
+      sigma** ([F-189](spec/databases/audit.md#f-189), Medium). Map `ς` to `σ`
+      in `expand` in all six ports and in `L6`. This changes stored `_norm`
+      values, so it needs a refold migration (`L12`, `L13`); `backfill_norm`
+      fills only NULLs. *Test:* the pair above on every engine, plus a
+      property test that a folded prefix is a prefix of the folded whole.
+- [ ] **The shredder does not apply the lexical rules `V9.1` says always run**
+      ([F-190](spec/databases/audit.md#f-190), Medium). Carry the primitive
+      kinds into the map and check them on write only (as `V9.4a` does), or
+      narrow `V9.1` to what is checked. *Test:* a refusal test for each kind,
+      naming the path.
+- [ ] **Concurrent writes can fail a legitimate `put` or abort a healthy
+      upgrade** ([F-196](spec/databases/audit.md#f-196), Medium). Take a
+      per-id `GET_LOCK` or lock a stripe row, retry `purge`, and verify inside
+      the re-shred transaction. *Test:* race `put` with `purge`, and write
+      during a re-shred.
+- [ ] **`last_updated` can go backwards, so a client polling history can miss
+      a version** ([F-197](spec/databases/audit.md#f-197), Medium). Take the
+      time after the lock, and never earlier than the previous version's.
+      `fhir-postgresql M14.17` prescribes `now()` and needs amending. *Test:*
+      hold the lock, queue two writers, and assert that times rise with
+      versions.
+- [ ] **One stored value or a client locale can break numeric search**
+      ([F-194](spec/databases/audit.md#f-194), Medium). `TRY_CAST` on SQL
+      Server, `DEFAULT NULL ON CONVERSION ERROR` on Oracle, and set
+      `NLS_NUMERIC_CHARACTERS`. Decide how out-of-range values match. *Test:*
+      store `1e400` and search quantities; repeat under
+      `NLS_LANG=GERMAN_GERMANY.AL32UTF8`.
+- [ ] **Three inputs reach SQL Server as errors instead of being handled**
+      ([F-195](spec/databases/audit.md#f-195), Medium). Truncate by UTF-16
+      units on write, backfill and search; match nothing for a non-boolean
+      token; skip a repeated sort column. *Test:* one live case for each
+      input.
+- [ ] **Strict cross-release conversion can return a document the target
+      release rejects** ([F-201](spec/databases/audit.md#f-201), Medium).
+      Return `Complex` for `BackboneElement` and `Element`. *Test:* over every
+      release pair's element tables, no primitive-to-object change goes
+      unreported.
+- [ ] **The client reports a successful create as an error when the server
+      sends no body** ([F-202](spec/databases/audit.md#f-202), Medium). Send
+      `Prefer: return=representation`, and return an empty success as its own
+      outcome carrying `Location` and `ETag`. *Test:* mock an empty `201` and
+      an empty `200`.
+- [ ] **FHIR® XML with a narrative cannot be read, and stray text is dropped
+      silently** ([F-203](spec/databases/audit.md#f-203), Medium). Keep the
+      `div` subtree verbatim both ways, and refuse non-whitespace text
+      elsewhere. Until then return an explicit error and state the limit in
+      the README. *Test:* round-trip the official examples that have a
+      narrative through typed XML.
+
+### Server behaviour and performance
+
+- [ ] **Queries have no time limit on the common connection paths**
+      ([F-191](spec/databases/audit.md#f-191), Medium). Apply the default
+      inside `connect_full` when the options lack one. Use
+      `max_execution_time` on MySQL and `max_statement_time` on MariaDB.
+      *Test:* a store connected by DSN reports the limit through `SHOW
+      statement_timeout`.
+- [ ] **A search page is read one resource at a time, and the matrix says
+      otherwise** ([F-192](spec/databases/audit.md#f-192), Medium). Expose
+      `get_all` through `AnyStore`, load each table with `rid IN (…)`, batch
+      and de-duplicate `_revinclude`, and cache prepared statements. *Test:*
+      count statements for a 100-entry page and assert a bound that does not
+      grow with the page.
+- [ ] **Common searches scan whole tables**
+      ([F-193](spec/databases/audit.md#f-193), Medium). Index `(code, system)`
+      and `last_updated`, and amend `P6.4`'s column order. For history, select
+      keys first and then load those bodies. *Test:* query-plan cases for a
+      bare token, `_lastUpdated` and system history.
+- [ ] **Overload is handled badly, and the metrics hide it**
+      ([F-199](spec/databases/audit.md#f-199), Medium). Interrupt abandoned
+      reads, map busy and closed-connection errors to `503` with
+      `Retry-After`, record metrics outside the timeout layer, and document
+      that a write's `408` is indeterminate. *Test:* a request that times out
+      appears in `/metrics`; a locked database answers `503`.
+- [ ] **Responses depart from the FHIR® HTTP rules in five places**
+      ([F-200](spec/databases/audit.md#f-200), Medium). Return `last_updated`
+      from the store and stamp it (amending `SV2.21`), correct both URLs using
+      a configured base URL, refuse repeated headers with `400`, and test the
+      type actually sent. *Test:* one request test for each of the five.
+
+### CI, tests and the rest
+
+- [ ] **The full example corpus never runs in CI, and the skip reads as a
+      pass** ([F-207](spec/databases/audit.md#f-207), Medium). Run `corpus::`
+      where the corpus is fetched, and fail there on a skip. *Test:* remove
+      the corpus in that job and watch it fail.
+- [ ] **A port change that breaks `fhir` does not run `fhir`'s CI**
+      ([F-208](spec/databases/audit.md#f-208), Medium). Add the port,
+      `fhir-store` and `fhir-axum` paths to both, and a test with
+      `mysql,mariadb,mssql` enabled together. *Test:* `bin/test-ci-local`
+      asserts that a `fhir-mysql` change selects `fhir`.
+- [ ] **Two source gates stop reading a file at its first test module**
+      ([F-209](spec/databases/audit.md#f-209), Medium). Remove only the
+      `#[cfg(test)]` items and scan the rest. *Test:* a self-test with a
+      violation after a test module.
+- [ ] **Every workspace is below 99% line coverage, and nothing enforces the
+      threshold** ([F-212](spec/databases/audit.md#f-212), Low). Run coverage
+      in CI, starting with `fhir-store`, and raise the threshold as the gaps
+      close. The missing tests named in this audit matter more than the
+      percentage. *Test:* the hosted job fails when coverage drops.
+- [ ] **Smaller defects** ([F-211](spec/databases/audit.md#f-211), Low). Fix
+      each in place. *Test:* a search test for the last day, and a refusal
+      test for a non-canonical `integer64`.
+
+### Withheld security findings
+
+- [ ] Fix F-180 to F-185, F-187 and F-198, release, then publish their detail
+      in the [register](spec/databases/audit.md#withheld-2026-12-22)
+      ([SECURITY.md](SECURITY.md)). Do this before the upgrade work.
+
+### Owner decisions
+
+- [ ] Fold `ς` to `σ`, with a refold migration in every port
+      ([F-189](spec/databases/audit.md#f-189)).
+- [ ] Enforce the lexical rules on write, or narrow `V9.1`
+      ([F-190](spec/databases/audit.md#f-190)).
+- [ ] How out-of-range numbers match a search
+      ([F-194](spec/databases/audit.md#f-194)).
+- [ ] Coverage target: 95% as now, or 99%
+      ([F-212](spec/databases/audit.md#f-212)).
+- [ ] Requirement changes proposed by the audit: `P6.4`, `L6`, `SV2.21` and
+      `fhir-postgresql M14.17`.
+
 ## `fhir-fake` rename and review of the 5.0.0 work — 2026-12-21
 
 Merged to `main` for release; publication is recorded in `CHANGELOG.md`.

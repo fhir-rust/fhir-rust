@@ -44,6 +44,9 @@
   FHIR route and MUST never grow one: nothing on this listener reads a
   resource.
 
+  **Not fully met (2026-12-22):** requests that time out are missing from
+  `/metrics` ([F-199](../../spec/databases/audit.md#f-199)).
+
 ## Binding
 
 - **SV4.4** The default bind address MUST be loopback. Exposing a FHIR API

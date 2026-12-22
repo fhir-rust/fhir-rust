@@ -184,6 +184,8 @@ were invisible while this port defined the spec.
 - **M14.18** Every connection MUST carry a `statement_timeout`, set through
   `options` at connect time. An unbounded statement is an unbounded hold on both
   the snapshot of `M14.15` and the row lock of `M14.16`.
+  **Not met (2026-12-22)** when the store is given a DSN, as `fhir-axum` does
+  ([F-191](../../spec/databases/audit.md#f-191)).
 - **M14.18a** *(added 2026-12-05, audit **F-148**)* A connection setting that is
   present and unusable MUST be refused, naming it, and MUST NOT be replaced by
   the default: `PGPORT` (a port from 1), `FHIR_POSTGRESQL_POOL_SIZE` and the
@@ -317,6 +319,8 @@ were invisible while this port defined the spec.
     new one, with every old column still present.
   - **The upgrade resumes.** Rerunning it carries what is left; a resource
     already carried costs a read and re-shreds to itself.
+    **Not met (2026-12-22):** a rerun repeats the additive DDL that already
+    committed and stops at the first duplicate ([F-179](../../spec/databases/audit.md#f-179)).
   - **Reads of un-carried resources under-return the moved element while it
     runs.** Between the additive DDL and the last resource carried, a resource
     not yet re-shredded reconstructs under the new map, which no longer reads

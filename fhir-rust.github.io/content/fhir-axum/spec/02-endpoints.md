@@ -373,6 +373,10 @@
   `$export` file. The rest of `meta` is kept. A body and its version MUST come
   from one store read.
 
+  **Open work (2026-12-22):** `meta.lastUpdated` is not the server's, and
+  `Location` and `fullUrl` lack parts FHIR® requires
+  ([F-200](../../spec/databases/audit.md#f-200)).
+
 ## Transaction and batch Bundles
 
 - **SV2.18** `POST /{version}` MUST answer — and MUST answer with a

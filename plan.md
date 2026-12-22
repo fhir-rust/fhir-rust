@@ -17,6 +17,27 @@ annexes — never from a checklist. This file holds only what no spec does: the
 repository-level professionalization plan. Execution items live in
 [`tasks.md`](tasks.md), where a `[x]` means verified, not intended.
 
+## Audit of 2026-12-22
+
+[The audit](docs/audits/2026-12-22.md) found 35 defects. It publishes 27, 4 of
+them high, and withholds eight security findings until they are fixed. The
+published ones cluster where the tests do not reach: interrupted upgrades,
+concurrent writes, long text, and CI configuration. Work goes in this order;
+the items are in [`tasks.md`](tasks.md#audit-of-2026-12-22).
+
+| Order | Work | Until it is done |
+| --- | --- | --- |
+| 1 | Unblock CI and the release workflow: [F-210](spec/databases/audit.md#f-210), [F-204](spec/databases/audit.md#f-204), [F-206](spec/databases/audit.md#f-206), [F-205](spec/databases/audit.md#f-205) | Do not push a `fhir-cli-v*` tag. |
+| 2 | Fix, release and then publish the [withheld security findings](spec/databases/audit.md#withheld-2026-12-22) | Report questions through [SECURITY.md](SECURITY.md). |
+| 3 | Make upgrades resumable: [F-179](spec/databases/audit.md#f-179), [F-186](spec/databases/audit.md#f-186), [F-188](spec/databases/audit.md#f-188) | Back up before an upgrade, and restore if it is interrupted. |
+| 4 | Fix storing, finding and converting data: [F-178](spec/databases/audit.md#f-178), [F-189](spec/databases/audit.md#f-189), [F-190](spec/databases/audit.md#f-190), [F-201](spec/databases/audit.md#f-201) to [F-203](spec/databases/audit.md#f-203) | On PostgreSQL, expect a `put` with a searchable text of several thousand characters to fail. |
+| 5 | Bound and speed up the server: [F-191](spec/databases/audit.md#f-191) to [F-193](spec/databases/audit.md#f-193), [F-199](spec/databases/audit.md#f-199), [F-200](spec/databases/audit.md#f-200) | Set `statement_timeout` in the PostgreSQL DSN's `options`. |
+| 6 | Make CI test what it claims: [F-207](spec/databases/audit.md#f-207) to [F-209](spec/databases/audit.md#f-209), [F-212](spec/databases/audit.md#f-212) | Run the full corpus locally before a release. |
+
+Each fix starts with a failing test for the interrupted, concurrent or
+oversized case, because that is the kind of test that was missing. Five
+decisions are the owner's and are listed with the tasks.
+
 ## Production readiness review, 2026-12-11
 
 The same question as the day before, carried past the first page: do the

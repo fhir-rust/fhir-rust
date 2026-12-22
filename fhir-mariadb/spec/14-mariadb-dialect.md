@@ -495,6 +495,8 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
     readable.
   - **Rerunning resumes.** A resource already carried re-shreds to itself and
     costs a read.
+    **Not met (2026-12-22):** a rerun repeats the additive DDL that already
+    committed and stops at the first duplicate ([F-179](../../spec/databases/audit.md#f-179)).
   - **Reads of un-carried resources under-return the moved element while it
     runs.** Once the additive DDL has landed, a resource not yet carried
     reconstructs under the new map, which no longer reads the old column. The

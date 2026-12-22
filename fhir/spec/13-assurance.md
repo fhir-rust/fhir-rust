@@ -66,6 +66,8 @@ stated rather than implied.
   via `If-None-Exist`, and `ETag` exposure on reads. A client that cannot send
   `If-Match` cannot participate in the concurrency control every FHIR server
   implements.
+  **Open work (2026-12-22):** a successful write answered with an empty body is
+  returned as an error ([F-202](../../spec/databases/audit.md#f-202)).
 - **R13.7a** A create or update MUST send a `resourceType` equal to the type in
   the request URL: added when the value written lacks it, as the model's
   resource structs do, and refused before anything is sent when it differs or

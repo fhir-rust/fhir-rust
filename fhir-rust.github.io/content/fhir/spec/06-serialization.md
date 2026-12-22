@@ -130,6 +130,9 @@ elements exist, never in how an element is mapped.
   element by its local name once its prefix is resolved, so that a prefix never
   changes what a document says. An element outside the FHIR® namespace, other
   than the XHTML of a narrative, MUST be refused, not dropped.
+  **Open work (2026-12-22):** `Narrative.div` content and stray text are
+  dropped, and a typed read of a resource with a narrative fails
+  ([F-203](../../spec/databases/audit.md#f-203)).
 - **R6.15** The XML writer MUST write an element's children in the order its
   definition lists them. The order is that in which the typed model serializes
   its fields, which the generator takes from the StructureDefinition snapshot. A
