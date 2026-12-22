@@ -8,7 +8,12 @@
 # Any unpatched advisory fails the build. When one has no fix yet, add it
 # here with a dated note rather than lowering the bar globally.
 yanked = "deny"
-ignore = []
+ignore = [
+    # `paste` is archived (unmaintained); a build-time proc-macro pulled by the
+    # `oracle` binding behind `fhir`'s `oracle` feature, as in
+    # `fhir-oracle/deny.toml`.
+    "RUSTSEC-2024-0436",
+]
 
 [licenses]
 # Permissive licences only. Anything copyleft in a linked dependency would
@@ -49,6 +54,15 @@ deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs"
 # so no consumer ever resolves it. Registry wildcards, the case this check
 # exists for, stay denied.
 allow-wildcard-paths = true
+
+# One exception, by graph rather than by wrapper: `fhir`'s `mssql` feature
+# reaches the `mssql` driver, which hard-enables rustls's `ring` provider.
+# Excluding that store from this check keeps the ban on everything else. The
+# store installs aws-lc-rs at connect (`M14.34`), so `ring` is compiled in but
+# is not the provider used unless an application installs it. `fhir-mssql`'s
+# own deny check covers the excluded crate's advisories and licences.
+[graph]
+exclude = ["fhir-mssql-store"]
 
 [sources]
 unknown-registry = "deny"

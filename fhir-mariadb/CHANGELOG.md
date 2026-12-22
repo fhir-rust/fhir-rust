@@ -12,6 +12,15 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.6.13 — 2026-12-22
+
+- **Fixed** (`fhir-mariadb-store`): a TLS connection panicked when the program also
+  compiled in a second rustls provider (as `fhir-mssql-store`'s driver does,
+  so also with `fhir`'s `mariadb` and `mssql` features together). The store now
+  installs aws-lc-rs when it connects, unless the application installed a
+  provider first.
+- `fhir-mariadb-map` and `fhir-mariadb-gen`: version only.
+
 ## 0.6.12 — 2026-12-16
 
 - **Audit (`M3.16c`, `M3.16d`, `T11.8`):** added `MariaDbStore::chain_witness`,

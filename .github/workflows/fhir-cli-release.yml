@@ -1,0 +1,96 @@
+name: fhir-cli release binaries
+
+# Builds the `fhir` command from the published fhir-cli crate and attaches one
+# archive per platform to the GitHub release fhir-cli-v<version>. Homebrew and
+# the apt repository ship these files (scripts/release-brew.py,
+# scripts/release-apt.py). Push the tag after `cargo publish`: this installs
+# from crates.io.
+
+on:
+  push:
+    tags: ['fhir-cli-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published fhir-cli version, such as 0.2.1
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Find the release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Read and check the version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          v=${REQUESTED:-${GITHUB_REF_NAME#fhir-cli-v}}
+          echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version: $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Create the release if it is not there yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.version.outputs.version }}
+        run: |
+          gh release view "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" --verify-tag --title "fhir-cli $V" --notes "The \`fhir\` command, $V."
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos-arm64, runner: macos-latest, target: aarch64-apple-darwin }
+          - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    env:
+      V: ${{ needs.release.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      # Without symbols the binary is a fraction of the size.
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      # Static musl binaries, so the Linux packages depend on nothing.
+      - name: Link Linux targets with rust-lld
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          name=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
+          echo "CARGO_TARGET_${name}_LINKER=rust-lld" >> "$GITHUB_ENV"
+      - name: Build the published crate
+        run: cargo install fhir-cli --version "$V" --locked --target "$TARGET" --root "$RUNNER_TEMP/out"
+      - name: Check the program runs
+        run: |
+          "$RUNNER_TEMP/out/bin/fhir" --version | grep -F "$V"
+          "$RUNNER_TEMP/out/bin/fhir" fake -q -s 1 -f ndjson Patient
+      - name: Package and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          archive="fhir-$V-$PLATFORM.tar.gz"
+          cp fhir/fhir-cli/LICENSE.md "$RUNNER_TEMP/out/bin/"
+          tar -C "$RUNNER_TEMP/out/bin" -czf "$archive" fhir LICENSE.md
+          # Never replace a released archive: a formula records its checksum.
+          if gh release view "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF "$archive"; then
+            echo "$archive is already released; keeping it"
+          else
+            gh release upload "fhir-cli-v$V" "$archive" --repo "$GITHUB_REPOSITORY"
+          fi

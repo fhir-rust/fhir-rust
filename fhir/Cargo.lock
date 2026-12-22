@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-map"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "flate2",
  "fnv",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-store"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "fhir-mariadb-map",
  "fhir-store",
@@ -1173,7 +1173,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-map"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "flate2",
  "fnv",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-store"
-version = "0.6.12"
+version = "0.6.13"
 dependencies = [
  "fhir-mysql-map",
  "fhir-store",

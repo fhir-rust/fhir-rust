@@ -144,6 +144,19 @@ pub fn root_ca_from_env() -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
+/// Make aws-lc-rs the process-wide provider before the driver builds a TLS
+/// configuration.
+///
+/// `mysql_async` uses `rustls::ClientConfig::builder()`, which panics when a
+/// build compiles in two providers and none is installed. That happens as soon
+/// as something else in the program brings `ring` — `fhir-mssql-store`'s driver
+/// does. aws-lc-rs is the one with the hybrid post-quantum group. A provider the
+/// application installed first is left in place.
+pub(crate) fn install_tls_provider() {
+    // An error means one is already installed: theirs wins.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +166,7 @@ mod tests {
     /// one whose key share the client sends.
     #[test]
     fn the_driver_tls_prefers_the_post_quantum_hybrid() {
+        install_tls_provider();
         let config = rustls::ClientConfig::builder()
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();

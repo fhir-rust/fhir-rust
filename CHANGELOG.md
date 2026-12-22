@@ -28,6 +28,12 @@ assembled from, and lives in the per-family changelogs above.
   `mariadb`, `mssql`, `oracle` and `server`, re-exporting the matching crates
   (`fhir/spec` `R12.19`, `R12.20`). With it: `fhir-core` 3.4.0,
   `fhir-fake` 0.2.0, `fhir-cli` 0.2.1 and `fhir-axum` 0.4.9.
+- Fixed: the MySQL and MariaDB stores panicked on a TLS connection when the
+  build also compiled in rustls's `ring` provider, as `fhir`'s `mssql` feature
+  does (`fhir-mysql`, `fhir-mariadb` 0.6.13).
+- `fhir` command binaries are now built by
+  `.github/workflows/fhir-cli-release.yml` rather than on a laptop; Homebrew
+  and apt ship those files.
 
 ## 2026-12-22 — released; `brew install fhir` and `apt install fhir`
 

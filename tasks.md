@@ -29,7 +29,8 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [x] `brew install fhir`: `fhir-rust/homebrew-tap`'s hosted test installs,
   tests and audits it on macOS arm64, macOS x86_64 and Ubuntu. Not run on
   this Mac: `/opt/homebrew` is not writable by the publishing user.
-- [ ] Each `fhir-cli` release now also needs `scripts/release-apt.py`, then
+- [ ] Each `fhir-cli` release now also needs its `fhir-cli-v<version>` tag
+  pushed (the binaries build from it), then `scripts/release-apt.py` and
   `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
 - [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
@@ -2249,6 +2250,8 @@ something.
 
 - [x] Companion features on `fhir` (`R12.19`, `R12.20`); typed conversion moved
       to `fhir-core`; `fhir-fake` off the facade, with sorted keys in messages.
+- [x] Release binaries built by `fhir-cli-release.yml`; `release-apt.py` and
+      `release-brew.py` package what it attached (no order between them).
 - [ ] A shared `fhir-relational` crate for the mapping and generator code now
       copied in all six ports (`X15.1` would change from identical copies to
       one crate).

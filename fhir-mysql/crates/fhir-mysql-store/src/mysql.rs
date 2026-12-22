@@ -155,6 +155,7 @@ impl MySqlStore {
         map: Arc<RelMap>,
         ssl: crate::ssl::SslMode,
     ) -> Result<Self, StoreError> {
+        crate::ssl::install_tls_provider();
         let opts = Opts::from_url(url).map_err(|e| StoreError::Db(format!("bad DSN: {e}")))?;
         let builder = ssl.apply(
             mysql_async::OptsBuilder::from_opts(opts),

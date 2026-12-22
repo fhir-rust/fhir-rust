@@ -4,9 +4,10 @@
     scripts/release-apt.py ../apt            # version of fhir/fhir-cli/Cargo.toml
     cd ../apt && git add -A && git commit && git push
 
-Cross-compiles the published fhir-cli crate to static Linux binaries (so the
-packages depend on nothing), writes the .deb files, rebuilds the package index
-and signs it. Runs on macOS or Linux: needs rustup, cargo, gpg and Python 3.
+Downloads the static Linux binaries that .github/workflows/fhir-cli-release.yml
+attached to the GitHub release fhir-cli-v<version> (static, so the packages
+depend on nothing), writes the .deb files, rebuilds the package index and signs
+it. Needs gh, gpg and Python 3.
 
 The signing key is the gpg secret key named by APT_SIGNING_KEY. It lives only
 on the publishing machine; users trust its public half, fhir.asc. Losing it
@@ -29,7 +30,7 @@ import tarfile
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TARGETS = {"amd64": "x86_64-unknown-linux-musl", "arm64": "aarch64-unknown-linux-musl"}
+PLATFORMS = {"amd64": "linux-x86_64", "arm64": "linux-arm64"}
 
 
 def crate_version():
@@ -37,21 +38,18 @@ def crate_version():
     return re.search(r'^version = "(.*)"', manifest, re.M).group(1)
 
 
-def build(version, target, out):
-    env = dict(os.environ)
-    if "linux" in target:  # macOS targets link with the platform's own linker
-        env["CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"] = "rust-lld"
-    env["CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE"] = "allow"
-    env["CARGO_TARGET_DIR"] = str(ROOT / "target/apt-build")
-    # Without symbols the binary is a fraction of the size.
-    env["CARGO_PROFILE_RELEASE_STRIP"] = "symbols"
-    subprocess.run(["rustup", "target", "add", target], check=True, cwd=ROOT)
-    subprocess.run(
-        ["cargo", "install", "fhir-cli", "--version", version, "--locked",
-         "--target", target, "--root", str(out)],
-        check=True, cwd=ROOT, env=env,
-    )
-    return out / "bin/fhir"
+def download(version, platform, into):
+    """The released archive for one platform."""
+    name = f"fhir-{version}-{platform}.tar.gz"
+    subprocess.run(["gh", "release", "download", f"fhir-cli-v{version}", "--repo",
+                    "fhir-rust/fhir-rust", "--pattern", name, "--dir", str(into)],
+                   check=True)
+    return pathlib.Path(into) / name
+
+
+def program_in(archive):
+    with tarfile.open(archive, mode="r:gz") as tar:
+        return tar.extractfile("fhir").read()
 
 
 def tar_gz(entries):
@@ -96,8 +94,7 @@ Description: command-line tool for fake FHIR data
 """
 
 
-def deb(version, arch, binary):
-    program = binary.read_bytes()
+def deb(version, arch, program):
     licence = (ROOT / "fhir/fhir-cli/LICENSE.md").read_bytes()
     text = control(version, arch, len(program) + len(licence))
     data = [(d, None, 0o755) for d in
@@ -128,7 +125,7 @@ def index(repo):
     """Rebuild Packages and Release from everything in pool/."""
     dist = repo / "dists/stable"
     listed = []
-    for arch in TARGETS:
+    for arch in PLATFORMS:
         paragraphs = []
         for path in sorted(repo.glob(f"pool/main/f/fhir/*_{arch}.deb")):
             blob = path.read_bytes()
@@ -147,7 +144,7 @@ def index(repo):
     release = (
         "Origin: fhir-rust\nLabel: fhir\nSuite: stable\nCodename: stable\n"
         f"Date: {email.utils.formatdate(usegmt=True)}\n"
-        f"Architectures: {' '.join(TARGETS)}\nComponents: main\nSHA256:\n"
+        f"Architectures: {' '.join(PLATFORMS)}\nComponents: main\nSHA256:\n"
     )
     for name, content in listed:
         release += f" {hashlib.sha256(content).hexdigest()} {len(content)} {name}\n"
@@ -171,21 +168,21 @@ def main():
         sys.exit("usage: release-apt.py <checkout of fhir-rust/apt>")
     repo = pathlib.Path(sys.argv[1]).resolve()
     key = os.environ.get("APT_SIGNING_KEY", "fhir-rust apt repository")
-    # Fail before an hour of compiling, not after.
+    # Fail before downloading anything.
     subprocess.run(["gpg", "--list-secret-keys", key], check=True, capture_output=True)
 
     version = crate_version()
     pool = repo / "pool/main/f/fhir"
     pool.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
-        for arch, target in TARGETS.items():
+        for arch, platform in PLATFORMS.items():
             path = pool / f"fhir_{version}-1_{arch}.deb"
             if path.exists():
                 # apt clients cache by name: a published file never changes.
                 print(f"{path.name} already published; keeping it")
                 continue
-            binary = build(version, target, pathlib.Path(scratch) / arch)
-            path.write_bytes(deb(version, arch, binary))
+            program = program_in(download(version, platform, scratch))
+            path.write_bytes(deb(version, arch, program))
     index(repo)
     sign(repo, key)
     (repo / ".nojekyll").touch()

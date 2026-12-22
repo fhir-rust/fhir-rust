@@ -284,10 +284,10 @@ fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version 
 fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.6.16", optional = true, default-features = false }
 fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.6.12", optional = true, default-features = false }
 fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.6.12", optional = true, default-features = false }
-fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.6.12", optional = true, default-features = false }
-fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.6.12", optional = true, default-features = false }
-fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.6.12", optional = true, default-features = false }
-fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.6.12", optional = true, default-features = false }
+fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.6.13", optional = true, default-features = false }
+fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.6.13", optional = true, default-features = false }
+fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.6.13", optional = true, default-features = false }
+fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.6.13", optional = true, default-features = false }
 fhir-mssql-store = { path = "../fhir-mssql/crates/fhir-mssql-store", version = "0.6.14", optional = true, default-features = false }
 fhir-mssql-map = { path = "../fhir-mssql/crates/fhir-mssql-map", version = "0.6.14", optional = true, default-features = false }
 fhir-oracle-store = { path = "../fhir-oracle/crates/fhir-oracle-store", version = "0.6.11", optional = true, default-features = false }
