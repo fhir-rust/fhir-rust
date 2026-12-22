@@ -26,7 +26,9 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [x] Published all four on 2026-12-22 (36 matched, 0 mismatched).
 - [x] `apt install fhir`: verified by `fhir-rust/apt`'s hosted test on Ubuntu
   amd64 and arm64.
-- [ ] `brew install fhir`: see the hosted test in `fhir-rust/homebrew-tap`.
+- [x] `brew install fhir`: `fhir-rust/homebrew-tap`'s hosted test installs,
+  tests and audits it on macOS arm64, macOS x86_64 and Ubuntu. Not run on
+  this Mac: `/opt/homebrew` is not writable by the publishing user.
 - [ ] Each `fhir-cli` release now also needs `scripts/release-apt.py`, then
   `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
