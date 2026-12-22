@@ -49,6 +49,9 @@ confidence-threshold = 0.9
 # vulnerable transitive copy survives an upgrade of its sibling.
 multiple-versions = "warn"
 wildcards = "deny"
+# The `fhir` dev-dependency is path-only, because `fhir` depends on this crate
+# (feature `server`); cargo strips it at publish.
+allow-wildcard-paths = true
 # rustls's `ring` provider has no post-quantum key exchange, and a dependency
 # that selects it removes the hybrid without an error
 # (doc/post-quantum-cryptography.md).
