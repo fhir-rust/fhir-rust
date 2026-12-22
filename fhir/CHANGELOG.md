@@ -5,6 +5,21 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.1.0 (fhir) / 3.4.0 (fhir-core) / 0.2.0 (fhir-fake) / 0.2.1 (fhir-cli) — 2026-12-22
+
+- **Added** (`fhir` 5.1.0): features `fake`, `sqlite`, `postgresql`, `mysql`,
+  `mariadb`, `mssql`, `oracle` and `server`, re-exporting the matching crates
+  (R12.19). The database and server features are outside the semver promise
+  (R12.20). New examples `fake_data` and `sqlite_store`.
+- **Changed** (`fhir-core` 3.4.0): the typed conversion functions (`between`,
+  `strict`, `from_typed`) moved here from `fhir`; `fhir::convert` is unchanged.
+- **Changed** (`fhir-fake` 0.2.0): depends on the release crates rather than
+  `fhir`, and re-exports them as `fhir_fake::r2` … `r6`.
+- **Fixed** (`fhir-fake` 0.2.0): message Bundles had a different key order, so
+  different bytes for the same seed, when the build enabled
+  `serde_json/preserve_order`.
+- `fhir-cli` 0.2.1: built on the above; same commands and output.
+
 ## 5.0.1 (fhir) / 0.1.0 (fhir-fake) / 0.2.0 (fhir-cli) — 2026-12-21
 
 - **Breaking:** the `fhir-random` crate is renamed `fhir-fake` (fake data

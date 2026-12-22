@@ -93,6 +93,19 @@ one. Measured for `cargo build --all-targets --features "r3 r4"`: **12.9 GB**
 before the split, **5.0 GB** after, against a 7 GB CI runner that the former
 exceeded.
 
+## One crate, every companion
+
+- **R12.19** The `fhir` crate MUST stay a thin wrapper: it re-exports other
+  crates and holds no logic of its own. Each companion crate MUST be reachable
+  through a feature of `fhir`, none on by default: `fake`, `sqlite`,
+  `postgresql`, `mysql`, `mariadb`, `mssql`, `oracle` and `server`. Release
+  features MUST be forwarded to the enabled companions that have them. A
+  companion MUST NOT depend on `fhir` except as a path-only dev-dependency,
+  which would otherwise be a cycle. `fhir-cli` is a program that depends on
+  `fhir` and is therefore not a feature of it.
+- **R12.20** The database and `server` features are outside the semver promise
+  of `fhir`: the crates behind them are pre-1.0.
+
 ## Sharing what does not vary
 
 - **R12.8** Code that does not name a release's types MUST live once at the

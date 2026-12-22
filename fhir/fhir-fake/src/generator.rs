@@ -30,7 +30,7 @@
 
 use std::marker::PhantomData;
 
-use fhir::meta::{self, ElementMeta, TypeRef};
+use fhir_core::meta::{self, ElementMeta, TypeRef};
 use serde_json::{Map, Value, json};
 
 use crate::primitive::{self, Context, EXAMPLE_BASE};
@@ -78,12 +78,12 @@ const HARD_DEPTH_MARGIN: usize = 8;
 
 /// A seeded source of random, valid FHIR resources for release `R`.
 ///
-/// `R` is a release marker such as [`fhir::r5::R5`] or [`fhir::r4::R4`], each
+/// `R` is a release marker such as [`R5`](crate::r5::R5) or `R4` (feature `r4`), each
 /// behind the cargo feature of the same name.
 ///
 /// ```
-/// use fhir::r5::R5;
-/// use fhir::r5::resources::Resource;
+/// use fhir_fake::r5::R5;
+/// use fhir_fake::r5::resources::Resource;
 /// use fhir_fake::Generator;
 ///
 /// let mut generator = Generator::<R5>::new(2026);
@@ -328,7 +328,8 @@ impl<R: FakeRelease> Generator<R> {
     /// Deserialize into the typed model and validate: the gate every output
     /// passes. On failure, the first problem, for [`Error::Exhausted`].
     fn check(json: Value) -> Result<R::Resource, String> {
-        let resource: R::Resource = serde_json::from_value(json).map_err(|e| e.to_string())?;
+        let resource: R::Resource =
+            serde_json::from_value(sorted(json)).map_err(|e| e.to_string())?;
         match R::validate(&resource).first() {
             None => Ok(resource),
             Some(issue) => Err(format!("{}: {}", issue.path, issue.message)),
@@ -786,6 +787,25 @@ fn fix_invariants(path: &str, object: &mut Map<String, Value>) {
     }
 }
 
+/// `value` with every object's keys in order.
+///
+/// Resources nested in another (`Bundle.entry.resource`, `contained`) stay
+/// untyped JSON in the model, so their key order is whatever `serde_json` keeps:
+/// sorted by default, insertion order once anything in the build enables
+/// `preserve_order` (the `fhir` facade's database features do). Sorting here
+/// keeps one seed giving one sequence of bytes either way.
+fn sorted(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,17 +827,17 @@ mod tests {
     #[test]
     fn max_cardinality_is_a_count_or_star() {
         #[cfg(feature = "r2")]
-        max_is_a_count_or_star::<fhir::r2::R2>();
+        max_is_a_count_or_star::<crate::r2::R2>();
         #[cfg(feature = "r3")]
-        max_is_a_count_or_star::<fhir::r3::R3>();
+        max_is_a_count_or_star::<crate::r3::R3>();
         #[cfg(feature = "r4")]
-        max_is_a_count_or_star::<fhir::r4::R4>();
+        max_is_a_count_or_star::<crate::r4::R4>();
         #[cfg(feature = "r4b")]
-        max_is_a_count_or_star::<fhir::r4b::R4B>();
+        max_is_a_count_or_star::<crate::r4b::R4B>();
         #[cfg(feature = "r5")]
-        max_is_a_count_or_star::<fhir::r5::R5>();
+        max_is_a_count_or_star::<crate::r5::R5>();
         #[cfg(feature = "r6")]
-        max_is_a_count_or_star::<fhir::r6::R6>();
+        max_is_a_count_or_star::<crate::r6::R6>();
     }
 
     #[test]

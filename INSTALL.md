@@ -157,15 +157,27 @@ carries PHI (`O10.7`). On PostgreSQL, `PGSSLMODE` defaults to a verifying
 `Require`; set `PGSSLMODE=prefer` to relax it and `PGSSLROOTCERT` for a private
 CA. Other ports have equivalent knobs in their annexes.
 
-## Install the model crate on its own
+## Install the `fhir` crate
 
 [`fhir/`](fhir/) is independent of all of the above: FHIR as Rust types, no
 database, no I/O.
 
 ```toml
 [dependencies]
-fhir = { version = "4.2", features = ["r5"] }   # or r2, r3, r4, r4b, r6
+fhir = { version = "5.1", features = ["r5"] }   # or r2, r3, r4, r4b, r6
 ```
+
+The same crate can also pull in the rest of the project, each part behind a
+feature that is off by default:
+
+```toml
+[dependencies]
+fhir = { version = "5.1", features = ["fake", "sqlite"] }
+# also: postgresql, mysql, mariadb, mssql, oracle, server
+```
+
+The database and `server` features are outside `fhir`'s semver promise
+(`fhir/spec/12-fhir-releases.md`, `R12.20`).
 
 The database ports do **not** depend on it: they shred `serde_json::Value`
 against a generated relational map rather than against Rust types.

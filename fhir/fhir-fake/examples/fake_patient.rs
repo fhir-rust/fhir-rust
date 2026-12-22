@@ -9,8 +9,8 @@
 //! ("test health data") security label, and contains no realistic personal
 //! data: names are nature words such as `SyntheticCedar`.
 
-use fhir::r5::R5;
 use fhir_fake::Generator;
+use fhir_fake::r5::R5;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The seed is the whole story: the same seed prints the same Patient.
@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = Generator::<R5>::new(seed);
     let patient = generator.resource("Patient")?;
 
-    // `patient` is the typed `fhir::r5::resources::Resource`; serializing it
+    // `patient` is the typed `fhir_fake::r5::resources::Resource`; serializing it
     // gives canonical FHIR JSON with `resourceType` first.
     println!("{}", serde_json::to_string_pretty(&patient)?);
     Ok(())

@@ -69,9 +69,14 @@ requirement, and it is the document to read before choosing one.
 [`fhir/`](fhir/) is the FHIR data model itself — every resource, complex
 datatype, primitive newtype, and code system as idiomatic Rust, produced by a
 generator that reads the official specification JSON. It has no database
-dependency and no I/O, and the database ports do not depend on it: they shred
+dependency by default and no I/O, and the database ports do not depend on it: they shred
 `serde_json::Value` against a generated relational map rather than against Rust
 types. The two families share a domain and a discipline, not code.
+
+For one dependency that reaches everything, `fhir` re-exports the rest behind
+features that are off by default: `fake`, `sqlite`, `postgresql`, `mysql`,
+`mariadb`, `mssql`, `oracle` and `server` (see
+[`fhir/README.md`](fhir/README.md#one-crate-everything-behind-features)).
 
 | | |
 | --- | --- |

@@ -59,8 +59,36 @@ fhir fake --message --focus 2 -s 42  # a reproducible message Bundle
 ```
 
 From Rust, [`fhir-fake`](fhir-fake/README.md):
-`fhir_fake::Generator::<fhir::r5::R5>::new(42).resource("Patient")`. The
+`fhir_fake::Generator::<fhir_fake::r5::R5>::new(42).resource("Patient")`, or
+through this crate's `fake` feature, `fhir::fake::Generator`. The
 command line is [`fhir-cli`](fhir-cli/README.md).
+
+## One crate, everything behind features
+
+`fhir` is a thin wrapper: it re-exports this project's other crates, so one
+dependency reaches all of them. None of these is on by default.
+
+| Feature | Adds | Releases |
+| --- | --- | --- |
+| `fake` | `fhir::fake`: seeded random resources and messages | those enabled |
+| `sqlite` | `fhir::sqlite`: the SQLite store | R3, R4, R5 |
+| `postgresql` | `fhir::postgresql`: the PostgreSQL store | R3, R4, R5 |
+| `mysql` | `fhir::mysql`: the MySQL store | R3, R4, R5 |
+| `mariadb` | `fhir::mariadb`: the MariaDB store | R3, R4, R5 |
+| `mssql` | `fhir::mssql`: the Microsoft SQL Server store | R3, R4, R5 |
+| `oracle` | `fhir::oracle`: the Oracle store | R3, R4, R5 |
+| `server` | `fhir::server`: the REST server (with `sqlite` and `postgresql`) | R3, R4, R5 |
+
+```toml
+[dependencies]
+fhir = { version = "5.1", features = ["fake", "sqlite"] }
+```
+
+The release features apply to the companions too: `features = ["r4", "sqlite"]`
+compiles the R4 map into the store. The database and server features are
+**outside the semver promise**: those crates are pre-1.0, and a new minor
+release of `fhir` may move to a new one. The `fhir` command is a program, so it
+is installed on its own (`fhir-cli`).
 
 ## Installation
 
@@ -288,6 +316,8 @@ Programs in the [`examples/`](examples/) directory demonstrate common tasks:
 
 ```sh
 cargo run --example tutorial           # the guide's end-to-end walkthrough
+cargo run --example fake_data --features fake      # seeded fake data
+cargo run --example sqlite_store --features sqlite # store and read back
 cargo run --example build_patient      # build a resource and print its JSON
 cargo run --example validate_resource  # recursive validation and issue paths
 cargo run --example read_bundle        # dispatch on each entry's resourceType
@@ -315,7 +345,7 @@ compile, or vendor R3 and R5.
 
 | Crate | Contents |
 | --- | --- |
-| [`fhir`](https://crates.io/crates/fhir) | The facade you depend on. Re-exports the models behind features. |
+| [`fhir`](https://crates.io/crates/fhir) | The crate you depend on: a thin wrapper that re-exports the rest behind features. |
 | [`fhir-core`](https://crates.io/crates/fhir-core) | Everything release-independent: `Decimal`, `Validate`, `Coded<E>`, `BuilderError`, temporal parsing, `_summary` pruning, XML, the REST client, the `Release` trait. |
 | [`fhir-r5`](https://crates.io/crates/fhir-r5) | 158 resources, 50 datatypes, 21 primitives, 442 code enums |
 | [`fhir-r4`](https://crates.io/crates/fhir-r4) | 146 resources, 43 datatypes, 20 primitives, 486 code enums |
@@ -325,6 +355,8 @@ compile, or vendor R3 and R5.
 | [`fhir-r1`](https://crates.io/crates/fhir-r1) | Name reservation. DSTU1 (0.0.82) is a real specification but is not modelled here; contains no types. |
 | [`fhir-r7`](https://crates.io/crates/fhir-r7), `-8`, `-9`, `-10` | Name reservations. No such specifications exist; these contain no model. |
 | [`fhir-derive-macros`](https://crates.io/crates/fhir-derive-macros) | `#[derive(Validate)]`, `Builder`, `FhirChoice` |
+| [`fhir-fake`](https://crates.io/crates/fhir-fake) | Fake data (feature `fake`) |
+| [`fhir-cli`](https://crates.io/crates/fhir-cli) | The `fhir` command |
 
 Every release crate has the same shape, so porting between releases is a
 matter of changing one path segment:
@@ -340,7 +372,7 @@ fhir-r5/
     coded.rs choice.rs builder.rs summary.rs temporal.rs
     extension_ext.rs bundle_util.rs prelude.rs client.rs xml.rs
 
-src/                The facade: lib.rs, prelude, codegen/, r5/parse/
+src/                The facade: lib.rs and prelude.rs
 doc/                Bundled FHIR specification JSON, one directory per release
 examples/           Runnable example programs
 ```

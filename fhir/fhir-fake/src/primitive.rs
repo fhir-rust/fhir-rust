@@ -1,7 +1,7 @@
 //! Random lexemes for the FHIR® primitive types.
 //!
 //! Every value here is built to pass the model's own primitive checks
-//! (`fhir::validate::is_valid_id`, `is_valid_code`, the `oid`/`uuid`/`uri`
+//! (`fhir_core::validate::is_valid_id`, `is_valid_code`, the `oid`/`uuid`/`uri`
 //! rules, the `positiveInt`/`unsignedInt` ranges) and the FHIR lexical
 //! grammars for the temporal types. The unit tests at the bottom check each
 //! against those functions rather than against expectations restated here.
@@ -250,7 +250,7 @@ fn string_value(rng: &mut Rng, leaf: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fhir::validate::{is_valid_code, is_valid_id};
+    use fhir_core::validate::{is_valid_code, is_valid_id};
 
     fn context(leaf: &str) -> Context<'_> {
         Context { leaf, codes: None }

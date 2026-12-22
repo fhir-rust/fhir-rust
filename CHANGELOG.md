@@ -22,6 +22,13 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-22 — `fhir` is a thin wrapper over everything
+
+- `fhir` 5.1.0 adds features `fake`, `sqlite`, `postgresql`, `mysql`,
+  `mariadb`, `mssql`, `oracle` and `server`, re-exporting the matching crates
+  (`fhir/spec` `R12.19`, `R12.20`). With it: `fhir-core` 3.4.0,
+  `fhir-fake` 0.2.0, `fhir-cli` 0.2.1 and `fhir-axum` 0.4.9.
+
 ## 2026-12-22 — released; `brew install fhir` and `apt install fhir`
 
 Published from `69ca5e5` after all hosted workflows passed on it: `fhir` 5.0.1,
