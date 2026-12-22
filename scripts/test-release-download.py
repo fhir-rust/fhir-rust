@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Self-test for the archive checks in release-apt.py, which release-brew.py
+shares (F-205). `gh` is stubbed: no network."""
+
+import hashlib
+import os
+import pathlib
+import runpy
+import stat
+import tempfile
+
+apt = runpy.run_path(str(pathlib.Path(__file__).with_name("release-apt.py")))
+NAME = "fhir-1.2.3-linux-x86_64.tar.gz"
+
+# Copies from $RELEASE for `release download`; `attestation verify` exits $VERIFY.
+STUB = """#!/bin/sh
+case "$1 $2" in
+  "release download")
+    while [ $# -gt 0 ]; do
+      case "$1" in --pattern) name=$2 ;; --dir) dir=$2 ;; esac
+      shift
+    done
+    cp "$RELEASE/$name" "$dir/$name" ;;
+  "attestation verify") exit "$VERIFY" ;;
+  *) exit 64 ;;
+esac
+"""
+
+
+def accepted(archive, sums, verify="0"):
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        for name in ("bin", "release", "into"):
+            (root / name).mkdir()
+        gh = root / "bin/gh"
+        gh.write_text(STUB)
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        (root / "release" / NAME).write_bytes(archive)
+        (root / "release/SHA256SUMS").write_text(sums)
+        before = dict(os.environ)
+        os.environ.update(PATH=f"{root / 'bin'}:{before['PATH']}",
+                          RELEASE=str(root / "release"), VERIFY=verify)
+        try:
+            apt["download"]("1.2.3", "linux-x86_64", root / "into")
+            return True
+        except Exception:
+            return False
+        finally:
+            os.environ.clear()
+            os.environ.update(before)
+
+
+line = f"{hashlib.sha256(b'good').hexdigest()}  {NAME}\n"
+for label, want, got in [
+    ("a matching, attested archive is accepted", True, accepted(b"good", line)),
+    ("an altered archive is refused", False, accepted(b"evil", line)),
+    ("an archive with no attestation is refused", False, accepted(b"good", line, "1")),
+    ("an archive SHA256SUMS does not name is refused", False, accepted(b"good", "")),
+    ("an archive named twice is refused", False, accepted(b"good", line * 2)),
+]:
+    if want != got:
+        raise SystemExit(f"FAIL: {label}")
+    print(f"ok    {label}")

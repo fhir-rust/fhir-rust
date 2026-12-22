@@ -1,0 +1,59 @@
+# `fhir` re-exports the six ports and the server as optional features
+# (R12.19), so a change to any of them can break it. fhir-ci.yml watches only
+# fhir/ and takes an hour; this builds just the combined features (F-208).
+name: fhir companion features CI
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'fhir/**'
+      - 'fhir-store/**'
+      - 'fhir-axum/**'
+      - 'fhir-sqlite/**'
+      - 'fhir-postgresql/**'
+      - 'fhir-mysql/**'
+      - 'fhir-mariadb/**'
+      - 'fhir-mssql/**'
+      - 'fhir-oracle/**'
+      - '.github/workflows/fhir-companions-ci.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  COMPANIONS: fake sqlite postgresql mysql mariadb mssql oracle server
+
+defaults:
+  run:
+    working-directory: fhir
+
+jobs:
+  companions:
+    name: Every companion feature together
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space (unused preinstalled runner bloat)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+          df -h /
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fhir
+          key: companions
+      - run: cargo clippy -p fhir --all-targets --features "$COMPANIONS" -- -D warnings
+      - run: 'cargo test -p fhir --features "$COMPANIONS" --test main -- facade_features::'

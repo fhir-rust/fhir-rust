@@ -5,10 +5,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-python3 - <<'PY'
+python3 - "${1:-}" <<'PY'
 import pathlib, re, subprocess, sys
 
-files = subprocess.check_output(["git", "ls-files", "*.rs"], text=True).splitlines()
+sys.dont_write_bytecode = True
+sys.path.insert(0, "scripts")
+from rust_source import without_test_items
+
+target = sys.argv[1]
+if target:
+    base = pathlib.Path(target)
+    files = sorted(str(p.relative_to(base)) for p in base.rglob("*.rs"))
+else:
+    base = pathlib.Path(".")
+    files = subprocess.check_output(["git", "ls-files", "*.rs"], text=True).splitlines()
 pats = [
     (
         "parse-fallback",
@@ -38,9 +48,7 @@ for f in files:
     parts = f.split("/")
     if any(seg in ("tests", "benches", "examples", "fuzz") for seg in parts):
         continue
-    text = pathlib.Path(f).read_text()
-    cfg_idx = text.find("\n#[cfg(test)]")
-    prod = text[:cfg_idx] if cfg_idx != -1 else text
+    prod = without_test_items((base / f).read_text())
     for label, pat in pats:
         for m in pat.finditer(prod):
             line = prod.count("\n", 0, m.start()) + 1

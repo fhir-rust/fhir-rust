@@ -148,9 +148,10 @@ jobs:
           FHIR_MARIADB_CORPUS_DIR: ${{ github.workspace }}/fhir-mariadb/corpus
           FHIR_MARIADB_TEST_CORPUS_LIMIT: "400"
           FHIR_MARIADB_PROPTEST_CASES: "10000"
+          FHIR_MARIADB_REQUIRE_CORPUS: "1"
         run: |
           set -o pipefail
-          cargo test --release -p fhir-mariadb-gen --test main -- proptest_roundtrip:: --nocapture
+          cargo test --release -p fhir-mariadb-gen --test main -- proptest_roundtrip:: corpus:: --nocapture
       # The step name used to say "expected to skip until T64" — stale twice
       # over: the store has spoken native MariaDB since T64 closed, and the
       # suite never actually ran here anyway because the DDL step ahead of it
@@ -188,6 +189,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+      # rust-toolchain.toml pins the development toolchain, which would
+      # otherwise override the one just installed (F-206).
+      - name: Use the minimum version
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=$MSRV rustc --version | tee /dev/stderr | grep -qF "rustc $MSRV."
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-mariadb

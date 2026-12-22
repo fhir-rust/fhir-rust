@@ -41,31 +41,31 @@ classify() {
   eval "$(printf '%s\n' "$1" | sh "$root/bin/ci-changes" --stdin --format=env)"
 }
 
-# 1. Single leaf database ports
+# 1. Ports only `fhir` depends on (F-208)
 classify "fhir-mssql/crates/fhir-mssql-store/src/lib.rs"
 assert_eq "$rust" "true" "mssql rust"
-assert_eq "$crates" "fhir-mssql" "mssql crates"
+assert_eq "$crates" "fhir fhir-mssql" "mssql crates"
 
 classify "fhir-mysql/crates/fhir-mysql-store/src/lib.rs"
 assert_eq "$rust" "true" "mysql rust"
-assert_eq "$crates" "fhir-mysql" "mysql crates"
+assert_eq "$crates" "fhir fhir-mysql" "mysql crates"
 
 classify "fhir-mariadb/crates/fhir-mariadb-store/src/lib.rs"
 assert_eq "$rust" "true" "mariadb rust"
-assert_eq "$crates" "fhir-mariadb" "mariadb crates"
+assert_eq "$crates" "fhir fhir-mariadb" "mariadb crates"
 
 classify "fhir-oracle/crates/fhir-oracle-store/src/lib.rs"
 assert_eq "$rust" "true" "oracle rust"
-assert_eq "$crates" "fhir-oracle" "oracle crates"
+assert_eq "$crates" "fhir fhir-oracle" "oracle crates"
 
 # 2. Ports that fhir-axum depends on
 classify "fhir-sqlite/crates/fhir-sqlite-store/src/sqlite.rs"
 assert_eq "$rust" "true" "sqlite rust"
-assert_eq "$crates" "fhir-axum fhir-sqlite" "sqlite crates"
+assert_eq "$crates" "fhir fhir-axum fhir-sqlite" "sqlite crates"
 
 classify "fhir-postgresql/crates/fhir-postgresql-store/src/lib.rs"
 assert_eq "$rust" "true" "postgresql rust"
-assert_eq "$crates" "fhir-axum fhir-postgresql" "postgresql crates"
+assert_eq "$crates" "fhir fhir-axum fhir-postgresql" "postgresql crates"
 
 # 3. Shared model crate (fhir/) and persistence core (fhir-store/)
 classify "fhir/src/lib.rs"
@@ -74,7 +74,7 @@ assert_eq "$crates" "fhir fhir-axum" "fhir crates"
 
 classify "fhir-store/src/lib.rs"
 assert_eq "$rust" "true" "fhir-store rust"
-assert_eq "$crates" "fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "fhir-store crates"
+assert_eq "$crates" "fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "fhir-store crates"
 
 classify "rust-toolchain.toml"
 assert_eq "$rust" "true" "rust-toolchain rust"
@@ -102,7 +102,7 @@ assert_eq "$docs" "true" "feature-support docs"
 
 # 5. Human output format
 human_out="$(printf '%s\n' "fhir-mssql/Cargo.toml" | sh "$root/bin/ci-changes" --stdin --format=human)"
-assert_contains "$human_out" "crates=fhir-mssql" "human format crates"
+assert_contains "$human_out" "crates=fhir fhir-mssql" "human format crates"
 
 # 6. Unknown file fallback
 classify "unclassified-new-config.toml"
@@ -209,7 +209,7 @@ assert_eq "$(git -C "$hook_repo" config --get core.hooksPath)" ".githooks" "inst
 
 # Dry run must not invoke runner.
 dry_out="$(cd "$hook_repo" && printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$(git -C "$hook_repo" rev-parse github/main)" | CI_PRE_PUSH_DRY_RUN=1 sh .githooks/pre-push github "$tmpdir/github.git")"
-assert_contains "$dry_out" "crates=fhir-mssql" "pre-push dry-run"
+assert_contains "$dry_out" "crates=fhir fhir-mssql" "pre-push dry-run"
 assert_eq "$([ -f "$runs_log" ] && wc -l <"$runs_log" | tr -d ' ' || echo 0)" "0" "dry-run makes zero runner calls"
 
 # Push to mirrors 1, 2, 3 (github, gitlab, codefloe): runner invoked ONCE for fhir-mssql.
@@ -217,7 +217,7 @@ for m in github gitlab codefloe; do
   CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q "$m" main 2>/dev/null
 done
 assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "1" "4-mirror dedup runs once across github/gitlab/codefloe"
-assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir-mssql" "first mirror runs fhir-mssql"
+assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir fhir-mssql" "first mirror runs fhir-mssql"
 
 # Push to lagging mirror 4 (codeberg at base_sha): needs mssql+oracle, runs ONLY missing delta fhir-oracle!
 CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q codeberg main 2>/dev/null

@@ -63,6 +63,41 @@ jobs:
           curl -sSL https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz | tar -xz
           ./mdbook build book
 
+  # The generator, shredder and reconstructor need no server, so the corpus
+  # runs apart from the live job (F-207).
+  corpus:
+    name: Full example corpus and property tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fhir-oracle
+          key: corpus
+      - name: Fetch FHIR spec packages and example corpora
+        run: |
+          mkdir -p spec-cache corpus
+          for pair in "r5 R5" "r4 R4" "r3 STU3"; do
+            set -- $pair
+            mkdir -p "spec-cache/$1/fhir-definitions-json"
+            curl -sSL "https://hl7.org/fhir/$2/definitions.json.zip" -o defs.zip
+            unzip -qo defs.zip -d "spec-cache/$1/fhir-definitions-json"
+            curl -sSL "https://hl7.org/fhir/$2/examples-json.zip" -o ex.zip
+            cdir=$(echo "$1" | sed 's/r3/stu3/')
+            mkdir -p "corpus/$cdir"
+            unzip -qo ex.zip -d "corpus/$cdir"
+          done
+      - name: Round-trip the corpus + 10k proptests
+        env:
+          FHIR_ORACLE_SPEC_DIR: ${{ github.workspace }}/fhir-oracle/spec-cache
+          FHIR_ORACLE_CORPUS_DIR: ${{ github.workspace }}/fhir-oracle/corpus
+          FHIR_ORACLE_PROPTEST_CASES: "10000"
+          FHIR_ORACLE_REQUIRE_CORPUS: "1"
+        run: 'cargo test --release -p fhir-oracle-gen --test main -- proptest_roundtrip:: corpus:: --nocapture'
+
   # This job was deliberately absent until 2026-08-12. Until 2026-07-31 the
   # file provisioned `mysql:8.4` for a port that could not talk to any
   # database — theatre, removed as audit finding F-06, because a green gate
@@ -194,6 +229,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+      # rust-toolchain.toml pins the development toolchain, which would
+      # otherwise override the one just installed (F-206).
+      - name: Use the minimum version
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=$MSRV rustc --version | tee /dev/stderr | grep -qF "rustc $MSRV."
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-oracle

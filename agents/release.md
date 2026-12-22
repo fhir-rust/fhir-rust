@@ -94,8 +94,9 @@ retrofit.
 
 ## CI gates
 
-Both forges run the same gates deliberately: a change that passes on one and
-fails on the other is a bug in the pipelines, not a property of the forge.
+**GitHub Actions is the gate.** The Woodpecker files sit in each port's
+directory, where Woodpecker does not look by default, so do not count a
+Codeberg result unless you have seen its run (**F-211**).
 
 | Gate | GitHub Actions (`.github/workflows/`) | Woodpecker (Codeberg) |
 | --- | --- | --- |

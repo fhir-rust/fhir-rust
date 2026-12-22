@@ -6,7 +6,8 @@
 
 Writes Formula/fhir.rb from the archives that
 .github/workflows/fhir-cli-release.yml attached to the GitHub release
-fhir-cli-v<version>, recording the checksum of each. Needs gh and Python 3.
+fhir-cli-v<version>, recording the checksum of each after release-apt.py's
+`download` has verified it. Needs gh and Python 3.
 
 HL7 and FHIR are the registered trademarks of Health Level Seven
 International and their use does not constitute an endorsement by HL7.

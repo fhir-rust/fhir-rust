@@ -1,10 +1,13 @@
 name: fhir-cli release binaries
 
 # Builds the `fhir` command from the published fhir-cli crate and attaches one
-# archive per platform to the GitHub release fhir-cli-v<version>. Homebrew and
-# the apt repository ship these files (scripts/release-brew.py,
-# scripts/release-apt.py). Push the tag after `cargo publish`: this installs
-# from crates.io.
+# archive per platform, an SBOM and SHA256SUMS to the GitHub release
+# fhir-cli-v<version>. Homebrew and the apt repository ship these files
+# (scripts/release-brew.py, scripts/release-apt.py). Push the tag after
+# `cargo publish`: this installs from crates.io.
+#
+# The jobs that compile third-party code hold a read-only token (F-205). Only
+# `publish`, which compiles nothing, can write to the release.
 
 on:
   push:
@@ -18,37 +21,30 @@ on:
 permissions:
   contents: read
 
+env:
+  # rust-toolchain.toml pins a toolchain that lacks the musl targets, and
+  # would override the one each job installs (F-204).
+  RUSTUP_TOOLCHAIN: stable
+
 jobs:
-  release:
-    name: Find the release
+  version:
+    name: Read and check the version
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Read and check the version
-        id: version
+      - id: version
         env:
           REQUESTED: ${{ inputs.version }}
         run: |
           v=${REQUESTED:-${GITHUB_REF_NAME#fhir-cli-v}}
           echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version: $v"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Create the release if it is not there yet
-        env:
-          GH_TOKEN: ${{ github.token }}
-          V: ${{ steps.version.outputs.version }}
-        run: |
-          gh release view "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" --verify-tag --title "fhir-cli $V" --notes "The \`fhir\` command, $V."
 
   build:
     name: Build (${{ matrix.platform }})
-    needs: release
+    needs: version
     runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -58,12 +54,16 @@ jobs:
           - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     env:
-      V: ${{ needs.release.outputs.version }}
+      V: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
       # Without symbols the binary is a fraction of the size.
       CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fhir-cli-v${{ needs.version.outputs.version }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: stable
@@ -80,17 +80,80 @@ jobs:
         run: |
           "$RUNNER_TEMP/out/bin/fhir" --version | grep -F "$V"
           "$RUNNER_TEMP/out/bin/fhir" fake -q -s 1 -f ndjson Patient
-      - name: Package and upload
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLATFORM: ${{ matrix.platform }}
+      - name: Package
         run: |
-          archive="fhir-$V-$PLATFORM.tar.gz"
           cp fhir/fhir-cli/LICENSE.md "$RUNNER_TEMP/out/bin/"
-          tar -C "$RUNNER_TEMP/out/bin" -czf "$archive" fhir LICENSE.md
-          # Never replace a released archive: a formula records its checksum.
-          if gh release view "fhir-cli-v$V" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF "$archive"; then
-            echo "$archive is already released; keeping it"
-          else
-            gh release upload "fhir-cli-v$V" "$archive" --repo "$GITHUB_REPOSITORY"
+          tar -C "$RUNNER_TEMP/out/bin" -czf "fhir-$V-$PLATFORM.tar.gz" fhir LICENSE.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: fhir-*.tar.gz
+          if-no-files-found: error
+
+  sbom:
+    name: CycloneDX SBOM
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fhir-cli-v${{ needs.version.outputs.version }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - name: Describe the fhir-cli crate and its dependencies
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --manifest-path fhir/fhir-cli/Cargo.toml --format json --target all
+          cp fhir/fhir-cli/fhir-cli.cdx.json "fhir-$V.cdx.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: fhir-*.cdx.json
+          if-no-files-found: error
+
+  publish:
+    name: Attest and publish
+    needs: [version, build, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: fhir-cli-v${{ needs.version.outputs.version }}
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      # SHA256SUMS goes up last, so a release that has it is complete, and is
+      # never replaced: a formula records the checksum of each archive.
+      - name: Refuse to replace a complete release
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx SHA256SUMS; then
+            echo "::error::$TAG is already complete"
+            exit 1
           fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          [ "$(ls fhir-"$V"-*.tar.gz | wc -l)" -eq 4 ]
+          sha256sum fhir-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Upload
+        working-directory: dist
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "fhir-cli $V" --notes "The \`fhir\` command, $V."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber fhir-*
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" SHA256SUMS

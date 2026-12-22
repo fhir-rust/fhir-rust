@@ -6,8 +6,9 @@
 
 Downloads the static Linux binaries that .github/workflows/fhir-cli-release.yml
 attached to the GitHub release fhir-cli-v<version> (static, so the packages
-depend on nothing), writes the .deb files, rebuilds the package index and signs
-it. Needs gh, gpg and Python 3.
+depend on nothing), checks each against SHA256SUMS and its build attestation,
+writes the .deb files, rebuilds the package index and signs it. Needs gh, gpg
+and Python 3.
 
 The signing key is the gpg secret key named by APT_SIGNING_KEY. It lives only
 on the publishing machine; users trust its public half, fhir.asc. Losing it
@@ -30,6 +31,7 @@ import tarfile
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+REPO = "fhir-rust/fhir-rust"
 PLATFORMS = {"amd64": "linux-x86_64", "arm64": "linux-arm64"}
 
 
@@ -38,13 +40,44 @@ def crate_version():
     return re.search(r'^version = "(.*)"', manifest, re.M).group(1)
 
 
-def download(version, platform, into):
-    """The released archive for one platform."""
-    name = f"fhir-{version}-{platform}.tar.gz"
-    subprocess.run(["gh", "release", "download", f"fhir-cli-v{version}", "--repo",
-                    "fhir-rust/fhir-rust", "--pattern", name, "--dir", str(into)],
-                   check=True)
+def fetch(version, name, into):
+    subprocess.run(["gh", "release", "download", f"fhir-cli-v{version}", "--repo", REPO,
+                    "--pattern", name, "--dir", str(into)], check=True)
     return pathlib.Path(into) / name
+
+
+def recorded_checksum(sums, name):
+    """The digest SHA256SUMS records for one file. Exactly one line must name it."""
+    found = [line.split()[0] for line in sums.splitlines()
+             if line.split()[1:] == [name]]
+    if len(found) != 1:
+        raise ValueError(f"SHA256SUMS names {name} {len(found)} times")
+    return found[0]
+
+
+def check(archive, sums):
+    """Refuse an archive whose digest is not the recorded one."""
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    if actual != recorded_checksum(sums, archive.name):
+        raise ValueError(f"{archive.name} does not match SHA256SUMS")
+
+
+def download(version, platform, into):
+    """The released archive for one platform, checked before it is used.
+
+    The checksum catches a damaged file. The attestation catches a replaced
+    one: it was signed by the release workflow, not by whoever can edit the
+    release (F-205).
+    """
+    archive = fetch(version, f"fhir-{version}-{platform}.tar.gz", into)
+    sums = pathlib.Path(into) / "SHA256SUMS"
+    if not sums.exists():
+        fetch(version, "SHA256SUMS", into)
+    check(archive, sums.read_text())
+    subprocess.run(["gh", "attestation", "verify", str(archive), "--repo", REPO,
+                    "--signer-workflow", f"{REPO}/.github/workflows/fhir-cli-release.yml",
+                    "--source-ref", f"refs/tags/fhir-cli-v{version}"], check=True)
+    return archive
 
 
 def program_in(archive):

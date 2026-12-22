@@ -255,9 +255,9 @@ jobs:
       - run: cargo clippy -p fhir-codegen --all-targets -- -D warnings
       - run: cargo clippy -p fhir-fake --all-targets --all-features -- -D warnings
       - run: cargo clippy -p fhir-cli --all-targets -- -D warnings
-      # R12.19: every companion feature together, and the one difference they
-      # make to the model: the stores enable serde_json/preserve_order.
-      - run: cargo clippy -p fhir --all-targets --features "fake sqlite postgresql mysql mariadb mssql oracle server" -- -D warnings
+      # R12.19: the one difference the companion features make to the model is
+      # that the stores enable serde_json/preserve_order. The features
+      # themselves are built by fhir-companions-ci.yml.
       - run: cargo test -p fhir-fake --features serde_json/preserve_order
 
   msrv:
@@ -280,6 +280,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+      # rust-toolchain.toml pins the development toolchain, which would
+      # otherwise override the one just installed (F-206).
+      - name: Use the minimum version
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=$MSRV rustc --version | tee /dev/stderr | grep -qF "rustc $MSRV."
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir

@@ -106,7 +106,7 @@ serious rather than boilerplate.
 | Published-version verification | `scripts/check-published-match.sh` |
 | Live database suites against real engines | one CI job per port, per engine |
 | Fuzzing of the search-SQL and shred paths | per-port `fuzz/` crates |
-| `forbid(unsafe_code)` | all 13 crates of the model family |
+| `forbid(unsafe_code)` | every crate in the repository, checked by `scripts/check-forbid-unsafe.sh` |
 
 What none of that proves is in [`AI_STATEMENT.md`](AI_STATEMENT.md) §12 and in
 the conformance matrix's `?` cells.

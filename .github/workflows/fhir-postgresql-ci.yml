@@ -138,9 +138,10 @@ jobs:
           FHIR_POSTGRESQL_CORPUS_DIR: ${{ github.workspace }}/fhir-postgresql/corpus
           FHIR_POSTGRESQL_TEST_CORPUS_LIMIT: "400"
           FHIR_POSTGRESQL_PROPTEST_CASES: "10000"
+          FHIR_POSTGRESQL_REQUIRE_CORPUS: "1"
         run: |
           set -o pipefail
-          cargo test --release -p fhir-postgresql-gen --test main -- proptest_roundtrip:: --nocapture
+          cargo test --release -p fhir-postgresql-gen --test main -- proptest_roundtrip:: corpus:: --nocapture
           # One test thread: several of these install a full FHIR schema
           # (5,700-7,300 tables) and two doing so concurrently can exhaust the
           # server's lock budget, which surfaces as an unrelated-looking
@@ -342,6 +343,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+      # rust-toolchain.toml pins the development toolchain, which would
+      # otherwise override the one just installed (F-206).
+      - name: Use the minimum version
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          echo "RUSTUP_TOOLCHAIN=$MSRV" >> "$GITHUB_ENV"
+          RUSTUP_TOOLCHAIN=$MSRV rustc --version | tee /dev/stderr | grep -qF "rustc $MSRV."
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql

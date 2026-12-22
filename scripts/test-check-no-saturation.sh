@@ -60,6 +60,30 @@ mod tests {
     fn ok() { let _ = 1u32.saturating_add(1).checked_add(1).unwrap(); }
 }'
 
+check fail "production code after a test module fails (F-209)" "src/lib.rs" \
+    '#[cfg(test)]
+mod tests {
+    #[test]
+    fn ok() { let _ = "}".len(); }
+}
+pub fn f(x: u32) -> u32 { x.saturating_add(1) }'
+
+check pass "test-only functions, imports and fields are not scanned" "src/lib.rs" \
+    '#[cfg(test)]
+use std::{fmt, mem};
+pub struct S { a: u32, #[cfg(test)] b: u32 }
+#[cfg(test)]
+#[allow(dead_code)]
+const fn t<A, B>(x: u32) -> [u32; 1] { [x.saturating_add(1)] }
+#[cfg(all(test, unix))]
+const K: u32 = { 1u32.wrapping_add(1) };
+pub fn f(x: u32) -> Option<u32> { x.checked_add(1) }'
+
+check fail "code after a test-only import fails" "src/lib.rs" \
+    '#[cfg(test)]
+use std::{fmt, mem};
+pub fn f(x: u32) -> u32 { x.wrapping_add(1) }'
+
 check pass "integration tests directory excluded" "tests/sample.rs" \
     "#[test] fn t() { let _ = 1u32.saturating_add(1).checked_add(1).unwrap(); }"
 
