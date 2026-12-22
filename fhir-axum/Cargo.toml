@@ -29,7 +29,7 @@ default-run = "fhir_axum-cli"
 [dependencies]
 # Settings from the environment, the standard middleware, the server and the
 # command line. No features: the FHIR stores are this service's own database.
-axa = "0.26"
+axa = "0.27"
 serde = { version = "1", features = ["derive"] }
 # `arbitrary_precision` is not optional here, and not a preference. FHIR
 # `decimal` must keep the precision it was written with (spec M3.6): without

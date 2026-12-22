@@ -165,9 +165,9 @@ dependencies = [
 
 [[package]]
 name = "axa"
-version = "0.26.1"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465d628b3364c1574131ab51d5e28b946fefa7d5516b1b8667fe80cd9289f629"
+checksum = "12be0f657c730ad6918d1c4a60f156753efd5cb25e070b4112c2b974d3b9b4d8"
 dependencies = [
  "async-trait",
  "axa-environment",
