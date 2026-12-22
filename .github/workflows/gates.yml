@@ -109,6 +109,15 @@ jobs:
       - name: Check
         run: ./scripts/check-no-input-substitution.sh
 
+  release-download:
+    name: F-205 — the release scripts refuse an altered archive
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Stubbed gh: no network.
+      - name: Check
+        run: python3 scripts/test-release-download.py
+
   actions-pinned:
     name: every action is pinned to a commit SHA
     runs-on: ubuntu-latest
