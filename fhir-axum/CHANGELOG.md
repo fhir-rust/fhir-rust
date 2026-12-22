@@ -9,6 +9,12 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.4.9 — 2026-12-22
+
+- No change to the crate's code. The `fhir` dev-dependency is now path-only:
+  `fhir` 5.1.0 depends on this crate (feature `server`), and a versioned
+  dev-dependency would be a publication cycle.
+
 ## 0.4.8 — 2026-12-21
 
 - No change to the crate's code. 0.4.7 was published without its changelog

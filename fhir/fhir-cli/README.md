@@ -6,8 +6,12 @@ message Bundles, JSON or NDJSON, for DSTU2 through R5 (and the R6 ballot with
 [`fhir-fake`](https://crates.io/crates/fhir-fake) library.
 
 ```sh
-cargo install fhir-cli            # installs the binary `fhir`
+brew tap fhir-rust/tap && brew install fhir   # macOS or Linux
+cargo install fhir-cli                        # anywhere with Rust
 ```
+
+For Debian and Ubuntu (`apt install fhir`), see
+[INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md#install-the-fhir-command).
 
 ## Usage
 

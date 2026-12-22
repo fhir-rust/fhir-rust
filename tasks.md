@@ -2245,6 +2245,14 @@ something.
 - [ ] Outreach items (awesome-rust, chat.fhir.org, JOSS) belong to
       `help/outreach/index.md`; add them there only after its prerequisites.
 
+## `fhir` as a thin wrapper — 2026-12-22
+
+- [x] Companion features on `fhir` (`R12.19`, `R12.20`); typed conversion moved
+      to `fhir-core`; `fhir-fake` off the facade, with sorted keys in messages.
+- [ ] A shared `fhir-relational` crate for the mapping and generator code now
+      copied in all six ports (`X15.1` would change from identical copies to
+      one crate).
+
 ## Trademarks
 
 HL7®, and FHIR® are the registered trademarks of Health Level Seven

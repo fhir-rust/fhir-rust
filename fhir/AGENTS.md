@@ -65,9 +65,8 @@ core and a thin facade.
 ```text
 Cargo.toml            # workspace root; also the package `fhir` (the facade)
 src/
-  lib.rs              # facade: re-exports fhir-core and the release crates
+  lib.rs              # facade: re-exports only; companions behind features (R12.19)
   prelude.rs          # common imports (feature `r5`)
-  convert.rs          # cross-release conversion
 
 fhir-codegen/src/     # the generator; publish = false (its inputs never ship)
   lib.rs, *.rs        # the release-parameterized generator (spec JSON -> Rust)
@@ -77,7 +76,7 @@ fhir-codegen/src/     # the generator; publish = false (its inputs never ship)
 
 fhir-fake/src/      # seeded random resources/messages that pass Validate
   generator.rs        # the meta-table walk; tables/ is generated, never hand-edit
-fhir-cli/src/main.rs  # the `fhir` command (clap): random, types, releases
+fhir-cli/src/main.rs  # the `fhir` command (clap): fake, types, releases
 
 fhir-core/src/        # release-independent. One implementation, shared by all.
   decimal.rs          # FHIR `decimal`, preserving the precision it was given
@@ -90,6 +89,7 @@ fhir-core/src/        # release-independent. One implementation, shared by all.
   xml.rs              # the FHIR XML bridge (feature `xml`)
   client.rs           # async REST client, generic over `Release` (feature `client`)
   release.rs          # the `Release` trait: naming a release in generic code
+  convert.rs          # cross-release conversion
 
 # One crate per release, identical in shape.
 fhir-r5/src/          # R5: hand-tended prose over generated shapes

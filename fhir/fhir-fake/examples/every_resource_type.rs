@@ -8,7 +8,7 @@
 //! what the crate's own tests do (for every release, over several seeds), and
 //! a quick way to see the generator's reach.
 
-use fhir::r5::R5;
+use fhir_fake::r5::R5;
 use fhir_fake::{FakeRelease, Generator};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

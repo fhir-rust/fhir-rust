@@ -37,11 +37,30 @@
 //!
 //! ```toml
 //! [dependencies]
-//! fhir = "3"                                                # R5 only
-//! # fhir = { version = "3", features = ["r2", "r3", "r4", "r6"] }  # every release
-//! # fhir = { version = "3", default-features = false, features = ["r3"] }  # R3 only
+//! fhir = "5"                                                # R5 only
+//! # fhir = { version = "5", features = ["r2", "r3", "r4", "r6"] }  # every release
+//! # fhir = { version = "5", default-features = false, features = ["r3"] }  # R3 only
 //! serde_json = "1" # or any other serde data format
 //! ```
+//!
+//! ## Everything behind features
+//!
+//! This crate is a thin wrapper over the project's crates. Besides the releases,
+//! `client` and `xml`, these features add a companion, none on by default:
+//!
+//! | Feature | Adds | Releases |
+//! | --- | --- | --- |
+//! | `fake` | `fhir::fake`: seeded random resources and messages | those enabled |
+//! | `sqlite` | `fhir::sqlite`: the SQLite store | R3, R4, R5 |
+//! | `postgresql` | `fhir::postgresql`: the PostgreSQL store | R3, R4, R5 |
+//! | `mysql` | `fhir::mysql`: the MySQL store | R3, R4, R5 |
+//! | `mariadb` | `fhir::mariadb`: the MariaDB store | R3, R4, R5 |
+//! | `mssql` | `fhir::mssql`: the Microsoft SQL Server store | R3, R4, R5 |
+//! | `oracle` | `fhir::oracle`: the Oracle store | R3, R4, R5 |
+//! | `server` | `fhir::server`: the REST server (with `sqlite` and `postgresql`) | R3, R4, R5 |
+//!
+//! The database and server features are outside the semver promise (R12.20).
+//! The `fhir` command line is a program, installed from the `fhir-cli` crate.
 //!
 //! ## Choosing a release
 //!
@@ -379,4 +398,78 @@ pub use ::fhir_core::xml;
 pub use ::fhir_core::release;
 
 /// Converting a resource between releases, with an explicit loss report.
-pub mod convert;
+pub use ::fhir_core::convert;
+
+// ---- Companions ------------------------------------------------------------
+//
+// Everything below is another crate of this project behind a feature, so that
+// one dependency reaches all of them. None is on by default (R12.19).
+
+/// Seeded random resources and message Bundles (feature `fake`).
+///
+/// Name a release in the generator by this crate's own marker types, such as
+/// `fhir::r5::R5`.
+#[cfg(feature = "fake")]
+pub use ::fhir_fake as fake;
+
+/// The SQLite store (feature `sqlite`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20): the store crates are
+/// pre-1.0, and a new minor release of `fhir` may move to a new one.
+#[cfg(feature = "sqlite")]
+pub mod sqlite {
+    pub use ::fhir_sqlite_map as map;
+    pub use ::fhir_sqlite_store::sqlite::SqliteStore;
+    pub use ::fhir_sqlite_store::*;
+}
+
+/// The PostgreSQL store (feature `postgresql`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "postgresql")]
+pub mod postgresql {
+    pub use ::fhir_postgresql_map as map;
+    pub use ::fhir_postgresql_store::*;
+}
+
+/// The MySQL store (feature `mysql`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "mysql")]
+pub mod mysql {
+    pub use ::fhir_mysql_map as map;
+    pub use ::fhir_mysql_store::*;
+}
+
+/// The MariaDB store (feature `mariadb`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "mariadb")]
+pub mod mariadb {
+    pub use ::fhir_mariadb_map as map;
+    pub use ::fhir_mariadb_store::*;
+}
+
+/// The Microsoft SQL Server store (feature `mssql`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "mssql")]
+pub mod mssql {
+    pub use ::fhir_mssql_map as map;
+    pub use ::fhir_mssql_store::*;
+}
+
+/// The Oracle store (feature `oracle`): releases R3, R4 and R5.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "oracle")]
+pub mod oracle {
+    pub use ::fhir_oracle_map as map;
+    pub use ::fhir_oracle_store::*;
+}
+
+/// The FHIR REST server (feature `server`), over SQLite or PostgreSQL.
+///
+/// **Outside this crate's semver promise** (R12.20).
+#[cfg(feature = "server")]
+pub use ::fhir_axum as server;

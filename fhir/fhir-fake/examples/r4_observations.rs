@@ -10,8 +10,8 @@
 
 use std::io::Write as _;
 
-use fhir::r4::R4;
 use fhir_fake::Generator;
+use fhir_fake::r4::R4;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = Generator::<R4>::new(4);

@@ -1,6 +1,6 @@
 //! Which FHIR® releases the generator can draw for, and what it needs from each.
 //!
-//! Every release crate already implements [`fhir::release::Release`], which
+//! Every release crate already implements [`fhir_core::release::Release`], which
 //! supplies its `meta` table and its `Resource` enum. [`FakeRelease`] adds
 //! the three things generation needs on top:
 //!
@@ -9,11 +9,11 @@
 //! - a way to run the model's own `Validate` on a typed resource.
 //!
 //! The trait is sealed: it is implemented once per release, here, for the
-//! release's marker type (`fhir::r4::R4`, `fhir::r5::R5`, …), behind the
+//! release's marker type (`fhir_fake::r4::R4`, `fhir_fake::r5::R5`, …), behind the
 //! cargo feature of the same name.
 
-use fhir::release::Release;
-use fhir::validate::ValidationIssue;
+use fhir_core::release::Release;
+use fhir_core::validate::ValidationIssue;
 
 mod private {
     /// Prevents implementations outside this crate: a release's tables are
@@ -27,7 +27,7 @@ mod private {
 /// [`Generator`](crate::Generator):
 ///
 /// ```
-/// use fhir::r5::R5;
+/// use fhir_fake::r5::R5;
 /// use fhir_fake::{Generator, FakeRelease};
 ///
 /// assert!(R5::resource_types().contains(&"Patient"));
@@ -57,7 +57,7 @@ pub trait FakeRelease: Release + private::Sealed + Sized {
     /// generated enum, so any lexically valid `code` satisfies `Validate`.
     ///
     /// ```
-    /// use fhir::r5::R5;
+    /// use fhir_fake::r5::R5;
     /// use fhir_fake::FakeRelease;
     ///
     /// let codes = R5::codes("http://hl7.org/fhir/ValueSet/administrative-gender|5.0.0").unwrap();
@@ -87,10 +87,10 @@ pub trait FakeRelease: Release + private::Sealed + Sized {
 macro_rules! random_release {
     ($feature:literal, $module:ident, $marker:ident, $act_reason:literal) => {
         #[cfg(feature = $feature)]
-        impl private::Sealed for fhir::$module::$marker {}
+        impl private::Sealed for crate::$module::$marker {}
 
         #[cfg(feature = $feature)]
-        impl FakeRelease for fhir::$module::$marker {
+        impl FakeRelease for crate::$module::$marker {
             const ACT_REASON_SYSTEM: &'static str = $act_reason;
 
             fn resource_types() -> &'static [&'static str] {
@@ -102,7 +102,7 @@ macro_rules! random_release {
             }
 
             fn validate(resource: &Self::Resource) -> Vec<ValidationIssue> {
-                fhir::validate::Validate::validate(resource)
+                fhir_core::validate::Validate::validate(resource)
             }
         }
     };

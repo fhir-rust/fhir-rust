@@ -8,7 +8,7 @@
 //! element is too, `max_depth` how far down optional elements are considered,
 //! and `max_repeat` the most entries a repeating element gets.
 
-use fhir::r5::R5;
+use fhir_fake::r5::R5;
 use fhir_fake::{Generator, Options};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

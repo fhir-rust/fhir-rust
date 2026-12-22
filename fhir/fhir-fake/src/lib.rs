@@ -1,12 +1,12 @@
 //! # fhir-fake
 //!
 //! Seeded, reproducible, **random FHIR® resources and messages** that pass the
-//! [`fhir`] crate's own validation — for tests, fuzzing, load generation,
+//! `fhir` model's own validation — for tests, fuzzing, load generation,
 //! demos, and anywhere else you need many realistic-*shaped* FHIR documents
 //! and would rather not hand-write them.
 //!
 //! ```
-//! use fhir::r5::R5;
+//! use fhir_fake::r5::R5;
 //! use fhir_fake::Generator;
 //!
 //! let mut generator = Generator::<R5>::new(42);
@@ -54,7 +54,7 @@
 //! failing test and you can replay it exactly:
 //!
 //! ```
-//! use fhir::r5::R5;
+//! use fhir_fake::r5::R5;
 //! use fhir_fake::Generator;
 //!
 //! let a = Generator::<R5>::new(7).resource("Encounter")?;
@@ -74,7 +74,7 @@
 //! resources, which the header references by `urn:uuid:` `fullUrl`.
 //!
 //! ```
-//! use fhir::r5::R5;
+//! use fhir_fake::r5::R5;
 //! use fhir_fake::Generator;
 //!
 //! let mut generator = Generator::<R5>::new(1);
@@ -93,7 +93,7 @@
 //! (nearly everything, four levels deep):
 //!
 //! ```
-//! use fhir::r5::R5;
+//! use fhir_fake::r5::R5;
 //! use fhir_fake::{Generator, Options};
 //!
 //! let mut sparse = Generator::<R5>::with_options(3, Options::minimal());
@@ -106,11 +106,13 @@
 //!
 //! ## Releases and features
 //!
-//! Each FHIR release is a cargo feature, forwarded to the `fhir` feature of
-//! the same name: `r2` (DSTU2), `r3` (STU3), `r4`, `r4b`, `r5` (the
-//! default) and `r6` (the 6.0.0-ballot3 draft, off by default and outside the
-//! semver promise, as in `fhir`). Name a release by its marker type —
-//! `fhir::r4::R4`, `fhir::r5::R5`, … — which implements [`FakeRelease`].
+//! Each FHIR release is a cargo feature that compiles that release's model:
+//! `r2` (DSTU2), `r3` (STU3), `r4`, `r4b`, `r5` (the default) and `r6` (the
+//! 6.0.0-ballot3 draft, off by default and outside the semver promise, as in
+//! `fhir`). Each is re-exported here, so name a release by its marker type —
+//! `fhir_fake::r4::R4`, `fhir_fake::r5::R5`, … — which implements
+//! [`FakeRelease`]. Through the `fhir` facade (feature `fake`) the same
+//! types are `fhir::r4::R4`, `fhir::r5::R5`, ….
 //!
 //! ## How it works
 //!
@@ -163,3 +165,18 @@ pub use error::Error;
 pub use generator::{Generator, SYNTHETIC_TAG_CODE, SYNTHETIC_TAG_SYSTEM};
 pub use options::Options;
 pub use release::FakeRelease;
+
+// The models being generated, so that naming a release needs no other
+// dependency. The same crates the `fhir` facade re-exports: the types are one.
+#[cfg(feature = "r2")]
+pub use fhir_r2 as r2;
+#[cfg(feature = "r3")]
+pub use fhir_r3 as r3;
+#[cfg(feature = "r4")]
+pub use fhir_r4 as r4;
+#[cfg(feature = "r4b")]
+pub use fhir_r4b as r4b;
+#[cfg(feature = "r5")]
+pub use fhir_r5 as r5;
+#[cfg(feature = "r6")]
+pub use fhir_r6 as r6;

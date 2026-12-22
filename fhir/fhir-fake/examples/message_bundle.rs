@@ -8,8 +8,8 @@
 //! *focus*) into one Bundle. This draws one with a chosen focus, then one
 //! with random focus types, and shows how the header points at its focus.
 
-use fhir::r5::R5;
 use fhir_fake::Generator;
+use fhir_fake::r5::R5;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut generator = Generator::<R5>::new(5);

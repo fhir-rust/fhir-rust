@@ -305,7 +305,7 @@ for ws in $selected_crates; do
     if [ "$mode" = "--smoke" ]; then
       gate "clippy-$ws" "$root/$ws" "cargo clippy --all-targets -- -D warnings && cargo clippy -p fhir-codegen -p fhir-fake -p fhir-cli --all-targets -- -D warnings"
     else
-      gate "clippy-$ws" "$root/$ws" 'cargo clippy --all-targets --features "xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings && cargo clippy -p fhir-codegen -p fhir-fake -p fhir-cli --all-targets -- -D warnings'
+      gate "clippy-$ws" "$root/$ws" 'cargo clippy --all-targets --features "xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r4 xml client" -- -D warnings && cargo clippy --all-targets --no-default-features --features "r3 xml client" -- -D warnings && cargo clippy -p fhir-codegen -p fhir-fake -p fhir-cli --all-targets -- -D warnings && cargo clippy -p fhir --all-targets --features "fake sqlite postgresql mysql mariadb mssql oracle server" -- -D warnings && cargo test -p fhir-fake --features serde_json/preserve_order'
     fi
   else
     gate "clippy-$ws" "$root/$ws" "cargo clippy --workspace --all-targets -- -D warnings"

@@ -121,7 +121,7 @@ macro_rules! release_tests {
     ($feature:literal, $module:ident, $marker:ident) => {
         #[cfg(feature = $feature)]
         mod $module {
-            use fhir::$module::$marker;
+            use fhir_fake::$module::$marker;
 
             #[test]
             fn every_resource_type_validates() {
@@ -182,7 +182,7 @@ fn r5_optional_lists_found_by_the_generator_stay_optional() {
             "targetSpecies": [{ "code": { "text": "cattle" } }]
         }]
     });
-    let parsed: Result<fhir::r5::resources::Resource, _> = serde_json::from_value(json);
+    let parsed: Result<fhir_fake::r5::resources::Resource, _> = serde_json::from_value(json);
     assert!(parsed.is_ok(), "{parsed:?}");
 
     let json = serde_json::json!({
@@ -191,14 +191,14 @@ fn r5_optional_lists_found_by_the_generator_stay_optional() {
             "dosingGuideline": [{ "treatmentIntent": { "text": "x" } }]
         }]
     });
-    let parsed: Result<fhir::r5::resources::Resource, _> = serde_json::from_value(json);
+    let parsed: Result<fhir_fake::r5::resources::Resource, _> = serde_json::from_value(json);
     assert!(parsed.is_ok(), "{parsed:?}");
 }
 
 #[test]
 fn a_misspelt_type_is_refused_even_when_another_would_be_chosen() {
     for seed in 0..20 {
-        let mut generator = Generator::<fhir::r5::R5>::new(seed);
+        let mut generator = Generator::<fhir_fake::r5::R5>::new(seed);
         let result = generator.one_of(&["Patient", "Pateint"]);
         assert!(
             matches!(result, Err(Error::UnknownResourceType { .. })),
@@ -210,7 +210,7 @@ fn a_misspelt_type_is_refused_even_when_another_would_be_chosen() {
 #[test]
 fn a_message_has_as_many_focus_resources_as_asked() {
     for seed in 0..100 {
-        let mut generator = Generator::<fhir::r5::R5>::with_options(seed, Options::minimal());
+        let mut generator = Generator::<fhir_fake::r5::R5>::with_options(seed, Options::minimal());
         let message = serde_json::to_value(generator.message(2).unwrap()).unwrap();
         assert_eq!(message["entry"].as_array().unwrap().len(), 3, "seed {seed}");
     }
@@ -224,6 +224,33 @@ fn an_absurd_repeat_limit_set_directly_is_not_honoured() {
         max_repeat: usize::MAX,
         ..Options::default()
     };
-    let mut generator = Generator::<fhir::r5::R5>::with_options(1, options);
+    let mut generator = Generator::<fhir_fake::r5::R5>::with_options(1, options);
     generator.resource("Patient").unwrap();
+}
+
+/// Nested resources keep their keys sorted, so a seed gives the same bytes
+/// whether or not the build enables `serde_json/preserve_order`. Run with
+/// that feature to see this test bite.
+#[test]
+fn nested_resources_have_sorted_keys() {
+    fn check(value: &serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                assert!(
+                    map.keys().is_sorted(),
+                    "{:?}",
+                    map.keys().collect::<Vec<_>>()
+                );
+                map.values().for_each(check);
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(check),
+            _ => {}
+        }
+    }
+    let mut generator = Generator::<fhir_fake::r5::R5>::new(5);
+    let bundle = generator.message(2).unwrap();
+    let json = serde_json::to_value(&bundle).unwrap();
+    for entry in json["entry"].as_array().unwrap() {
+        check(&entry["resource"]);
+    }
 }

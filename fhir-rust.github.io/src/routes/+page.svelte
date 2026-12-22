@@ -281,8 +281,11 @@
 		subtitle="Crates from all four families are on crates.io."
 	/>
 	<p>
-		The model is <code>fhir = "4"</code> — five releases behind cargo features, <code>r5</code> on
-		by default. The publishable crates — model, persistence core, six database ports, and
+		<code>fhir = "5"</code> is the one dependency: the model for six releases behind cargo
+		features (<code>r5</code> on by default), with fake data, the six database stores and the
+		REST server behind features of their own. The <code>fhir</code> command installs with
+		<code>brew</code>, <code>apt</code> or <code>cargo</code> — see the
+		<a href="/model/">model pages</a>. The publishable crates — model, persistence core, six database ports, and
 		<code>fhir-axum</code> — are published from
 		<a href={REPOSITORY}>the fhir-rust repository</a>, each at the conformance level the matrix
 		states.

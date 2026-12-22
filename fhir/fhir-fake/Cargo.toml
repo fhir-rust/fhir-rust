@@ -1,6 +1,6 @@
 [package]
 name = "fhir-fake"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
@@ -16,24 +16,31 @@ include = ["/src/**", "/examples/**", "/README.md", "/LICENSE.md"]
 all-features = true
 
 [features]
-# Which FHIR releases to generate for. Each forwards to the `fhir` feature of
-# the same name, so you compile only the models you use. Like `fhir`, `r5` is
-# the default and `r6` (a ballot draft) is off.
+# Which FHIR releases to generate for. Each compiles that release's model, so
+# you compile only the ones you use. As in `fhir`, `r5` is the default and
+# `r6` (a ballot draft) is off.
 default = ["r5"]
-r2 = ["fhir/r2"]
-r3 = ["fhir/r3"]
-r4 = ["fhir/r4"]
-r4b = ["fhir/r4b"]
-r5 = ["fhir/r5"]
-r6 = ["fhir/r6"]
+r2 = ["dep:fhir-r2"]
+r3 = ["dep:fhir-r3"]
+r4 = ["dep:fhir-r4"]
+r4b = ["dep:fhir-r4b"]
+r5 = ["dep:fhir-r5"]
+r6 = ["dep:fhir-r6"]
 
 [dependencies]
 # The PRNG (ChaCha8): random generators must come from a vetted dependency,
 # not workspace code (spec/rust-checked-arithmetic RCA-EXC-3).
 rand_chacha = { version = "0.9", default-features = false }
 # The model: its `meta` tables are what the generator walks, and its
-# `Validate` is what every output must pass before it is returned.
-fhir = { path = "..", version = "5.0.0", default-features = false }
+# `Validate` is what every output must pass before it is returned. The release
+# crates are used directly, not through `fhir`, which depends on this crate.
+fhir-core = { path = "../fhir-core", version = "3.3.10" }
+fhir-r2 = { path = "../fhir-r2", version = "4.2.7", optional = true }
+fhir-r3 = { path = "../fhir-r3", version = "4.2.7", optional = true }
+fhir-r4 = { path = "../fhir-r4", version = "4.2.7", optional = true }
+fhir-r4b = { path = "../fhir-r4b", version = "4.2.7", optional = true }
+fhir-r5 = { path = "../fhir-r5", version = "4.2.8", optional = true }
+fhir-r6 = { path = "../fhir-r6", version = "4.2.8", optional = true }
 # `arbitrary_precision` keeps a generated decimal's lexeme (`12.50`) intact,
 # and the model requires it anyway (R2.2).
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }

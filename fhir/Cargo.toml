@@ -1,6 +1,6 @@
 [package]
 name = "fhir"
-version = "5.0.1"
+version = "5.1.0"
 edition = "2024"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fast Healthcare Interoperability Resources (FHIR®) data model for Rust: the complete FHIR R2-R6 resources, datatypes, and code systems as serde-serializable types, plus cross-release conversion and a spec-driven code generator. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -40,19 +40,84 @@ default = ["r5"]
 # The FHIR Release 3 (3.0.2, also called STU3) model: `fhir::r3`.
 # FHIR DSTU2 (1.0.2). Retired by HL7 but still deployed.
 # FHIR DSTU1 (0.0.82). Retired; modelled for systems that still speak it.
-r2 = ["dep:fhir-r2"]
-r3 = ["dep:fhir-r3"]
+r2 = [
+    "dep:fhir-r2",
+    "fhir-fake?/r2",
+]
+r3 = [
+    "dep:fhir-r3",
+    "fhir-fake?/r3",
+    "fhir-sqlite-store?/r3",
+    "fhir-sqlite-map?/r3",
+    "fhir-postgresql-store?/r3",
+    "fhir-postgresql-map?/r3",
+    "fhir-mysql-store?/r3",
+    "fhir-mysql-map?/r3",
+    "fhir-mariadb-store?/r3",
+    "fhir-mariadb-map?/r3",
+    "fhir-mssql-store?/r3",
+    "fhir-mssql-map?/r3",
+    "fhir-oracle-store?/r3",
+    "fhir-oracle-map?/r3",
+]
 # The FHIR Release 4 (4.0.1) model: `fhir::r4`.
-r4 = ["dep:fhir-r4"]
+r4 = [
+    "dep:fhir-r4",
+    "fhir-fake?/r4",
+    "fhir-sqlite-store?/r4",
+    "fhir-sqlite-map?/r4",
+    "fhir-postgresql-store?/r4",
+    "fhir-postgresql-map?/r4",
+    "fhir-mysql-store?/r4",
+    "fhir-mysql-map?/r4",
+    "fhir-mariadb-store?/r4",
+    "fhir-mariadb-map?/r4",
+    "fhir-mssql-store?/r4",
+    "fhir-mssql-map?/r4",
+    "fhir-oracle-store?/r4",
+    "fhir-oracle-map?/r4",
+]
 # The FHIR R4B (4.3.0) model: R4 plus the medication-definition rework,
 # published by HL7 between R4 and R5. `4b` is HL7's own name for it.
-r4b = ["dep:fhir-r4b"]
+r4b = [
+    "dep:fhir-r4b",
+    "fhir-fake?/r4b",
+]
 # The FHIR Release 5 (5.0.0) model: `fhir::r5`.
-r5 = ["dep:fhir-r5"]
+r5 = [
+    "dep:fhir-r5",
+    "fhir-fake?/r5",
+    "fhir-sqlite-store?/r5",
+    "fhir-sqlite-map?/r5",
+    "fhir-postgresql-store?/r5",
+    "fhir-postgresql-map?/r5",
+    "fhir-mysql-store?/r5",
+    "fhir-mysql-map?/r5",
+    "fhir-mariadb-store?/r5",
+    "fhir-mariadb-map?/r5",
+    "fhir-mssql-store?/r5",
+    "fhir-mssql-map?/r5",
+    "fhir-oracle-store?/r5",
+    "fhir-oracle-map?/r5",
+]
 # FHIR R6, **in ballot and not final**. Off by default: the model is generated
 # from a draft specification (6.0.0-ballot3) and can change between ballots in
 # ways a released FHIR version never would.
-r6 = ["dep:fhir-r6"]
+r6 = [
+    "dep:fhir-r6",
+    "fhir-fake?/r6",
+]
+# The companions (spec 12, R12.19). None is on by default, and each forwards
+# the release features above to the crates that have them. See src/lib.rs.
+fake = ["dep:fhir-fake"]
+sqlite = ["dep:fhir-sqlite-store", "dep:fhir-sqlite-map"]
+postgresql = ["dep:fhir-postgresql-store", "dep:fhir-postgresql-map"]
+mysql = ["dep:fhir-mysql-store", "dep:fhir-mysql-map"]
+mariadb = ["dep:fhir-mariadb-store", "dep:fhir-mariadb-map"]
+mssql = ["dep:fhir-mssql-store", "dep:fhir-mssql-map"]
+oracle = ["dep:fhir-oracle-store", "dep:fhir-oracle-map"]
+# The REST server; it mounts the SQLite and PostgreSQL stores.
+server = ["dep:fhir-axum", "sqlite", "postgresql"]
 # Deprecated, and now a no-op: `serde_json/arbitrary_precision` is always on,
 # because decimal precision is clinical data rather than an opt-in (R2.2).
 # Kept for one release so dependents' manifests keep building.
@@ -133,6 +198,14 @@ install-updater = false
 # --all-targets --no-default-features --features r4` would try to compile the
 # R5 examples against a crate that has no `r5` module.
 [[example]]
+name = "fake_data"
+required-features = ["r5", "fake"]
+
+[[example]]
+name = "sqlite_store"
+required-features = ["r5", "sqlite"]
+
+[[example]]
 name = "build_patient"
 required-features = ["r5"]
 
@@ -197,7 +270,7 @@ name = "convert_release"
 required-features = ["r4", "r5"]
 
 [dependencies]
-fhir-core = { path = "fhir-core", version = "3.3.10" } # Release-independent core: Decimal, Validate, Coded, temporal, XML, client.
+fhir-core = { path = "fhir-core", version = "3.4.0" } # Release-independent core: Decimal, Validate, Coded, temporal, XML, client.
 fhir-r2 = { path = "fhir-r2", version = "4.2.7", optional = true } # The FHIR DSTU2 model (feature `r2`).
 fhir-r3 = { path = "fhir-r3", version = "4.2.7", optional = true } # The FHIR R3 model (feature `r3`).
 fhir-r4 = { path = "fhir-r4", version = "4.2.7", optional = true } # The FHIR R4 model (feature `r4`).
@@ -205,6 +278,20 @@ fhir-r4b = { path = "fhir-r4b", version = "4.2.7", optional = true } # The FHIR 
 fhir-r5 = { path = "fhir-r5", version = "4.2.8", optional = true } # The FHIR R5 model (feature `r5`).
 fhir-r6 = { path = "fhir-r6", version = "4.2.8", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
 fhir-derive-macros = { path = "fhir-derive-macros", version = "1.2.0" } # Procedural macros for this crate (e.g. #[derive(Validate)]).
+fhir-fake = { path = "fhir-fake", version = "0.2.0", optional = true, default-features = false } # Fake data (feature `fake`).
+fhir-axum = { path = "../fhir-axum", version = "0.4.9", optional = true } # The REST server (feature `server`).
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.6.16", optional = true, default-features = false }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.6.16", optional = true, default-features = false }
+fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.6.12", optional = true, default-features = false }
+fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.6.12", optional = true, default-features = false }
+fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.6.12", optional = true, default-features = false }
+fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.6.12", optional = true, default-features = false }
+fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.6.12", optional = true, default-features = false }
+fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.6.12", optional = true, default-features = false }
+fhir-mssql-store = { path = "../fhir-mssql/crates/fhir-mssql-store", version = "0.6.14", optional = true, default-features = false }
+fhir-mssql-map = { path = "../fhir-mssql/crates/fhir-mssql-map", version = "0.6.14", optional = true, default-features = false }
+fhir-oracle-store = { path = "../fhir-oracle/crates/fhir-oracle-store", version = "0.6.11", optional = true, default-features = false }
+fhir-oracle-map = { path = "../fhir-oracle/crates/fhir-oracle-map", version = "0.6.11", optional = true, default-features = false }
 serde = { version = "~1.0.230", features = ["derive"] } # A serialization/deserialization framework.
 # `arbitrary_precision` is not optional: FHIR treats decimal precision as
 # clinical data (spec R2.2), and without it `0.50` serializes back as `0.5`.

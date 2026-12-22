@@ -547,6 +547,13 @@ tree — that flag is what kept this defect invisible.
 
 ## Order of publication
 
+**Since `fhir` 5.1.0 the facade publishes after the database families.** Its
+companion features (`R12.19`) are optional dependencies on the port crates,
+`fhir-fake` and `fhir-axum`, and an optional dependency must be on the registry
+too. The order is: `fhir-store`, `fhir-core`, `fhir-derive-macros`, the release
+crates, the port crates, `fhir-fake`, `fhir-axum`, `fhir`, `fhir-cli`. The list
+below predates this and places `fhir` with the model.
+
 Dependencies first. The split and the rewiring (**F-45**) added a step and made
 one crate a hard prerequisite for eighteen others.
 

@@ -15,7 +15,7 @@ crates up for you.
 
 ```toml
 [dependencies]
-fhir-core = "3.0"
+fhir-core = "3.4"
 ```
 
 ## What is in here
@@ -28,6 +28,7 @@ fhir-core = "3.0"
 | builders, prelude | ergonomics over the generated types |
 | temporal parsing | partial dates and times, kept verbatim (`1974-12` is not `1974-12-01`) |
 | `Bundle` helpers, summary serialization | the operations that are the same in every release |
+| `convert` | converting a resource between releases, with a report of what was lost |
 | `xml` *(feature)* | FHIR XML |
 | `client` *(feature)* | an async REST client |
 

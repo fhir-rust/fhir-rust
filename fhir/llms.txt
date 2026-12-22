@@ -51,6 +51,13 @@ was lost.
 - `r5` — Release 5 (5.0.0) — **on by default**
 - `r6` — Release 6 ballot draft (6.0.0-ballot3) — not final, no semver promise
 
+## Companion features (the crate is a thin wrapper)
+
+None is on by default: `fake` (`fhir::fake`, seeded random resources);
+`sqlite`, `postgresql`, `mysql`, `mariadb`, `mssql`, `oracle` (`fhir::sqlite`
+and so on: the database stores, R3/R4/R5); `server` (`fhir::server`, the REST
+server). The database and server features are outside the semver promise.
+
 ## Modules
 
 Per-release (under `r2`…`r6`, shape identical across releases): `resources`

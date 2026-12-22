@@ -36,7 +36,7 @@ This is a workspace, not a single crate:
 | --- | --- |
 | `fhir-core` | Everything release-independent: `Decimal`, `Validate`, `Coded<E>`, builders, temporal parsing, XML, the REST client |
 | `fhir-r2` … `fhir-r6` (incl. `fhir-r4b`) | One FHIR release each, ~90k–240k generated lines |
-| `fhir` | The facade: re-exports the above behind features `r2`…`r6` |
+| `fhir` | The facade: re-exports the above behind features `r2`…`r6`, and `fhir-fake`, the database stores and `fhir-axum` behind `fake`, `sqlite`, …, `server` (`R12.19`) |
 | `fhir-r1`, `fhir-r7` … `fhir-r10` | Name reservations at `0.0.1`. No such specifications exist (or, for R1/DSTU1, none is modelled); they contain no model |
 | `fhir-derive-macros` | `#[derive(Validate)]`, `Builder`, `FhirChoice` |
 | `fhir-codegen` | The generator and its binary (`cargo run -p fhir-codegen -- r4`). `publish = false`: it reads `doc/fhir-specifications/`, which no package ships |

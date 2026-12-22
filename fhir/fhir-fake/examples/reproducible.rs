@@ -8,8 +8,8 @@
 //! same seed and options, making the same calls, produce identical output.
 //! So when a randomized test fails, logging the seed is enough to replay it.
 
-use fhir::r5::R5;
 use fhir_fake::Generator;
+use fhir_fake::r5::R5;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seed = 20_261_221;
