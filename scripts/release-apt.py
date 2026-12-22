@@ -39,7 +39,8 @@ def crate_version():
 
 def build(version, target, out):
     env = dict(os.environ)
-    env["CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"] = "rust-lld"
+    if "linux" in target:  # macOS targets link with the platform's own linker
+        env["CARGO_TARGET_" + target.upper().replace("-", "_") + "_LINKER"] = "rust-lld"
     env["CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE"] = "allow"
     env["CARGO_TARGET_DIR"] = str(ROOT / "target/apt-build")
     # Without symbols the binary is a fraction of the size.

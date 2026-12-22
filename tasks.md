@@ -27,8 +27,8 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [x] `apt install fhir`: verified by `fhir-rust/apt`'s hosted test on Ubuntu
   amd64 and arm64.
 - [ ] `brew install fhir`: see the hosted test in `fhir-rust/homebrew-tap`.
-- [ ] Each `fhir-cli` release now also needs the tap's formula (url, sha256)
-  and `scripts/release-apt.py`. The apt repository grows about 90 MB a
+- [ ] Each `fhir-cli` release now also needs `scripts/release-apt.py`, then
+  `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
 - [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
   --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.

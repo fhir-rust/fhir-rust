@@ -14,7 +14,7 @@ compiled into the map crates.
 The command-line tool for fake FHIR data (`fhir fake`), if that is all you want:
 
 ```sh
-# macOS or Linux with Homebrew; builds from source, so it takes a while
+# macOS or Linux with Homebrew
 brew tap fhir-rust/tap
 brew install fhir
 

@@ -30,7 +30,8 @@ GitHub releases and CycloneDX SBOMs. `check-published-match.sh`: 36 matched,
 0 mismatched (`agents/release.md` §§1–4, `O10.11`).
 
 - **Homebrew:** tap [`fhir-rust/homebrew-tap`](https://github.com/fhir-rust/homebrew-tap),
-  formula `fhir`, built from the published crate.
+  formula `fhir`, prebuilt binaries of the published crate, written by
+  `scripts/release-brew.py`.
 - **apt:** signed repository [`fhir-rust/apt`](https://github.com/fhir-rust/apt),
   package `fhir` for amd64 and arm64, written by `scripts/release-apt.py`.
 
