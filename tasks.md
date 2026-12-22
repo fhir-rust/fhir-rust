@@ -23,9 +23,17 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [x] Live suites, local: PostgreSQL 19 173 passed; MySQL 8.4 211 (1 ignored);
   MariaDB 11.4 209 (1 ignored); Oracle Free 23 200; Azure SQL Edge 188, on
   port 11444 because an SSH tunnel holds 11433. No failures.
-- [ ] **Owner:** publish `fhir` 5.0.1, `fhir-fake` 0.1.0, `fhir-cli` 0.2.0 and
-  `fhir-axum` 0.4.8, in that order; decide whether to yank `fhir-random`
-  0.1.0 and `fhir-cli` 0.1.0.
+- [x] Published all four on 2026-12-22 (36 matched, 0 mismatched).
+- [x] `apt install fhir`: verified by `fhir-rust/apt`'s hosted test on Ubuntu
+  amd64 and arm64.
+- [ ] `brew install fhir`: see the hosted test in `fhir-rust/homebrew-tap`.
+- [ ] Each `fhir-cli` release now also needs the tap's formula (url, sha256)
+  and `scripts/release-apt.py`. The apt repository grows about 90 MB a
+  release; GitHub Pages stops at 1 GB.
+- [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
+  --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.
+- [ ] **Owner:** decide whether to yank `fhir-random` 0.1.0 and `fhir-cli`
+  0.1.0.
 
 ## Update and verification — 2026-12-20
 

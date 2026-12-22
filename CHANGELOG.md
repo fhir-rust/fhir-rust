@@ -22,6 +22,18 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-22 — released; `brew install fhir` and `apt install fhir`
+
+Published from `69ca5e5` after all hosted workflows passed on it: `fhir` 5.0.1,
+`fhir-fake` 0.1.0, `fhir-cli` 0.2.0 and `fhir-axum` 0.4.8, with signed tags,
+GitHub releases and CycloneDX SBOMs. `check-published-match.sh`: 36 matched,
+0 mismatched (`agents/release.md` §§1–4, `O10.11`).
+
+- **Homebrew:** tap [`fhir-rust/homebrew-tap`](https://github.com/fhir-rust/homebrew-tap),
+  formula `fhir`, built from the published crate.
+- **apt:** signed repository [`fhir-rust/apt`](https://github.com/fhir-rust/apt),
+  package `fhir` for amd64 and arm64, written by `scripts/release-apt.py`.
+
 ## 2026-12-21 — `fhir-random` renamed `fhir-fake`; `fhir fake`
 
 - **Breaking:** crate `fhir-random` is now `fhir-fake` (0.1.0), and the

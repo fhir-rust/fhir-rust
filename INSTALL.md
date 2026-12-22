@@ -9,6 +9,33 @@ The crates are published on crates.io. Nothing needs to be built from source,
 and no FHIR specification package needs downloading: the relational maps are
 compiled into the map crates.
 
+## Install the `fhir` command
+
+The command-line tool for fake FHIR data (`fhir fake`), if that is all you want:
+
+```sh
+# macOS or Linux with Homebrew; builds from source, so it takes a while
+brew tap fhir-rust/tap
+brew install fhir
+
+# anywhere with Rust
+cargo install fhir-cli
+```
+
+On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once:
+
+```sh
+sudo install -d /etc/apt/keyrings
+curl -fsSL https://fhir-rust.github.io/apt/fhir.asc | sudo tee /etc/apt/keyrings/fhir.asc >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/fhir.asc] https://fhir-rust.github.io/apt stable main" |
+  sudo tee /etc/apt/sources.list.d/fhir.list
+sudo apt update
+sudo apt install fhir
+```
+
+The signing key's fingerprint is
+`23EC D47D BCC0 6CD5 3B3C  1FF2 3BEF 9292 3BCE 1DFD`.
+
 ## Requirements
 
 | | |
