@@ -16,8 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-204** and **F-205**, until the release workflow has run,
-**F-212**, and the eight withheld findings.
+Still open: **F-212** and the eight withheld findings.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -260,8 +259,8 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-208](#f-208) | Medium | A port change that breaks `fhir` does not run `fhir`'s CI (CI) | **fixed** 2026-12-23, hosted run |
 | [F-207](#f-207) | Medium | The full example corpus never runs in CI, and the skip reads as a pass (CI) | **fixed** 2026-12-23, hosted run |
 | [F-206](#f-206) | Medium | The minimum-version jobs do not test the minimum version (CI) | **fixed** 2026-12-23, hosted run |
-| [F-205](#f-205) | Medium | Released binaries have no checksums, SBOM or provenance (Release tooling) | **open**: fixed in source, hosted run pending |
-| [F-204](#f-204) | **High** | The new release workflow should fail to build both Linux binaries (Release tooling) | **open**: fixed in source, hosted run pending |
+| [F-205](#f-205) | Medium | Released binaries have no checksums, SBOM or provenance (Release tooling) | **fixed** 2026-12-23, hosted run |
+| [F-204](#f-204) | **High** | The new release workflow should fail to build both Linux binaries (Release tooling) | **fixed** 2026-12-23, hosted run |
 | [F-203](#f-203) | Medium | FHIR® XML with a narrative cannot be read, and stray text is dropped silently (fhir model) | **fixed** 2026-12-23 |
 | [F-202](#f-202) | Medium | The client reports a successful create as an error when the server sends no body (fhir model) | **fixed** 2026-12-23 |
 | [F-201](#f-201) | Medium | Strict cross-release conversion can return a document the target release rejects (fhir model) | **fixed** 2026-12-23 |
@@ -319,7 +318,7 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
-| [F-178](#f-178) to [F-212](#f-212) | Fixed on 2026-12-23 except **F-204** and **F-205** (hosted run pending), **F-212** and the withheld findings. The order of work is in [`plan.md`](../../plan.md#audit-of-2026-12-22) and the tasks in [`tasks.md`](../../tasks.md#audit-of-2026-12-22). |
+| [F-178](#f-178) to [F-212](#f-212) | Fixed on 2026-12-23 except **F-212** and the withheld findings. The order of work is in [`plan.md`](../../plan.md#audit-of-2026-12-22) and the tasks in [`tasks.md`](../../tasks.md#audit-of-2026-12-22). |
 | [F-177](#f-177) | Test the encoded ordinal size at the storage boundary. MySQL and MariaDB require a shred-time refusal. The SQL Server and Oracle annexes differ on permitted depth. |
 | ~~[F-176](#f-176)~~ | Closed 2026-12-16: owner ratified shared-shredder write enforcement and existing `V9.4a`/`V9.4b` scope boundaries (`M3.7`, `M3.7a` amended). |
 | ~~[F-175](#f-175)~~ | Closed 2026-12-16: owner ratified query-time numeric casts over verbatim `TEXT` (`M3.6a`, `fhir-sqlite` `M14.11`, and `fhir-mysql`/`fhir-mariadb` `M14.14`/`M14.15` amended). |
@@ -8087,7 +8086,7 @@ value="…"/>`, which earlier versions wrote. Test: `xml_narratives.rs`.
 ## F-204
 
 **The new release workflow should fail to build both Linux binaries.**
-Severity: High. Applies to: Release tooling. **Open**, found 2026-12-22.
+Severity: High. Applies to: Release tooling. **Closed**, found 2026-12-22.
 
 The job adds the musl target to `stable`, but `rust-toolchain.toml` pins
 `1.100.1` and overrides it inside the checkout, so the target is missing from
@@ -8104,13 +8103,16 @@ the pinned toolchain. Test: run the workflow by dispatch before the next
 Evidence: Confirmed in source, and the override is visible in hosted logs. The
 workflow has never run.
 
-**Fixed in the source 2026-12-23**, but open until the workflow has run on a
-hosted runner: dispatch it before the next `fhir-cli-v*` tag.
+**Closed 2026-12-23.** The workflow ran hosted for `fhir-cli-v0.2.1` (run
+51362070149) and built both Linux binaries. It ran on the tag, not by dispatch
+first. The x86_64 job was killed on its first attempt, with several models
+compiling at once, and passed when rerun; the workflow now builds one crate at a
+time.
 
 ## F-205
 
 **Released binaries have no checksums, SBOM or provenance.** Severity: Medium.
-Applies to: Release tooling. **Open**, found 2026-12-22.
+Applies to: Release tooling. **Closed**, found 2026-12-22.
 
 `O10.10` requires checksums and an SBOM for each published binary. The
 workflow uploads only archives, and the apt script signs whatever it
@@ -8126,8 +8128,9 @@ Test: both scripts refuse an altered archive.
 
 Evidence: Confirmed in source.
 
-**Fixed in the source 2026-12-23**, but open until the workflow has run on a
-hosted runner. The build token is read-only, a separate job publishes
+**Closed 2026-12-23.** The release of `fhir-cli` 0.2.1 carries six archives,
+`SHA256SUMS` and a CycloneDX SBOM. Downloaded again, all seven checksums match
+and all six archives pass `gh attestation verify`. The build token is read-only, a separate job publishes
 `SHA256SUMS`, an SBOM and attestations, and both scripts refuse an altered
 archive (self-test in the gates).
 

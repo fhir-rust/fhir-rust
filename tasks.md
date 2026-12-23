@@ -18,7 +18,7 @@ every engine named. A change to the shared core is made in all six ports at
 once (`W16.7`).
 
 **State on 2026-12-23:** the fixes are released; the evidence for each is in the
-register. Items still open below wait for the release workflow, or for the owner.
+register. Items still open below wait for the owner.
 
 **Release decision, 2026-12-23** (Claude, under the 2026-09-02 delegation and the
 owner's approval of this release): `agents/release.md` §§1–4 pass at `5ef326b`.
@@ -38,7 +38,7 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       security gate fails** ([F-210](spec/databases/audit.md#f-210), High).
       `cargo update -p orion` in `fhir-axum`. `fhir/Cargo.lock` already has
       0.18.2. *Test:* `cargo deny check` passes in all nine workspaces.
-- [ ] **The new release workflow should fail to build both Linux binaries**
+- [x] **The new release workflow should fail to build both Linux binaries**
       ([F-204](spec/databases/audit.md#f-204), High). Set `RUSTUP_TOOLCHAIN:
       stable` for the job, or add the target to the pinned toolchain. *Test:*
       run the workflow by dispatch before the next `fhir-cli-v*` tag.
@@ -46,7 +46,7 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       ([F-206](spec/databases/audit.md#f-206), Medium). Set `RUSTUP_TOOLCHAIN`
       on the job and assert `rustc --version`. *Test:* a 1.99-only feature
       makes the job fail.
-- [ ] **Released binaries have no checksums, SBOM or provenance**
+- [x] **Released binaries have no checksums, SBOM or provenance**
       ([F-205](spec/databases/audit.md#f-205), Medium). Build with a read-only
       token, upload from a separate job with `SHA256SUMS`, an SBOM and an
       attestation, and verify them in both scripts. *Test:* both scripts
@@ -242,7 +242,8 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [ ] winget (`fhir-rust.fhir`): the release workflow builds the Windows zips, and
   `fhir-cli-winget.yml`, run by dispatch, installs from the manifests of
   `scripts/release-winget.py` on x64 and Arm64. To do for each release: a pull request with
-  them to `microsoft/winget-pkgs`. After the first is accepted, remove the
+  them to `microsoft/winget-pkgs`. The first,
+  0.2.1, is submitted: microsoft/winget-pkgs#515450. After it is accepted, remove the
   "once winget lists it" notes (`INSTALL.md`, the READMEs, `llms.*`).
 - [ ] With the next `fhir` version: `fhir/llms.json` names the winget package
   `FhirRust.Fhir`; it is `fhir-rust.fhir`. The file is in the published 5.1.0, so
