@@ -8,6 +8,16 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-23 — the six database ports, 0.7.1
+
+Faster searches by code and by `_lastUpdated` on the five server engines, and
+refusals for a few values that were changed, lost or failed in the database.
+**Upgrade:** then run `upgrade` once, except on SQLite; it builds new indexes, so
+allow time on a large database. The details of the eight security findings fixed
+in 0.7.0 are now in the [register](spec/databases/audit.md#withheld-2026-12-22).
+
+---
+
 ## 2026-12-23 — audit fixes released; every database needs one upgrade
 
 `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
@@ -156,7 +166,7 @@ in [`help/outreach/index.md`](help/outreach/index.md). Today the options are:
 
 | | |
 | --- | --- |
-| Watch the repository | [github.com/fhir-rust/fhir-rust](https://github.com/fhir-rust/fhir-rust) — the canonical remote; Codeberg and GitLab carry mirrors |
+| Watch the repository | [github.com/fhir-rust/fhir-rust](https://github.com/fhir-rust/fhir-rust) — the canonical remote; Codefloe and GitLab carry mirrors |
 | Watch a crate | any of the 34 on [crates.io](https://crates.io) — new versions appear there first |
 | Read this page | updated when something happens that is not a code change |
 

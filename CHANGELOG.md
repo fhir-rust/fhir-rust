@@ -22,6 +22,18 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-23 — the six database ports 0.7.1
+
+- A search for a bare code or on `_lastUpdated` reads an index on PostgreSQL,
+  MySQL, MariaDB, SQL Server and Oracle (**F-216**). Needs one `upgrade`.
+- Oracle refuses `TRUNCATE` of a history table (**F-215**) and an empty string,
+  which it lost (**F-219**). PostgreSQL refuses what it cannot hold (**F-218**).
+  All six refuse an integer written `-0` (**F-217**).
+- The register has the detail of the eight withheld security findings, fixed in
+  0.7.0 of the ports and `fhir-axum` 0.5.0.
+- `fhir-cli` 0.2.1 is in the Homebrew tap and the apt repository.
+- The source mirrors are GitLab and Codefloe (codefloe.com), no longer Codeberg.
+
 ## 2026-12-23 — fixes for the audit of 2026-12-22
 
 Versions: `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0,

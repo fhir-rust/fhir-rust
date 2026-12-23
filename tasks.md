@@ -186,9 +186,9 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 
 ### Withheld security findings
 
-- [ ] Released 2026-12-23. Now publish the detail of F-180 to F-185, F-187 and F-198 in the
+- [x] Released 2026-12-23, and the detail of F-180 to F-185, F-187 and F-198 is in the
       [register](spec/databases/audit.md#withheld-2026-12-22)
-      ([SECURITY.md](SECURITY.md)) and review the matrix cells it affects.
+      ([SECURITY.md](SECURITY.md)); the matrix cells it affects are annotated.
 
 ### To release
 
@@ -224,8 +224,11 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 - [x] The `fhir` REST client had only been tested against a mock server.
       `scripts/check-client-server.sh` runs every client method against a real
       `fhir-axum` on R4 and R5; no defect found. In the gates.
-- [ ] Release 0.7.1 of the six ports; users of all but `fhir-sqlite` then run
+- [x] Release 0.7.1 of the six ports; users of all but `fhir-sqlite` then run
       `upgrade` once.
+- [ ] The `Test (r5)` job of `fhir-ci.yml` takes about 93 minutes, nearly all of it
+      `fhir-fake tests`: it builds six models optimised, one at a time, to stay
+      within the runner's memory. Try a lower optimisation level.
 - [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60, and none of eight reruns. Unexplained.
 
@@ -516,8 +519,8 @@ The entries below include follow-up checks from 2026-12-15.
 
 **Needs the owner**
 
-6. **Codeberg:** the `origin` push URL for Codeberg fails ("Cannot find
-   repository"). Create the repository or remove the push URL.
+6. ~~**Codeberg:** the `origin` push URL for Codeberg fails~~ — **closed
+   2026-12-23** (owner decision): replaced by codefloe.com.
 7. ~~**F-176**~~ — **closed 2026-12-16** (owner decision): `M3.7` and `M3.7a` amended (`V9.4a`/`V9.4b` kept as documented scope limits).
 8. ~~Open owner decisions~~ — **resolved 2026-12-16**: F-160 (`model:R2.2a` + `fhir/` `T50b`), F-167 (`M3.8`), F-168 (`P6.5`), F-169 (`PR12.6`), F-174 (`fhir-axum` `0.4.5`, `SV2.3a`), F-175 (`M3.6a`, `M14.11`/`M14.14`/`M14.15`), F-176 (`M3.7`), `H5.4e`/`SV2.5a` deleted ids under `expected_version = 0`, `X15.9` annex ratification, plus Oracle `U7` `<col>_idx`, MSSQL `_h`/`_idx` + `P6.4a` upgrade reconciliation, `Uri :below`, and 4-port `M3.16c`/`M3.16d` (`chain_witness`/`emit_checkpoint`/`resign_history`). See `spec/databases/audit.md` and `spec/databases/conformance-matrix.md`.
 9. [x] Verified the first hosted run of all three gates below.
