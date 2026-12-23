@@ -207,6 +207,9 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       ([F-216](spec/databases/audit.md#f-216)).
 - [x] Refuse an integer written `-0`, which came back as `0`
       ([F-217](spec/databases/audit.md#f-217)).
+- [x] Store hostile values on all six live engines and compare what comes back.
+      Two gaps, both fixed: PostgreSQL ([F-218](spec/databases/audit.md#f-218))
+      and Oracle ([F-219](spec/databases/audit.md#f-219)).
 - [ ] Apply the lexical rules inside extensions and contained resources, and to
       partial `instant` values ([F-190](spec/databases/audit.md#f-190)). This
       refuses resources that are accepted now, and the `instant` rule changes the

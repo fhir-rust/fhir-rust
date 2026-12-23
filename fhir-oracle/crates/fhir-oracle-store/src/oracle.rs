@@ -1294,6 +1294,32 @@ struct PreparedPut<'a> {
     hist: String,
 }
 
+/// Oracle stores `''` as NULL, so an empty string would be lost without a word
+/// (`M14.44`). FHIR allows none, so it is refused by path.
+fn refuse_empty_strings(
+    v: &serde_json::Value,
+    path: &str,
+) -> Result<(), fhir_oracle_map::ShredError> {
+    use serde_json::Value;
+    match v {
+        Value::String(s) if s.is_empty() => Err(fhir_oracle_map::ShredError::at(
+            path,
+            "a string must not be empty (M14.44)",
+        )),
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| refuse_empty_strings(item, path)),
+        Value::Object(members) => members.iter().try_for_each(|(key, member)| {
+            if path.is_empty() {
+                refuse_empty_strings(member, key)
+            } else {
+                refuse_empty_strings(member, &format!("{path}.{key}"))
+            }
+        }),
+        _ => Ok(()),
+    }
+}
+
 fn prepare_put<'a>(
     map: &'a RelMap,
     resource: &serde_json::Value,
@@ -1308,6 +1334,7 @@ fn prepare_put<'a>(
         .get(&rtype)
         .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
     let out = fhir_oracle_map::shred::shred(rm, resource)?;
+    refuse_empty_strings(resource, "")?;
     let id = out
         .id
         .clone()

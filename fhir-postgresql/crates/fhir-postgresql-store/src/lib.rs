@@ -29,6 +29,7 @@ pub use fhir_store::{
     PutOutcome, ResourceStatus, SearchOutcome, TxOp, TxOutcome, UpgradeOpts, UpgradeReport,
 };
 pub mod search;
+mod storable;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -1657,6 +1658,7 @@ impl Store {
             .to_string();
         let rm = self.rm(&rtype)?;
         let out = shred(rm, resource)?;
+        storable::check(resource)?;
         let id = out
             .id
             .clone()

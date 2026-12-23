@@ -964,3 +964,107 @@ async fn conditional_operations_refuse_criteria_that_narrow_nothing() {
     }
     assert!(store.get("Patient", "only").await.expect("get").is_some());
 }
+
+/// M14.33: what this engine cannot hold is refused by path before any SQL runs,
+/// in columns, extensions and contained resources alike.
+#[tokio::test]
+async fn a_value_this_engine_cannot_hold_is_refused_by_path() {
+    let Some(store) = crate::support::fresh("cov_storable", &["Observation"]).await else {
+        return;
+    };
+    let with = |field: &str, value: &str| -> serde_json::Value {
+        serde_json::from_str(&format!(
+            r#"{{"resourceType":"Observation","id":"o","status":"final",
+                "code":{{"text":"x"}},"{field}":{value}}}"#
+        ))
+        .expect("JSON")
+    };
+    let refused = [
+        ("valueQuantity", r#"{"value":1e100}"#, "valueQuantity.value"),
+        (
+            "valueQuantity",
+            r#"{"value":1.5E-100}"#,
+            "valueQuantity.value",
+        ),
+        (
+            "valueQuantity",
+            r#"{"value":1e999999999999999999999}"#,
+            "valueQuantity.value",
+        ),
+        (
+            "extension",
+            r#"[{"url":"u","valueDecimal":-1e101}]"#,
+            "extension.valueDecimal",
+        ),
+        (
+            "contained",
+            r#"[{"resourceType":"Basic","x":[0,1e200]}]"#,
+            "contained.x",
+        ),
+        ("valueString", r#""a\u0000b""#, "valueString"),
+        (
+            "contained",
+            r#"[{"resourceType":"Basic","a\u0000":1}]"#,
+            "contained",
+        ),
+    ];
+    for (field, value, path) in refused {
+        let err = store.put(&with(field, value)).await.expect_err(value);
+        match err {
+            StoreError::Shred(fhir_postgresql_map::ShredError::At { path: at, msg }) => {
+                assert_eq!(at, path, "{value}");
+                assert!(msg.contains("(M14.33)"), "{msg}");
+            }
+            other => panic!("{value}: {other}"),
+        }
+    }
+    assert!(store.get("Observation", "o").await.expect("get").is_none());
+
+    for (value, back) in [("6.02e23", "602000000000000000000000"), ("1.10", "1.10")] {
+        let field = format!(r#"{{"value":{value}}}"#);
+        store
+            .put(&with("valueQuantity", &field))
+            .await
+            .expect(value);
+        let got = store.get("Observation", "o").await.expect("get");
+        let got = got.expect("stored").resource;
+        assert_eq!(got["valueQuantity"]["value"].to_string(), back);
+    }
+}
+
+/// A search value this engine cannot hold matches nothing or is the caller's
+/// error, never a failure of the server.
+#[tokio::test]
+async fn a_search_value_this_engine_cannot_hold_is_not_a_database_error() {
+    let Some(store) = crate::support::fresh("cov_storable_q", &["Observation"]).await else {
+        return;
+    };
+    for (name, value) in [
+        ("value-quantity", "1e131071"),
+        ("value-quantity", "1e999999999"),
+        ("value-quantity", "1e-999999999"),
+        ("value-string", "a\0b"),
+        ("code", "a\0b"),
+        ("code", "a\0|b"),
+        ("subject", "Patient/a\0b"),
+        ("_id", "a\0b"),
+        ("value-string:exact", "a\0b"),
+        ("value-string:contains", "a\0b"),
+        ("status", "a\0b"),
+        ("identifier", "a\0b"),
+    ] {
+        let got = store
+            .search(
+                "Observation",
+                &crate::support::params(&[(name, value)]),
+                10,
+                0,
+            )
+            .await;
+        match got {
+            Ok(ids) => assert!(ids.is_empty(), "{name}"),
+            Err(StoreError::Unsupported(_)) => {}
+            Err(other) => panic!("{name}={value:?}: {other}"),
+        }
+    }
+}

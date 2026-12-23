@@ -62,6 +62,15 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
     Ok(format!("p.\"{col}\""))
 }
 
+/// `num_prefix`, refusing also what `numeric` cannot hold (`M14.33`).
+fn number(value: &str) -> Result<(&'static str, &str), StoreError> {
+    let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
+    if !crate::storable::number_fits(num) {
+        return Err(StoreError::Unsupported("invalid number value".into()));
+    }
+    Ok((op, num))
+}
+
 /// The most values one search may bind (`P6.3b`).
 const MAX_BINDS: usize = 65535;
 
@@ -82,6 +91,12 @@ pub fn build_search_sql(
     if count < 0 || offset < 0 {
         return Err(StoreError::Unsupported(
             "search count and offset must not be negative".to_string(),
+        ));
+    }
+    // M14.33: no stored text can contain it, and the engine refuses the bind.
+    if params.iter().any(|(_, value)| value.contains('\0')) {
+        return Err(StoreError::Unsupported(
+            "a search value must not contain U+0000".to_string(),
         ));
     }
     let schema = map.schema.as_str();
@@ -487,7 +502,7 @@ fn target_pred(
             )
         }
         TargetKind::Number { col } => {
-            let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
+            let (op, num) = number(value)?;
             Ok(numeric_pred(&format!("«c».\"{col}\""), op, num, |v| {
                 format!("({}::text)::numeric", b(binds, v))
             }))
@@ -502,7 +517,7 @@ fn target_pred(
             let num = parts.next().unwrap_or("");
             let sys = parts.next();
             let unit = parts.next();
-            let (op, num) = num_prefix(num).map_err(|e| StoreError::Unsupported(e.into()))?;
+            let (op, num) = number(num)?;
             let mut pred = numeric_pred(&format!("«c».\"{vcol}\""), op, num, |v| {
                 format!("({}::text)::numeric", b(binds, v))
             });

@@ -142,7 +142,7 @@ were invisible while this port defined the spec.
   pre-image is canonicalized in Rust from the stored bytes, so how `jsonb`
   chooses to render them is no longer something a digest depends on. What
   remains is the narrower `M3.6c` point: `jsonb` can still alter a value on the
-  way **in** — `1e2` is stored as `100` — so what this port signs is the value
+  way **in** — `1e2` is stored as `100` (bounded by `M14.33`) — so what this port signs is the value
   as stored, not necessarily the value as submitted. That is a real difference
   from the ports binding `text`, and it is why this stays a recorded departure
   rather than being closed with `M14.12`.
@@ -280,6 +280,16 @@ were invisible while this port defined the spec.
   `(last_updated, version_id)`, the order a history page is read in. `upgrade` MUST compare indexes with the catalogue, not with the
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
+
+- **M14.33** *(added 2026-12-23, audit **F-218**)* A `put` MUST refuse, by path
+  and before any SQL runs, what this engine cannot hold: U+0000 in a text or a
+  property name, and a number written with an exponent whose plain form has more
+  than 100 digits, or one written without an exponent that has more than 16,000.
+  `numeric` and `jsonb` store the plain form: `1e2` comes back as `100`. That
+  is the same value with another spelling, a departure from the lexical fidelity
+  of `M3.6` that is limited to exponents and to a negative zero (`-0.0` comes
+  back as `0.0`). In an extension the digits are kept as written. A search value
+  outside the same limits is the caller's error.
 
 ## Driver and transport
 

@@ -250,6 +250,8 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23, not released |
+| [F-218](#f-218) | Medium | Values the engine cannot hold reach the database (PostgreSQL) | **fixed** 2026-12-23, not released |
 | [F-217](#f-217) | Low | An integer written `-0` comes back as `0` (All six ports) | **fixed** 2026-12-23, not released |
 | [F-216](#f-216) | Medium | Common searches scan whole tables (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-23, not released |
 | [F-215](#f-215) | Medium | On Oracle, `TRUNCATE` empties a history table (Oracle) | **fixed** 2026-12-23, not released |
@@ -8399,6 +8401,41 @@ examples by hostile ones and compares what comes back; both failed before the
 fix. A larger run by hand, 1.18 million mutations of R3, R4 and R5 examples of
 which 270,000 were accepted, found no other change at the map layer, except that
 the null padding of malformed parallel `name` and `_name` arrays is put right.
+
+## F-218
+
+**Values the engine cannot hold reach the database.** Severity: Medium. Applies
+to: PostgreSQL. **Closed**, found 2026-12-23 by storing hostile values in four R5
+examples on all six live engines, 2,400 accepted mutations each. PostgreSQL and
+Oracle ([F-219](#f-219)) showed differences; the other four showed none.
+
+- A text with U+0000, or a number beyond the range of `numeric` such as
+  `1e131072`, failed inside the engine: `StoreError::Pg` instead of a refusal by
+  path, so `fhir-axum` answered `500` to a caller's error. A search value did the
+  same.
+- A number written with an exponent is stored, and returned, in its plain form.
+  `M14.13` recorded that for `jsonb` only, and `M14.6` promised the written form.
+
+**Fixed 2026-12-23** in 0.7.1 of `fhir-postgresql`, not released: `M14.33` sets
+limits, checked before any SQL runs, and records the remaining change of
+spelling. Tests, live and failing before the fix:
+`a_value_this_engine_cannot_hold_is_refused_by_path` and
+`a_search_value_this_engine_cannot_hold_is_not_a_database_error`.
+
+## F-219
+
+**An empty string is lost without an error.** Severity: Low. Applies to: Oracle.
+**Closed**, found 2026-12-23 with [F-218](#f-218).
+
+Oracle stores `''` as `NULL`. `put` accepted `"district": ""` and reported
+success, and the element was missing when read back, which `db:R4.2` forbids.
+FHIR® allows no empty string, so only invalid resources were affected. The other
+five ports store and return it.
+
+**Fixed 2026-12-23** in 0.7.1 of `fhir-oracle`, not released: refused by path
+(`fhir-oracle M14.44`). Test, live and failing before the fix:
+`an_empty_string_is_refused_by_path`. Full live suites after both fixes:
+PostgreSQL 103, Oracle 94, 0 failed.
 
 ## Withheld 2026-12-22
 

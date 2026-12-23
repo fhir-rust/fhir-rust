@@ -880,6 +880,11 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
 
+- **M14.44** *(added 2026-12-23, audit **F-219**)* A `put` MUST refuse an empty
+  string by path, wherever it stands in the resource. Oracle stores `''` as
+  `NULL`, so an element holding one would be missing when read back (`R4.2`).
+  FHIR® allows no empty string, so no valid resource is refused.
+
 ## Trademarks
 
 HL7®, and FHIR® are the registered trademarks of Health Level Seven

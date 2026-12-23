@@ -4,6 +4,9 @@
 
 - **Fixed:** an `integer` written `-0` is refused. It was stored and came back as
   `0` (`V9.1a`, `db:R4.2`, **F-217**).
+- **Fixed:** a text with U+0000, and a number written with an exponent that needs
+  more than 100 digits without it, are refused by path instead of failing in the
+  database. Such a search value is refused too (`M14.33`, **F-218**).
 - **Changed:** a search for a bare code (`code=8480-6`, `identifier=12345`) and
   one on `_lastUpdated` read an index instead of the whole table (`P6.4`,
   `M14.32`, **F-216**).

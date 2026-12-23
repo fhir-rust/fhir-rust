@@ -1077,3 +1077,38 @@ async fn an_erasure_waits_for_a_create_of_the_same_id() {
         .collect();
     assert_eq!(left, ['P']);
 }
+
+/// M14.44: Oracle stores `''` as NULL, so an empty string would be lost. It is
+/// refused by path, wherever it stands.
+#[tokio::test]
+async fn an_empty_string_is_refused_by_path() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let refused = [
+        ("address", json!([{"district": ""}]), "address.district"),
+        ("name", json!([{"given": ["Ada", ""]}]), "name.given"),
+        (
+            "extension",
+            json!([{"url": "", "valueCode": "a"}]),
+            "extension.url",
+        ),
+        (
+            "contained",
+            json!([{"resourceType": "Basic", "id": ""}]),
+            "contained.id",
+        ),
+    ];
+    for (field, value, path) in refused {
+        let mut patient = json!({"resourceType": "Patient", "id": "empty"});
+        patient[field] = value;
+        match store.put(&patient, &Audit::default()).await {
+            Err(StoreError::Shred(fhir_oracle_map::ShredError::At { path: at, msg })) => {
+                assert_eq!(at, path);
+                assert!(msg.contains("(M14.44)"), "{msg}");
+            }
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    assert!(store.get("Patient", "empty").await.expect("get").is_none());
+}
