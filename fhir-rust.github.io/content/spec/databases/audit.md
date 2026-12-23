@@ -8393,7 +8393,12 @@ forbids. `positiveInt`, `unsignedInt` and `integer64` already refused it, a
 `decimal` keeps its digits, and an extension value is stored as written.
 
 **Fixed 2026-12-23** in 0.7.1 of all six ports, not released: refused by path.
-Test: the `Integer` row of `lexical_rules.rs`, failing before the fix in R3.
+Tests: the `Integer` row of `lexical_rules.rs`, and
+`accepted_mutations_round_trip` in `corpus.rs`, which replaces values of the
+examples by hostile ones and compares what comes back; both failed before the
+fix. A larger run by hand, 1.18 million mutations of R3, R4 and R5 examples of
+which 270,000 were accepted, found no other change at the map layer, except that
+the null padding of malformed parallel `name` and `_name` arrays is put right.
 
 ## Withheld 2026-12-22
 

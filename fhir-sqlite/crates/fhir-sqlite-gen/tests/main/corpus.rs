@@ -361,3 +361,187 @@ fn roundtrip_full_corpus() {
         );
     }
 }
+
+/// JSON that breaks a rule, or that a typed column could change: none of it is
+/// tied to the type of the element it replaces.
+const HOSTILE: &[&str] = &[
+    "null",
+    "true",
+    "-0",
+    "-0.0",
+    "1.0",
+    "1E+2",
+    "1e400",
+    "0.10",
+    "123456789012345678901",
+    r#""""#,
+    r#"" ""#,
+    r#""a ""#,
+    r#""\u0000""#,
+    r#""\u001f""#,
+    r#""\ufeffx""#,
+    r#""e\u0301""#,
+    r#""true""#,
+    r#""-0""#,
+    r#""+5""#,
+    r#""2020-02""#,
+    r#""2020-02-30""#,
+    r#""2020-01-01T24:00:00Z""#,
+    r#""2020-01-01T00:00:00+14:00""#,
+    r#""2020-01-01T10:00:00.1234567890123Z""#,
+    r#""2016-12-31T23:59:60Z""#,
+    r#""Patient/1/_history/2""#,
+    r#""Patient/""#,
+    r##""#x""##,
+    r#""http://example.org/Patient/1#f""#,
+    "{}",
+    "[]",
+    "[null]",
+    r#"["a","b"]"#,
+    r#"{"id":"x"}"#,
+    r#"[null,{"id":"x"}]"#,
+    r#"{"extension":[{"url":"u","id":"i","valueInteger":-0}]}"#,
+    r#"{"extension":[{"url":"u","_url":{"id":"q"},"valueInteger":1}]}"#,
+    r#"{"modifierExtension":[{"url":"u","valueCode":"v"}]}"#,
+];
+
+/// A JSON Pointer to every value below the root.
+fn pointers(v: &Value, at: &str, out: &mut Vec<String>) {
+    let mut visit = |key: &str, child: &Value| {
+        let p = format!("{at}/{key}");
+        pointers(child, &p, out);
+        out.push(p);
+    };
+    match v {
+        Value::Object(m) => m.iter().for_each(|(k, c)| visit(k, c)),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .for_each(|(i, c)| visit(&i.to_string(), c)),
+        _ => {}
+    }
+}
+
+/// Drop the padding of parallel `name` / `_name` arrays, which a malformed
+/// resource can get wrong and reconstruction puts right. It holds no content.
+fn without_padding(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            let lanes: Vec<String> = m
+                .keys()
+                .filter_map(|k| k.strip_prefix('_'))
+                .flat_map(|k| [k.to_string(), format!("_{k}")])
+                .collect();
+            for lane in lanes {
+                if let Some(Value::Array(a)) = m.get_mut(&lane) {
+                    while a.last().is_some_and(Value::is_null) {
+                        a.pop();
+                    }
+                    if a.is_empty() {
+                        m.remove(&lane);
+                    }
+                }
+            }
+            m.values_mut().for_each(without_padding);
+        }
+        Value::Array(a) => a.iter_mut().for_each(without_padding),
+        _ => {}
+    }
+}
+
+/// `db:R4.2`: whatever `shred` accepts comes back as it was given. The examples
+/// hold only well-formed values, so they cannot show a value that is silently
+/// changed; here one value of an example at a time is replaced by a hostile one,
+/// or given a hostile `_name` beside it. A refusal is always right.
+///
+/// Shown to fail on `-0` with the check of **F-217** removed (`T11.10`).
+#[test]
+fn accepted_mutations_round_trip() {
+    let (Some(corpus), Some(spec)) = (corpus_root(), spec_root()) else {
+        assert!(!corpus_required(), "the corpus or the spec dir is missing");
+        eprintln!("skipping: corpus or spec dir missing");
+        return;
+    };
+    let hostile: Vec<Value> = HOSTILE
+        .iter()
+        .map(|s| serde_json::from_str(s).expect(s))
+        .collect();
+    // xorshift64 with a fixed seed: every run makes the same mutations.
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut below = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % n as u64).expect("below n")
+    };
+    let (mut accepted, mut failures) = (0usize, Vec::new());
+    for (cdir, sdir) in [("stu3", "r3"), ("r4", "r4"), ("r5", "r5")] {
+        let nested = corpus.join(sdir).join("fhir-examples-json");
+        let ex = if nested.exists() {
+            nested
+        } else {
+            corpus.join(cdir)
+        };
+        let defs = spec.join(sdir).join("fhir-definitions-json");
+        if !ex.exists() || !defs.exists() {
+            assert!(!corpus_required(), "{sdir}: examples or definitions");
+            continue;
+        }
+        let map = fhir_sqlite_gen::generate(&defs, sdir).expect("generate");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&ex)
+            .expect("dir")
+            .map(|f| f.expect("entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        // One example of each resource type.
+        let mut seen = std::collections::BTreeSet::new();
+        for file in files {
+            let bytes = std::fs::read(&file).expect("read");
+            let Ok(original) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            let Some(rt) = original["resourceType"].as_str() else {
+                continue;
+            };
+            let Some(rm) = map.resources.get(rt) else {
+                continue;
+            };
+            if bytes.len() > 20_000 || shred(rm, &original).is_err() || !seen.insert(rt.to_string())
+            {
+                continue;
+            }
+            let mut places = Vec::new();
+            pointers(&original, "", &mut places);
+            places.retain(|p| p != "/resourceType");
+            for _ in 0..200 {
+                let place = &places[below(places.len())];
+                let value = &hostile[below(hostile.len())];
+                let mut v = original.clone();
+                let (parent, key) = place.rsplit_once('/').expect("a pointer");
+                match v.pointer_mut(parent) {
+                    Some(Value::Object(m)) if !key.starts_with('_') && below(4) == 0 => {
+                        m.insert(format!("_{key}"), value.clone());
+                    }
+                    _ => *v.pointer_mut(place).expect("a place") = value.clone(),
+                }
+                let Ok(out) = shred(rm, &v) else { continue };
+                accepted += 1;
+                let mut diffs = Vec::new();
+                match reconstruct(rm, &to_recon(rm, &out), out.id.as_deref()) {
+                    Ok(mut back) => {
+                        without_padding(&mut v);
+                        without_padding(&mut back);
+                        sem_eq(&v, &back, "", &mut diffs);
+                    }
+                    Err(e) => diffs.push(e.to_string()),
+                }
+                if let Some(d) = diffs.first() {
+                    failures.push(format!("{sdir} {rt} {place} = {value}: {d}"));
+                }
+            }
+        }
+    }
+    assert!(accepted > 10_000, "only {accepted} mutations accepted");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
