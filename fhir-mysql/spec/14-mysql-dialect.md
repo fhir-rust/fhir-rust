@@ -533,6 +533,14 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   `resign_history`) MUST run without the limit, on a connection that is reset
   before anything else uses it.
 
+- **M14.40** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with
+  the code: `(code, system)`. MySQL 8.4 did not skip over a leading system: on
+  300,000 rows a bare code took 37 ms, and 0.4 ms with the code first. A search for a
+  system alone then scans the child table. Each base table MUST have an index on
+  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not, and MUST drop a
+  replaced index only after its replacement exists.
+
 ## X15.6 dialect checklist
 
 1. **Engine floor (`S1.4`):** MySQL 8.0+ (CI tests 8.4). Set by window

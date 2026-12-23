@@ -871,6 +871,15 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   first creates, one fails on the primary key. The re-shred locks only the
   current row, because it writes no version.
 
+- **M14.43** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with
+  the code: `(code, system)`. Oracle 26ai skips over a leading system only while
+  there are few: with 2,000 systems on 300,000 rows it read the whole table, 6 ms
+  a search against 0.1 ms with the code first. A search for a
+  system alone then scans the child table. Each base table MUST have an index on
+  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not, and MUST drop a
+  replaced index only after its replacement exists.
+
 ## Trademarks
 
 HL7®, and FHIR® are the registered trademarks of Health Level Seven

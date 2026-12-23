@@ -24,6 +24,15 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.1 — not released
+
+- **Changed:** a search for a bare code (`code=8480-6`, `identifier=12345`) and
+  one on `_lastUpdated` read an index instead of the whole table (`P6.4`,
+  `M14.44`, **F-216**). An existing schema gains this with one `upgrade`,
+  which builds the new indexes and drops the ones they replace; allow time for
+  that on a large database. A search for a system alone (`identifier=http://example.org/mrn|`)
+  no longer has an index.
+
 ## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing

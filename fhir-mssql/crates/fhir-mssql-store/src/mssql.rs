@@ -889,6 +889,18 @@ impl MsSqlStore {
                     reconcile.push(stmt);
                 }
             }
+            reconcile.extend(
+                fhir_mssql_map::ddl::superseded_indexes(rm)
+                    .into_iter()
+                    .filter(|(_, index)| have_ix.contains(index))
+                    .map(|(table, index)| {
+                        format!(
+                            "DROP INDEX {} ON {}",
+                            quote_ident(&index),
+                            qualified(schema_name, &table)
+                        )
+                    }),
+            );
         }
         apply_stmts(conn, &reconcile).await?;
 

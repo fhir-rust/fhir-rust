@@ -147,7 +147,7 @@ table, with fixed ordinal 1, when:
 ## Indexes emitted
 
 `P6.4`: every base-table search column · every child table's foreign key and
-`ords` · every reference `(ref_type, ref_id)` · every token `(system, code)`.
+`ords` · every reference `(ref_type, ref_id)` · every token `(code, system)`.
 
 Where an engine cannot index a column as bound, the port must narrow the type or
 add an indexable derived column rather than drop the index (`P6.4a`).

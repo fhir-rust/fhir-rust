@@ -657,6 +657,13 @@ impl MariaDbStore {
                 // DROP … IF EXISTS then CREATE, so genuinely idempotent.
                 reconcile.extend(fhir_mariadb_map::ddl::append_only_triggers(raw, &hist.name));
             }
+            // Their replacements are among the adds, so no search is without one.
+            reconcile.extend(
+                fhir_mariadb_map::ddl::superseded_indexes(rm)
+                    .into_iter()
+                    .filter(|target| after_adds.indexes.contains(target))
+                    .map(|(table, index)| format!("DROP INDEX `{index}` ON {esc}.`{table}`")),
+            );
         }
         apply(&reconcile, &mut applied, &mut *conn).await?;
 
@@ -1022,14 +1029,11 @@ impl MariaDbStore {
         for (_, name) in dropped {
             destructive.push(format!("DROP TABLE {esc}.`{name}`"));
         }
-        let old_ix: HashSet<String> = old_map
-            .resources
-            .values()
-            .flat_map(|rm| fhir_mariadb_map::ddl::search_indexes(raw, rm))
-            .collect();
+        // Compared with the catalogue, not with the old map's: a release can
+        // change the indexes while the map stays the same (M14.40).
         for rm in self.map.resources.values() {
             for stmt in fhir_mariadb_map::ddl::search_indexes(raw, rm) {
-                if !old_ix.contains(&stmt) && !live.has_index_of(&stmt) {
+                if !live.has_index_of(&stmt) {
                     adds.push(stmt);
                 }
             }

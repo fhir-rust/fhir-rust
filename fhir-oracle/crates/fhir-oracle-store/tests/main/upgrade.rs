@@ -180,6 +180,53 @@ async fn a_second_upgrade_is_a_no_op() {
     assert!(store.get("Patient", "keep").await.expect("get").is_some());
 }
 
+/// `P6.4`, M14.43: a schema that an earlier release installed from the same map
+/// gets this release's indexes and loses the ones they replace.
+#[tokio::test]
+async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
+    let Some(map) = sampled(&["Patient"]) else {
+        return;
+    };
+    let Some(store) = connect(map).await else {
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("sum").await.expect("init");
+    let indexes = || {
+        crate::live::scalar(
+            "SELECT LISTAGG(index_name || ':' || column_name, ',') \
+                    WITHIN GROUP (ORDER BY index_name, column_position) \
+             FROM user_ind_columns \
+             WHERE index_name IN ('patient_identifier_value_system_ix', \
+                                  'patient_identifier_system_value_ix', \
+                                  'patient_last_updated_ix')",
+        )
+    };
+    let fresh = indexes();
+    assert!(fresh.contains("patient_last_updated_ix"), "{fresh}");
+    let columns: Vec<&str> = fresh
+        .split(',')
+        .filter_map(|c| c.strip_prefix("patient_identifier_value_system_ix:"))
+        .collect();
+    let [value, system] = columns[..] else {
+        panic!("{fresh}");
+    };
+    assert!(value.starts_with("value"), "{fresh}");
+    for sql in [
+        "DROP INDEX \"R5\".\"patient_last_updated_ix\"".to_string(),
+        "DROP INDEX \"R5\".\"patient_identifier_value_system_ix\"".to_string(),
+        format!(
+            "CREATE INDEX \"R5\".\"patient_identifier_system_value_ix\" \
+             ON \"R5\".\"patient_identifier\" (\"{system}\", \"{value}\")"
+        ),
+    ] {
+        store.exec_raw(&sql).await.expect(&sql);
+    }
+    assert_ne!(indexes(), fresh);
+    store.upgrade("sum", false).await.expect("upgrade");
+    assert_eq!(indexes(), fresh);
+}
+
 /// The backfill is resumable, so running it again finds nothing left.
 #[tokio::test]
 async fn the_backfill_is_resumable() {

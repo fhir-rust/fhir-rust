@@ -27,6 +27,12 @@
 
 ## 0.7.1 — not released
 
+- **Changed:** a search for a bare code (`code=8480-6`, `identifier=12345`) and
+  one on `_lastUpdated` read an index instead of the whole table (`P6.4`,
+  `M14.43`, **F-216**). An existing schema gains this with one `upgrade`,
+  which builds the new indexes and drops the ones they replace; allow time for
+  that on a large database. A search for a system alone (`identifier=http://example.org/mrn|`)
+  no longer has an index.
 - **Fixed:** `TRUNCATE` of a history table is refused, also for the schema's owner
   (`M3.17`, `M14.16b`, **F-215**). An existing schema gains this with one
   `upgrade`; `init` with the installed checksum changes nothing.

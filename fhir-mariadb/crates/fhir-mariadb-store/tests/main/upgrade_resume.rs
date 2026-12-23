@@ -531,3 +531,33 @@ async fn an_upgrade_needs_only_one_connection() {
     assert_eq!(report.reshredded, 1);
     store.drop_schema().await.expect("drop");
 }
+
+/// `P6.4`, M14.40: a schema that an earlier release installed from the same map
+/// gets this release's indexes and loses the ones they replace.
+#[tokio::test]
+async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
+    let map = sampled("fhir_mariadb_up_index", &["Patient"]);
+    let Some(store) = installed(&map).await else {
+        return;
+    };
+    let s = &map.schema;
+    let fresh = shape(s).await;
+    for sql in [
+        format!("DROP INDEX patient_identifier_value_system_ix ON {s}.patient_identifier"),
+        format!("DROP INDEX patient_last_updated_ix ON {s}.patient"),
+        format!(
+            "CREATE INDEX patient_identifier_system_value_ix \
+             ON {s}.patient_identifier (`system`(255), `value`(255))"
+        ),
+    ] {
+        store.exec_raw(&sql).await.expect(&sql);
+    }
+    assert_ne!(shape(s).await, fresh);
+
+    let report = store.upgrade("sum", false).await.expect("upgrade");
+    assert_eq!(report.additive, 2, "the two missing indexes");
+    assert_eq!(shape(s).await, fresh);
+    let again = store.upgrade("sum", false).await.expect("again");
+    assert_eq!(again.additive, 0);
+    store.drop_schema().await.expect("drop");
+}

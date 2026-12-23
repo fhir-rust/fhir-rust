@@ -855,6 +855,11 @@ impl OracleStore {
                 for stmt in fhir_oracle_map::ddl::ddl(&map) {
                     apply(&stmt, &[-955, -1408, -1430])?;
                 }
+                for rm in map.resources.values() {
+                    for stmt in fhir_oracle_map::ddl::drop_superseded_indexes(&map.schema, rm) {
+                        apply(&stmt, &[-1418])?;
+                    }
+                }
                 // 3b. O10.4c: carry data across relocated columns. After the
                 //     additive and reconcile passes (the new tables must
                 //     exist) and before the drops (the old columns must still

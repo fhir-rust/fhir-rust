@@ -318,7 +318,7 @@ pub fn search_index_defs(schema: &str, rm: &ResourceMap) -> Vec<SearchIndex> {
                     vec![col]
                 }
                 TargetKind::Token { system, code } => match system {
-                    Some(s) => vec![s, code],
+                    Some(s) => vec![code, s],
                     None => vec![code],
                 },
                 TargetKind::Date { lo, hi } => match hi {
@@ -335,11 +335,19 @@ pub fn search_index_defs(schema: &str, rm: &ResourceMap) -> Vec<SearchIndex> {
                 continue;
             }
             let whole = index_name(table, &cols);
+            // Releases that indexed whole columns led with the system.
+            let released = match &t.kind {
+                TargetKind::Token {
+                    system: Some(s),
+                    code,
+                } => index_name(table, &[s, code]),
+                _ => whole.clone(),
+            };
             let bounded = cols.iter().any(|c| is_text_col(def, c));
             let (name, supersedes) = if bounded {
                 let bound = format!("left{INDEX_PREFIX_CHARS}");
                 let named: Vec<&str> = cols.iter().copied().chain([bound.as_str()]).collect();
-                (index_name(table, &named), Some(whole))
+                (index_name(table, &named), Some(released))
             } else {
                 (whole, None)
             };
@@ -365,7 +373,50 @@ pub fn search_index_defs(schema: &str, rm: &ResourceMap) -> Vec<SearchIndex> {
             });
         }
     }
+    // `_lastUpdated`, and `_history` over a type or the whole system. The
+    // second column is the order a history page is read in.
+    let mut timed = vec![(&rm.base_table().name, vec!["last_updated"])];
+    if let Some((_, hist)) = rm.find_table(TableKind::History) {
+        timed.push((&hist.name, vec!["last_updated", "version_id"]));
+    }
+    for (table, cols) in timed {
+        let name = index_name(table, &cols);
+        out.push(SearchIndex {
+            sql: format!(
+                "CREATE INDEX \"{name}\" ON \"{schema}\".\"{table}\" (\"{}\")",
+                cols.join("\", \"")
+            ),
+            name,
+            table: table.clone(),
+            supersedes: None,
+        });
+    }
     out
+}
+
+/// The names of the token indexes that led with the system, as releases before
+/// 0.7.1 created them. [`search_index_defs`] replaces each (M14.32).
+#[must_use]
+pub fn superseded_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    use crate::model::TargetKind;
+    let mut current = std::collections::BTreeSet::new();
+    let mut old = std::collections::BTreeSet::new();
+    for ix in search_index_defs(schema, rm) {
+        old.extend(ix.supersedes);
+        current.insert(ix.name);
+    }
+    let bound = format!("left{INDEX_PREFIX_CHARS}");
+    for t in rm.search.iter().flat_map(|def| &def.targets) {
+        if let TargetKind::Token {
+            system: Some(s),
+            code,
+        } = &t.kind
+        {
+            let table = &rm.tables[crate::model::index(t.table)].name;
+            old.insert(index_name(table, &[s, code, &bound]));
+        }
+    }
+    old.difference(&current).cloned().collect()
 }
 
 fn index_name(table: &str, cols: &[&str]) -> String {
@@ -595,6 +646,51 @@ mod search_index_tests {
             );
         }
         assert!(bounded > 0, "no text index checked");
+    }
+
+    /// `P6.4`, M14.32: a token index leads with the code, and an upgrade drops
+    /// both forms of the one that led with the system.
+    #[test]
+    fn a_token_index_leads_with_the_code() {
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            for rm in map.resources.values() {
+                let all = search_index_defs("s", rm);
+                for old in superseded_indexes("s", rm) {
+                    assert!(all.iter().all(|ix| ix.name != old), "{version}: {old}");
+                }
+            }
+            let patient = &map.resources["Patient"];
+            let code_first = "CREATE INDEX \"patient_identifier_value_system_left256_ix\" \
+                              ON \"s\".\"patient_identifier\" (left(\"value\", 256), ";
+            assert!(search_indexes("s", patient).join("\n").contains(code_first));
+            let old = superseded_indexes("s", patient);
+            for name in [
+                "patient_identifier_system_value_ix",
+                "patient_identifier_system_value_left256_ix",
+            ] {
+                assert!(old.iter().any(|o| o == name), "{version}: {name}");
+            }
+        }
+    }
+
+    /// `P6.4`: `_lastUpdated` and `_history` are read from an index.
+    #[test]
+    fn last_updated_is_indexed_on_base_and_history_tables() {
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            for (rtype, rm) in &map.resources {
+                let all = search_indexes("s", rm).join("\n");
+                let (_, hist) = rm.find_table(TableKind::History).expect("history");
+                for (table, cols) in [
+                    (&rm.base_table().name, "\"last_updated\""),
+                    (&hist.name, "\"last_updated\", \"version_id\""),
+                ] {
+                    let want = format!("ON \"s\".\"{table}\" ({cols})");
+                    assert!(all.contains(&want), "{version} {rtype}: {want}");
+                }
+            }
+        }
     }
 
     /// `M3.17`: a history table refuses `TRUNCATE` as well as row changes.

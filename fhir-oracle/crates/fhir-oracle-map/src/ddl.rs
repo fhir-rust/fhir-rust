@@ -596,7 +596,7 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
                     vec![col]
                 }
                 TargetKind::Token { system, code } => match system {
-                    Some(s) => vec![s, code],
+                    Some(s) => vec![code, s],
                     None => vec![code],
                 },
                 TargetKind::Date { lo, hi } => match hi {
@@ -622,7 +622,41 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
             ));
         }
     }
+    // P6.4: `_lastUpdated` searches every resource's base table.
+    let base = &rm.base_table().name;
+    out.push(format!(
+        "CREATE INDEX \"{schema}\".\"{}\" ON \"{schema}\".\"{base}\" (\"last_updated\")",
+        index_name(base, &["last_updated"])
+    ));
     out
+}
+
+/// `DROP INDEX` for each token index that led with the system, as releases
+/// before 0.7.1 created them. [`search_indexes`] replaces each (M14.43).
+#[must_use]
+pub fn drop_superseded_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    use crate::model::TargetKind;
+    let current = search_indexes(schema, rm).join("\n");
+    let old: std::collections::BTreeSet<String> = rm
+        .search
+        .iter()
+        .flat_map(|def| &def.targets)
+        .filter_map(|t| match &t.kind {
+            TargetKind::Token {
+                system: Some(s),
+                code,
+            } => Some(index_name(
+                &rm.tables[crate::model::index(t.table)].name,
+                &[s, code],
+            )),
+            _ => None,
+        })
+        .map(|name| format!("\"{schema}\".\"{name}\""))
+        .filter(|name| !current.contains(&format!("CREATE INDEX {name} ")))
+        .collect();
+    old.iter()
+        .map(|name| format!("DROP INDEX {name}"))
+        .collect()
 }
 
 /// Render an index's column list, substituting the bounded adjunct for any
@@ -1360,6 +1394,35 @@ mod index_name_tests {
             };
             let sql = super::create_table("r5", &rm, &t);
             assert!(sql.contains("\"ords\" RAW(255) NOT NULL"), "{sql}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_index_tests {
+    use super::*;
+
+    /// `P6.4`, M14.43: a token index leads with the code, every base table has
+    /// an index on `last_updated`, and no index still in use is dropped.
+    #[test]
+    fn indexes_serve_a_bare_code_and_last_updated() {
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            for rm in map.resources.values() {
+                let all = search_indexes("S", rm).join("\n");
+                let want = format!("ON \"S\".\"{}\" (\"last_updated\")", rm.base_table().name);
+                assert!(all.contains(&want), "{want}");
+                for drop in drop_superseded_indexes("S", rm) {
+                    let create = drop.replace("DROP INDEX", "CREATE INDEX") + " ";
+                    assert!(!all.contains(&create), "{version}: {drop}");
+                }
+            }
+            let patient = &map.resources["Patient"];
+            let code_first = "CREATE INDEX \"S\".\"patient_identifier_value_system_ix\" \
+                              ON \"S\".\"patient_identifier\" (\"value";
+            assert!(search_indexes("S", patient).join("\n").contains(code_first));
+            let old = "DROP INDEX \"S\".\"patient_identifier_system_value_ix\"".to_string();
+            assert!(drop_superseded_indexes("S", patient).contains(&old));
         }
     }
 }

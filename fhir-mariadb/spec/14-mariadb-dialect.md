@@ -547,6 +547,14 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   `resign_history`) MUST run without the limit, on a connection that is reset
   before anything else uses it.
 
+- **M14.40** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with
+  the code: `(code, system)`. MariaDB 11.4 did not skip over a leading system: on
+  300,000 rows a bare code took 60 ms, and 2 ms with the code first. A search for a
+  system alone then scans the child table. Each base table MUST have an index on
+  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not, and MUST drop a
+  replaced index only after its replacement exists.
+
 ## X15.6 dialect checklist
 
 1. **Engine floor (`S1.4`):** MariaDB 10.6+ (CI tests 11.4). Set by `CREATE OR

@@ -333,6 +333,15 @@ schema per FHIR® version.
   such an id before this requirement remains reachable by the id without the
   spaces, because the primary key does not distinguish them.
 
+- **M14.44** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with
+  the code: `(code, system)`. Azure SQL Edge read the whole index: on 300,000
+  rows a bare code took 13 ms, and with the code first less than the 12 ms its
+  clock resolves. A search for a
+  system alone then scans the child table. Each base table MUST have an index on
+  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not, and MUST drop a
+  replaced index only after its replacement exists.
+
 ## Driver and transport
 
 - **M14.24** The driver is `mssql` (a fork of `tiberius`, since 2026-08-29 —

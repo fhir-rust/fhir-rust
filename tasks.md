@@ -201,8 +201,10 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 
 ### Follow-up
 
-- [ ] Index tokens by `(code, system)` on the other five ports
-      ([F-193](spec/databases/audit.md#f-193), `P6.4`).
+- [x] Index tokens by `(code, system)` on the other five ports
+      ([F-193](spec/databases/audit.md#f-193), `P6.4`). Measured first; done
+      with an index on `last_updated`, which they also lacked
+      ([F-216](spec/databases/audit.md#f-216)).
 - [ ] Apply the lexical rules inside extensions and contained resources, to
       partial `instant` values and to an integer written `-0`
       ([F-190](spec/databases/audit.md#f-190)).
@@ -215,7 +217,8 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 - [x] The `fhir` REST client had only been tested against a mock server.
       `scripts/check-client-server.sh` runs every client method against a real
       `fhir-axum` on R4 and R5; no defect found. In the gates.
-- [ ] Release `fhir-oracle` 0.7.1; users then run `upgrade` once.
+- [ ] Release 0.7.1 of `fhir-oracle`, `fhir-postgresql`, `fhir-mysql`,
+      `fhir-mariadb` and `fhir-mssql`; users then run `upgrade` once.
 - [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60, and none of eight reruns. Unexplained.
 
@@ -700,8 +703,8 @@ on the final tree.
 - [x] **F-171 (Low): a negative `count` meant "no limit" on SQLite.** Found
       by probing SQLite with the cases PostgreSQL's `store_api` suite
       asserts. Fixed in the same unreleased 0.6.13; new requirement `P6.3c`.
-      - [ ] The other five ports are `?` for `P6.3c`: they hand a negative
-            value to the engine. Refuse it in each store, with a live test.
+      - [x] The other five ports refuse a negative value before any SQL, with
+            a unit test in each (found done 2026-12-23).
       - [ ] The rest of that probe matched PostgreSQL's assertions: guarded
             writes, a failed transaction leaving no trace, status, `vread`
             of a deletion, unknown types. An empty id and an id containing

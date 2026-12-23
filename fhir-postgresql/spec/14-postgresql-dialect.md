@@ -270,6 +270,17 @@ were invisible while this port defined the spec.
   schema, drops the whole-column ones, and runs `ANALYZE` on those tables,
   because the planner has no statistics for a new index expression.
 
+- **M14.32** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with
+  the code: `(code, system)`. PostgreSQL 19 can skip over a leading system, but
+  each distinct system costs one more descent: on 300,000 rows a bare code took
+  0.3 ms with 4 systems and about 10 ms with 2,000, against 0.4 ms with the code
+  first. A search for a
+  system alone then scans the child table. Each base table MUST have an index on
+  `last_updated`, and each history table one on
+  `(last_updated, version_id)`, the order a history page is read in. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not, and MUST drop a
+  replaced index only after its replacement exists.
+
 ## Driver and transport
 
 - **M14.24** The driver is `tokio-postgres` with a `deadpool` pool, not `sqlx`

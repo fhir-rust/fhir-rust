@@ -121,7 +121,7 @@ range over the year, not equality against a padded date.
 ("gender",     "female")                     // a plain code
 ```
 
-Indexed on `(system, code)` pairs (`P6.4`).
+Indexed on `(code, system)` pairs (`P6.4`).
 
 ## Reference search
 

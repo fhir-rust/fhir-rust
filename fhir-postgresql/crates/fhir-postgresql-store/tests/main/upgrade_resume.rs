@@ -304,12 +304,18 @@ async fn a_schema_that_is_not_installed_is_not_ready() {
 }
 
 /// The schema as releases before M14.23a made it: whole text columns in the
-/// search indexes, no `TRUNCATE` trigger, no recorded fold version.
+/// search indexes, none on `last_updated`, no `TRUNCATE` trigger, no recorded
+/// fold version.
 async fn age(store: &Store, map: &RelMap) {
     let mut sql = vec!["DELETE FROM fhir_postgresql_meta WHERE key = 'fold_version'".to_string()];
     for rm in map.resources.values() {
         for ix in search_index_defs(&map.schema, rm) {
-            let Some(old) = ix.supersedes else { continue };
+            let Some(old) = ix.supersedes else {
+                if ix.sql.contains("\"last_updated\"") {
+                    sql.push(format!("DROP INDEX \"{}\"", ix.name));
+                }
+                continue;
+            };
             let (_, cols) = ix
                 .sql
                 .rsplit_once(&format!("\"{}\" (", ix.table))
@@ -358,4 +364,29 @@ async fn an_upgrade_replaces_whole_column_indexes() {
         .await
         .expect("again");
     assert_eq!((again.additive, again.folded), (0, 0));
+}
+
+/// `P6.4`, M14.32: a schema that 0.7.0 installed from the same map gets this
+/// release's indexes and loses the ones they replace.
+#[tokio::test]
+async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
+    let Some(store) = fresh("cov_index_order", &["Patient"]).await else {
+        return;
+    };
+    let fresh_shape = shape("cov_index_order").await;
+    store
+        .execute_raw_for_test(
+            "DROP INDEX patient_identifier_value_system_left256_ix; \
+             DROP INDEX patient_last_updated_ix; \
+             DROP INDEX patient_history_last_updated_version_id_ix; \
+             CREATE INDEX patient_identifier_system_value_left256_ix \
+                 ON patient_identifier (left(system, 256), left(value, 256))",
+        )
+        .await
+        .expect("as 0.7.0 left it");
+    let upgrade = || store.upgrade("reduced-checksum", false);
+    let report = upgrade().await.expect("upgrade");
+    assert_eq!(report.additive, 3, "the three missing indexes");
+    assert_same_shape(&shape("cov_index_order").await, &fresh_shape);
+    assert_eq!(upgrade().await.expect("again").additive, 0);
 }

@@ -1146,8 +1146,12 @@ impl Store {
                         reindexed.insert(ix.table);
                     }
                 }
-                superseded.extend(ix.supersedes.filter(|old| live.has(old)));
             }
+            superseded.extend(
+                fhir_postgresql_map::ddl::superseded_indexes(s, rm)
+                    .into_iter()
+                    .filter(|old| live.has(old)),
+            );
         }
 
         if !destructive.is_empty() && !opts.allow_destructive {

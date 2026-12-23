@@ -216,7 +216,7 @@ database), `BEGIN DEFERRED` under WAL on SQLite.
 
 The generator emits indexes for every base-table search column, every child
 table's `(rid, ords)`, every reference `(ref_type, ref_id)` pair, and every
-token `(system, code)` pair (`P6.4`). If your query is slow, check whether it is
+token `(code, system)` pair (`P6.4`). If your query is slow, check whether it is
 filtering on a `_sort` or `_norm` column — the typed and folded ones are the
 indexed ones.
 

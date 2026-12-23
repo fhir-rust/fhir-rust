@@ -1080,6 +1080,73 @@ async fn dropping_an_indexed_column_succeeds_with_the_flag() {
     store.drop_schema().await.expect("drop");
 }
 
+/// `P6.4`, M14.44: a schema that an earlier release installed from the same map
+/// gets this release's indexes and loses the ones they replace.
+#[tokio::test]
+async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
+    let schema = "fhir_mssql_up_index";
+    let Some(map) = sampled(schema, &["Patient"]) else {
+        return;
+    };
+    let Some(d) = dsn() else {
+        return;
+    };
+    let store = MsSqlStore::connect(&d, Arc::new(map.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("sum").await.expect("init");
+    let tables = &map.resources["Patient"].tables;
+    let identifier = tables
+        .iter()
+        .find(|t| t.name == "patient_identifier")
+        .expect("patient_identifier");
+    let old = fhir_mssql_map::ddl::index_column_names(identifier, &["system", "value"]);
+    assert_eq!(old.len(), 2, "{old:?}");
+    for sql in [
+        format!(
+            "DROP INDEX [patient_identifier_value_system_ix] ON [{schema}].[patient_identifier]"
+        ),
+        format!("DROP INDEX [patient_last_updated_ix] ON [{schema}].[patient]"),
+        format!(
+            "CREATE INDEX [patient_identifier_system_value_ix] \
+             ON [{schema}].[patient_identifier] ([{}], [{}])",
+            old[0], old[1]
+        ),
+    ] {
+        store.exec_raw(&sql).await.expect(&sql);
+    }
+
+    store.upgrade("sum", false).await.expect("upgrade");
+    let leads_with = |index: &str, table: &str, column: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM sys.indexes i \
+             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+             WHERE i.object_id = OBJECT_ID(N'[{schema}].[{table}]') AND i.name = N'{index}' \
+               AND ic.key_ordinal = 1 AND c.name = N'{column}')"
+        )
+    };
+    let (by_code, by_time, by_system) = (
+        leads_with(
+            "patient_identifier_value_system_ix",
+            "patient_identifier",
+            &old[1],
+        ),
+        leads_with("patient_last_updated_ix", "patient", "last_updated"),
+        leads_with(
+            "patient_identifier_system_value_ix",
+            "patient_identifier",
+            &old[0],
+        ),
+    );
+    holds(&store, &by_code).await;
+    holds(&store, &by_time).await;
+    holds(&store, &format!("NOT {by_system}")).await;
+    store.upgrade("sum", false).await.expect("again");
+    store.drop_schema().await.expect("drop");
+}
+
 /// M14.16a: the backfill cuts a folded value to the units the column holds.
 #[tokio::test]
 async fn the_backfill_fits_a_long_name_outside_the_basic_plane() {

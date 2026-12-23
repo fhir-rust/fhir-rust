@@ -358,6 +358,57 @@ pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
 /// `index_columns` substitutes it in place of the unindexable column (`P6.4a`);
 /// columns with no adjunct (such as `ColTy::Numeric`) are dropped honestly.
 pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    let mut out = Vec::new();
+    for (table, cols) in index_sets(rm) {
+        let collist = index_columns(table, &cols);
+        if collist.is_empty() {
+            // Every column of this index is NVARCHAR(MAX). Emitting an
+            // index with no columns is a syntax error; emitting nothing is
+            // an honest gap.
+            continue;
+        }
+        let name = index_name(&table.name, &cols);
+        out.push(format!(
+            "CREATE INDEX [{name}] ON [{schema}].[{}] ({})",
+            table.name,
+            collist.join(", ")
+        ));
+    }
+    out
+}
+
+/// The `(table, index)` of each token index that led with the system, as
+/// releases before 0.7.1 created them. [`search_indexes`] replaces each (M14.44).
+#[must_use]
+pub fn superseded_indexes(rm: &ResourceMap) -> Vec<(String, String)> {
+    use crate::model::TargetKind;
+    let current: std::collections::BTreeSet<String> = index_sets(rm)
+        .iter()
+        .map(|(table, cols)| index_name(&table.name, cols))
+        .collect();
+    let old: std::collections::BTreeSet<(String, String)> = rm
+        .search
+        .iter()
+        .flat_map(|def| &def.targets)
+        .filter_map(|t| match &t.kind {
+            TargetKind::Token {
+                system: Some(s),
+                code,
+            } => {
+                let table = &rm.tables[crate::model::index(t.table)].name;
+                Some((table.clone(), index_name(table, &[s, code])))
+            }
+            _ => None,
+        })
+        .filter(|(_, name)| !current.contains(name))
+        .collect();
+    old.into_iter().collect()
+}
+
+/// Each table and column list to index: one per distinct search target, and
+/// `_lastUpdated`. A token index leads with the code, because one that leads
+/// with the system cannot serve a search for a bare code (P6.4, M14.44).
+fn index_sets(rm: &ResourceMap) -> Vec<(&Table, Vec<&str>)> {
     use crate::model::TargetKind;
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -371,7 +422,7 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
                     vec![col]
                 }
                 TargetKind::Token { system, code } => match system {
-                    Some(s) => vec![s, code],
+                    Some(s) => vec![code, s],
                     None => vec![code],
                 },
                 TargetKind::Date { lo, hi } => match hi {
@@ -386,21 +437,10 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
             if !seen.insert(key) {
                 continue;
             }
-            let collist = index_columns(table, &cols);
-            if collist.is_empty() {
-                // Every column of this index is NVARCHAR(MAX). Emitting an
-                // index with no columns is a syntax error; emitting nothing is
-                // an honest gap.
-                continue;
-            }
-            let name = index_name(&table.name, &cols);
-            out.push(format!(
-                "CREATE INDEX [{name}] ON [{schema}].[{}] ({})",
-                table.name,
-                collist.join(", ")
-            ));
+            out.push((table, cols));
         }
     }
+    out.push((rm.base_table(), vec!["last_updated"]));
     out
 }
 
@@ -947,6 +987,37 @@ mod index_name_tests {
             };
             let sql = super::create_table("r5", &rm, &t);
             assert!(sql.contains("[ords] VARBINARY(255) NOT NULL"), "{sql}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod search_index_tests {
+    use super::*;
+
+    /// `P6.4`, M14.44: a token index leads with the code, every base table has
+    /// an index on `last_updated`, and no superseded name is one still in use.
+    #[test]
+    fn indexes_serve_a_bare_code_and_last_updated() {
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            let mut superseded = 0;
+            for rm in map.resources.values() {
+                let all = search_indexes("s", rm).join("\n");
+                let base = &rm.base_table().name;
+                let timed = format!("ON [s].[{base}] ([last_updated])");
+                assert!(all.contains(&timed), "{timed}");
+                for (_, old) in superseded_indexes(rm) {
+                    let old = format!("CREATE INDEX [{old}] ");
+                    assert!(!all.contains(&old), "{version}: {old}");
+                    superseded += 1;
+                }
+            }
+            assert!(superseded > 0, "{version}: no token index checked");
+            let patient = search_indexes("s", &map.resources["Patient"]).join("\n");
+            let code_first = "CREATE INDEX [patient_identifier_value_system_ix] \
+                              ON [s].[patient_identifier] ([value";
+            assert!(patient.contains(code_first), "{patient}");
         }
     }
 }

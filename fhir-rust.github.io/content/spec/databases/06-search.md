@@ -81,10 +81,12 @@
   values for paging where those are bound.
 - **P6.4** The generator MUST emit indexes for: every base-table search column,
   every child-table foreign key + `ords`, reference `(ref_type, ref_id)` pairs,
-  and token pairs. A token index SHOULD lead with the code, because an index that
-  leads with the system cannot serve a search for a bare code. SQLite's does
-  (`fhir-sqlite M14.37`); the other five ports still lead with the system.
-  *Amended 2026-12-23 (audit **F-193**).*
+  and token pairs. `last_updated` is a base-table search column. A token index
+  SHOULD lead with the code, because an index that leads with the system cannot
+  serve a search for a bare code, or serves it more slowly the more systems there
+  are. All six ports do (`fhir-sqlite M14.37`, `fhir-postgresql M14.32`,
+  `fhir-mysql M14.40`, `fhir-mariadb M14.40`, `fhir-mssql M14.44`,
+  `fhir-oracle M14.43`). *Amended 2026-12-23 (audits **F-193**, **F-216**).*
 - **P6.4a** Where an engine cannot index a column as bound — a `TEXT`/`MAX`
   column that exceeds an index key limit — the port MUST NOT silently drop the
   index and leave the search to scan. It MUST either narrow the bound type for

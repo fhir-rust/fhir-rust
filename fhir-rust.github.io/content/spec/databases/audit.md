@@ -250,6 +250,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-216](#f-216) | Medium | Common searches scan whole tables (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-23, not released |
 | [F-215](#f-215) | Medium | On Oracle, `TRUNCATE` empties a history table (Oracle) | **fixed** 2026-12-23, not released |
 | [F-214](#f-214) | Low | A number outside Oracle's range sorts first or last instead of as missing (Oracle) | **fixed** 2026-12-23 |
 | [F-213](#f-213) | Low | Date searches miss values in the year 9999 (MySQL, MariaDB) | **fixed** 2026-12-23 |
@@ -7856,7 +7857,8 @@ table. Not timed.
 **Fixed 2026-12-23** (released the same day) on SQLite: indexes on `(code, system)`, on
 `last_updated`, and on history times (`M14.37`). A query-plan test covers
 each. A search for a system alone now scans instead, and the other five ports
-still index `(system, code)` (`P6.4`). No timing was taken.
+still index `(system, code)` (`P6.4`); [F-216](#f-216) fixes those. No timing
+was taken.
 
 ## F-194
 
@@ -8338,6 +8340,45 @@ create the schema trigger and `drop_schema` removes it. Tests, live on Oracle
 26ai Free, both failing before the fix:
 `history_refuses_truncate_and_merge_even_for_the_owner`,
 `upgrade_adds_the_truncate_guard_and_drop_schema_removes_it`.
+
+## F-216
+
+**Common searches scan whole tables on the five server engines.** Severity:
+Medium. Applies to: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle. **Closed**,
+found 2026-12-23. [F-193](#f-193) fixed the same on SQLite and left the token
+order of the other five as a follow-up; that their `last_updated` had no index
+was not recorded.
+
+Token indexes led with the system, so `code=8480-6` and `identifier=12345` could
+not use them directly. No port but SQLite indexed `last_updated`, so a
+`_lastUpdated` search, and on PostgreSQL a `_history` page over a type or the
+system, read the whole table. `P6.4` requires an index for each search column.
+
+Measured by hand on synthetic tables of 300,000 rows with each port's index and
+query forms, on a shared laptop, warm, so only the ratios mean anything:
+
+| Search | PostgreSQL 19 | MySQL 8.4 | MariaDB 11.4 | Azure SQL Edge | Oracle 26ai Free |
+| --- | --- | --- | --- | --- | --- |
+| bare code, 4 systems, before → after | 0.3 → 0.4 ms | 37 → 0.4 ms | 60 → 2 ms | 13 ms → under 12 ms | under 10 ms both |
+| bare code, 2,000 systems, before → after | 10 → 0.5 ms | not measured | not measured | not measured | 6 → 0.1 ms |
+| `_lastUpdated` in the last 5 minutes, before → after | 37 → 0.2 ms | 5 → 0.1 ms | 5 → 0.2 ms | 13 ms → under 12 ms | 30 ms → under 10 ms |
+
+The clock of Azure SQL Edge resolves 12 ms and that of the Oracle client 10 ms.
+PostgreSQL and Oracle skip over the leading column, at a cost for each distinct
+system; with 2,000 systems Oracle read the whole table instead.
+
+On MySQL and MariaDB `upgrade` compared the new indexes with those this release
+would make for the installed map, not with the schema, so a changed index over
+an unchanged map would never have been built.
+
+**Fixed 2026-12-23** in 0.7.1 of the five ports, not released
+(`fhir-postgresql M14.32`, `fhir-mysql M14.40`, `fhir-mariadb M14.40`,
+`fhir-mssql M14.44`, `fhir-oracle M14.43`). An existing schema needs one
+`upgrade`. A search for a system alone now scans. Test, live on each engine and
+failing with the old `upgrade`:
+`an_upgrade_from_the_same_map_brings_the_indexes_up_to_date`. It checks which
+indexes exist, not which plan the server picks. Full live suites after the fix:
+PostgreSQL 101, MySQL 114, MariaDB 112, Azure SQL Edge 91, Oracle 93, 0 failed.
 
 ## Withheld 2026-12-22
 
