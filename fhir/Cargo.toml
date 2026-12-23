@@ -271,27 +271,27 @@ required-features = ["r4", "r5"]
 
 [dependencies]
 fhir-core = { path = "fhir-core", version = "3.4.0" } # Release-independent core: Decimal, Validate, Coded, temporal, XML, client.
-fhir-r2 = { path = "fhir-r2", version = "4.2.7", optional = true } # The FHIR DSTU2 model (feature `r2`).
-fhir-r3 = { path = "fhir-r3", version = "4.2.7", optional = true } # The FHIR R3 model (feature `r3`).
-fhir-r4 = { path = "fhir-r4", version = "4.2.7", optional = true } # The FHIR R4 model (feature `r4`).
-fhir-r4b = { path = "fhir-r4b", version = "4.2.7", optional = true } # The FHIR R4B model (feature `r4b`).
-fhir-r5 = { path = "fhir-r5", version = "4.2.8", optional = true } # The FHIR R5 model (feature `r5`).
-fhir-r6 = { path = "fhir-r6", version = "4.2.8", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
+fhir-r2 = { path = "fhir-r2", version = "4.3.0", optional = true } # The FHIR DSTU2 model (feature `r2`).
+fhir-r3 = { path = "fhir-r3", version = "4.3.0", optional = true } # The FHIR R3 model (feature `r3`).
+fhir-r4 = { path = "fhir-r4", version = "4.3.0", optional = true } # The FHIR R4 model (feature `r4`).
+fhir-r4b = { path = "fhir-r4b", version = "4.3.0", optional = true } # The FHIR R4B model (feature `r4b`).
+fhir-r5 = { path = "fhir-r5", version = "4.3.0", optional = true } # The FHIR R5 model (feature `r5`).
+fhir-r6 = { path = "fhir-r6", version = "4.3.0", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
 fhir-derive-macros = { path = "fhir-derive-macros", version = "1.2.0" } # Procedural macros for this crate (e.g. #[derive(Validate)]).
 fhir-fake = { path = "fhir-fake", version = "0.2.0", optional = true, default-features = false } # Fake data (feature `fake`).
-fhir-axum = { path = "../fhir-axum", version = "0.4.9", optional = true } # The REST server (feature `server`).
-fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.6.16", optional = true, default-features = false }
-fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.6.16", optional = true, default-features = false }
-fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.6.12", optional = true, default-features = false }
-fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.6.12", optional = true, default-features = false }
-fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.6.13", optional = true, default-features = false }
-fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.6.13", optional = true, default-features = false }
-fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.6.13", optional = true, default-features = false }
-fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.6.13", optional = true, default-features = false }
-fhir-mssql-store = { path = "../fhir-mssql/crates/fhir-mssql-store", version = "0.6.14", optional = true, default-features = false }
-fhir-mssql-map = { path = "../fhir-mssql/crates/fhir-mssql-map", version = "0.6.14", optional = true, default-features = false }
-fhir-oracle-store = { path = "../fhir-oracle/crates/fhir-oracle-store", version = "0.6.11", optional = true, default-features = false }
-fhir-oracle-map = { path = "../fhir-oracle/crates/fhir-oracle-map", version = "0.6.11", optional = true, default-features = false }
+fhir-axum = { path = "../fhir-axum", version = "0.5.0", optional = true } # The REST server (feature `server`).
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.0", optional = true, default-features = false }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.0", optional = true, default-features = false }
+fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.7.0", optional = true, default-features = false }
+fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.7.0", optional = true, default-features = false }
+fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.7.0", optional = true, default-features = false }
+fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.7.0", optional = true, default-features = false }
+fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.7.0", optional = true, default-features = false }
+fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.7.0", optional = true, default-features = false }
+fhir-mssql-store = { path = "../fhir-mssql/crates/fhir-mssql-store", version = "0.7.0", optional = true, default-features = false }
+fhir-mssql-map = { path = "../fhir-mssql/crates/fhir-mssql-map", version = "0.7.0", optional = true, default-features = false }
+fhir-oracle-store = { path = "../fhir-oracle/crates/fhir-oracle-store", version = "0.7.0", optional = true, default-features = false }
+fhir-oracle-map = { path = "../fhir-oracle/crates/fhir-oracle-map", version = "0.7.0", optional = true, default-features = false }
 serde = { version = "~1.0.230", features = ["derive"] } # A serialization/deserialization framework.
 # `arbitrary_precision` is not optional: FHIR treats decimal precision as
 # clinical data (spec R2.2), and without it `0.50` serializes back as `0.5`.

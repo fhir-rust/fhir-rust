@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## Unreleased — changes of 2026-12-23
+## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing
   schema needs one `upgrade`. Until it has finished, `init` and the new
@@ -36,9 +36,12 @@
   `FHIR_MYSQL_STATEMENT_TIMEOUT_MS` or `connect_with_timeout` (`M14.39`,
   **F-191**). MySQL applies it to `SELECT` only.
 - **Fixed:** date searches find values in the year 9999 (**F-213**).
-- **Security:** fixes whose detail is published with the release.
+- **Security:** this version also has security fixes, so upgrade. Their detail goes
+  into the audit register (`spec/databases/audit.md`) after the release.
 
 ## 0.6.13 — 2026-12-22
+
+Not published on its own; 0.7.0 contains it.
 
 - **Fixed** (`fhir-mysql-store`): a TLS connection panicked when the program also
   compiled in a second rustls provider (as `fhir-mssql-store`'s driver does,

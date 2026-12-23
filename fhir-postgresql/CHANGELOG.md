@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — changes of 2026-12-23
+## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing
   schema needs one `upgrade`. Until it has finished, `init` and the new
@@ -24,7 +24,8 @@
 - **Fixed:** each version's time is taken after the wait for the lock, never
   earlier than the one before (`M14.17`, **F-197**).
 - **Fixed:** `TRUNCATE` of a history table is refused (`M3.17`).
-- **Security:** fixes whose detail is published with the release.
+- **Security:** this version also has security fixes, so upgrade. Their detail goes
+  into the audit register (`spec/databases/audit.md`) after the release.
 
 ## 0.6.12 — 2026-12-16
 

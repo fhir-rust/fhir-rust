@@ -365,7 +365,7 @@ let (r5, r4, r3) = (open("r5").await?, open("r4").await?, open("r3").await?);
 ```
 
 Only `r5` is compiled in by default. For the others, enable the crate's
-features (`fhir-sqlite-store = { version = "0.6", features = ["r3", "r4"] }`);
+features (`fhir-sqlite-store = { version = "0.7", features = ["r3", "r4"] }`);
 without them `RelMap::bundled("r4")` returns an error naming the feature.
 
 Versions are independent and never share a table (`S1.2`). SQLite gives each its

@@ -183,8 +183,8 @@ SQLite needs no server, so it is the shortest path to a working store:
 
 ```toml
 [dependencies]
-fhir-sqlite-map   = "0.6"
-fhir-sqlite-store = "0.6"   # add `features = ["r3", "r4"]` for other versions
+fhir-sqlite-map   = "0.7"
+fhir-sqlite-store = "0.7"   # add `features = ["r3", "r4"]` for other versions
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

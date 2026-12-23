@@ -19,8 +19,8 @@ cargo new first-store && cd first-store
 ```toml
 # Cargo.toml
 [dependencies]
-fhir-sqlite-map   = "0.6"
-fhir-sqlite-store = "0.6"
+fhir-sqlite-map   = "0.7"
+fhir-sqlite-store = "0.7"
 tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

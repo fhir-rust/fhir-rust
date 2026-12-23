@@ -22,7 +22,11 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
-## Unreleased — fixes for the audit of 2026-12-22
+## 2026-12-23 — fixes for the audit of 2026-12-22
+
+Versions: `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0,
+`fhir` 5.1.0, `fhir-core` 3.4.0, `fhir-r2` to `fhir-r6` 4.3.0, `fhir-fake`
+0.2.0 and `fhir-cli` 0.2.1.
 
 - Fixes for the findings of [the audit](docs/audits/2026-12-22.md); the
   [register](spec/databases/audit.md) says how each was tested and what is still

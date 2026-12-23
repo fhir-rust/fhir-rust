@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## Unreleased — changes of 2026-12-23
+## 0.5.0 — 2026-12-23
 
 - **Changed:** a schema whose `upgrade` is needed or unfinished stops the start
   (`L13`, **F-186**). Run the store's `upgrade` first.
@@ -26,9 +26,12 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 - **Added:** SQLite history is signed when `FHIR_SQLITE_CHAIN_KEY` is set, as
   PostgreSQL's is with its own variable. The start logs a warning when no key is
   set, and a chain checkpoint for each release (`M3.16b`, `M3.16c`).
-- **Security:** fixes whose detail is published with the release.
+- **Security:** this version also has security fixes, so upgrade. Their detail goes
+  into the audit register (`spec/databases/audit.md`) after the release.
 
 ## 0.4.9 — 2026-12-22
+
+Not published on its own; 0.5.0 contains it.
 
 - No change to the crate's code. The `fhir` dev-dependency is now path-only:
   `fhir` 5.1.0 depends on this crate (feature `server`), and a versioned

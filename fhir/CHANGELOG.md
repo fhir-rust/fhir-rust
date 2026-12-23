@@ -5,20 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased — changes of 2026-12-23
-
-- **Fixed** (`fhir-core`): strict conversion reports a text that became a backbone
-  element (**F-201**).
-- **Added** (`fhir-core`): client writes ask for the representation, and the
-  `*_with_response` methods keep the status, `Location` and `ETag` when a server
-  answers without a body (**F-202**).
-- **Fixed** (`fhir-core`): XML narratives keep their XHTML in both directions.
-  `try_to_xml` returns an error for a narrative it cannot write (**F-203**).
-- **Changed** (`fhir-core`): the XML reader refuses stray text, a DOCTYPE inside an
-  element, and a `div` outside the XHTML namespace. That includes the
-  `<div value="…"/>` that earlier versions wrote.
-
-## 5.1.0 (fhir) / 3.4.0 (fhir-core) / 0.2.0 (fhir-fake) / 0.2.1 (fhir-cli) — 2026-12-22
+## 5.1.0 (fhir) / 3.4.0 (fhir-core) / 4.3.0 (fhir-r2, r3, r4, r4b, r5, r6) / 0.2.0 (fhir-fake) / 0.2.1 (fhir-cli) — 2026-12-23
 
 - **Added** (`fhir` 5.1.0): features `fake`, `sqlite`, `postgresql`, `mysql`,
   `mariadb`, `mssql`, `oracle` and `server`, re-exporting the matching crates
@@ -32,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   different bytes for the same seed, when the build enabled
   `serde_json/preserve_order`.
 - `fhir-cli` 0.2.1: built on the above; same commands and output.
+- **Fixed** (`fhir-core`): strict conversion reports a text that became a backbone
+  element (**F-201**).
+- **Added** (`fhir-core`): client writes ask for the representation, and the
+  `*_with_response` methods keep the status, `Location` and `ETag` when a server
+  answers without a body (**F-202**).
+- **Fixed** (`fhir-core`): XML narratives keep their XHTML in both directions.
+  `try_to_xml` returns an error for a narrative it cannot write (**F-203**).
+- **Changed** (`fhir-core`): the XML reader refuses stray text, a DOCTYPE inside an
+  element, and a `div` outside the XHTML namespace. That includes the
+  `<div value="…"/>` that earlier versions wrote.
+- **Added** (`fhir-r2` to `fhir-r6` 4.3.0): `xml::try_to_xml` for each release. These
+  crates now need `fhir-core` 3.4.0.
 
 ## 5.0.1 (fhir) / 0.1.0 (fhir-fake) / 0.2.0 (fhir-cli) — 2026-12-21
 

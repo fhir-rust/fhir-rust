@@ -11,7 +11,7 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
-## Unreleased — changes of 2026-12-23
+## 0.4.0 — 2026-12-23
 
 - **Breaking:** `Got` and `PutOutcome` gain `last_updated`, the stored time of
   the version, so that a server can report it (`fhir-axum SV2.21a`).

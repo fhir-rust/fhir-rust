@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## Unreleased — changes of 2026-12-23
+## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing
   schema needs one `upgrade`. Until it has finished, `init` and the new
@@ -35,7 +35,8 @@
   it no longer holds the connection (**F-199**).
 - **Fixed:** `get_all` runs a bounded number of statements for any page
   (**F-192**), and `purge` stamps its time under the lock (**F-197**).
-- **Security:** fixes whose detail is published with the release.
+- **Security:** this version also has security fixes, so upgrade. Their detail goes
+  into the audit register (`spec/databases/audit.md`) after the release.
 
 ## 0.6.16 — 2026-12-20
 

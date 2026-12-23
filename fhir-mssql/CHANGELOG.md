@@ -24,7 +24,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## Unreleased — changes of 2026-12-23
+## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing
   schema needs one `upgrade`. Until it has finished, `init` and the new
@@ -45,7 +45,8 @@
   matches none (**F-194**).
 - **Fixed:** long text outside the basic plane is stored, a token that is not a
   boolean matches no boolean, and a repeated sort key is harmless (**F-195**).
-- **Security:** fixes whose detail is published with the release.
+- **Security:** this version also has security fixes, so upgrade. Their detail goes
+  into the audit register (`spec/databases/audit.md`) after the release.
 
 ## 0.6.14 — 2026-12-16
 

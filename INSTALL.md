@@ -79,8 +79,8 @@ Each port ships three crates. You normally need two:
 
 ```toml
 [dependencies]
-fhir-sqlite-map   = "0.6.1"   # the relational map, compiled in
-fhir-sqlite-store = "0.6.1"   # the store: put/get/delete/history/search/audit
+fhir-sqlite-map   = "0.7"   # the relational map, compiled in
+fhir-sqlite-store = "0.7"   # the store: put/get/delete/history/search/audit
 tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
@@ -95,8 +95,8 @@ if you are regenerating assets from FHIR specification packages.
 R5 is on by default. Add the others as features, on **both** crates:
 
 ```toml
-fhir-sqlite-map   = { version = "0.6.1", features = ["r3", "r4"] }
-fhir-sqlite-store = { version = "0.6.1", features = ["r3", "r4"] }
+fhir-sqlite-map   = { version = "0.7", features = ["r3", "r4"] }
+fhir-sqlite-store = { version = "0.7", features = ["r3", "r4"] }
 ```
 
 ## Use it
