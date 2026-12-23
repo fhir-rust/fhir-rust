@@ -36,8 +36,8 @@
 use fhir_sqlite_map::fold::{fold, prefix_upper};
 use fhir_sqlite_map::model::{ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
-    ReferenceMatch, UtcFormat, classify_reference, cursor_comparison, date_bounds_utc,
-    date_bounds_ymd, date_prefix, like_escape, num_prefix, numeric_pred, split_or,
+    ReferenceMatch, UtcFormat, classify_reference, cursor_comparison, date_prefix, date_range_utc,
+    date_range_ymd, endless_range_pred, like_escape, num_prefix, numeric_pred, split_or,
     split_or_escaped, split_pipes, unescape,
 };
 
@@ -763,9 +763,9 @@ fn date_pred_with(
     };
     let (prefix, v) = date_prefix(value);
     let Some((lo_val, hi_val)) = (match storage {
-        DateStorage::Timestamptz => date_bounds_utc(v, UtcFormat::IsoZ),
-        DateStorage::Date => date_bounds_ymd(v),
-        DateStorage::LastUpdated => date_bounds_utc(v, UtcFormat::Space),
+        DateStorage::Timestamptz => date_range_utc(v, UtcFormat::IsoZ),
+        DateStorage::Date => date_range_ymd(v),
+        DateStorage::LastUpdated => date_range_utc(v, UtcFormat::Space),
     }) else {
         return Err(StoreError::Unsupported("invalid date value".into()));
     };
@@ -805,6 +805,22 @@ fn date_pred_with(
                 format!("{lo_col} >= {x}")
             }
         },
+    };
+    let hi_val = match hi_val {
+        Some(hi) => hi,
+        // The range runs to the end of 9999, which no bound can follow (F-211).
+        None => {
+            let from_lo = || match end {
+                Some(_) => ends_at_or_after(&lo_val, binds),
+                None => format!("{lo_col} >= {}", bind(binds, &lo_val)),
+            };
+            let end_col = end.map(|e| e.sort.as_str());
+            if let Some(sql) = endless_range_pred(prefix, lo_col, end_col, from_lo) {
+                return Ok(sql);
+            }
+            // `lt`, `ge` and `eb` compare with the start only.
+            String::new()
+        }
     };
     Ok(match prefix {
         "eq" | "ne" => {

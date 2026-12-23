@@ -15,6 +15,51 @@
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
+/// Which fold wrote a database's `_norm` values (`L12`). It goes up with every
+/// change to [`fold`]'s output. A store records it in its meta table; a
+/// database with no recorded version was folded under version 1.
+///
+/// - 1: the fold before `ς` was mapped to `σ`.
+/// - 2: `ς` folds to `σ` (F-189).
+pub const FOLD_VERSION: u32 = 2;
+
+/// A recorded fold version this build does not know: newer than
+/// [`FOLD_VERSION`], or 0, which no release ever wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownFoldVersion(pub u32);
+
+impl std::fmt::Display for UnknownFoldVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the database was folded under fold version {}, and this build knows versions 1 to \
+             {FOLD_VERSION} (L13)",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownFoldVersion {}
+
+/// What to refold in a database folded under version `installed` (`L13`):
+/// `Some(marker)` when only the stored folded values containing `marker` can
+/// differ from what [`fold`] gives now, `None` when nothing is stale.
+///
+/// A stored folded value can be refolded in place: `fold(old_value)` is what
+/// folding the source would give, and it has the same number of characters.
+///
+/// # Errors
+/// [`UnknownFoldVersion`] for a version this build does not know. The store
+/// MUST refuse to search or write such a database: its values were folded by
+/// rules this build cannot reproduce, so names would silently not be found.
+pub fn stale_fold_marker(installed: u32) -> Result<Option<&'static str>, UnknownFoldVersion> {
+    match installed {
+        1 => Ok(Some("ς")),
+        FOLD_VERSION => Ok(None),
+        other => Err(UnknownFoldVersion(other)),
+    }
+}
+
 /// Fold a string for accent- and case-insensitive comparison.
 ///
 /// Decomposes (NFD), drops combining marks, lowercases, then expands the
@@ -23,6 +68,12 @@ use unicode_normalization::char::is_combining_mark;
 /// are stripped again before the expansion. The result is idempotent:
 /// `fold(fold(s)) == fold(s)`, because nothing `expand` produces is itself
 /// expandable.
+///
+/// It also folds a prefix to a prefix: cutting `s` at any character boundary
+/// and folding the first part gives the start of `fold(s)`. That is what lets
+/// a prefix search use the folded column, and it holds because every step but
+/// the lowercasing works character by character, and lowercasing depends on
+/// context only in the choice of `σ` or `ς`, which `expand` then unifies.
 pub fn fold(s: &str) -> String {
     let stripped: String = s.nfd().filter(|c| !is_combining_mark(*c)).collect();
     let lowered: String = stripped
@@ -57,9 +108,9 @@ pub fn fold(s: &str) -> String {
 /// character could not express them.
 ///
 /// Deliberately not included: scripts where a Latin transliteration would be a
-/// guess rather than a fold. Greek, Cyrillic and CJK pass through unchanged,
+/// guess rather than a fold. Greek, Cyrillic and CJK stay in their own script,
 /// because "the same string" has to stay a property of the text and not of a
-/// romanisation policy.
+/// romanisation policy. `ς` to `σ` is not one: both are the letter sigma.
 fn expand(c: char) -> Option<&'static str> {
     Some(match c {
         'æ' => "ae",
@@ -75,6 +126,9 @@ fn expand(c: char) -> Option<&'static str> {
         'ĸ' => "k",
         // Dotless i, which lowercasing a Turkish `I` can leave behind.
         'ı' => "i",
+        // Lowercasing gives `Σ` at the end of a word as `ς`, and elsewhere as
+        // `σ`. One letter, one form, or `ΣΤΑΣ` misses `ΣΤΑΣΙΝΟΠΟΥΛΟΣ`.
+        'ς' => "σ",
         _ => return None,
     })
 }
@@ -210,7 +264,8 @@ mod tests {
     fn non_latin_scripts_fold_but_are_never_romanised() {
         // Greek accents are combining marks, so they strip like any other —
         // that is accent-insensitive search working, not a bug: `ό` becomes `ο`.
-        assert_eq!(fold("Ασκληπιός"), "ασκληπιος");
+        // A final sigma folds to the ordinary one (L6).
+        assert_eq!(fold("Ασκληπιός"), "ασκληπιοσ");
         // Cyrillic folds for the same reason: `й` is `и` plus a combining
         // breve, so it strips to `и`. Consistent across scripts, which is the
         // property that matters — one definition of "the same string".
@@ -225,6 +280,99 @@ mod tests {
                 .chars()
                 .all(|c| !c.is_ascii_alphabetic())
         );
+    }
+
+    /// Names in several scripts, with the shapes that could break the prefix
+    /// property: final sigma, multi-character expansions, combining marks,
+    /// marks out of canonical order, Hangul, dotted and dotless i.
+    const NAMES: &[&str] = &[
+        "ΣΤΑΣΙΝΟΠΟΥΛΟΣ",
+        "Παπαδόπουλος Σωκράτης",
+        "ΟΔΥΣΣΕΥΣ ΣΑΣ",
+        "Ærøskøbing Straße",
+        "Þórður Œuvre",
+        "İstanbul Iğdır ıI",
+        "Müller-Lüdenscheidt",
+        "e\u{301}a\u{323}\u{302}o\u{302}\u{323}",
+        "Nguyễn Thị Ánh",
+        "Достоевский Ёлкин",
+        "مُحَمَّد",
+        "이가은 각",
+        "がか字中文",
+        "हिन्दी क़",
+        "ǅ ﬁ ẞ K Å",
+    ];
+
+    /// F-189: the name typed in capitals up to a sigma finds the longer name
+    /// through the same range a prefix search scans.
+    #[test]
+    fn a_capital_prefix_ending_in_sigma_finds_the_name() {
+        let stored = fold("ΣΤΑΣΙΝΟΠΟΥΛΟΣ");
+        assert_eq!(stored, "στασινοπουλοσ");
+        for typed in ["ΣΤΑΣ", "στας", "στασ", "Στάς"] {
+            let lo = fold(typed);
+            let hi = prefix_upper(&lo).expect("a bounded prefix");
+            assert!(
+                stored.as_str() >= lo.as_str() && stored < hi,
+                "{typed} misses the name"
+            );
+        }
+        assert!(fold("ΟΔΥΣΣΕΥΣ ΣΑΣ").contains(&fold("ΣΑΣ")), ":contains");
+    }
+
+    /// A folded prefix is a prefix of the folded whole, at every character
+    /// boundary and with no exception: a cut before a combining mark only
+    /// drops a mark the fold strips anyway.
+    #[test]
+    fn a_folded_prefix_is_a_prefix_of_the_folded_whole() {
+        for name in NAMES {
+            let whole = fold(name);
+            for (cut, _) in name.char_indices() {
+                let prefix = fold(&name[..cut]);
+                assert!(
+                    whole.starts_with(&prefix),
+                    "{name} cut at byte {cut}: {prefix} does not start {whole}"
+                );
+            }
+            assert_eq!(fold(&whole), whole, "not idempotent: {name}");
+        }
+    }
+
+    /// The same two properties for every character there is: folding each one
+    /// alone gives what folding them all together gives, and the result is
+    /// stable.
+    #[test]
+    fn every_character_folds_independently_of_its_neighbours() {
+        let all: String = ('\0'..=char::MAX).collect();
+        let whole = fold(&all);
+        let mut rest = whole.as_str();
+        for c in '\0'..=char::MAX {
+            let one = fold(c.encode_utf8(&mut [0; 4]));
+            rest = rest
+                .strip_prefix(one.as_str())
+                .unwrap_or_else(|| panic!("U+{:04X} depends on its neighbours", u32::from(c)));
+        }
+        assert!(rest.is_empty());
+        assert!(fold(&whole) == whole, "a character folds differently twice");
+        assert!(!whole.contains('ς'));
+    }
+
+    /// Version 1 differs from version 2 exactly in `ς`, so the marker finds
+    /// every stale value and refolding it in place gives the current one.
+    #[test]
+    fn the_stale_marker_names_what_version_1_left_behind() {
+        assert_eq!(stale_fold_marker(1), Ok(Some("ς")));
+        assert_eq!(stale_fold_marker(FOLD_VERSION), Ok(None));
+        for unknown in [0, FOLD_VERSION + 1, u32::MAX] {
+            let err = stale_fold_marker(unknown).expect_err("must be refused");
+            assert!(err.to_string().contains(&unknown.to_string()), "{err}");
+        }
+        for (v1, name) in [("στασινοπουλος", "ΣΤΑΣΙΝΟΠΟΥΛΟΣ"), ("αθηνα", "ΑΘΉΝΑ")]
+        {
+            assert_eq!(fold(v1), fold(name));
+            assert_eq!(fold(v1) != v1, v1.contains('ς'), "{v1}");
+            assert_eq!(fold(v1).chars().count(), v1.chars().count());
+        }
     }
 
     #[test]

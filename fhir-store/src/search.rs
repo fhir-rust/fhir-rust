@@ -405,22 +405,25 @@ fn valid_time_tail(t: &str) -> bool {
     }
 }
 
+/// The exclusive end of the last year a FHIR date can name.
+pub const YEAR_10000: &str = "10000-01-01T00:00:00Z";
+
 /// `[start, end)` instants for a FHIR `date`/`dateTime` of any precision.
 /// A `None` end means a full timestamp, whose end is `start` plus
 /// [`date_step_micros`] (`P6.2e`).
+///
+/// The end of a range that runs to the end of 9999 is the true one,
+/// [`YEAR_10000`], which PostgreSQL can bind and the other engines cannot:
+/// they use [`date_range_utc`] or [`date_range_ymd`].
 #[must_use]
 pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
-    // Year 9999 has no next year to bound it. Clamp the exclusive end to the
-    // last representable second so `date=9999` is searchable instead of refused;
-    // the one second 9999-12-31T23:59:59 itself falls outside that bound.
-    const MAX_END: &str = "9999-12-31T23:59:59Z";
     let b = v.as_bytes();
     let year = parse_digits(b, 0, 4)?;
     match b.len() {
         4 => Some((
             format!("{year:04}-01-01T00:00:00Z"),
             Some(if year >= 9999 {
-                MAX_END.to_string()
+                YEAR_10000.to_string()
             } else {
                 format!("{:04}-01-01T00:00:00Z", year + 1)
             }),
@@ -439,7 +442,7 @@ pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
                 (year, m + 1)
             };
             let end = if ny > 9999 {
-                MAX_END.to_string()
+                YEAR_10000.to_string()
             } else {
                 format!("{ny:04}-{nm:02}-01T00:00:00Z")
             };
@@ -463,7 +466,7 @@ pub fn date_bounds(v: &str) -> Option<(String, Option<String>)> {
                 (year, m + 1, 1)
             };
             let end = if ny > 9999 {
-                MAX_END.to_string()
+                YEAR_10000.to_string()
             } else {
                 format!("{ny:04}-{nm:02}-{nd:02}T00:00:00Z")
             };
@@ -660,13 +663,26 @@ pub fn date_step_micros(v: &str) -> Option<u32> {
 /// Compute exact `[lo, hi)` UTC strings for any FHIR `date`/`dateTime` search
 /// value, computing the exclusive upper bound in pure Rust so engines do not
 /// disagree on `datetime()` / `DATEADD` / `TO_TIMESTAMP` formatting.
+///
+/// The end is `None` when the range runs to the end of 9999: no engine's
+/// timestamp type holds the instant after it, so the range has no upper bound
+/// and [`endless_range_pred`] writes the comparison.
+///
+/// ```
+/// use fhir_store::search::{UtcFormat, date_range_utc};
+/// let (lo, hi) = date_range_utc("9999-12-31", UtcFormat::IsoZ).unwrap();
+/// assert_eq!(lo, "9999-12-31T00:00:00.000000Z");
+/// assert_eq!(hi, None);
+/// ```
 #[must_use]
-pub fn date_bounds_utc(v: &str, fmt: UtcFormat) -> Option<(String, String)> {
+pub fn date_range_utc(v: &str, fmt: UtcFormat) -> Option<(String, Option<String>)> {
     let (lo, hi) = date_bounds(v)?;
     if let Some(h) = hi {
         let lo_s = normalize_fhir_ts(&lo, fmt)?;
-        let hi_s = normalize_fhir_ts(&h, fmt)?;
-        return Some((lo_s, hi_s));
+        if h == YEAR_10000 {
+            return Some((lo_s, None));
+        }
+        return Some((lo_s, Some(normalize_fhir_ts(&h, fmt)?)));
     }
     let (secs, micros, step) = parse_fhir_datetime_utc(&lo)?;
     let lo_s = format_utc_secs(secs, micros, fmt)?;
@@ -675,29 +691,113 @@ pub fn date_bounds_utc(v: &str, fmt: UtcFormat) -> Option<(String, String)> {
         .checked_add(i64::from(micros))?
         .checked_add(i64::from(step))?;
     let end_micros = u32::try_from(end.rem_euclid(1_000_000)).ok()?;
-    // There is no year 10000 to end in: clamp to the last microsecond of 9999,
-    // as `date_bounds` clamps the coarser precisions.
-    let hi_s = format_utc_secs(end.div_euclid(1_000_000), end_micros, fmt)
-        .or_else(|| format_utc_secs(secs, 999_999, fmt))?;
+    // The start is in 9999 or before, so an end that does not format is past it.
+    let hi_s = format_utc_secs(end.div_euclid(1_000_000), end_micros, fmt);
     Some((lo_s, hi_s))
 }
 
 /// Compute exact `[lo, hi)` 10-character `YYYY-MM-DD` date strings for searching
-/// a `ColTy::Date` column stored as `YYYY-MM-DD` text.
+/// a `ColTy::Date` column stored as `YYYY-MM-DD` text. The end is `None` as in
+/// [`date_range_utc`].
 #[must_use]
-pub fn date_bounds_ymd(v: &str) -> Option<(String, String)> {
+pub fn date_range_ymd(v: &str) -> Option<(String, Option<String>)> {
+    let ymd = |day: i64| -> Option<String> {
+        let (y, m, d) = civil_from_days(day)?;
+        Some(format!("{y:04}-{m:02}-{d:02}"))
+    };
     let (lo, hi) = date_bounds(v)?;
     if let Some(h) = hi {
-        return Some((lo.get(..10)?.to_string(), h.get(..10)?.to_string()));
+        let hi_s = if h == YEAR_10000 {
+            None
+        } else {
+            Some(h.get(..10)?.to_string())
+        };
+        return Some((lo.get(..10)?.to_string(), hi_s));
     }
     let (secs, _, _) = parse_fhir_datetime_utc(&lo)?;
     let day = secs.div_euclid(86_400);
-    let (y0, m0, d0) = civil_from_days(day)?;
-    let (y1, m1, d1) = civil_from_days(day.checked_add(1)?)?;
-    Some((
-        format!("{y0:04}-{m0:02}-{d0:02}"),
-        format!("{y1:04}-{m1:02}-{d1:02}"),
-    ))
+    // An offset can carry the instant itself out of the years a column holds.
+    let (year, _, _) = civil_from_days(day)?;
+    if !(0..=9999).contains(&year) {
+        return None;
+    }
+    let next = day.checked_add(1)?;
+    let hi_s = if civil_from_days(next)?.0 > 9999 {
+        None
+    } else {
+        Some(ymd(next)?)
+    };
+    Some((ymd(day)?, hi_s))
+}
+
+/// The predicate for a date search whose range has no end, that is, one that
+/// runs to the end of 9999 ([`date_range_utc`]). `None` for `lt`, `ge` and
+/// `eb`, which compare with the start only: write those as for any range.
+///
+/// `start` is the sort column of a point value or of a Period's start, and
+/// `end` the sort column of a Period's end. `from_lo` is the caller's SQL for
+/// "at or after the range's start": for a Period, what `ge` compiles to; for a
+/// point value, `{start} >= <bound start>`. It is called at most once, and only
+/// when its SQL is used, so it may bind.
+///
+/// ```
+/// use fhir_store::search::endless_range_pred;
+/// let sql = |prefix| endless_range_pred(prefix, "d", None, || "d >= ?".to_string());
+/// assert_eq!(sql("eq").as_deref(), Some("(d >= ?)"));
+/// assert_eq!(sql("gt").as_deref(), Some("1 = 0"));
+/// assert_eq!(sql("ge"), None);
+/// ```
+#[must_use]
+pub fn endless_range_pred(
+    prefix: &str,
+    start: &str,
+    end: Option<&str>,
+    from_lo: impl FnOnce() -> String,
+) -> Option<String> {
+    // A Period with neither bound is absent, and matches nothing.
+    let present = match end {
+        Some(e) => format!("({start} IS NOT NULL OR {e} IS NOT NULL)"),
+        None => format!("{start} IS NOT NULL"),
+    };
+    Some(match prefix {
+        "eq" => format!("({})", from_lo()),
+        "ne" => format!("({present} AND NOT ({}))", from_lo()),
+        // Everything starts before the end of time.
+        "le" => present,
+        // Only an open end reaches past it.
+        "gt" => match end {
+            Some(e) => format!("({e} IS NULL AND {start} IS NOT NULL)"),
+            None => "1 = 0".to_string(),
+        },
+        "sa" => "1 = 0".to_string(),
+        _ => return None,
+    })
+}
+
+/// [`date_range_utc`] with the missing end replaced by the last microsecond of
+/// 9999, which an exclusive comparison then loses.
+#[deprecated(note = "use date_range_utc, which loses no instant of 9999-12-31")]
+#[must_use]
+pub fn date_bounds_utc(v: &str, fmt: UtcFormat) -> Option<(String, String)> {
+    let (lo, hi) = date_range_utc(v, fmt)?;
+    let hi = match hi {
+        Some(hi) => hi,
+        None => normalize_fhir_ts("9999-12-31T23:59:59.999999Z", fmt)?,
+    };
+    Some((lo, hi))
+}
+
+/// [`date_range_ymd`] with the missing end replaced by a text that sorts after
+/// every date, so that it holds only where dates are compared as text.
+#[deprecated(note = "use date_range_ymd, which says when a range has no end")]
+#[must_use]
+pub fn date_bounds_ymd(v: &str) -> Option<(String, String)> {
+    let (lo, hi) = date_range_ymd(v)?;
+    let hi = match hi {
+        Some(hi) => hi,
+        None => "9999-12-32".to_string(),
+    };
+    Some((lo, hi))
 }
 
 /// Escape `%`, `_`, and `\` for a SQL `LIKE ... ESCAPE '\'` pattern.
@@ -804,11 +904,81 @@ mod tests {
 
     #[test]
     fn year_9999_is_searchable_not_refused() {
-        let end = Some("9999-12-31T23:59:59Z".to_string());
-        assert_eq!(date_bounds("9999").map(|b| b.1), Some(end.clone()));
-        assert_eq!(date_bounds("9999-12").map(|b| b.1), Some(end.clone()));
-        assert_eq!(date_bounds("9999-12-31").map(|b| b.1), Some(end));
-        assert!(date_bounds_utc("9999", UtcFormat::IsoZ).is_some());
+        let end = Some(YEAR_10000.to_string());
+        for v in ["9999", "9999-12", "9999-12-31"] {
+            assert_eq!(date_bounds(v).map(|b| b.1), Some(end.clone()), "{v}");
+            // F-211: no instant of the last day is outside the range.
+            assert_eq!(date_range_utc(v, UtcFormat::IsoZ).map(|b| b.1), Some(None));
+            assert_eq!(date_range_ymd(v).map(|b| b.1), Some(None), "{v}");
+        }
+        assert_eq!(
+            date_range_ymd("9999-12-31T12:00:00Z"),
+            Some(("9999-12-31".into(), None))
+        );
+        // The day before has an end.
+        assert_eq!(
+            date_range_ymd("9999-12-30"),
+            Some(("9999-12-30".into(), Some("9999-12-31".into())))
+        );
+        // An offset that carries the instant past 9999 is refused.
+        assert_eq!(date_range_ymd("9999-12-31T23:00:00-02:00"), None);
+        assert_eq!(
+            date_range_utc("9999-12-31T23:00:00-02:00", UtcFormat::IsoZ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_endless_range_compares_with_its_start_only() {
+        let point = |p| endless_range_pred(p, "s", None, || "s >= ?".into());
+        let period = |p| endless_range_pred(p, "s", Some("e"), || "GE".into());
+        assert_eq!(point("eq").as_deref(), Some("(s >= ?)"));
+        assert_eq!(
+            point("ne").as_deref(),
+            Some("(s IS NOT NULL AND NOT (s >= ?))")
+        );
+        assert_eq!(point("le").as_deref(), Some("s IS NOT NULL"));
+        assert_eq!(point("gt").as_deref(), Some("1 = 0"));
+        assert_eq!(point("sa").as_deref(), Some("1 = 0"));
+        let present = "(s IS NOT NULL OR e IS NOT NULL)";
+        assert_eq!(period("eq").as_deref(), Some("(GE)"));
+        assert_eq!(period("ne"), Some(format!("({present} AND NOT (GE))")));
+        assert_eq!(period("le").as_deref(), Some(present));
+        assert_eq!(
+            period("gt").as_deref(),
+            Some("(e IS NULL AND s IS NOT NULL)")
+        );
+        assert_eq!(period("sa").as_deref(), Some("1 = 0"));
+        // These never bind the range's end, so they are the caller's own.
+        for p in ["lt", "ge", "eb"] {
+            assert_eq!(endless_range_pred(p, "s", None, || panic!("bound")), None);
+        }
+    }
+
+    /// The old signatures still answer for a caller built against them.
+    #[test]
+    #[allow(deprecated)]
+    fn the_deprecated_bounds_end_as_late_as_their_type_allows() {
+        assert_eq!(
+            date_bounds_utc("9999-12-31", UtcFormat::Space),
+            Some((
+                "9999-12-31 00:00:00.000000".into(),
+                "9999-12-31 23:59:59.999999".into()
+            ))
+        );
+        let (lo, hi) = date_bounds_ymd("9999-12-31").expect("a date");
+        assert!(lo.as_str() <= "9999-12-31" && "9999-12-31" < hi.as_str());
+        assert_eq!(
+            date_bounds_utc("2024-06-15", UtcFormat::Space),
+            Some((
+                "2024-06-15 00:00:00.000000".into(),
+                "2024-06-16 00:00:00.000000".into()
+            ))
+        );
+        assert_eq!(
+            date_bounds_ymd("2024"),
+            Some(("2024-01-01".into(), "2025-01-01".into()))
+        );
     }
 
     /// P6.2e: the exclusive upper bound follows the precision written.
@@ -850,19 +1020,18 @@ mod tests {
                 "2026-12-03T12:00:00.000000Z",
                 "2026-12-03T12:01:00.000000Z",
             ),
-            // No year 10000: the exclusive end is clamped.
-            (
-                "9999-12-31T23:59:59Z",
-                "9999-12-31T23:59:59.000000Z",
-                "9999-12-31T23:59:59.999999Z",
-            ),
         ] {
             assert_eq!(
-                date_bounds_utc(value, UtcFormat::IsoZ),
-                Some((lo.to_string(), hi.to_string())),
+                date_range_utc(value, UtcFormat::IsoZ),
+                Some((lo.to_string(), Some(hi.to_string()))),
                 "{value}"
             );
         }
+        // No year 10000: the last second has no end to compare with.
+        assert_eq!(
+            date_range_utc("9999-12-31T23:59:59Z", UtcFormat::IsoZ),
+            Some(("9999-12-31T23:59:59.000000Z".into(), None))
+        );
     }
 
     #[test]
@@ -1018,22 +1187,22 @@ mod tests {
         );
         // Full timestamp rolls over year boundary cleanly on +1 second.
         assert_eq!(
-            date_bounds_utc("2024-12-31T23:59:59Z", UtcFormat::IsoNoZ),
+            date_range_utc("2024-12-31T23:59:59Z", UtcFormat::IsoNoZ),
             Some((
                 "2024-12-31T23:59:59.000000".into(),
-                "2025-01-01T00:00:00.000000".into(),
+                Some("2025-01-01T00:00:00.000000".into()),
             ))
         );
         // ColTy::Date YMD bounds.
         assert_eq!(
-            date_bounds_ymd("2024-06-15"),
-            Some(("2024-06-15".into(), "2024-06-16".into()))
+            date_range_ymd("2024-06-15"),
+            Some(("2024-06-15".into(), Some("2024-06-16".into())))
         );
         assert_eq!(
-            date_bounds_ymd("2024"),
-            Some(("2024-01-01".into(), "2025-01-01".into()))
+            date_range_ymd("2024"),
+            Some(("2024-01-01".into(), Some("2025-01-01".into())))
         );
-        assert_eq!(date_bounds_ymd("2024-02-30"), None);
+        assert_eq!(date_range_ymd("2024-02-30"), None);
     }
 
     #[test]
@@ -1154,25 +1323,25 @@ mod tests {
             None
         );
 
-        // date_bounds_utc with date-only (Some(hi)) and minute-precision (+60s).
+        // date_range_utc with date-only (Some(hi)) and minute-precision (+60s).
         assert_eq!(
-            date_bounds_utc("2024-06-15", UtcFormat::Space),
+            date_range_utc("2024-06-15", UtcFormat::Space),
             Some((
                 "2024-06-15 00:00:00.000000".into(),
-                "2024-06-16 00:00:00.000000".into()
+                Some("2024-06-16 00:00:00.000000".into())
             ))
         );
         assert_eq!(
-            date_bounds_utc("2024-06-15T10:30Z", UtcFormat::IsoZ),
+            date_range_utc("2024-06-15T10:30Z", UtcFormat::IsoZ),
             Some((
                 "2024-06-15T10:30:00.000000Z".into(),
-                "2024-06-15T10:31:00.000000Z".into()
+                Some("2024-06-15T10:31:00.000000Z".into())
             ))
         );
-        // date_bounds_ymd with a full timestamp + year-rollover + invalid full dateTime + short UTC parse.
+        // date_range_ymd with a full timestamp + year-rollover + invalid full dateTime + short UTC parse.
         assert_eq!(
-            date_bounds_ymd("2024-06-15T23:00:00-02:00"),
-            Some(("2024-06-16".into(), "2024-06-17".into()))
+            date_range_ymd("2024-06-15T23:00:00-02:00"),
+            Some(("2024-06-16".into(), Some("2024-06-17".into())))
         );
         assert_eq!(
             date_bounds("2024-12-31"),

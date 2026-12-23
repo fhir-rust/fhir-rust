@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use fhir_postgresql_map::model::{Elem, ElemKind, Prim, ResourceMap};
+use fhir_postgresql_map::model::{Elem, ElemKind, Lexical, Prim, PrimCol, ResourceMap};
 use fhir_postgresql_map::reconstruct::{InRow, ReconIn, reconstruct};
 use fhir_postgresql_map::shred::{SqlVal, shred, without_bindings, without_required};
 use serde_json::{Map, Value};
@@ -82,6 +82,7 @@ const URLS: &[&str] = &[
     "http://example.org/ext/b",
     "http://hl7.org/fhir/StructureDefinition/patient-birthPlace",
 ];
+const CODES: &[&str] = &["final", "entered in error", "日本語", "<", "a\tb"];
 const REFS: &[&str] = &[
     "Patient/p1",
     "Organization/org-42",
@@ -92,7 +93,25 @@ const REFS: &[&str] = &[
 ];
 
 impl<'m> Gen<'m> {
-    fn prim_value(&mut self, prim: Prim) -> Value {
+    /// A value inside the primitive's lexical space (`V9.1a`), which the
+    /// shredder refuses to write otherwise.
+    fn prim_value(&mut self, pc: &PrimCol) -> Value {
+        let text = match pc.lexical {
+            None => return self.any_value(pc.prim),
+            Some(Lexical::PositiveInt) => return Value::from(1 + self.rng.below(1_000_000)),
+            Some(Lexical::UnsignedInt) => return Value::from(self.rng.below(1_000_000)),
+            Some(Lexical::Time) => "10:20:30.400",
+            Some(Lexical::Uri) => *self.rng.pick(URLS),
+            Some(Lexical::Oid) => "urn:oid:2.16.840.1.113883.6.1",
+            Some(Lexical::Uuid) => "urn:uuid:9e3779b9-7f4a-7c15-0000-000000000000",
+            Some(Lexical::Code) => *self.rng.pick(CODES),
+            Some(Lexical::Id) => "id-1.a",
+            Some(Lexical::Base64Binary) => "SGVs bG8=",
+        };
+        Value::String(text.to_string())
+    }
+
+    fn any_value(&mut self, prim: Prim) -> Value {
         match prim {
             Prim::Bool => Value::Bool(self.rng.chance(50)),
             Prim::Int => Value::Number(serde_json::Number::from(
@@ -191,7 +210,7 @@ impl<'m> Gen<'m> {
                         if null_val {
                             vals.push(Value::Null);
                         } else {
-                            vals.push(self.prim_value(pc.prim));
+                            vals.push(self.prim_value(pc));
                             any_val = true;
                         }
                         if with_ext {
@@ -211,7 +230,7 @@ impl<'m> Gen<'m> {
                     let with_ext = self.rng.chance(10);
                     let with_val = !with_ext || self.rng.chance(70);
                     if with_val {
-                        out.insert(elem.json.clone(), self.prim_value(pc.prim));
+                        out.insert(elem.json.clone(), self.prim_value(pc));
                     }
                     if with_ext {
                         out.insert(format!("_{}", elem.json), self.prim_ext());

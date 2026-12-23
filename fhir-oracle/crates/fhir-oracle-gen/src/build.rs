@@ -7,8 +7,8 @@ use std::collections::HashMap;
 
 use fhir_oracle_map::model::index;
 use fhir_oracle_map::model::{
-    Binding, Bound, BoundSet, ColTy, Column, Elem, ElemKind, Node, Prim, PrimCol, RefCols, RelMap,
-    ResourceMap, Table, TableKind,
+    Binding, Bound, BoundSet, ColTy, Column, Elem, ElemKind, Lexical, Node, Prim, PrimCol, RefCols,
+    RelMap, ResourceMap, Table, TableKind,
 };
 
 use crate::GenError;
@@ -692,7 +692,7 @@ impl<'s> ResourceBuilder<'s> {
         if let Some(prim) = self.prim_of(ty) {
             if repeats {
                 let t = self.new_table(table, col_base, res_path)?;
-                let pc = self.prim_cols(t, "value", prim, res_path);
+                let pc = self.prim_cols(t, "value", prim, lexical_of(ty), res_path);
                 return Ok(Elem {
                     json,
                     path: def_path.to_string(),
@@ -704,7 +704,7 @@ impl<'s> ResourceBuilder<'s> {
                     kind: ElemKind::Prim(pc),
                 });
             }
-            let pc = self.prim_cols(table, col_base, prim, res_path);
+            let pc = self.prim_cols(table, col_base, prim, lexical_of(ty), res_path);
             return Ok(Elem {
                 json,
                 path: def_path.to_string(),
@@ -843,12 +843,24 @@ impl<'s> ResourceBuilder<'s> {
         Ok(())
     }
 
-    fn prim_cols(&mut self, table: u32, base: &str, prim: Prim, res_path: &str) -> PrimCol {
+    fn prim_cols(
+        &mut self,
+        table: u32,
+        base: &str,
+        prim: Prim,
+        lexical: Option<Lexical>,
+        res_path: &str,
+    ) -> PrimCol {
         let col = self.add_col(table, base, prim.col_ty(), res_path);
         let sort = prim
             .sort_ty()
             .map(|ty| self.add_col(table, &format!("{base}_sort"), ty, res_path));
-        PrimCol { col, sort, prim }
+        PrimCol {
+            col,
+            sort,
+            prim,
+            lexical,
+        }
     }
 
     fn prim_of(&self, ty: &str) -> Option<Prim> {
@@ -1053,6 +1065,24 @@ impl<'s> ResourceBuilder<'s> {
         let w = self.width_of_type(ty, stack);
         if w > SPLIT_WIDTH { 0 } else { w }
     }
+}
+
+/// The lexical rule the shredder checks on write for a FHIR primitive type
+/// (`V9.1a`). `None` for the types with no rule beyond `Prim`'s own check, and
+/// for `string`, `markdown` and `xhtml`, which `V9.1c` leaves unchecked.
+fn lexical_of(ty: &str) -> Option<Lexical> {
+    Some(match ty {
+        "positiveInt" => Lexical::PositiveInt,
+        "unsignedInt" => Lexical::UnsignedInt,
+        "time" => Lexical::Time,
+        "uri" | "url" | "canonical" => Lexical::Uri,
+        "oid" => Lexical::Oid,
+        "uuid" => Lexical::Uuid,
+        "code" => Lexical::Code,
+        "id" => Lexical::Id,
+        "base64Binary" => Lexical::Base64Binary,
+        _ => return None,
+    })
 }
 
 /// The fixed-shape columns that an adjunct can attach to.

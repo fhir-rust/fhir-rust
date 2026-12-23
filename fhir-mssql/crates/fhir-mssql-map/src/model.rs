@@ -386,6 +386,126 @@ pub struct PrimCol {
     /// Derived sort column for temporal primitives.
     pub sort: Option<String>,
     pub prim: Prim,
+    /// The lexical rule a written value must meet beyond what `prim` checks
+    /// (`V9.1a`). Absent from pre-`V9.1a` assets, which therefore enforce
+    /// nothing, and from primitives with no rule of their own. It never
+    /// affects a column, a table or a search target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lexical: Option<Lexical>,
+}
+
+/// The FHIR primitive types whose lexical form is checked on write (`V9.1a`).
+///
+/// Where the releases' regexes differ, a value is accepted if any supported
+/// release accepts it; `V9.1b` lists the differences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Lexical {
+    /// `[1-9][0-9]*`, within the 32 bits `Prim::Int` allows.
+    PositiveInt,
+    /// `0|[1-9][0-9]*`, within the 32 bits `Prim::Int` allows.
+    UnsignedInt,
+    /// `hh:mm:ss` with an optional fraction. `:60` is a leap second.
+    Time,
+    /// `uri`, `url` and `canonical`: `\S*`.
+    Uri,
+    /// `urn:oid:` and dotted arcs without leading zeros.
+    Oid,
+    /// `urn:uuid:` and a lowercase UUID.
+    Uuid,
+    /// No leading, trailing or doubled whitespace, and not empty.
+    Code,
+    /// `[A-Za-z0-9\-\.]{1,64}`.
+    Id,
+    /// Base64 groups of four, padded at the end; whitespace is ignored.
+    Base64Binary,
+}
+
+impl Lexical {
+    /// The FHIR type name, for error messages.
+    #[must_use]
+    pub fn fhir_type(self) -> &'static str {
+        match self {
+            Self::PositiveInt => "positiveInt",
+            Self::UnsignedInt => "unsignedInt",
+            Self::Time => "time",
+            Self::Uri => "uri",
+            Self::Oid => "oid",
+            Self::Uuid => "uuid",
+            Self::Code => "code",
+            Self::Id => "id",
+            Self::Base64Binary => "base64Binary",
+        }
+    }
+
+    /// Whether `s`, the value as written (a number's digits, or a string's
+    /// contents), is in this type's lexical space.
+    #[must_use]
+    pub fn accepts(self, s: &str) -> bool {
+        match self {
+            Self::PositiveInt => is_natural(s) && s != "0",
+            Self::UnsignedInt => is_natural(s),
+            Self::Time => is_time(s),
+            Self::Uri => !s.contains(is_space),
+            Self::Oid => s
+                .strip_prefix("urn:oid:")
+                .is_some_and(|arcs| arcs.split('.').all(is_natural)),
+            Self::Uuid => s.strip_prefix("urn:uuid:").is_some_and(is_lower_uuid),
+            Self::Code => s.split(is_space).all(|word| !word.is_empty()),
+            Self::Id => crate::shred::is_fhir_id(s),
+            Self::Base64Binary => is_base64(s),
+        }
+    }
+}
+
+/// The characters `\s` matches in the specification's regexes.
+fn is_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r')
+}
+
+/// `0|[1-9][0-9]*`.
+fn is_natural(s: &str) -> bool {
+    s == "0" || (!s.is_empty() && !s.starts_with('0') && all_digits(s))
+}
+
+fn all_digits(s: &str) -> bool {
+    s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?`.
+fn is_time(s: &str) -> bool {
+    let (clock, fraction) = match s.split_once('.') {
+        Some((c, f)) => (c, Some(f)),
+        None => (s, None),
+    };
+    let &[h1, h2, b':', m1, m2, b':', s1, s2] = clock.as_bytes() else {
+        return false;
+    };
+    let hour = matches!((h1, h2), (b'0' | b'1', b'0'..=b'9') | (b'2', b'0'..=b'3'));
+    let minute = matches!((m1, m2), (b'0'..=b'5', b'0'..=b'9'));
+    let second = matches!((s1, s2), (b'0'..=b'5', b'0'..=b'9') | (b'6', b'0'));
+    let fraction = fraction.is_none_or(|f| !f.is_empty() && all_digits(f));
+    hour && minute && second && fraction
+}
+
+/// Lowercase hexadecimal in groups of 8, 4, 4, 4 and 12.
+fn is_lower_uuid(s: &str) -> bool {
+    s.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && s.bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f' | b'-'))
+}
+
+/// Whole groups of four, with at most two `=` and only at the end.
+fn is_base64(s: &str) -> bool {
+    let (mut chars, mut padding) = (0_usize, 0_usize);
+    for c in s.chars().filter(|c| !is_space(*c)) {
+        match c {
+            '=' => padding += 1,
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '+' | '/' if padding == 0 => {}
+            _ => return false,
+        }
+        chars += 1;
+    }
+    padding <= 2 && chars.is_multiple_of(4)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -647,6 +767,111 @@ impl ResourceMap {
             .find(|(_, t)| t.kind == kind)
             // An index that does not fit a `u32` id cannot name a table: absent.
             .and_then(|(i, t)| u32::try_from(i).ok().map(|id| (id, t)))
+    }
+}
+
+#[cfg(test)]
+mod lexical_tests {
+    use super::*;
+
+    /// Each rule against values just inside and just outside it (`V9.1a`).
+    #[test]
+    fn each_kind_accepts_its_lexical_space_and_nothing_else() {
+        const UUID: &str = "urn:uuid:c757873d-ec9a-4326-a141-556f43239520";
+        let cases: &[(Lexical, &[&str], &[&str])] = &[
+            (
+                Lexical::PositiveInt,
+                &["1", "10", "2147483647"],
+                &["0", "-5", "01", "+1", "1.0", "1e2", ""],
+            ),
+            (Lexical::UnsignedInt, &["0", "7"], &["-1", "-0", "00", ""]),
+            (
+                Lexical::Time,
+                &["00:00:00", "23:59:59", "23:59:60", "08:30:00.125"],
+                &[
+                    "banana",
+                    "24:00:00",
+                    "12:60:00",
+                    "12:00:61",
+                    "12:00",
+                    "1:00:00",
+                    "12:00:00.",
+                    "12:00:00Z",
+                    "12:00:00.5x",
+                    "",
+                ],
+            ),
+            (
+                Lexical::Uri,
+                &["http://example.org/a", "urn:x:y", "a|1.0", "", "\u{e9}"],
+                &["a b", " a", "a\t", "a\n"],
+            ),
+            (
+                Lexical::Oid,
+                &["urn:oid:2.16.840.1.113883.6.1", "urn:oid:0.1"],
+                &[
+                    "2.16.840",
+                    "urn:oid:",
+                    "urn:oid:1..2",
+                    "urn:oid:1.02",
+                    "urn:oid:1.a",
+                ],
+            ),
+            (
+                Lexical::Uuid,
+                &[UUID],
+                &[
+                    "c757873d-ec9a-4326-a141-556f43239520",
+                    "urn:uuid:C757873D-EC9A-4326-A141-556F43239520",
+                    "urn:uuid:c757873dec9a4326a141556f43239520",
+                    "urn:uuid:c757873d-ec9a-4326-a141-556f4323952g",
+                    "urn:uuid:",
+                ],
+            ),
+            (
+                Lexical::Code,
+                &["final", "entered in error", "a\tb", "\u{e9}"],
+                &["", " ", " a", "a ", "a  b", "a\n"],
+            ),
+            (Lexical::Id, &["a-1.B"], &["", "a_b", "a/b", "a b"]),
+            (
+                Lexical::Base64Binary,
+                &["", "AAAA", "AA==", "AAA=", "AA AA\r\nAA==", "+/9z"],
+                &["AAA", "A===", "AA=A", "====", "AA-_", "AAA\u{e9}"],
+            ),
+        ];
+        for (kind, good, bad) in cases {
+            for s in *good {
+                assert!(kind.accepts(s), "{kind:?} must accept {s:?}");
+            }
+            for s in *bad {
+                assert!(!kind.accepts(s), "{kind:?} must refuse {s:?}");
+            }
+        }
+        let long = "a".repeat(65);
+        assert!(Lexical::Id.accepts(&long[..64]) && !Lexical::Id.accepts(&long));
+    }
+
+    /// A map stored in a database before `V9.1a` has no `lexical` key: it
+    /// still loads, enforces nothing, and is written back unchanged.
+    #[test]
+    fn a_map_stored_before_the_rules_still_loads() {
+        let stored = r#"{"col":"rank","sort":null,"prim":"Int"}"#;
+        let pc: PrimCol = serde_json::from_str(stored).expect("an old map loads");
+        assert_eq!(pc.lexical, None);
+        assert_eq!(serde_json::to_string(&pc).expect("json"), stored);
+
+        let now = PrimCol {
+            lexical: Some(Lexical::PositiveInt),
+            ..pc
+        };
+        let json = serde_json::to_string(&now).expect("json");
+        assert_eq!(
+            json,
+            r#"{"col":"rank","sort":null,"prim":"Int","lexical":"PositiveInt"}"#
+        );
+        let back: PrimCol = serde_json::from_str(&json).expect("a new map loads");
+        assert_eq!(back.lexical, now.lexical);
     }
 }
 

@@ -193,7 +193,7 @@ async fn search_semantics() {
             .is_empty(),
         ":exact must stay literal"
     );
-    // Non-Latin scripts fold too: Greek final sigma and case.
+    // Non-Latin scripts fold too: Greek accents and case.
     store
         .put(&json!({
             "resourceType": "Patient", "id": "elena",

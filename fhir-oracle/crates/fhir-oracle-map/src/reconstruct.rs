@@ -615,6 +615,7 @@ mod lane_tests {
                 col: col.into(),
                 prim: p,
                 sort: None,
+                lexical: None,
             }),
         };
         let rm = ResourceMap {
@@ -671,6 +672,7 @@ mod lane_tests {
                                 col: "v".into(),
                                 prim: Prim::Str,
                                 sort: None,
+                                lexical: None,
                             }),
                         },
                         Elem {

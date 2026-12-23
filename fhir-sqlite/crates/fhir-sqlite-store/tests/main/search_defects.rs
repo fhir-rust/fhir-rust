@@ -533,6 +533,69 @@ async fn partial_precision_point_dates_cover_their_span() {
     }
 }
 
+/// F-211: the last day of 9999 is inside its own day, month and year, to the
+/// last microsecond, for a date, a timestamp and a Period.
+#[tokio::test]
+async fn the_last_day_of_9999_is_found() {
+    let born = |id: &str, d: &str| json!({"resourceType": "Patient", "id": id, "birthDate": d, "deceasedDateTime": d});
+    let store = seeded(
+        "last-day",
+        &["Patient", "Observation", "Encounter"],
+        &[
+            born("day", "9999-12-31"),
+            born("eve", "9999-12-30"),
+            born("old", "1980"),
+            born("year", "9999"),
+            json!({"resourceType": "Observation", "id": "last", "status": "final",
+                   "code": {"text": "x"}, "effectiveDateTime": "9999-12-31T23:59:59.999999Z"}),
+            encounter(
+                "closed",
+                Some(json!({"start": "2020", "end": "9999-12-31"})),
+            ),
+            encounter("none", None),
+            encounter("open", Some(json!({"start": "2020"}))),
+        ],
+    )
+    .await;
+    for (value, want) in [
+        ("9999-12-31", &["day"][..]),
+        ("9999-12", &["day", "eve"]),
+        ("9999", &["day", "eve", "year"]),
+        ("ne9999-12-31", &["eve", "old", "year"]),
+        ("lt9999-12-31", &["eve", "old", "year"]),
+        ("le9999-12-31", &["day", "eve", "old", "year"]),
+        ("ge9999-12-31", &["day", "year"]),
+        ("gt9999-12-31", &[]),
+        ("sa9999-12-31", &[]),
+        ("sa9999-12-30", &["day"]),
+        ("eb9999-12-31", &["eve", "old"]),
+    ] {
+        for name in ["birthdate", "death-date"] {
+            assert_eq!(
+                ids(&store, "Patient", name, value).await,
+                want,
+                "{name}={value}"
+            );
+        }
+    }
+    for value in ["9999-12-31", "9999", "9999-12-31T23:59:59Z"] {
+        assert_eq!(ids(&store, "Observation", "date", value).await, ["last"]);
+    }
+    for (value, want) in [
+        ("9999-12-31", &["closed", "open"][..]),
+        ("ne9999-12-31", &[]),
+        ("le9999-12-31", &["closed", "open"]),
+        ("gt9999-12-31", &["open"]),
+        ("sa9999-12-31", &[]),
+    ] {
+        assert_eq!(
+            ids(&store, "Encounter", "date", value).await,
+            want,
+            "Encounter {value}"
+        );
+    }
+}
+
 /// F-103 / L15 / L15a / L8 / L9: multilingual folding across voiced/unvoiced
 /// kana (NFC vs NFD), Latin diacritics/expansions, non-Latin scripts without
 /// romanisation, Turkish casing, literal `:exact` matching, and codepoint-exact

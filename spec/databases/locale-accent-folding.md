@@ -59,19 +59,32 @@ design this replaced — not a dependency.
 
 ## Letters decomposition cannot reach
 
-- **L6** After mark-stripping, `fold` MUST expand the following. These are
-  single codepoints carrying a stroke, a bar, or a ligature; they have no
-  canonical decomposition, so steps 1–4 leave them untouched.
+- **L6** After mark-stripping, `fold` MUST expand the following. All but the
+  last are single codepoints carrying a stroke, a bar, or a ligature; they have
+  no canonical decomposition, so steps 1–4 leave them untouched. The last is
+  the word-final form of the Greek sigma.
 
   | | | | |
   |---|---|---|---|
   | `æ` → `ae` | `œ` → `oe` | `ø` → `o` | `đ` → `d` |
   | `ð` → `d` | `ł` → `l` | `ß` → `ss` | `þ` → `th` |
   | `ħ` → `h` | `ŋ` → `n` | `ŧ` → `t` | `ĸ` → `k` |
-  | `ı` → `i` | | | |
+  | `ı` → `i` | `ς` → `σ` | | |
 
   The mappings follow PostgreSQL's `unaccent` rules, so that a folded value
-  means the same thing whichever engine stores it.
+  means the same thing whichever engine stores it. `ς` is this specification's
+  own.
+
+  Step 3 lowercases `Σ` to `ς` at the end of a word and to `σ` elsewhere, so
+  without `ς` → `σ` the search `ΣΤΑΣ` folds to `στας` and does not find
+  `ΣΤΑΣΙΝΟΠΟΥΛΟΣ`, stored as `στασινοπουλος`. *Added 2026-12-22 (**F-189**).*
+
+- **L6a** `fold` MUST map a prefix to a prefix: for every string cut at any
+  character boundary, the fold of the first part is a prefix of the fold of the
+  whole. A prefix search over `_norm` (P6.6) is correct only if this holds. It
+  has no exception: a cut before a combining mark only drops a mark that step 2
+  or 4 drops anyway, and the choice of `ς` was the only step that looked at a
+  character's neighbours. *Added 2026-12-22 (**F-189**).*
 
   Without this step a search for `aero` does not find `Ærø` — which is one of
   the names P6.6 gives as its reason for existing. `å` was never affected,
@@ -92,6 +105,8 @@ design this replaced — not a dependency.
   text. L4 applies across scripts. For example, the Han character `字`
   retains its spelling, Japanese `が` and `か` share the search key `か`,
   and the Korean syllable `가` decomposes to the jamo U+1100 U+1161.
+  Unifying `ς` with `σ` (L6) is not transliteration: they are one letter,
+  sigma, in one script, and they share the capital `Σ`.
   Reconstruction preserves the input in each case (db:R4.2). For the
   decomposition used by L4, see [Unicode Normalization Forms](https://www.unicode.org/reports/tr15/).
 
@@ -118,6 +133,18 @@ design this replaced — not a dependency.
   alters stored `_norm` values, so a database written before the change holds
   values folded under the old rules.
 
+- **L12a** `fold.rs` carries `FOLD_VERSION`, which MUST go up with every change
+  to the fold's output. A store MUST record in its meta table the version its
+  `_norm` values were folded under; no record means version 1. A store MUST
+  refuse a database whose version it does not know, because it cannot fold a
+  search term the way those values were folded. `stale_fold_marker` gives the
+  substring that limits a refold to the values an older version left stale.
+
+  | Version | Change |
+  | --- | --- |
+  | 1 | the fold before 2026-12-22 |
+  | 2 | `ς` → `σ` (**F-189**); stale values contain `ς` |
+
 - **L13** A deployment that changes the fold MUST backfill `_norm` before
   serving searches against affected data.
 
@@ -135,7 +162,9 @@ design this replaced — not a dependency.
 
 - **L15** The conformance suite MUST include, at minimum: a name whose folding
   depends on L6 (`Ærø`), one that depends only on L4 (`Muñoz`), a case proving
-  idempotence under L5, and a case proving no transliteration under L8.
+  idempotence under L5, a case proving no transliteration under L8, and a
+  prefix typed in capitals that ends in `Σ` inside a longer name (`ΣΤΑΣ` finds
+  `ΣΤΑΣΙΝΟΠΟΥΛΟΣ`, L6a).
 
 - **L15a** Each port's live string-search suite MUST store three synthetic
   Patients with distinct IDs and the respective family names `が` (U+304C), `か` (U+304B),

@@ -861,7 +861,7 @@ fn date_pred(
 ) -> Result<String, StoreError> {
     let (prefix, v) = date_prefix(value);
     let Some((lo_val, hi_val)) =
-        fhir_store::search::date_bounds_utc(v, fhir_store::search::UtcFormat::IsoNoZ)
+        fhir_store::search::date_range_utc(v, fhir_store::search::UtcFormat::IsoNoZ)
     else {
         return Err(StoreError::Unsupported("invalid date value".into()));
     };
@@ -872,6 +872,23 @@ fn date_pred(
     };
     let ends_from =
         |e: &str, b: &str| format!("({e} >= {b} OR ({e} IS NULL AND {lo_col} IS NOT NULL))");
+    let hi_val = match hi_val {
+        Some(hi) => hi,
+        // The range runs to the end of 9999, which no bound can follow (F-211).
+        None => {
+            let from_lo = || match hi_col {
+                Some(e) => ends_from(e, &bind(binds, &lo_val)),
+                None => format!("{lo_col} >= {}", bind(binds, &lo_val)),
+            };
+            if let Some(sql) =
+                fhir_store::search::endless_range_pred(prefix, lo_col, hi_col, from_lo)
+            {
+                return Ok(sql);
+            }
+            // `lt`, `ge` and `eb` compare with the start only.
+            String::new()
+        }
+    };
     Ok(match prefix {
         "eq" | "ne" => {
             let inner = match hi_col {
@@ -932,6 +949,40 @@ fn date_pred(
             )));
         }
     })
+}
+
+#[cfg(test)]
+mod endless_range_tests {
+    use super::*;
+
+    /// F-211: a range that runs to the end of 9999 binds only its start, since
+    /// no bound the column can hold follows it.
+    #[test]
+    fn a_range_to_the_end_of_9999_binds_only_its_start() {
+        let point = |value: &str| {
+            let mut binds = Vec::new();
+            let sql = date_pred("c", None, Some("last"), value, &mut binds).expect("compiles");
+            (sql, binds.len())
+        };
+        for value in ["9999", "9999-12", "9999-12-31", "9999-12-31T23:59:59Z"] {
+            let (sql, bound) = point(value);
+            assert!(sql.starts_with("(c >= ") && !sql.contains('<'), "{sql}");
+            assert_eq!(bound, 1, "{value}");
+            let (sql, bound) = point(&format!("ne{value}"));
+            assert!(sql.starts_with("(c IS NOT NULL AND NOT (c >= "), "{sql}");
+            assert_eq!(bound, 1, "{value}");
+            assert_eq!(point(&format!("le{value}")), ("c IS NOT NULL".into(), 0));
+            assert_eq!(point(&format!("gt{value}")), ("1 = 0".into(), 0));
+            assert_eq!(point(&format!("sa{value}")), ("1 = 0".into(), 0));
+        }
+        // An open Period still reaches past it.
+        let end = Some("e");
+        let mut binds = Vec::new();
+        let sql = date_pred("s", end, None, "gt9999-12-31", &mut binds).expect("compiles");
+        assert_eq!(sql, "(e IS NULL AND s IS NOT NULL)");
+        // The day before is an ordinary range.
+        assert_eq!(point("9999-12-30").1, 2);
+    }
 }
 
 #[cfg(test)]

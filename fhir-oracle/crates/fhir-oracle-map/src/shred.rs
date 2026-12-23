@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::error::ShredError;
-use crate::model::{Binding, Bound, BoundSet, Elem, ElemKind, Prim, ResourceMap};
+use crate::model::{Binding, Bound, BoundSet, Elem, ElemKind, Prim, PrimCol, ResourceMap};
 use crate::value::{LeafVal, ParsedRef, date_sort, datetime_sort, flatten, parse_reference};
 
 /// A typed SQL value; every variant carries the exact image sent to (and read
@@ -129,16 +129,17 @@ pub fn is_fhir_id(s: &str) -> bool {
 }
 
 /// Shred a resource being written: every check of `V9.1`, the id syntax of
-/// `db:R4.6` and the `required` bindings of `V9.4` apply.
+/// `db:R4.6`, the lexical rules of `V9.1a` and the `required` bindings of
+/// `V9.4` apply.
 pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
     shred_with(rm, v, true)
 }
 
 /// Shred a resource that is already stored, to move it into a new schema
 /// (`upgrade`). The checks that are enforced on write only, the id syntax
-/// (`db:R4.6a`) and the `required` bindings (`V9.4a`), are skipped, so a row
-/// written before they existed is carried rather than refused. Every other
-/// check still applies.
+/// (`db:R4.6a`), the lexical rules (`V9.1a`) and the `required` bindings
+/// (`V9.4a`), are skipped, so a row written before they existed is carried
+/// rather than refused. Every other check still applies.
 pub fn shred_stored(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
     shred_with(rm, v, false)
 }
@@ -558,6 +559,7 @@ impl<'a> Sh<'a> {
                     if let Some(v) = v {
                         let (val, sort) = prim_val(pc.prim, v, &epath)?;
                         self.check_code(elem.binding, v, &epath)?;
+                        self.check_lexical(pc, v, &epath)?;
                         self.put(table, ords, &pc.col, val);
                         if let (Some(sc), Some(sv)) = (&pc.sort, sort) {
                             self.put(table, ords, sc, sv);
@@ -711,6 +713,41 @@ impl<'a> Sh<'a> {
         Ok(())
     }
 
+    /// `V9.1a`: a written primitive must be in its type's lexical space, and an
+    /// `integer64` must be spelled as its column gives it back (`db:R4.2`).
+    /// The value is not echoed.
+    fn check_lexical(&self, pc: &PrimCol, v: &Value, path: &str) -> Result<(), ShredError> {
+        if !self.on_write {
+            return Ok(());
+        }
+        if pc.prim == Prim::Int64
+            && let Some(s) = v.as_str()
+            && !s.parse::<i64>().is_ok_and(|n| n.to_string() == s)
+        {
+            return Err(ShredError::at(
+                path,
+                "integer64 must have no leading zero, plus sign or negative zero (V9.1a)",
+            ));
+        }
+        let Some(kind) = pc.lexical else {
+            return Ok(());
+        };
+        let ok = match v {
+            Value::String(s) => kind.accepts(s),
+            // Its digits as written.
+            Value::Number(n) => kind.accepts(&n.to_string()),
+            _ => false,
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(ShredError::at(
+                path,
+                format!("not a valid {} (V9.1a)", kind.fhir_type()),
+            ))
+        }
+    }
+
     /// `V9.4`: a `code` primitive bound `required` must be in its set.
     /// The value is not echoed; the set's URL is named instead.
     fn check_code(
@@ -783,7 +820,7 @@ impl<'a> Sh<'a> {
     #[allow(clippy::too_many_arguments)]
     fn prim_array(
         &mut self,
-        pc: &crate::model::PrimCol,
+        pc: &PrimCol,
         binding: Option<Binding>,
         v: Option<&Value>,
         pext: Option<&Value>,
@@ -821,6 +858,7 @@ impl<'a> Sh<'a> {
             if !item.is_null() {
                 let (val, sort) = prim_val(pc.prim, item, epath)?;
                 self.check_code(binding, item, epath)?;
+                self.check_lexical(pc, item, epath)?;
                 self.put(t, &o, &pc.col, val);
                 if let (Some(sc), Some(sv)) = (&pc.sort, sort) {
                     self.put(t, &o, sc, sv);
@@ -966,7 +1004,7 @@ fn as_str<'v>(v: &'v Value, path: &str) -> Result<&'v str, ShredError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Adjuncts, ColTy, Column, Node, PrimCol, RefCols, Table, TableKind};
+    use crate::model::{Adjuncts, ColTy, Column, Lexical, Node, RefCols, Table, TableKind};
     use serde_json::json;
 
     fn prim_elem(json: &str, col: &str, prim: Prim, sort: Option<&str>) -> Elem {
@@ -982,6 +1020,7 @@ mod tests {
                 col: col.into(),
                 prim,
                 sort: sort.map(str::to_string),
+                lexical: None,
             }),
         }
     }
@@ -1046,6 +1085,7 @@ mod tests {
                 col: "v".into(),
                 prim: Prim::Date,
                 sort: Some("v_sort".into()),
+                lexical: None,
             }),
         };
         let grp_child = Node {
@@ -1309,6 +1349,81 @@ mod tests {
             let out = shred(&relaxed, &json!({"resourceType": "Thing", "id": good}))
                 .expect("an id inside R4.6 is accepted");
             assert_eq!(out.id.as_deref(), Some(good));
+        }
+    }
+
+    /// `V9.1a`: enforced on write, by path and without echoing the value, in a
+    /// single, a repeating and a choice element; skipped for a stored row.
+    #[test]
+    fn lexical_rules_are_enforced_on_write_only() {
+        let mut rm = without_required(&synthetic_rm());
+        for e in &mut rm.nodes[0].elems {
+            let set = |e: &mut Elem, kind| {
+                if let ElemKind::Prim(pc) = &mut e.kind {
+                    pc.lexical = Some(kind);
+                    pc.prim = if kind == Lexical::PositiveInt {
+                        Prim::Int
+                    } else {
+                        Prim::Str
+                    };
+                    pc.sort = None;
+                }
+            };
+            match e.json.as_str() {
+                "i" => set(e, Lexical::PositiveInt),
+                "tm" => set(e, Lexical::Time),
+                "tags" => set(e, Lexical::Code),
+                "val" => {
+                    if let ElemKind::Choice(vs) = &mut e.kind {
+                        set(&mut vs[0], Lexical::Uuid);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (path, bad, good) in [
+            ("i", json!(-5), json!(5)),
+            ("tm", json!("banana"), json!("10:00:00")),
+            ("tags", json!(["a", "banana "]), json!(["a", "b"])),
+            (
+                "valString",
+                json!("banana"),
+                json!("urn:uuid:c757873d-ec9a-4326-a141-556f43239520"),
+            ),
+        ] {
+            let held = json!({"resourceType": "Thing", path: bad});
+            match shred(&rm, &held) {
+                Err(ShredError::At { path: at, msg }) => {
+                    assert_eq!(at, path);
+                    assert!(msg.contains("(V9.1a)"), "{msg}");
+                    assert!(!msg.contains("banana") && !msg.contains("-5"), "{msg}");
+                }
+                other => panic!("{path} must be refused, got {other:?}"),
+            }
+            shred_stored(&rm, &held).expect("a stored row is carried");
+            shred(&rm, &json!({"resourceType": "Thing", path: good})).expect("a valid value");
+        }
+    }
+
+    /// F-211: a `bigint` returns "7" for "007", so a spelling the column would
+    /// lose is refused on write (`db:R4.2`).
+    #[test]
+    fn a_non_canonical_integer64_is_refused_on_write() {
+        let rm = without_required(&synthetic_rm());
+        let doc = |s: &str| json!({"resourceType": "Thing", "i64": s});
+        for bad in ["007", "+5", "-0", "-07"] {
+            let err = shred(&rm, &doc(bad)).expect_err(bad).to_string();
+            assert!(err.starts_with("i64: ") && err.contains("(V9.1a)"), "{err}");
+            shred_stored(&rm, &doc(bad)).expect("a stored row is carried");
+        }
+        for good in [
+            "0",
+            "7",
+            "-7",
+            "9223372036854775807",
+            "-9223372036854775808",
+        ] {
+            shred(&rm, &doc(good)).expect(good);
         }
     }
 

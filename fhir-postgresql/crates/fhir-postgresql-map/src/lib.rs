@@ -16,8 +16,8 @@ pub mod value;
 
 pub use error::ShredError;
 pub use model::{
-    ColTy, Column, Elem, ElemKind, Node, Prim, PrimCol, RefCols, RelMap, ResourceMap, Table,
-    TableKind,
+    ColTy, Column, Elem, ElemKind, Lexical, Node, Prim, PrimCol, RefCols, RelMap, ResourceMap,
+    Table, TableKind,
 };
 pub use reconstruct::{InRow, ReconIn, reconstruct};
 pub use shred::{DeepRow, ExtRow, Row, ShredOut, SqlVal, shred};

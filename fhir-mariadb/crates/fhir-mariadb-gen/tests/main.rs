@@ -7,6 +7,8 @@ mod adjuncts_in_ddl;
 mod assets_current;
 #[path = "main/corpus.rs"]
 mod corpus;
+#[path = "main/lexical_rules.rs"]
+mod lexical_rules;
 #[path = "main/min_cardinality.rs"]
 mod min_cardinality;
 #[path = "main/ords_bound.rs"]
