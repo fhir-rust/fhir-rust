@@ -532,7 +532,7 @@ async fn narrowing_a_bounded_path_refuses() {
 /// **every** variant, so both `multiple_birth_boolean` and
 /// `multiple_birth_integer` move, and the choice element is repointed at the
 /// new table.
-fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
+pub fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
     use fhir_oracle_map::model::{Table, TableKind};
     let mut m = full.clone();
     let rm = m.resources.get_mut("Patient").expect("Patient is mapped");

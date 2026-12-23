@@ -7,6 +7,8 @@
 //! integration surface — so this is a from-scratch implementation rather than
 //! a third-party one, and it is small enough to read in one sitting.
 
+use std::num::NonZeroU32;
+
 use bb8::ManageConnection;
 use mssql_driver::{Client, Config};
 use tokio::net::TcpStream;
@@ -14,6 +16,9 @@ use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 pub type Connection = Client<Compat<TcpStream>>;
 pub type Pool = bb8::Pool<ConnectionManager>;
+
+/// The most connections a pool opens unless the caller chooses.
+pub const DEFAULT_MAX_CONNECTIONS: NonZeroU32 = NonZeroU32::new(10).expect("10 is not zero");
 
 #[derive(Debug, Clone)]
 pub struct ConnectionManager {
@@ -89,11 +94,15 @@ fn install_tls_provider() {
 /// # Errors
 /// If the connection string does not parse, or the pool cannot establish its
 /// first connection.
-pub async fn connect_pool(ado: &str) -> Result<Pool, crate::StoreError> {
+pub async fn connect_pool(
+    ado: &str,
+    max_connections: NonZeroU32,
+) -> Result<Pool, crate::StoreError> {
     install_tls_provider();
     let config = Config::from_ado_string(ado)
         .map_err(|e| crate::StoreError::Other(format!("bad DSN: {e}")))?;
     let pool = bb8::Pool::builder()
+        .max_size(max_connections.get())
         .build(ConnectionManager::new(config))
         .await
         .map_err(|e| crate::StoreError::Pool(e.to_string()))?;

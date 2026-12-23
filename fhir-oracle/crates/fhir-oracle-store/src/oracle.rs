@@ -67,8 +67,9 @@
 //!   `BEGIN TRANSACTION`; a transaction is implicitly open from the first
 //!   DML statement on a connection and closed by `Connection::commit()` or
 //!   `Connection::rollback()`.
-//! - **Row locking is `SELECT … FOR UPDATE`**, Oracle's native syntax, unlike
-//!   the `WITH (UPDLOCK, ROWLOCK)` hint `fhir-mssql` needs.
+//! - **Writers on one resource id are serialised by `SELECT … FOR UPDATE`** on
+//!   its newest history row, then on its current row (`lock_id`): history is
+//!   still there when there is no current row.
 //! - **The erasure flag travels in `CLIENT_INFO`**
 //!   (`DBMS_APPLICATION_INFO.SET_CLIENT_INFO`), per `M14.29` — Oracle has no
 //!   session-variable or `SESSION_CONTEXT` equivalent reachable without a
@@ -100,6 +101,7 @@
 
 use std::sync::Arc;
 
+use fhir_oracle_map::fold::{FOLD_VERSION, fold, stale_fold_marker};
 use fhir_oracle_map::model::{ColTy, RelMap};
 use oracle::sql_type::{OracleType, ToSql};
 use oracle::{Connection, Row, SqlValue};
@@ -333,6 +335,130 @@ where
     Ok(Some(out))
 }
 
+/// Meta key: the `FOLD_VERSION` the stored folded values were written under
+/// (`L12a`).
+const FOLD_VERSION_KEY: &str = "fold_version";
+
+/// Meta key: present while an upgrade has recorded its map but not finished
+/// filling the folded columns (`L13`).
+const BACKFILL_PENDING_KEY: &str = "backfill_pending";
+
+/// What the stored folded values that need refolding contain, or `None` when
+/// they are current. No recorded version means version 1 (`L12a`).
+fn stale_marker(
+    conn: &Connection,
+    meta: &str,
+    schema: &str,
+) -> Result<Option<&'static str>, StoreError> {
+    let version = match read_meta_chunked(conn, meta, FOLD_VERSION_KEY)? {
+        None => 1,
+        Some(v) => v.parse().map_err(|_| {
+            StoreError::Other(format!("schema {schema}: fold_version is not a number"))
+        })?,
+    };
+    stale_fold_marker(version).map_err(|e| {
+        StoreError::Other(format!("schema {schema}: {e}; use a release that knows it"))
+    })
+}
+
+/// Every `(table, column)` this user has. An interrupted upgrade leaves the
+/// schema between two maps, so neither map says what exists (`M14.35`).
+fn installed_columns(
+    conn: &Connection,
+) -> Result<std::collections::HashSet<(String, String)>, StoreError> {
+    let rows = conn
+        .query("SELECT table_name, column_name FROM user_tab_columns", &[])
+        .map_err(db_err)?;
+    let mut out = std::collections::HashSet::new();
+    for row in rows {
+        let row = row.map_err(db_err)?;
+        out.insert((col(&row, 0, "table_name")?, col(&row, 1, "column_name")?));
+    }
+    Ok(out)
+}
+
+/// Refold in place every stored folded value containing `marker` (`L13`): the
+/// `_norm` columns and the folded bounded adjuncts, which
+/// [`OracleStore::backfill_norm`] does not cover. Returns how many values
+/// changed. Batches commit as they go; running it again finds what is left.
+fn refold_stale(conn: &Connection, map: &RelMap, marker: &str) -> Result<usize, StoreError> {
+    const BATCH: usize = 500;
+    let have = installed_columns(conn)?;
+    let mut total = 0usize;
+    for t in map.resources.values().flat_map(|rm| &rm.tables) {
+        let norms = t.norm_cols.iter().map(|(_, folded)| folded);
+        let bounded = t.adjunct_cols.iter().filter_map(|a| a.bounded.as_ref());
+        for name in norms.chain(bounded) {
+            if !have.contains(&(t.name.clone(), name.clone())) {
+                continue;
+            }
+            let (tq, c) = (qualified(&map.schema, &t.name), quote_ident(name));
+            let select = format!(
+                "SELECT ROWIDTOCHAR(ROWID), {c} FROM {tq} \
+                 WHERE INSTR({c}, :1) > 0 AND (:2 IS NULL OR ROWID > CHARTOROWID(:2)) \
+                 ORDER BY ROWID FETCH FIRST {BATCH} ROWS ONLY"
+            );
+            let update = format!("UPDATE {tq} SET {c} = :1 WHERE ROWID = CHARTOROWID(:2)");
+            let mut after: Option<String> = None;
+            loop {
+                let mut rows: Vec<(String, String)> = Vec::new();
+                for row in conn.query(&select, &[&marker, &after]).map_err(db_err)? {
+                    let row = row.map_err(db_err)?;
+                    rows.push((col(&row, 0, "rowid")?, col(&row, 1, "folded value")?));
+                }
+                for (rid, old) in &rows {
+                    conn.execute(&update, &[&fold(old), rid]).map_err(db_err)?;
+                }
+                conn.commit().map_err(db_err)?;
+                total += rows.len();
+                let Some((last, _)) = rows.pop() else { break };
+                after = Some(last);
+            }
+        }
+    }
+    Ok(total)
+}
+
+/// Lock one resource id against every other writer until the transaction ends
+/// (`H5.4`, `H5.4b`, `M14.42`), and return its chain tip.
+///
+/// The newest history row comes first, because it exists whether or not there
+/// is a current row: a create of a deleted id cannot commit in the middle of an
+/// erasure. While this waited, a newer version may have been written, so the
+/// row locked must still be the newest. The current row is locked second, for a
+/// re-shred, which locks only that (`O10.4d`). Every writer uses this order.
+///
+/// An id with neither has nothing to lock: racing first creates of it still
+/// meet on the primary key, and one is refused.
+fn lock_id(
+    conn: &Connection,
+    s: &str,
+    base: &str,
+    hist: &str,
+    id: &str,
+) -> Result<ChainTip, StoreError> {
+    let newest = format!("SELECT MAX(\"version_id\") FROM {hist} WHERE \"id\" = :1");
+    let tip = loop {
+        let tip = chain_tip(conn.query_row(
+            &format!(
+                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM {hist} \
+                 WHERE \"id\" = :1 AND \"version_id\" = ({newest}) FOR UPDATE"
+            ),
+            &[&id],
+        ))?;
+        // The tip holds the version after the one locked, 1 when there is none.
+        let row = conn.query_row(&newest, &[&id]).map_err(db_err)?;
+        if col_opt::<i64>(&row, 0, "version_id")?.is_none_or(|v| v < tip.0) {
+            break tip;
+        }
+    };
+    found(conn.query_row(
+        &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
+        &[&id],
+    ))?;
+    Ok(tip)
+}
+
 /// Wrap a statement so a rerun survives "already applied" (`M14.15`'s shape).
 ///
 /// Oracle has no transactional DDL: a failed `upgrade` leaves everything
@@ -424,17 +550,18 @@ impl OracleStore {
     /// are not wrapped the same way there. So a completed install is detected
     /// by its recorded checksum instead (`G2.5`): a second call with the same
     /// `checksum` does nothing and returns `0`, and a schema installed from a
-    /// different one is refused. Until 0.6.9 a second call failed whatever the
-    /// checksum (**F-166**).
+    /// different one is refused. So is one that is not
+    /// [`search_ready`](Self::search_ready): run [`upgrade`](Self::upgrade).
     ///
     /// # Errors
-    /// On the first statement that fails to apply, or a schema installed from
-    /// a different map.
+    /// On the first statement that fails to apply, a schema installed from
+    /// a different map, or one whose folded search columns are out of date.
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
         // G2.5: installing the same artifact again does nothing, and a schema
         // installed from another artifact is refused before any statement runs.
         if let Some(installed) = self.installed_checksum().await? {
             if installed == checksum {
+                self.search_ready().await?;
                 return Ok(0);
             }
             return Err(StoreError::Other(format!(
@@ -472,11 +599,50 @@ impl OracleStore {
                 ("checksum", checksum.as_str()),
                 ("fhir_version", map.fhir_version.as_str()),
                 ("map_asset", asset_hex.as_str()),
+                (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
             ] {
                 write_meta_chunked(&conn, &meta, k, v)?;
             }
             conn.commit().map_err(db_err)?;
             Ok(applied)
+        })
+        .await
+        .map_err(join_err)?
+    }
+
+    /// Whether string searches can be trusted (`L13`): the folded columns were
+    /// written by the fold this build searches with, and no backfill is left
+    /// unfinished. Otherwise resources would silently not be found.
+    ///
+    /// A server calls this before it serves a schema.
+    ///
+    /// # Errors
+    /// Names what is out of date and the remedy; also when the schema is not
+    /// installed, or on a database error.
+    pub async fn search_ready(&self) -> Result<(), StoreError> {
+        let schema = self.map.schema.clone();
+        if self.installed_checksum().await?.is_none() {
+            return Err(StoreError::Other(format!(
+                "schema {schema} is not installed; run `init`"
+            )));
+        }
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            let meta = qualified(&schema, "fhir_oracle_meta");
+            if stale_marker(&conn, &meta, &schema)?.is_some() {
+                return Err(StoreError::Other(format!(
+                    "schema {schema}: the folded search columns were written by an earlier \
+                     release and would miss names (L13); run `upgrade`"
+                )));
+            }
+            if read_meta_chunked(&conn, &meta, BACKFILL_PENDING_KEY)?.is_some() {
+                return Err(StoreError::Other(format!(
+                    "schema {schema}: an upgrade stopped before the folded search columns were \
+                     filled, so searches would miss resources (L13); run `upgrade` to finish it"
+                )));
+            }
+            Ok(())
         })
         .await
         .map_err(join_err)?
@@ -523,6 +689,11 @@ impl OracleStore {
     /// swallowed `ORA-00955`s; an upgrade is rare enough that simple and
     /// self-healing beats fast here.
     ///
+    /// Folded values written under an earlier fold are refolded, also when the
+    /// checksum is already the installed one (`L12a`, `L13`). Until the
+    /// backfill has finished [`search_ready`](Self::search_ready) refuses, and
+    /// running the upgrade again finishes it.
+    ///
     /// # Errors
     /// If the schema is not installed, predates upgrade support (no stored
     /// map asset), needs destructive changes without `allow_destructive`, a
@@ -565,8 +736,8 @@ impl OracleStore {
         let pool = self.pool.clone();
         let map = self.map.clone();
         let checksum = checksum.to_string();
-        let (additive, destructive, reshredded) =
-            tokio::task::spawn_blocking(move || -> Result<(usize, usize, usize), StoreError> {
+        let (additive, destructive, reshredded, refolded) = tokio::task::spawn_blocking(
+            move || -> Result<(usize, usize, usize, usize), StoreError> {
                 let conn = pool.get().map_err(db_err)?;
                 let meta = qualified(&map.schema, "fhir_oracle_meta");
 
@@ -586,6 +757,9 @@ impl OracleStore {
                         map.schema
                     )));
                 }
+                // Refuses a fold version this build does not know, before any
+                // change.
+                let stale = stale_marker(&conn, &meta, &map.schema)?;
                 let old_hex = read_meta_chunked(&conn, &meta, "map_asset")?;
                 let old_hex = old_hex.ok_or_else(|| {
                     StoreError::Other(
@@ -609,7 +783,12 @@ impl OracleStore {
                 // independent of the flag; an empty source proceeds. Checked
                 // before the destructive gate: "rerun with allow_destructive"
                 // is the wrong advice for a relocation.
-                let moved = old_map.moved_columns(&map);
+                // A source an interrupted upgrade already dropped was empty by
+                // then (step 3 checks every one first), so it has nothing to
+                // move, and asking it anything fails (`M14.35`).
+                let have = installed_columns(&conn)?;
+                let mut moved = old_map.moved_columns(&map);
+                moved.retain(|(t, c, _)| have.contains(&(t.clone(), c.clone())));
                 let mut data_bearing: Vec<String> = Vec::new();
                 for (t, col, nt) in &moved {
                     let has: i64 = conn
@@ -842,7 +1021,14 @@ impl OracleStore {
                 //     the meta write so a refusal leaves the old asset
                 //     recorded.
                 let converted = convert_path_columns(&conn, &map.schema, map.path_bound())?;
-                // 5. Record what is now installed.
+                // 5. Refold what an earlier fold left stale (L13), before the
+                //    fold version is recorded, so an interruption repeats it.
+                let refolded = match stale {
+                    Some(marker) => refold_stale(&conn, &map, marker)?,
+                    None => 0,
+                };
+                // 6. Record what is now installed, in one transaction, with
+                //    the backfill still to do.
                 let new_hex = hex_encode(
                     &map.to_gz_bytes()
                         .map_err(|e| StoreError::Other(e.to_string()))?,
@@ -851,16 +1037,33 @@ impl OracleStore {
                     ("checksum", checksum.as_str()),
                     ("fhir_version", map.fhir_version.as_str()),
                     ("map_asset", new_hex.as_str()),
+                    (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
+                    (BACKFILL_PENDING_KEY, "1"),
                 ] {
                     write_meta_chunked(&conn, &meta, k, v)?;
                 }
                 conn.commit().map_err(db_err)?;
-                Ok((n_add + converted, n_drop, reshredded))
-            })
-            .await
-            .map_err(join_err)??;
+                Ok((n_add + converted, n_drop, reshredded, refolded))
+            },
+        )
+        .await
+        .map_err(join_err)??;
 
-        let folded = self.backfill_norm().await?;
+        let folded = refolded + self.backfill_norm().await?;
+        // Only now: until here a rerun must know there is a backfill to finish.
+        let pool = self.pool.clone();
+        let meta = qualified(&self.map.schema, "fhir_oracle_meta");
+        tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+            let conn = pool.get().map_err(db_err)?;
+            conn.execute(
+                &format!("DELETE FROM {meta} WHERE \"key\" = :1"),
+                &[&BACKFILL_PENDING_KEY],
+            )
+            .map_err(db_err)?;
+            conn.commit().map_err(db_err)
+        })
+        .await
+        .map_err(join_err)??;
         Ok(crate::UpgradeReport {
             reshredded,
             additive,
@@ -1182,25 +1385,7 @@ fn put_in_tx(
     ts: &str,
     audit: &crate::Audit,
 ) -> Result<crate::PutOutcome, StoreError> {
-    // H5.4: serialise writers for this resource id before reading the chain
-    // tip. `FOR UPDATE` holds the row lock until commit/rollback, so a second
-    // writer for the same id blocks here rather than racing the tip read
-    // below. A create has no base row to lock; racing creates of the same id
-    // still resolve on the history table's primary key.
-    found(conn.query_row(
-        &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
-        &[&id],
-    ))?;
-
-    let prev_row = conn.query_row(
-        &format!(
-            "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM {hist} \
-             WHERE \"id\" = :1 AND \"version_id\" = \
-             (SELECT MAX(\"version_id\") FROM {hist} WHERE \"id\" = :1)"
-        ),
-        &[&id],
-    );
-    let (version_id, prev_256, prev_3): ChainTip = chain_tip(prev_row)?;
+    let (version_id, prev_256, prev_3) = lock_id(conn, s, base, hist, id)?;
 
     let existed = found(conn.query_row(
         &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
@@ -1262,6 +1447,7 @@ fn put_in_tx(
     Ok(crate::PutOutcome {
         id: id.to_string(),
         version_id,
+        last_updated: ts.to_string(),
         created: !existed,
     })
 }
@@ -1452,10 +1638,7 @@ fn delete_in_tx(
     id: &str,
     audit: &crate::Audit,
 ) -> Result<Option<i64>, StoreError> {
-    found(conn.query_row(
-        &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
-        &[&id],
-    ))?;
+    let (version_id, prev_256, prev_3) = lock_id(conn, s, base, hist, id)?;
     let existed = found(conn.query_row(
         &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
         &[&id],
@@ -1466,16 +1649,6 @@ fn delete_in_tx(
     }
     conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
         .map_err(db_err)?;
-
-    let prev_row = conn.query_row(
-        &format!(
-            "SELECT \"version_id\",\"row_hash\",\"row_hash_sha3\" FROM {hist} \
-             WHERE \"id\" = :1 AND \"version_id\" = \
-             (SELECT MAX(\"version_id\") FROM {hist} WHERE \"id\" = :1)"
-        ),
-        &[&id],
-    );
-    let (version_id, prev_256, prev_3): ChainTip = chain_tip(prev_row)?;
 
     let ts = utc_micros(std::time::SystemTime::now());
     let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
@@ -1536,7 +1709,8 @@ impl OracleStore {
         let keys = self.keys.clone();
         tokio::task::spawn_blocking(move || {
             let conn = pool.get().map_err(db_err)?;
-            verify_audit_in(&conn, &map, &keys)
+            let (breaks, _) = verify_audit_in(&conn, &map, &keys)?;
+            Ok(breaks)
         })
         .await
         .map_err(join_err)?
@@ -1637,19 +1811,20 @@ impl OracleStore {
     /// Counter-sign every history row under the current signing key (`M3.16d`),
     /// returning how many rows were signed.
     ///
-    /// Verification and counter-signing share one `SERIALIZABLE` transaction:
-    /// if any chain fails verification under this keyring, nothing is
-    /// counter-signed so forged history cannot be laundered into a new key's
-    /// authority. Counter-signatures are written to `fhir_oracle_countersign`
-    /// without touching historical `row_mac` tags.
+    /// Verification and counter-signing share one `SERIALIZABLE` transaction,
+    /// so the rows signed are exactly the rows verified. If any chain fails
+    /// verification, or `policy` does not accept the rows no held key vouches
+    /// for, nothing is counter-signed. Counter-signatures are written to
+    /// `fhir_oracle_countersign` without touching historical `row_mac` tags.
     ///
     /// # Errors
-    /// If no signing key is configured, if verification reports any break, or on
-    /// a database error.
+    /// If no signing key is configured, if verification reports any break, if
+    /// `policy` refuses (the error gives the counts), or on a database error.
     pub async fn resign_history(
         &self,
         audit: &crate::Audit,
         reason: &str,
+        policy: crate::chain::ResignPolicy,
     ) -> Result<u64, StoreError> {
         let Some(signing_key) = self.keys.signing().cloned() else {
             return Err(StoreError::Other("re-signing needs a signing key".into()));
@@ -1670,7 +1845,7 @@ impl OracleStore {
                 conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
                     .map_err(db_err)?;
                 let work: Result<u64, StoreError> = (|| {
-                    let breaks = verify_audit_in(&conn, &map, &keys)?;
+                    let (breaks, counts) = verify_audit_in(&conn, &map, &keys)?;
                     if !breaks.is_empty() {
                         return Err(StoreError::Other(format!(
                             "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
@@ -1683,6 +1858,9 @@ impl OracleStore {
                             breaks[0].detail
                         )));
                     }
+                    policy
+                        .permit(&counts)
+                        .map_err(|e| StoreError::Other(e.to_string()))?;
 
                     let mut total = 0u64;
                     for rm in map.resources.values() {
@@ -1785,6 +1963,9 @@ impl OracleStore {
     ///
     /// Never fatal: a checkpoint that cannot be taken must not stop the server
     /// serving, but must be loud enough to notice.
+    ///
+    /// It reads and verifies all of history. After an erasure the store logs
+    /// the witness alone.
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
             Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
@@ -1823,13 +2004,15 @@ impl OracleStore {
     }
 }
 
+/// The breaks found, and how many rows' tags got each verdict.
 fn verify_audit_in(
     conn: &oracle::Connection,
     map: &fhir_oracle_map::model::RelMap,
     keys: &crate::chain::KeyRing,
-) -> Result<Vec<crate::ChainBreak>, StoreError> {
+) -> Result<(Vec<crate::ChainBreak>, crate::chain::MacCounts), StoreError> {
     let s = quote_ident(&map.schema);
     let mut breaks = Vec::new();
+    let mut counts = crate::chain::MacCounts::default();
 
     let cs_table = qualified(&map.schema, "fhir_oracle_countersign");
     let mut countersigns: std::collections::HashMap<(String, String, i64), String> =
@@ -1915,10 +2098,11 @@ fn verify_audit_in(
                 },
                 &mut breaks,
             );
+            counts.record(&verdict);
             log_mac_warning(&rm.name, &id, version_id, verdict);
         }
     }
-    Ok(breaks)
+    Ok((breaks, counts))
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -1940,7 +2124,33 @@ fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain
 // ------------------------------------------------------------------- purge
 
 impl OracleStore {
+    /// Log the witness over the chain heads without verifying history, and say
+    /// that it was not verified (`M3.16c`).
+    async fn emit_witness(&self, reason: &str) {
+        match self.chain_witness().await {
+            Ok(witness) => tracing::info!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                fhir_version = %self.map.fhir_version,
+                keyed = self.keys.signing().is_some(),
+                %reason,
+                %witness,
+                "chain checkpoint: witness only, history not verified"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
+    }
+
     /// GDPR Art. 17: replace a resource's history with a tombstone.
+    ///
+    /// `existed` is also true for a resource already deleted, whose history was
+    /// still there to erase.
     ///
     /// # Errors
     /// If the resource type is unknown or on a database failure.
@@ -1972,14 +2182,15 @@ impl OracleStore {
             );
 
             let result = (|| -> Result<crate::PurgeReport, StoreError> {
-                let existed = match conn.query_row(
-                    &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
+                // H5.4b: no version can be written between here and the commit.
+                // The tip is captured before erasing, so the tombstone links to
+                // the terminated chain and advances `version_id`.
+                let (tomb_version, prev_hash, prev_sha3) = lock_id(&conn, &s, &base, &hist, &id)?;
+                let current = found(conn.query_row(
+                    &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
                     &[&id],
-                ) {
-                    Ok(_) => true,
-                    Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => false,
-                    Err(e) => return Err(db_err(e)),
-                };
+                ))?
+                .is_some();
 
                 // Counted before the delete, the same fix `fhir-mssql` needed
                 // live (its `ExecuteResult::total()` double-counted a nested
@@ -1997,35 +2208,13 @@ impl OracleStore {
                         .map_err(db_err)?,
                     "erased version count",
                 )?;
-                if !existed && versions_erased == 0 {
+                let existed = current || versions_erased > 0;
+                if !existed {
                     return Ok(crate::PurgeReport {
                         versions_erased: 0,
                         existed: false,
                     });
                 }
-
-                // Capture the chain tip before erasing so the tombstone links to
-                // the terminated chain and advances `version_id` monotonically.
-                let (tomb_version, prev_hash, prev_sha3) = match conn.query_row(
-                    &format!(
-                        "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" \
-                         FROM {hist} WHERE \"id\" = :1 ORDER BY \"version_id\" DESC \
-                         FETCH FIRST 1 ROWS ONLY"
-                    ),
-                    &[&id],
-                ) {
-                    Ok(row) => {
-                        let last_v: i64 = col(&row, 0, "version_id")?;
-                        let next_v = last_v.checked_add(1).ok_or_else(|| {
-                            StoreError::Unsupported("version_id overflow".to_string())
-                        })?;
-                        let h256: Option<Vec<u8>> = col_opt(&row, 1, "row_hash")?;
-                        let h3: Option<Vec<u8>> = col_opt(&row, 2, "row_hash_sha3")?;
-                        (next_v, h256, h3)
-                    }
-                    Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => (1, None, None),
-                    Err(e) => return Err(db_err(e)),
-                };
 
                 // The `M3.17` append-only trigger's escape hatch (`M14.29`):
                 // `CLIENT_INFO` is connection-scoped, not transaction-scoped,
@@ -2053,10 +2242,10 @@ impl OracleStore {
                 )
                 .map_err(db_err)?;
 
-                if existed {
-                    conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
-                        .map_err(db_err)?;
-                }
+                // M3.18: whatever was read above, no current row outlives an
+                // erasure.
+                conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
+                    .map_err(db_err)?;
 
                 let ts = utc_micros(std::time::SystemTime::now());
                 let pre = crate::chain::preimage(&id, tomb_version, &ts, "P", None, &audit.actor);
@@ -2127,8 +2316,10 @@ impl OracleStore {
         .await
         .map_err(join_err)??;
 
+        // M3.16c: a witness right after a sanctioned erasure. Not a full
+        // checkpoint: verifying all history for one erasure is out of proportion.
         if report.existed {
-            self.emit_checkpoint("after-purge").await;
+            self.emit_witness("after-purge").await;
         }
         Ok(report)
     }
@@ -2303,9 +2494,14 @@ impl OracleStore {
             let conn = pool.get().map_err(db_err)?;
             // M14.41: `NLS_SORT` follows the client's locale and governs
             // `ORDER BY` but not `>`, so a page cursor would disagree with
-            // the order it pages through.
-            conn.execute("ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY", &[])
-                .map_err(db_err)?;
+            // the order it pages through. The decimal separator `TO_NUMBER`
+            // reads follows the locale too (`M14.7a`).
+            conn.execute(
+                "ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY \
+                 NLS_NUMERIC_CHARACTERS = '.,'",
+                &[],
+            )
+            .map_err(db_err)?;
 
             // R4.5a: one snapshot for the count and the page, as in `get`
             // (`M14.19`). Read-only, so it cannot fail to serialize.

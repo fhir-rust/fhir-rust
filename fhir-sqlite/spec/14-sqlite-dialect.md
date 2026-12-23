@@ -239,6 +239,11 @@ hash chain (section 12).
   `BEFORE UPDATE` / `BEFORE DELETE` triggers using
   `SELECT RAISE(ABORT, '…')`, with the erasure escape conditioned on M14.21's
   flag table. plpgsql, `TG_OP`, and `current_setting` have no equivalents.
+- **M14.22a** A `BEFORE INSERT` trigger MUST refuse an insert that names an
+  existing history row, by `(id, version_id)` or by rowid. `INSERT OR REPLACE`
+  removes the old row without firing its `DELETE` trigger, unless the connection
+  has `recursive_triggers` on. SQLite has no `TRUNCATE` statement, and a
+  `DELETE` without a `WHERE` fires the `DELETE` trigger for every row.
 
 ## Driver and concurrency model
 
@@ -326,6 +331,42 @@ hash chain (section 12).
   resumable. Batching matters more here than on PostgreSQL: a SQLite writer
   holds the single write lock for the length of its transaction.
 
+- **M14.35** An upgrade MUST be judged by more than the map checksum (`L12`,
+  `L13`). The meta table records `fold_version` (absent means 1) and, from the
+  transaction that changes the schema until the backfill has ended,
+  `backfill_pending` = `1`. The same transaction refolds in place every `_norm`
+  value that an earlier fold wrote. `search_ready` MUST refuse, naming
+  `upgrade`, while the fold version is not current or a backfill is pending;
+  `init` MUST refuse with it when the checksum is equal; `upgrade` MUST NOT be
+  blocked by it. A fold version this build does not know is refused by all three.
+  Rerunning an interrupted `upgrade` finishes it.
+
+## Erasure
+
+- **M14.36** `secure_delete` MUST be `ON` for the main and the attached
+  database, and `purge` MUST empty the write-ahead log
+  (`wal_checkpoint(TRUNCATE)`) after it commits (`M3.18`). Otherwise SQLite only
+  marks the space free, and the erased content stays readable in the files. When
+  another handle holds the log for longer than `busy_timeout`, the erasure stands
+  and a warning is logged; purging the same resource again finishes it.
+
+  Space that was freed before a release with this requirement keeps its old
+  content, so an existing file needs one `VACUUM`. Copies of the file, and the
+  blocks a file system or a drive has remapped, are out of the engine's reach.
+
+## Indexes
+
+- **M14.37** *(amends `P6.4`'s `(system, code)` order)* Token indexes MUST lead
+  with the code: `(code, system)`. A search for a bare code is common, and an
+  index that leads with the system cannot serve it. A search for a system alone
+  (`identifier=http://example.org/mrn|`) then scans the child table. Each base
+  table MUST have an index on `last_updated`, and each history table one on
+  `(last_updated, version_id)`, from which a history page is chosen before any
+  body is read. `upgrade` MUST compare indexes with the catalogue, not with the
+  installed map, because they can change while the map does not. A search with
+  `_lastUpdated` and no `_sort` orders by `+id`, so that the engine takes the
+  `last_updated` index rather than reading every row in id order.
+
 ## X15.6 dialect checklist
 
 1. **Engine floor (`S1.4`):** SQLite 3.35.0+ (bundled statically via `rusqlite`'s
@@ -349,9 +390,10 @@ hash chain (section 12).
    repeatable snapshot reads (`M14.20`).
 7. **Write serialization (`H5.4`):** `BEGIN IMMEDIATE` acquired before reading
    existing versions or conditional criteria (`M14.19`, `M14.19a`).
-8. **Append-only enforcement (`M3.17`):** Per-table `BEFORE UPDATE` and
-   `BEFORE DELETE` triggers raising `ABORT`, bypassed only by a connection-local
-   temp erasure flag table (`M14.21`, `M14.22`).
+8. **Append-only enforcement (`M3.17`):** Per-table `BEFORE UPDATE`,
+   `BEFORE DELETE` and `BEFORE INSERT` (replacement) triggers raising `ABORT`.
+   Only the `DELETE` trigger can be bypassed, by a row in the
+   `fhir_sqlite_erasure` table of the same database (`M14.22`, `M14.22a`).
 9. **Index limits (`P6.4a`):** None — `TEXT` indexes directly (`M14.18`
    unneeded; `TEXT_ADJUNCTS = false`, `U9`).
 10. **Paging and placeholders:** `LIMIT ? OFFSET ?` (plus keyset cursor on

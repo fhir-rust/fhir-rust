@@ -32,14 +32,23 @@ Live-verified: `VERIFY_IDENTITY` rejects a self-signed certificate against a
 real MySQL 8.4 server (`ssl_live.rs`), and `O10.7` defaults to the verifying
 mode rather than requiring an operator to opt into it.
 
+## Statement time limit
+
+Every session ends a statement that runs past 30 seconds (`M14.39`). Set
+`FHIR_MYSQL_STATEMENT_TIMEOUT_MS` to another number of milliseconds, or pass one
+to `MySqlStore::connect_with_timeout`; zero and anything that is not a number
+are refused at connect. MySQL applies it to `SELECT`
+statements only; a write is bounded by `innodb_lock_wait_timeout`. Installing, upgrading,
+backfilling, verifying and re-signing run without the limit.
+
 ## Install and upgrade
 
 `store.init(checksum)` installs the generated schema — every `CREATE TABLE`,
 index, and trigger statement, applied one at a time — and records the map
 checksum, the FHIR® version, and the **map asset itself** (gzipped, hex-coded,
 `LONGTEXT` — a `TEXT` column silently truncates a ~2.4 MB R5 asset, `M14.34`)
-in `fhir_mysql_meta`. Re-running against an already-installed schema is
-refused. Unlike `fhir-postgresql`, there is **no staged install and no atomic
+in `fhir_mysql_meta`. Re-running with the same checksum does nothing; with
+another it is refused. Unlike `fhir-postgresql`, there is **no staged install and no atomic
 rename**: MySQL's DDL commits implicitly, so there is nothing to roll back.
 If a statement fails partway through, `init` reports exactly how many
 statements had already been applied, because an operator cleaning up needs to
@@ -75,6 +84,14 @@ simply calling `upgrade` again.
 let report = store.upgrade("r5-2026-09", false).await?;
 println!("{} additive, {} folded", report.additive, report.folded);
 ```
+
+An upgrade that stopped part-way is finished by calling `upgrade` again: it
+plans against the live catalogue, so nothing already done is repeated
+(`M14.38`). Until it has finished, `store.search_ready()` and `init` refuse the
+schema, because string searches would miss rows. They refuse in the same way when
+the stored search values came from an older fold; `upgrade` refolds those even
+if the checksum has not changed. Stop every process running an older build before
+you upgrade, since it would go on storing values folded the old way.
 
 `store.drop_schema()` issues one `DROP SCHEMA IF EXISTS` — not chunked, since
 MySQL's own DDL already has no cross-table transaction to protect.

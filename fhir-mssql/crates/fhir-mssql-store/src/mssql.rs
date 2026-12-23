@@ -11,14 +11,14 @@
 //! # What is implemented, and what is not
 //!
 //! Implemented and verified against a live `azure-sql-edge` container:
-//! `connect`, `init`, `put`, `get`, `delete`, `history`, `vread`,
-//! `verify_audit`, `purge`, `log_access`, `search`/`search_full`/`search_page`
+//! `connect`, `init`, `upgrade`, `backfill_norm`, `search_ready`, `put`, `get`,
+//! `delete`, `history`, `vread`, `verify_audit`, `chain_witness`,
+//! `resign_history`, `purge`, `log_access`, `search`/`search_full`/`search_page`
 //! (query construction lives in [`crate::mssql_search`]), plus the test/dev
 //! utilities `with_chain_keys`, `log_access_batch`, `table_count`,
 //! `trigger_count`, `exec_raw`.
 //!
-//! **Not implemented:** `conditional_create_audited`, `put_audited`,
-//! `upgrade` (schema migration from a pre-adjunct install), `backfill_norm`.
+//! **Not implemented:** `conditional_create_audited`, `put_audited`.
 //! A method absent here is a method this store does not have — there is no
 //! stub that panics or returns `Unsupported` standing in for it, because a
 //! stub is exactly the kind of thing that gets mistaken for coverage
@@ -30,24 +30,25 @@
 //!   has neither; [`crate::pool`] supplies a pool, and transactions here are
 //!   plain `BEGIN TRANSACTION` / `COMMIT TRANSACTION` / `ROLLBACK TRANSACTION`
 //!   statements rather than a typed `Transaction` handle.
-//! - **Row locking is `WITH (UPDLOCK, ROWLOCK)`**, not `FOR UPDATE`. Same
-//!   purpose as the MySQL store's lock (`H5.4`): serialise writers on one
-//!   resource id so a chain tip read and the row it is based on cannot
-//!   interleave with another writer's commit.
+//! - **Writers on one resource id are serialised by `sp_getapplock`**
+//!   (`H5.4`, `H5.4b`, `M14.26`), which also covers an id with no current row,
+//!   so a chain tip read and the row based on it cannot interleave with another
+//!   writer's commit. `WITH (UPDLOCK, ROWLOCK)` on the current row additionally
+//!   excludes a re-shred.
 //! - **`Ext`/`Deep` carry a hash surrogate key** (`M14.12`), for the same
 //!   reason as MySQL: their natural key includes `NVARCHAR(MAX)`, which
 //!   cannot be part of an index key on this engine.
-//! - **Adjunct columns** (`U1`–`U10`) exist in the schema (`M3.6a`/`M3.6b`) but
-//!   [`crate::mssql_search`] does not query them — they are not wired into
-//!   `TargetKind` at all, on any port, so a `Token` comparison against a
-//!   `Text` column is correct and unindexed rather than broken (`M14.16`).
+//! - **Adjunct columns** (`U1`–`U10`) carry the indexes that the
+//!   `NVARCHAR(MAX)` source columns cannot (`M14.16`).
 
 use std::sync::Arc;
 
+use fhir_mssql_map::fold::{FOLD_VERSION, fold, stale_fold_marker};
 use fhir_mssql_map::model::{ColTy, RelMap};
 use mssql_driver::{ColumnData, FromSql, Row};
 
 use crate::StoreError;
+use crate::mssql_search::{fit_key, folded_key};
 use crate::pool::{self, Pool};
 
 /// A history row's chain tip: `(version_id, sha256 link, sha3 link)`.
@@ -197,6 +198,149 @@ async fn apply_stmts(conn: &mut pool::Connection, stmts: &[String]) -> Result<()
     Ok(())
 }
 
+/// The table and column of an `ALTER TABLE [s].[t] DROP COLUMN [name]`.
+fn dropped_column_of(stmt: &str) -> Option<(&str, &str)> {
+    let (head, col) = stmt.split_once("] DROP COLUMN [")?;
+    Some((head.rsplit_once(".[")?.1, col.strip_suffix(']')?))
+}
+
+/// Drop the indexes that use a column about to be dropped: SQL Server refuses
+/// `DROP COLUMN` while one does (error 5074). Run before the additive
+/// statements, so that an index the new map redefines can take the name.
+async fn drop_dependent_indexes(
+    conn: &mut pool::Connection,
+    schema: &str,
+    destructive: &[String],
+) -> Result<(), StoreError> {
+    for (table, column) in destructive.iter().filter_map(|s| dropped_column_of(s)) {
+        let rows = conn
+            .query(
+                "SELECT DISTINCT i.name FROM sys.indexes i \
+                 JOIN sys.index_columns ic \
+                   ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+                 JOIN sys.columns c \
+                   ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+                 JOIN sys.tables t ON t.object_id = i.object_id \
+                 JOIN sys.schemas s ON s.schema_id = t.schema_id \
+                 WHERE s.name = @P1 AND t.name = @P2 AND c.name = @P3 \
+                   AND i.is_primary_key = 0 AND i.is_unique_constraint = 0",
+                &[&schema, &table, &column],
+            )
+            .await
+            .map_err(db_err)?
+            .into_first_result()
+            .await
+            .map_err(db_err)?;
+        let drops = rows
+            .iter()
+            .map(|r| {
+                Ok(format!(
+                    "DROP INDEX {} ON {}",
+                    quote_ident(col::<&str>(r, 0, "index name")?),
+                    qualified(schema, table)
+                ))
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        apply_stmts(conn, &drops).await?;
+    }
+    Ok(())
+}
+
+/// Meta key: the `FOLD_VERSION` the stored folded values were written under
+/// (`L12a`).
+const FOLD_VERSION_KEY: &str = "fold_version";
+
+/// Meta key: present while an upgrade has recorded its map but not finished
+/// filling the folded columns (`L13`).
+const BACKFILL_PENDING_KEY: &str = "backfill_pending";
+
+/// Record these meta values in one statement, so all of them are stored or none.
+async fn write_meta(
+    conn: &mut pool::Connection,
+    meta: &str,
+    values: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let mut rows = Vec::with_capacity(values.len());
+    let mut params: Vec<&dyn mssql_driver::ToSql> = Vec::new();
+    for (k, v) in values {
+        params.push(k);
+        let key = params.len();
+        params.push(v);
+        rows.push(format!("(@P{key}, @P{})", params.len()));
+    }
+    conn.execute(
+        format!(
+            "MERGE {meta} AS tgt USING (VALUES {}) AS src(k, v) ON tgt.[key] = src.k \
+             WHEN MATCHED THEN UPDATE SET [value] = src.v \
+             WHEN NOT MATCHED THEN INSERT ([key], [value]) VALUES (src.k, src.v);",
+            rows.join(", ")
+        ),
+        &params,
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+async fn read_meta(
+    conn: &mut pool::Connection,
+    meta: &str,
+    key: &str,
+) -> Result<Option<String>, StoreError> {
+    let row = conn
+        .query(
+            format!("SELECT [value] FROM {meta} WHERE [key] = @P1"),
+            &[&key],
+        )
+        .await
+        .map_err(db_err)?
+        .into_row()
+        .await
+        .map_err(db_err)?;
+    row.map(|r| Ok(col::<&str>(&r, 0, "value")?.to_string()))
+        .transpose()
+}
+
+/// Hold the writer lock for one resource id until the transaction ends
+/// (`H5.4`, `H5.4b`, `M14.26`).
+///
+/// A lock on the current row cannot do this alone: an id with no current row
+/// has nothing to lock, so a create could commit in the middle of a delete or
+/// an erasure. The name is a digest because it is limited to 255 characters,
+/// and because lock names are visible to other sessions.
+async fn lock_id(
+    conn: &mut pool::Connection,
+    s: &str,
+    base: &str,
+    id: &str,
+) -> Result<(), StoreError> {
+    let name = format!(
+        "fhir:{}",
+        hex_encode(&fhir_mssql_map::fold::digest(&format!("{s}.{base}/{id}")))
+    );
+    let row = conn
+        .query(
+            "DECLARE @r INT; \
+             EXEC @r = sp_getapplock @Resource = @P1, @LockMode = N'Exclusive', \
+                  @LockOwner = N'Transaction', @LockTimeout = -1; \
+             SELECT @r",
+            &[&name.as_str()],
+        )
+        .await
+        .map_err(db_err)?
+        .into_row()
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| StoreError::Other("sp_getapplock returned no row".into()))?;
+    let granted: i32 = col(&row, 0, "sp_getapplock result")?;
+    if granted < 0 {
+        return Err(StoreError::Other(format!(
+            "the writer lock for a resource was not granted (sp_getapplock: {granted})"
+        )));
+    }
+    Ok(())
+}
+
 /// A pool bound to one relational map.
 #[derive(Debug)]
 pub struct MsSqlStore {
@@ -229,7 +373,20 @@ impl MsSqlStore {
     /// # Errors
     /// If the DSN is malformed or the server cannot be reached.
     pub async fn connect(dsn: &str, map: Arc<RelMap>) -> Result<Self, StoreError> {
-        let pool = pool::connect_pool(dsn).await?;
+        Self::connect_with_max(dsn, map, pool::DEFAULT_MAX_CONNECTIONS).await
+    }
+
+    /// [`connect`](Self::connect), with the most connections the pool opens.
+    /// Every operation completes with one.
+    ///
+    /// # Errors
+    /// As [`connect`](Self::connect).
+    pub async fn connect_with_max(
+        dsn: &str,
+        map: Arc<RelMap>,
+        max_connections: std::num::NonZeroU32,
+    ) -> Result<Self, StoreError> {
+        let pool = pool::connect_pool(dsn, max_connections).await?;
         Ok(Self {
             pool,
             map,
@@ -261,28 +418,27 @@ impl MsSqlStore {
 
     /// Apply the generated DDL for this store's map, idempotently.
     ///
-    /// T-SQL has no transactional DDL: a `CREATE TABLE` commits immediately,
-    /// so a failed install can leave a partial schema behind (`M14.x`, same
-    /// regression as the MySQL/MariaDB ports' non-atomic install). This
-    /// reports how far it got rather than pretending atomicity it does not
-    /// have.
+    /// The install is not one transaction: each statement commits on its own,
+    /// so a failed install can leave a partial schema behind. The error reports
+    /// how far it got.
     ///
     /// `checksum` is recorded so a later run can tell "already installed this
     /// exact map" from "installed a different one".
     ///
     /// A second call with the same `checksum` does nothing and returns `0`, and
-    /// a schema installed from a different one is refused (`G2.5`). Until
-    /// 0.6.11 a second call failed on the DDL's own `CREATE TABLE` whatever the
-    /// checksum (**F-166**).
+    /// a schema installed from a different one is refused (`G2.5`). So is one
+    /// that is not [`search_ready`](Self::search_ready): run
+    /// [`upgrade`](Self::upgrade).
     ///
     /// # Errors
-    /// On the first statement that fails to apply, or a schema installed from
-    /// a different map.
+    /// On the first statement that fails to apply, a schema installed from
+    /// a different map, or one whose folded search columns are out of date.
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
         // G2.5: installing the same artifact again does nothing, and a schema
         // installed from another artifact is refused before any statement runs.
         if let Some(installed) = self.installed_checksum().await? {
             if installed == checksum {
+                self.search_ready().await?;
                 return Ok(0);
             }
             return Err(StoreError::Other(format!(
@@ -324,24 +480,74 @@ impl MsSqlStore {
                 .to_gz_bytes()
                 .map_err(|e| StoreError::Other(e.to_string()))?,
         );
-        for (k, v) in [
-            ("checksum", checksum),
-            ("fhir_version", self.map.fhir_version.as_str()),
-            ("map_asset", asset_hex.as_str()),
-        ] {
-            conn.execute(
-                format!(
-                    "MERGE {meta} AS tgt USING (SELECT @P1 AS k, @P2 AS v) AS src ON tgt.[key] = src.k \
-                     WHEN MATCHED THEN UPDATE SET [value] = src.v \
-                     WHEN NOT MATCHED THEN INSERT ([key], [value]) VALUES (src.k, src.v);"
-                ),
-                &[&k, &v],
-            )
-            .await
-            .map_err(db_err)?;
-        }
+        write_meta(
+            &mut conn,
+            &meta,
+            &[
+                ("checksum", checksum),
+                ("fhir_version", self.map.fhir_version.as_str()),
+                ("map_asset", asset_hex.as_str()),
+                (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
+            ],
+        )
+        .await?;
 
         Ok(applied)
+    }
+
+    /// Whether string searches can be trusted (`L13`): the folded columns were
+    /// written by the fold this build searches with, and no backfill is left
+    /// unfinished. Otherwise resources would silently not be found.
+    ///
+    /// A server calls this before it serves a schema.
+    ///
+    /// # Errors
+    /// Names what is out of date and the remedy; also when the schema is not
+    /// installed, or on a database error.
+    pub async fn search_ready(&self) -> Result<(), StoreError> {
+        let schema = &self.map.schema;
+        if self.installed_checksum().await?.is_none() {
+            return Err(StoreError::Other(format!(
+                "schema {schema} is not installed; run `init`"
+            )));
+        }
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let meta = qualified(schema, "fhir_mssql_meta");
+        if self.stale_marker(&mut conn, &meta).await?.is_some() {
+            return Err(StoreError::Other(format!(
+                "schema {schema}: the folded search columns were written by an earlier \
+                 release and would miss names (L13); run `upgrade`"
+            )));
+        }
+        if read_meta(&mut conn, &meta, BACKFILL_PENDING_KEY)
+            .await?
+            .is_some()
+        {
+            return Err(StoreError::Other(format!(
+                "schema {schema}: an upgrade stopped before the folded search columns were \
+                 filled, so searches would miss resources (L13); run `upgrade` to finish it"
+            )));
+        }
+        Ok(())
+    }
+
+    /// What the stored folded values that need refolding contain, or `None`
+    /// when they are current. No recorded version means version 1 (`L12a`).
+    async fn stale_marker(
+        &self,
+        conn: &mut pool::Connection,
+        meta: &str,
+    ) -> Result<Option<&'static str>, StoreError> {
+        let schema = &self.map.schema;
+        let version = match read_meta(conn, meta, FOLD_VERSION_KEY).await? {
+            None => 1,
+            Some(v) => v.parse().map_err(|_| {
+                StoreError::Other(format!("schema {schema}: fold_version is not a number"))
+            })?,
+        };
+        stale_fold_marker(version).map_err(|e| {
+            StoreError::Other(format!("schema {schema}: {e}; use a release that knows it"))
+        })
     }
 
     /// The checksum recorded by the last successful `init`, if any.
@@ -366,20 +572,7 @@ impl MsSqlStore {
         if col_opt::<i32>(&present, 0, "object_id")?.is_none() {
             return Ok(None);
         }
-        let row = conn
-            .query(
-                format!("SELECT [value] FROM {meta} WHERE [key] = @P1"),
-                &[&"checksum"],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?;
-        match row {
-            Some(r) => Ok(col_opt::<&str>(&r, 0, "value")?.map(str::to_string)),
-            None => Ok(None),
-        }
+        read_meta(&mut conn, &meta, "checksum").await
     }
 
     /// Drop every object in this store's schema. Test/dev convenience, not
@@ -426,7 +619,12 @@ impl MsSqlStore {
     /// merely reported. [`Self::backfill_norm`] runs afterward, **outside**
     /// this transaction and in its own bounded batches: it is a bulk write
     /// over data, not schema DDL, and there is no reason to hold schema locks
-    /// for however long it takes.
+    /// for however long it takes. Until it has finished
+    /// [`search_ready`](Self::search_ready) refuses, and running the upgrade
+    /// again finishes it.
+    ///
+    /// Folded values written under an earlier fold are refolded, also when the
+    /// checksum is already the installed one (`L12a`, `L13`).
     ///
     /// # Errors
     /// If the schema is not installed; if it predates `map_asset` being
@@ -497,17 +695,9 @@ impl MsSqlStore {
             )));
         }
 
-        let old_hex: Option<String> = conn
-            .query(
-                format!("SELECT [value] FROM {meta} WHERE [key] = @P1"),
-                &[&"map_asset"],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?
-            .and_then(|r| r.get::<&str, _>(0).map(str::to_string));
+        // Refuses a fold version this build does not know, before any change.
+        let stale = self.stale_marker(&mut conn, &meta).await?;
+        let old_hex = read_meta(&mut conn, &meta, "map_asset").await?;
         let old_hex = old_hex.ok_or_else(|| {
             StoreError::Other(
                 "installed schema predates upgrade support (no stored map asset); \
@@ -583,10 +773,11 @@ impl MsSqlStore {
                 &destructive,
                 &old_map,
                 &moved,
+                stale,
                 opts,
             )
             .await;
-        let (converted, reshredded) = match result {
+        let (converted, reshredded, refolded) = match result {
             Ok(n) => {
                 conn.simple_query("COMMIT TRANSACTION")
                     .await
@@ -602,7 +793,15 @@ impl MsSqlStore {
         };
         drop(conn);
 
-        let folded = self.backfill_norm().await?;
+        let folded = refolded + self.backfill_norm().await?;
+        // Only now: until here a rerun must know there is a backfill to finish.
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        conn.execute(
+            format!("DELETE FROM {meta} WHERE [key] = @P1"),
+            &[&BACKFILL_PENDING_KEY],
+        )
+        .await
+        .map_err(db_err)?;
         Ok(crate::UpgradeReport {
             reshredded,
             additive: n_add + converted,
@@ -614,7 +813,8 @@ impl MsSqlStore {
     /// The body of [`Self::upgrade`] that runs inside its transaction:
     /// applies the additive diff, reconciles the schema-wide objects and
     /// audit-envelope columns the per-resource diff cannot see, applies the
-    /// destructive diff, and records the new checksum/version/asset.
+    /// destructive diff, refolds stale search values, and records the new
+    /// checksum, version, asset and fold version with the backfill pending.
     #[allow(clippy::too_many_arguments)]
     async fn upgrade_in_tx(
         &self,
@@ -626,8 +826,10 @@ impl MsSqlStore {
         destructive: &[String],
         old_map: &RelMap,
         moved: &[(String, String, String)],
+        stale: Option<&str>,
         opts: crate::UpgradeOpts,
-    ) -> Result<(usize, usize), StoreError> {
+    ) -> Result<(usize, usize, usize), StoreError> {
+        drop_dependent_indexes(conn, schema_name, destructive).await?;
         apply_stmts(conn, adds).await?;
 
         // Reconciliation: objects the per-resource diff cannot see. Computed
@@ -861,19 +1063,105 @@ impl MsSqlStore {
                 .to_gz_bytes()
                 .map_err(|e| StoreError::Other(e.to_string()))?,
         );
-        for (k, v) in [
-            ("checksum", checksum),
-            ("fhir_version", self.map.fhir_version.as_str()),
-            ("map_asset", new_hex.as_str()),
-        ] {
-            conn.execute(
-                format!("UPDATE {meta} SET [value] = @P1 WHERE [key] = @P2"),
-                &[&v, &k],
+        let refolded = match stale {
+            Some(marker) => self.refold_stale(conn, schema_name, marker).await?,
+            None => 0,
+        };
+        write_meta(
+            conn,
+            meta,
+            &[
+                ("checksum", checksum),
+                ("fhir_version", self.map.fhir_version.as_str()),
+                ("map_asset", new_hex.as_str()),
+                (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
+                (BACKFILL_PENDING_KEY, "1"),
+            ],
+        )
+        .await?;
+        Ok((converted, reshredded, refolded))
+    }
+
+    /// Refold in place every stored folded value containing `marker`
+    /// (`L13`): the `_norm` columns and the folded bounded adjuncts, which
+    /// [`Self::backfill_norm`] does not cover. Returns how many distinct values
+    /// changed.
+    async fn refold_stale(
+        &self,
+        conn: &mut pool::Connection,
+        schema_name: &str,
+        marker: &str,
+    ) -> Result<usize, StoreError> {
+        let rows = conn
+            .query(
+                "SELECT t.name, c.name FROM sys.columns c \
+                 JOIN sys.tables t ON t.object_id = c.object_id \
+                 JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE s.name = @P1",
+                &[&schema_name],
             )
             .await
+            .map_err(db_err)?
+            .into_first_result()
+            .await
             .map_err(db_err)?;
+        let mut have = std::collections::HashSet::new();
+        for r in &rows {
+            have.insert((
+                col::<&str>(r, 0, "table name")?,
+                col::<&str>(r, 1, "column name")?,
+            ));
         }
-        Ok((converted, reshredded))
+        let mut total = 0usize;
+        for t in self.map.resources.values().flat_map(|rm| &rm.tables) {
+            let norms = t.norm_cols.iter().map(|(_, folded)| folded);
+            let bounded = t.adjunct_cols.iter().filter_map(|a| a.bounded.as_ref());
+            for name in norms.chain(bounded) {
+                if !have.contains(&(t.name.as_str(), name.as_str())) {
+                    continue;
+                }
+                let (tq, c) = (qualified(schema_name, &t.name), quote_ident(name));
+                // Lengths too: `=` and `DISTINCT` ignore trailing spaces, so
+                // the values one pass leaves are found by the next.
+                let update = format!(
+                    "UPDATE {tq} SET {c} = @P1 \
+                     WHERE {c} = @P2 AND DATALENGTH({c}) = DATALENGTH(@P2)"
+                );
+                loop {
+                    let rows = conn
+                        .query(
+                            format!(
+                                "SELECT DISTINCT TOP (1000) {c} FROM {tq} \
+                                 WHERE CHARINDEX(@P1, {c}) > 0"
+                            ),
+                            &[&marker],
+                        )
+                        .await
+                        .map_err(db_err)?
+                        .into_first_result()
+                        .await
+                        .map_err(db_err)?;
+                    if rows.is_empty() {
+                        break;
+                    }
+                    for r in &rows {
+                        let old: &str = col(r, 0, "folded value")?;
+                        let new = fold(old);
+                        if new.contains(marker) {
+                            return Err(StoreError::Other(format!(
+                                "refolding [{}].[{name}] left a stale value; the transaction \
+                                 is rolled back",
+                                t.name
+                            )));
+                        }
+                        conn.execute(update.as_str(), &[&new.as_str(), &old])
+                            .await
+                            .map_err(db_err)?;
+                    }
+                    total += rows.len();
+                }
+            }
+        }
+        Ok(total)
     }
 
     /// `M14.37` (**F-47** step 4): bring every installed `[path]` column to
@@ -1218,7 +1506,7 @@ impl MsSqlStore {
                     "UPDATE {s}.{table} SET {dst_c} = @P1 WHERE {src_c} = @P2 AND {dst_c} IS NULL"
                 );
                 for v in &vals {
-                    let folded = fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS);
+                    let (folded, _) = folded_key(v);
                     conn.execute(sql.as_str(), &[&folded.as_str(), &v.as_str()])
                         .await
                         .map_err(db_err)?;
@@ -1318,10 +1606,9 @@ impl MsSqlStore {
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
         // H5.4: serialise writers for this resource id before reading the
-        // chain tip. `WITH (UPDLOCK, ROWLOCK)` holds the lock until commit, so
-        // a second writer for the same id blocks here rather than racing the
-        // tip read below. A create has no base row to lock; racing creates of
-        // the same id still resolve on the history table's primary key.
+        // chain tip, held until commit. The row lock is for a re-shred, which
+        // locks rows (O10.4d).
+        lock_id(conn, s, base, id).await?;
         let _lock: Option<Row> = conn
             .query(
                 format!(
@@ -1422,6 +1709,7 @@ impl MsSqlStore {
         Ok(crate::PutOutcome {
             id: id.to_string(),
             version_id,
+            last_updated: ts.to_string(),
             created: !existed,
         })
     }
@@ -1812,6 +2100,7 @@ impl MsSqlStore {
         ts: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
+        lock_id(conn, s, base, id).await?;
         let present = conn
             .query(
                 format!("SELECT 1 FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
@@ -1912,17 +2201,20 @@ impl MsSqlStore {
     /// On a database failure.
     pub async fn verify_audit(&self) -> Result<Vec<crate::ChainBreak>, StoreError> {
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        Self::verify_audit_in(&mut conn, &self.map, &self.keys).await
+        let (breaks, _) = Self::verify_audit_in(&mut conn, &self.map, &self.keys).await?;
+        Ok(breaks)
     }
 
+    /// The breaks found, and how many rows' tags got each verdict.
     async fn verify_audit_in(
         conn: &mut pool::Connection,
         map: &fhir_mssql_map::model::RelMap,
         keys: &crate::chain::KeyRing,
-    ) -> Result<Vec<crate::ChainBreak>, StoreError> {
+    ) -> Result<(Vec<crate::ChainBreak>, crate::chain::MacCounts), StoreError> {
         use fhir_mssql_map::model::TableKind;
         let s = quote_ident(&map.schema);
         let mut breaks = Vec::new();
+        let mut counts = crate::chain::MacCounts::default();
 
         // Counter-signatures up front: one small table for the whole schema,
         // and querying it per history row would make a linear walk
@@ -2013,10 +2305,11 @@ impl MsSqlStore {
                     },
                     &mut breaks,
                 );
+                counts.record(&verdict);
                 log_mac_warning(&rm.name, id, version_id, verdict);
             }
         }
-        Ok(breaks)
+        Ok((breaks, counts))
     }
 
     /// Single cryptographic summary of every resource chain tip (`M3.16c`).
@@ -2115,19 +2408,20 @@ impl MsSqlStore {
     /// Counter-sign every history row under the current signing key (`M3.16d`),
     /// returning how many rows were signed.
     ///
-    /// Verification and counter-signing share one `SNAPSHOT` transaction: if
-    /// any chain fails verification under this keyring, nothing is
-    /// counter-signed so forged history cannot be laundered into a new key's
-    /// authority. Counter-signatures are written to `fhir_mssql_countersign`
-    /// without touching historical `row_mac` tags.
+    /// Verification and counter-signing share one `SNAPSHOT` transaction, so
+    /// the rows signed are exactly the rows verified. If any chain fails
+    /// verification, or `policy` does not accept the rows no held key vouches
+    /// for, nothing is counter-signed. Counter-signatures are written to
+    /// `fhir_mssql_countersign` without touching historical `row_mac` tags.
     ///
     /// # Errors
-    /// If no signing key is configured, if verification reports any break, or on
-    /// a database error.
+    /// If no signing key is configured, if verification reports any break, if
+    /// `policy` refuses (the error gives the counts), or on a database error.
     pub async fn resign_history(
         &self,
         audit: &crate::Audit,
         reason: &str,
+        policy: crate::chain::ResignPolicy,
     ) -> Result<u64, StoreError> {
         use fhir_mssql_map::model::TableKind;
 
@@ -2154,7 +2448,8 @@ impl MsSqlStore {
         }
 
         let work: Result<u64, StoreError> = async {
-            let breaks = Self::verify_audit_in(&mut conn, &self.map, &self.keys).await?;
+            let (breaks, counts) =
+                Self::verify_audit_in(&mut conn, &self.map, &self.keys).await?;
             if !breaks.is_empty() {
                 return Err(StoreError::Other(format!(
                     "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
@@ -2167,6 +2462,9 @@ impl MsSqlStore {
                     breaks[0].detail
                 )));
             }
+            policy
+                .permit(&counts)
+                .map_err(|e| StoreError::Other(e.to_string()))?;
 
             let mut total = 0u64;
             for rm in self.map.resources.values() {
@@ -2268,6 +2566,9 @@ impl MsSqlStore {
             rows = total,
             "counter-signed history under a new key"
         );
+        // The checkpoint takes its own connection: holding this one would
+        // starve a pool that is at its limit.
+        drop(conn);
         self.emit_checkpoint("after-resign").await;
         Ok(total)
     }
@@ -2277,6 +2578,9 @@ impl MsSqlStore {
     ///
     /// Never fatal: a checkpoint that cannot be taken must not stop the server
     /// serving, but must be loud enough to notice.
+    ///
+    /// It reads and verifies all of history. After an erasure the store logs
+    /// the witness alone.
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
             Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
@@ -2314,7 +2618,33 @@ impl MsSqlStore {
         }
     }
 
+    /// Log the witness over the chain heads without verifying history, and say
+    /// that it was not verified (`M3.16c`).
+    async fn emit_witness(&self, reason: &str) {
+        match self.chain_witness().await {
+            Ok(witness) => tracing::info!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                fhir_version = %self.map.fhir_version,
+                keyed = self.keys.signing().is_some(),
+                %reason,
+                %witness,
+                "chain checkpoint: witness only, history not verified"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
+    }
+
     /// GDPR Art. 17: replace a resource's history with a tombstone.
+    ///
+    /// `existed` is also true for a resource already deleted, whose history was
+    /// still there to erase.
     ///
     /// # Errors
     /// If the resource type is unknown or on a database failure.
@@ -2340,8 +2670,13 @@ impl MsSqlStore {
             .map_err(db_err)?;
 
         let result = async {
-            let existed = conn
-                .query(format!("SELECT 1 FROM {s}.{base} WHERE [id] = @P1"), &[&id])
+            // H5.4b: no version can be written between here and the commit.
+            lock_id(&mut conn, &s, &base, id).await?;
+            let current = conn
+                .query(
+                    format!("SELECT 1 FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
+                    &[&id],
+                )
                 .await
                 .map_err(db_err)?
                 .into_row()
@@ -2371,7 +2706,8 @@ impl MsSqlStore {
                 .map_err(db_err)?;
             let versions_erased = u64::try_from(count_of(erased_row, "erased version count")?)
                 .map_err(|_| StoreError::Other("erased version count is negative".into()))?;
-            if !existed && versions_erased == 0 {
+            let existed = current || versions_erased > 0;
+            if !existed {
                 return Ok::<_, StoreError>(crate::PurgeReport {
                     versions_erased: 0,
                     existed: false,
@@ -2429,11 +2765,10 @@ impl MsSqlStore {
             .await
             .map_err(db_err)?;
 
-            if existed {
-                conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[&id])
-                    .await
-                    .map_err(db_err)?;
-            }
+            // M3.18: whatever was read above, no current row outlives an erasure.
+            conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[&id])
+                .await
+                .map_err(db_err)?;
 
             let ts = utc_micros(std::time::SystemTime::now());
             let pre = crate::chain::preimage(id, tomb_version, &ts, "P", None, &audit.actor);
@@ -2509,9 +2844,14 @@ impl MsSqlStore {
             .simple_query("EXEC sp_set_session_context @key = N'fhir_mssql_erasure', @value = NULL")
             .await;
 
+        // The witness takes its own connection: holding this one would starve a
+        // pool that is at its limit.
+        drop(conn);
         let report = outcome?;
+        // M3.16c: a witness right after a sanctioned erasure. Not a full
+        // checkpoint: verifying all history for one erasure is out of proportion.
         if report.existed {
-            self.emit_checkpoint("after-purge").await;
+            self.emit_witness("after-purge").await;
         }
         Ok(report)
     }
@@ -2954,18 +3294,13 @@ async fn insert_row(
 /// `DATE`/`DATETIME2(6)` — binds as `NVARCHAR` text and relies on SQL
 /// Server's implicit conversion, which is unambiguous for the ISO-8601
 /// `T`-separated images `value.rs` produces.
-/// Width of `ColTy::TextIdx` (`NVARCHAR(450)`) in `fhir-mssql-map::ddl`.
-const NORM_BOUND_CHARS: usize = 450;
-
-fn sqlval_for_col(col: &str, v: &fhir_mssql_map::shred::SqlVal) -> Bound {
-    // `_norm` columns are `ColTy::TextIdx` (`NVARCHAR(450)`): bound folded text
-    // to `NORM_BOUND_CHARS` so >450-char strings do not fail with `Msg 2628`.
-    if col.ends_with("_norm")
+fn sqlval_for_col(ty: ColTy, v: &fhir_mssql_map::shred::SqlVal) -> Bound {
+    // The derived folded columns are `NVARCHAR(450)`, and a longer value would
+    // fail the whole write (error 2628).
+    if matches!(ty, ColTy::TextC | ColTy::TextIdx)
         && let fhir_mssql_map::shred::SqlVal::Text(s) = v
-        && s.chars().count() > NORM_BOUND_CHARS
     {
-        let truncated: String = s.chars().take(NORM_BOUND_CHARS).collect();
-        return Bound::Str(Some(truncated));
+        return Bound::Str(Some(fit_key(s).to_string()));
     }
     sqlval(v)
 }
@@ -3193,10 +3528,16 @@ async fn write_shredded(
         Bound::I64(Some(version_id)),
         Bound::Str(Some(ts.to_string())),
     ];
+    let ty_of = |t: &fhir_mssql_map::model::Table, name: &str| {
+        t.cols
+            .iter()
+            .find(|c| c.name == name)
+            .map_or(ColTy::Text, |c| c.ty)
+    };
     for r in out.rows.iter().filter(|r| r.table == 0) {
         for (name, v) in &r.cols {
             cols.push(quote_ident(name));
-            vals.push(sqlval_for_col(name, v));
+            vals.push(sqlval_for_col(ty_of(rm.base_table(), name), v));
         }
     }
     insert_row(conn, s, base, &cols, &vals).await?;
@@ -3222,15 +3563,7 @@ async fn write_shredded(
         // row (a legitimately null leaf) can still get a NULL of the
         // right SQL type rather than a generic one SQL Server refuses
         // against a non-NVARCHAR column.
-        let types: Vec<ColTy> = names
-            .iter()
-            .map(|n| {
-                t.cols
-                    .iter()
-                    .find(|c| &c.name == n)
-                    .map_or(ColTy::Text, |c| c.ty)
-            })
-            .collect();
+        let types: Vec<ColTy> = names.iter().map(|n| ty_of(t, n)).collect();
         let mut cols = vec!["[rid]".to_string(), "[ords]".to_string()];
         cols.extend(names.iter().map(|n| quote_ident(n)));
         for r in &rows {
@@ -3243,7 +3576,7 @@ async fn write_shredded(
                     r.cols
                         .iter()
                         .find(|(c, _)| c == n)
-                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval_for_col(n, v)),
+                        .map_or_else(|| null_for_ty(*ty), |(_, v)| sqlval_for_col(*ty, v)),
                 );
             }
             insert_row(conn, s, &quote_ident(&t.name), &cols, &vals).await?;
@@ -3299,9 +3632,7 @@ async fn write_shredded(
                 };
                 if let Some(idx) = &a.bounded {
                     cols.push(quote_ident(idx));
-                    vals.push(Bound::Str(
-                        src.map(|v| fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS)),
-                    ));
+                    vals.push(Bound::Str(src.map(|v| folded_key(v).0)));
                 }
                 if let Some(dig) = &a.digest {
                     cols.push(quote_ident(dig));
@@ -3351,9 +3682,7 @@ async fn write_shredded(
                 };
                 if let Some(idx) = &a.bounded {
                     cols.push(quote_ident(idx));
-                    vals.push(Bound::Str(
-                        src.map(|v| fhir_mssql_map::fold::bounded(v, NORM_BOUND_CHARS)),
-                    ));
+                    vals.push(Bound::Str(src.map(|v| folded_key(v).0)));
                 }
                 if let Some(dig) = &a.digest {
                     cols.push(quote_ident(dig));
@@ -3467,6 +3796,34 @@ mod stored_column_tests {
         assert_eq!(op_char("U").unwrap(), 'U');
         assert!(op_char("").is_err());
         assert!(op_char("UP").is_err());
+    }
+
+    #[tokio::test]
+    async fn debug_and_dsn_errors_do_not_show_the_password() {
+        let config = mssql_driver::Config::from_ado_string(
+            "server=tcp:127.0.0.1,1;user=sa;password=Hunter2-secret;TrustServerCertificate=true",
+        )
+        .expect("ado");
+        let store = MsSqlStore {
+            pool: bb8::Pool::builder().build_unchecked(pool::ConnectionManager::new(config)),
+            map: Arc::new(RelMap::bundled("r5").expect("bundled r5")),
+            keys: crate::chain::KeyRing::default(),
+        };
+        let shown = format!("{store:?}");
+        assert!(!shown.contains("Hunter2"), "{shown}");
+
+        for dsn in [
+            "server=tcp:127.0.0.1,notaport;user=sa;password=Hunter2-secret",
+            "server=tcp:127.0.0.1,1;user=sa;password='Hunter2-secret",
+            "server=tcp:127.0.0.1,1;user=sa;password=Hunter2;-secret",
+            "server=tcp:127.0.0.1,1;user=sa;password=Hunter2-secret;encrypt=Hunter2",
+        ] {
+            let err = pool::connect_pool(dsn, pool::DEFAULT_MAX_CONNECTIONS)
+                .await
+                .expect_err("malformed")
+                .to_string();
+            assert!(!err.contains("Hunter2"), "{err}");
+        }
     }
 
     #[tokio::test]

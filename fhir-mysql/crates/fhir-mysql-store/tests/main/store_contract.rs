@@ -517,7 +517,7 @@ async fn verify_logged(store: &MySqlStore) -> (Vec<fhir_mysql_store::ChainBreak>
         .with_writer(move || writer.clone())
         .with_ansi(false)
         .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
+    let guard = crate::redaction::capture_log(subscriber);
     let breaks = store.verify_audit().await.expect("verify");
     drop(guard);
     let log = String::from_utf8_lossy(&sink.0.lock().expect("lock")).into_owned();

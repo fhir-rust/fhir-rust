@@ -329,6 +329,38 @@ async fn string_prefix_search_uses_its_index() {
     );
 }
 
+/// The last year FHIR can write, at each precision, is later than 2020 (P6.2).
+#[tokio::test]
+async fn dates_in_the_year_9999_are_found() {
+    let Some(store) = crate::support::fresh("cov_9999", &["Patient"]).await else {
+        return;
+    };
+    for (id, date) in [
+        ("day", "9999-12-31"),
+        ("month", "9999-12"),
+        ("old", "2019-12-31"),
+        ("year", "9999"),
+    ] {
+        store
+            .put(&json!({"resourceType": "Patient", "id": id, "birthDate": date}))
+            .await
+            .expect("put");
+    }
+    for (query, want) in [
+        ("ge2020", &["day", "month", "year"][..]),
+        ("9999", &["day", "month", "year"]),
+        ("9999-12", &["day", "month"]),
+        ("9999-12-31", &["day"]),
+        ("lt9999", &["old"]),
+    ] {
+        assert_eq!(
+            ids(&store, "Patient", &[("birthdate", query)]).await,
+            want,
+            "birthdate={query}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_money_search_honours_its_system_and_code() {
     let Some(store) = test_store_in("moneytest").await else {

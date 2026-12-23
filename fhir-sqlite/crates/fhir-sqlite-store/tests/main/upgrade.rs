@@ -685,3 +685,221 @@ async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
         );
     }
 }
+
+/// One installed resource type, for tests that need no more.
+async fn installed(name: &str, types: &[&str]) -> (std::path::PathBuf, SqliteStore) {
+    let mut map = RelMap::bundled("r5").expect("bundled r5");
+    map.resources.retain(|t, _| types.contains(&t.as_str()));
+    let db = scratch(name).join("fhir.sqlite");
+    let store = SqliteStore::open(&db, Arc::new(map)).await.expect("open");
+    store.init("sum").await.expect("init");
+    (db.with_file_name("fhir-r5.sqlite"), store)
+}
+
+async fn found(store: &SqliteStore, param: &str, value: &str) -> Vec<String> {
+    store
+        .search("Patient", &[(param.to_string(), value.to_string())], 10, 0)
+        .await
+        .expect("search")
+}
+
+fn meta(file: &std::path::Path, key: &str) -> Option<String> {
+    use rusqlite::OptionalExtension as _;
+    rusqlite::Connection::open(file)
+        .expect("open the schema file")
+        .query_row(
+            "SELECT value FROM fhir_sqlite_meta WHERE key = ?1",
+            [key],
+            |r| r.get(0),
+        )
+        .optional()
+        .expect("meta")
+}
+
+/// L13: an upgrade that stops while it fills the folded columns has recorded
+/// the new schema, but the store is not ready until `upgrade` has finished.
+#[tokio::test]
+async fn an_upgrade_that_stops_in_its_backfill_is_refused_until_it_is_finished() {
+    let Some((db, full)) = seeded("stopped-backfill").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let file = db.with_file_name("fhir-r5.sqlite");
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(&file)
+            .expect("open the schema file")
+            .execute_batch(statement)
+            .expect("fixture statement");
+    };
+    sql("CREATE TRIGGER stop BEFORE UPDATE ON patient_name \
+         BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+    let store = open_full(&db, &full).await;
+    let err = store
+        .upgrade("new-sum", false)
+        .await
+        .expect_err("the backfill cannot run");
+    assert!(err.to_string().contains("stopped"), "{err}");
+    assert_eq!(
+        store.installed_checksum().await.expect("checksum"),
+        Some("new-sum".into()),
+        "the schema change itself was committed"
+    );
+    assert_eq!(meta(&file, "backfill_pending").as_deref(), Some("1"));
+
+    // A new handle, as after a restart.
+    let store = open_full(&db, &full).await;
+    for refused in [
+        store.search_ready().await.expect_err("not ready"),
+        store.init("new-sum").await.expect_err("init must refuse"),
+    ] {
+        assert!(refused.to_string().contains("run `upgrade`"), "{refused}");
+    }
+
+    sql("DROP TRIGGER stop");
+    let report = store.upgrade("new-sum", false).await.expect("rerun");
+    assert_eq!(report.additive, 0, "the schema change was already there");
+    assert!(report.folded > 0);
+    assert_eq!(meta(&file, "backfill_pending"), None);
+    store.search_ready().await.expect("ready");
+    assert_eq!(store.init("new-sum").await.expect("init"), 0);
+    assert_eq!(found(&store, "name", "amelie").await, ["keep"]);
+}
+
+/// L12, L13: values an earlier fold wrote are refolded by `upgrade`, although
+/// the map and its checksum are the same. Until then the store is not ready.
+#[tokio::test]
+async fn an_upgrade_refolds_what_an_earlier_fold_wrote() {
+    let (file, store) = installed("refold", &["Patient"]).await;
+    let current = meta(&file, "fold_version").expect("init records the fold version");
+    assert_eq!(current, fhir_sqlite_map::fold::FOLD_VERSION.to_string());
+    store.search_ready().await.expect("a fresh schema is ready");
+    for (id, family) in [("capitals", "ΣΤΑΣΙΝΟΠΟΥΛΟΣ"), ("other", "Müller")] {
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
+                &Audit::cli(),
+            )
+            .await
+            .expect("put");
+    }
+    // As version 1 left it: a final sigma kept its own form, and no version was
+    // recorded.
+    {
+        let c = rusqlite::Connection::open(&file).expect("open the schema file");
+        let n = c
+            .execute(
+                "UPDATE patient_name SET family_norm = 'στασινοπουλος' WHERE rid = 'capitals'",
+                [],
+            )
+            .expect("old fold");
+        assert_eq!(n, 1);
+        c.execute(
+            "DELETE FROM fhir_sqlite_meta WHERE key = 'fold_version'",
+            [],
+        )
+        .expect("no version");
+    }
+    assert!(found(&store, "family", "ΣΤΑΣΙΝΟΠΟΥΛΟΣ").await.is_empty());
+    for refused in [
+        store.search_ready().await.expect_err("stale"),
+        store.init("sum").await.expect_err("init must refuse"),
+    ] {
+        assert!(refused.to_string().contains("run `upgrade`"), "{refused}");
+    }
+
+    let report = store.upgrade("sum", false).await.expect("upgrade");
+    assert_eq!(report.folded, 1, "only the value that was out of date");
+    assert_eq!(meta(&file, "fold_version"), Some(current));
+    store.search_ready().await.expect("ready");
+    for (param, value) in [
+        ("family", "ΣΤΑΣ"),
+        ("family", "ΣΤΑΣΙΝΟΠΟΥΛΟΣ"),
+        ("family:contains", "ΠΟΥΛΟΣ"),
+    ] {
+        assert_eq!(
+            found(&store, param, value).await,
+            ["capitals"],
+            "{param}={value}"
+        );
+    }
+    assert_eq!(
+        store.upgrade("sum", false).await.expect("again").folded,
+        0,
+        "nothing is out of date any more"
+    );
+}
+
+/// L13: a fold version this build does not know, or cannot read, is refused by
+/// `upgrade` as well, and nothing is changed.
+#[tokio::test]
+async fn an_unknown_fold_version_is_refused() {
+    let (file, store) = installed("unknown-fold", &["Basic"]).await;
+    for (recorded, says) in [("99", "fold version 99"), ("banana", "not a number")] {
+        rusqlite::Connection::open(&file)
+            .expect("open the schema file")
+            .execute(
+                "UPDATE fhir_sqlite_meta SET value = ?1 WHERE key = 'fold_version'",
+                [recorded],
+            )
+            .expect("record a version");
+        for refused in [
+            store.search_ready().await.expect_err("search_ready"),
+            store.init("sum").await.expect_err("init"),
+            store.upgrade("new", false).await.expect_err("upgrade"),
+        ] {
+            assert!(refused.to_string().contains(says), "{refused}");
+        }
+        assert_eq!(meta(&file, "fold_version").as_deref(), Some(recorded));
+        assert_eq!(meta(&file, "map_checksum").as_deref(), Some("sum"));
+    }
+}
+
+/// Asking whether searches can be trusted does not create a file.
+#[tokio::test]
+async fn an_uninstalled_schema_is_not_ready() {
+    let Some(full) = relmap() else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    let db = scratch("not-ready").join("fhir.sqlite");
+    let store = open_full(&db, &full).await;
+    let err = store.search_ready().await.expect_err("nothing installed");
+    assert!(err.to_string().contains("run `init`"), "{err}");
+    assert!(!db.with_file_name("fhir-r5.sqlite").exists());
+}
+
+/// M14.37, M3.17: a database installed by an earlier release from the same map
+/// gets this release's indexes and history guards.
+#[tokio::test]
+async fn an_upgrade_from_the_same_map_brings_indexes_and_guards_up_to_date() {
+    let (file, store) = installed("same-map", &["Patient"]).await;
+    let objects = || -> std::collections::BTreeSet<String> {
+        let c = rusqlite::Connection::open(&file).expect("open the schema file");
+        let mut st = c
+            .prepare("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")
+            .expect("prepare");
+        let names = st.query_map([], |r| r.get(0)).expect("query");
+        names.map(|n| n.expect("name")).collect()
+    };
+    let fresh = objects();
+    rusqlite::Connection::open(&file)
+        .expect("open the schema file")
+        .execute_batch(
+            "DROP INDEX patient_identifier_value_system_ix; \
+             DROP INDEX patient_last_updated_ix; \
+             DROP INDEX patient_history_last_updated_version_id_ix; \
+             DROP TRIGGER patient_history_append_only_ins_trg_ix; \
+             CREATE INDEX patient_identifier_system_value_ix \
+                 ON patient_identifier (system, value)",
+        )
+        .expect("as an earlier release left it");
+    assert_ne!(objects(), fresh);
+
+    let report = store.upgrade("sum", false).await.expect("upgrade");
+    assert_eq!(report.additive, 3, "the three missing indexes");
+    assert_eq!(objects(), fresh);
+    assert_eq!(
+        store.upgrade("sum", false).await.expect("again").additive,
+        0
+    );
+}

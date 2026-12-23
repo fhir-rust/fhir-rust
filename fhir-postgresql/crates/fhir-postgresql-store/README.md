@@ -44,7 +44,7 @@ every operation in the core, including `transact_audited`, `chain_witness`, and 
 
 | Group | Methods |
 | --- | --- |
-| Schema | `init`, `upgrade`, `installed_checksum`, `backfill_norm`, `table_count`, `drop_schema` |
+| Schema | `init`, `upgrade`, `search_ready`, `installed_checksum`, `backfill_norm`, `table_count`, `drop_schema` |
 | Read/write | `put`, `get`, `delete`, `history`, `vread` |
 | Search | `search`, `search_full`, `search_page` (cursor) |
 | Audit | `log_access`, `verify_audit`, `history_canon` |

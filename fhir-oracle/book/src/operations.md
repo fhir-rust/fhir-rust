@@ -66,8 +66,9 @@ SHA-256 and SHA-3-256 chains over history and reports any break. Both are
 live-tested (`disclosures_are_recorded`,
 `history_vread_delete_and_verify_audit`). An optional HMAC signing key can
 be supplied via `OracleStore::with_chain_keys`, a builder method — there is
-no CLI flag for it, because there is no CLI. There is no `chain_witness` or
-`resign_history` on this port (both exist on `fhir-postgresql` and `fhir-sqlite`).
+no CLI flag for it, because there is no CLI. `chain_witness`,
+`emit_checkpoint` and `resign_history` are described in
+[the trust boundary](trust-boundary.md).
 
 ## Backup
 

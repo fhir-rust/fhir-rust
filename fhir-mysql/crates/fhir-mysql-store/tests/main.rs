@@ -4,6 +4,8 @@
 #[allow(dead_code)]
 mod common;
 
+#[path = "main/audit_policy.rs"]
+mod audit_policy;
 #[path = "main/concurrency.rs"]
 mod concurrency;
 #[path = "main/mysql_store.rs"]
@@ -20,7 +22,15 @@ mod search_semantics;
 mod ssl_default;
 #[path = "main/ssl_live.rs"]
 mod ssl_live;
+#[path = "main/statement_timeout.rs"]
+mod statement_timeout;
 #[path = "main/store_contract.rs"]
 mod store_contract;
+#[path = "main/support.rs"]
+mod support;
 #[path = "main/upgrade.rs"]
 mod upgrade;
+#[path = "main/upgrade_resume.rs"]
+mod upgrade_resume;
+#[path = "main/write_order.rs"]
+mod write_order;

@@ -5,6 +5,8 @@
 mod bench;
 #[path = "main/concurrency.rs"]
 mod concurrency;
+#[path = "main/erasure.rs"]
+mod erasure;
 #[path = "main/history_page.rs"]
 mod history_page;
 #[path = "main/implementation_guides.rs"]

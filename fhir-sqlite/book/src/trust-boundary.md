@@ -22,7 +22,7 @@ without getting this.
 | Property | Mechanism | Spec |
 | --- | --- | --- |
 | Writes are transactional and versioned | one `BEGIN IMMEDIATE` per write; `version_id` comes from the history tip, not the base row, so it is correct even for a resource that was deleted and recreated | `H5.4`, `R4.4` |
-| History is append-only | `BEFORE UPDATE`/`BEFORE DELETE` triggers on every `*_history` table `RAISE(ABORT, …)` unless a one-row erasure-flag table exists for the duration of the transaction (`M14.22`) | `M3.17` |
+| History is append-only | `BEFORE UPDATE`/`BEFORE DELETE`/`BEFORE INSERT` triggers on every `*_history` table `RAISE(ABORT, …)` for a change, a deletion or a replacement; only the deletion is allowed while the erasure-flag table holds a row (`M14.22`, `M14.22a`) | `M3.17` |
 | Every change records who made it | the same `INSERT` that appends the history row carries `actor`, `actor_source`, `client`, `request_id`, `reason` from the `Audit` you passed | `M3.15` |
 | History cannot be quietly rewritten | a two-family hash chain per resource, SHA-256 **and** SHA3-256, each linking to the previous row's digest; `verify_audit()` recomputes both and reports a `ChainBreak` naming the resource, version, and which algorithm disagreed | `M3.16`, `M3.16a` |
 | A multi-statement read sees one snapshot | `get` opens a **deferred** (read-only) transaction before its first `SELECT`, pinning a WAL snapshot for the whole reconstruction. This was not theoretical: before it existed, a reader on a second connection observed one resource's `patient_name` from version 8 next to its `patient_telecom` from version 12 — a torn read, found and fixed as audit **F-21** | `R4.5` |
@@ -76,7 +76,8 @@ that looks stronger than it is.
   recomputes every resource's chain when you call it; nothing runs it on a
   schedule. `emit_checkpoint(reason)` calls `verify_audit` and logs one
   `tracing` line on the `audit_checkpoint` target — `INFO … chain checkpoint:
-  verified` when clean, `ERROR` with a break count or an error otherwise. It
+  verified` when clean, `ERROR` with a break count or an error otherwise.
+  After an erasure, `purge` logs the witness alone, marked as not verified. It
   is a log line, not a table row, and deliberately so: a checkpoint's value
   comes from living somewhere the database itself cannot rewrite. Nothing in
   this crate calls `emit_checkpoint` on an interval; if you want that, your
@@ -91,7 +92,7 @@ does not.
 | --- | --- | --- |
 | SHA-256 + SHA3-256 digests (unkeyed) | Careless or unaware modification: a migration, a stray `UPDATE`, a row restored from the wrong backup. Two unrelated design families (Merkle–Damgård vs. sponge), so one cryptanalytic advance cannot take both. | An attacker with SQL write access who knows the pre-image format — it is public and the digests are unkeyed, so they can recompute a matching one. |
 | `HMAC-SHA-256` tag (opt-in, see above) | Forgery: producing a valid tag needs the key, which is never written to the database. | A row being **deleted** outright — a tag proves nothing about a row that is simply gone. |
-| An external witness | Truncation and wholesale deletion — a chain missing its last version verifies perfectly, because nothing left behind refers to what was removed. | Comparing `store.chain_witness()` (`M3.16c`) or shipped `emit_checkpoint` log lines (`witness=…`) against an off-box record detects truncation; `store.resign_history()` (`M3.16d`) counter-signs all history under a new key when retiring a compromised one. Both assume the witness/log destination cannot be rewritten by whoever compromised the database. |
+| An external witness | Truncation and wholesale deletion — a chain missing its last version verifies perfectly, because nothing left behind refers to what was removed. | Comparing `store.chain_witness()` (`M3.16c`) or shipped `emit_checkpoint` log lines (`witness=…`) against an off-box record detects truncation; `store.resign_history()` (`M3.16d`) counter-signs all history under a new key when retiring a compromised one. It refuses rows that no held key vouches for, unless `ResignPolicy::AcceptUnsigned` gives their exact number. Both assume the witness/log destination cannot be rewritten by whoever compromised the database. |
 
 ## What this library does not do at all
 
@@ -120,7 +121,9 @@ does not.
 
 ## Two limits on erasure, stated plainly
 
-- **The database is not the estate.** Backups, replicas, and anything
+- **The database is not the estate.** `purge` overwrites the content in the
+  database file and empties the write-ahead log (`M14.36`). A file from an
+  earlier release needs one `VACUUM` first. Backups, replicas, and anything
   downstream that already consumed a resource still hold it until they age
   out on their own schedule. `purge` is one step in an erasure plan, not the
   plan.

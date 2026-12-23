@@ -106,10 +106,11 @@ key ring and every chain link is an unkeyed hash. Construct the ring
 explicitly, as above, until this is fixed upstream — see `audit.md`
 **F-70**.
 
-**What this port does not have**, unlike `fhir-postgresql` and `fhir-sqlite`: `chain_witness`
-(an off-box, recomputable checkpoint you can compare against later) and
-`resign_history` (rotating the countersign after a key change). Both exist
-only on PostgreSQL and SQLite today.
+`chain_witness` returns a digest over the chain heads to keep off the server,
+and `emit_checkpoint` verifies and logs one; nothing here calls it on a
+schedule. An erasure logs the witness alone. `resign_history` counter-signs
+history under a new key. It refuses while any row is unsigned or signed by a
+key it does not hold, unless you pass the exact counts you accept.
 
 ## Erasure versus append-only history
 

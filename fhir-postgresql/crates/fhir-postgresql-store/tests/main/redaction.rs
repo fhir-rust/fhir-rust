@@ -75,6 +75,8 @@ async fn phi_reaches_neither_the_log_nor_the_error() {
         .with_writer(move || writer.clone())
         .with_max_level(tracing::Level::TRACE)
         .finish();
+    // Without it, log lines another test reached first would stay off here.
+    let _ = crate::audit::arm_test_tracing();
     let _guard = tracing::subscriber::set_default(subscriber);
 
     // A full write/read/search cycle over a resource carrying the marker.

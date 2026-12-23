@@ -140,6 +140,7 @@ this one; `ords LIKE '{1,%'` is the portable form.
 | --- | --- |
 | `Store::connect(cfg, map)` | SSL policy from `PGSSLMODE`; see `M14.27` |
 | `init`, `upgrade`, `drop_schema` | staged install and schema/fold upgrade |
+| `search_ready` | refuses while search columns need an `upgrade` |
 | `put`, `put_audited`, `put_if` | one transaction per resource |
 | `get`, `vread`, `history`, `status` | reads run in one `REPEATABLE READ READ ONLY` snapshot |
 | `delete`, `delete_audited` | soft: history survives |

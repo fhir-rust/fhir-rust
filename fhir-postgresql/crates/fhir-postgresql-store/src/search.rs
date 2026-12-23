@@ -5,6 +5,7 @@
 //! value is bound as a parameter — nothing user-supplied is interpolated
 //! into SQL text.
 
+use fhir_postgresql_map::ddl::{INDEX_PREFIX_CHARS, index_prefix, is_text_col};
 use fhir_postgresql_map::fold::{fold, prefix_upper};
 use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, SearchDef, Table, TargetKind};
 use fhir_store::search::{
@@ -245,12 +246,14 @@ fn param_predicate(
                     )),
                 )
             };
-            binds.push(target_type.to_string());
-            let ty_bind = binds.len();
+            let ty_eq = text_eq(&format!("{ref_alias}.\"{c_type}\""), target_type, binds);
+            // A resource id is at most 64 characters, so its prefix is all of it.
+            let ref_id = index_prefix(&format!("{ref_alias}.\"{c_id}\""));
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
             let core = format!(
-                "({ref_alias}.\"{c_type}\" = ${ty_bind} AND EXISTS (SELECT 1 FROM                  \"{schema}\".\"{tbase}\" {t_alias} WHERE {t_alias}.\"id\" =                  {ref_alias}.\"{c_id}\" AND {inner}))"
+                "({ty_eq} AND EXISTS (SELECT 1 FROM \"{schema}\".\"{tbase}\" {t_alias} \
+                 WHERE {t_alias}.\"id\" = {ref_id} AND {inner}))"
             );
             match wrap {
                 Some(w) => ors.push(format!("{w}{core})")),
@@ -302,6 +305,52 @@ fn param_predicate(
         }
     }
     Ok(format!("({})", ors.join(" OR ")))
+}
+
+/// `col = value` on a text column, through the index over the column's prefix
+/// (`M14.23a`).
+fn text_eq(col: &str, value: &str, binds: &mut Vec<String>) -> String {
+    binds.push(value.to_string());
+    let v = format!("${}", binds.len());
+    let prefix = index_prefix(col);
+    // A value shorter than the prefix equals the prefix only if it equals the
+    // whole column.
+    if value.chars().count() < INDEX_PREFIX_CHARS {
+        format!("{prefix} = {v}")
+    } else {
+        format!("({prefix} = {} AND {col} = {v})", index_prefix(&v))
+    }
+}
+
+/// `col` starts with `term`, as a range scan of the index over the column's
+/// prefix (`P6.6a`, `M14.23a`).
+///
+/// A range rather than `LIKE $1 || '%'`: the planner only extracts a prefix
+/// from a *constant* pattern, so a bound parameter under a generic plan would
+/// degrade to a sequential scan. `>=`/`<` on a COLLATE "C" expression always
+/// uses the btree index.
+fn starts_with(col: &str, term: &str, binds: &mut Vec<String>) -> String {
+    let mut bind = |v: &str| {
+        binds.push(v.to_string());
+        format!("${}", binds.len())
+    };
+    let mut range = |expr: &str| {
+        let lo = bind(term);
+        match prefix_upper(term) {
+            Some(hi) => format!("({expr} >= {lo} AND {expr} < {})", bind(&hi)),
+            // Empty term, or a term at the top of the codepoint range: only
+            // the lower bound constrains anything.
+            None => format!("{expr} >= {lo}"),
+        }
+    };
+    let prefix = index_prefix(col);
+    if term.chars().count() <= INDEX_PREFIX_CHARS {
+        return range(&prefix);
+    }
+    // The index narrows to the term's own prefix and the column decides.
+    let whole = range(col);
+    let head: String = term.chars().take(INDEX_PREFIX_CHARS).collect();
+    format!("({prefix} = {} AND {whole})", bind(&head))
 }
 
 /// One predicate for one target and one value. Column references use the
@@ -370,51 +419,47 @@ fn target_pred(
                     "{nc} LIKE {} ESCAPE '\\'",
                     b(binds, &format!("%{}%", like_escape(&folded)))
                 )),
-                None | Some("text") => {
-                    // A range scan rather than `LIKE $1 || '%'`: the planner
-                    // only extracts a prefix from a *constant* pattern, so a
-                    // bound parameter under a generic plan would degrade to a
-                    // sequential scan. `>=`/`<` on a COLLATE "C" column always
-                    // uses the btree index.
-                    let lo = b(binds, &folded);
-                    match prefix_upper(&folded) {
-                        Some(hi) => Ok(format!("({nc} >= {lo} AND {nc} < {})", b(binds, &hi))),
-                        // Empty term, or a term at the top of the codepoint
-                        // range: only the lower bound constrains anything.
-                        None => Ok(format!("{nc} >= {lo}")),
-                    }
-                }
+                None | Some("text") => Ok(starts_with(&nc, &folded, binds)),
                 Some(m) => Err(StoreError::Unsupported(format!(
                     "unsupported modifier :{m}"
                 ))),
             }
         }
         TargetKind::Token { system, code } => {
-            let code_c = format!("(«c».\"{code}\")::text");
+            // A boolean code is compared as text, and has no prefix index.
+            let code_eq = |v: &str, binds: &mut Vec<String>| {
+                let c = format!("«c».\"{code}\"");
+                if is_text_col(table, code) {
+                    text_eq(&c, v, binds)
+                } else {
+                    format!("({c})::text = {}", b(binds, v))
+                }
+            };
             let parts = split_pipes(raw, 2);
             match parts.get(1).map(|cv| (parts[0].as_str(), cv.as_str())) {
-                None => Ok(format!("{code_c} = {}", b(binds, value))),
+                None => Ok(code_eq(value, binds)),
                 Some((sys, cv)) => {
                     let Some(sys_col) = system else {
                         // Bare-code element cannot match a system-qualified
                         // token unless the system part is empty.
                         return if sys.is_empty() {
-                            Ok(format!("{code_c} = {}", b(binds, cv)))
+                            Ok(code_eq(cv, binds))
                         } else {
                             Ok("FALSE".to_string())
                         };
                     };
                     let sys_c = format!("«c».\"{sys_col}\"");
                     if sys.is_empty() {
-                        Ok(format!("({sys_c} IS NULL AND {code_c} = {})", b(binds, cv)))
-                    } else if cv.is_empty() {
-                        Ok(format!("{sys_c} = {}", b(binds, sys)))
-                    } else {
                         Ok(format!(
-                            "({sys_c} = {} AND {code_c} = {})",
-                            b(binds, sys),
-                            b(binds, cv)
+                            "({} IS NULL AND {})",
+                            index_prefix(&sys_c),
+                            code_eq(cv, binds)
                         ))
+                    } else if cv.is_empty() {
+                        Ok(text_eq(&sys_c, sys, binds))
+                    } else {
+                        let sys_eq = text_eq(&sys_c, sys, binds);
+                        Ok(format!("({sys_eq} AND {})", code_eq(cv, binds)))
                     }
                 }
             }
@@ -492,27 +537,28 @@ fn target_pred(
             match classify_reference(modifier, value, types).map_err(StoreError::Unsupported)? {
                 ReferenceMatch::Never => Ok("1 = 0".to_string()),
                 ReferenceMatch::Url(url) => Ok(format!("{url_c} = {}", b(binds, url))),
-                ReferenceMatch::Typed { ty, id } => Ok(format!(
-                    "({ty_c} = {} AND {id_c} = {})",
-                    b(binds, ty),
-                    b(binds, id)
-                )),
+                ReferenceMatch::Typed { ty, id } => {
+                    let ty_eq = text_eq(&ty_c, ty, binds);
+                    Ok(format!("({ty_eq} AND {})", text_eq(&id_c, id, binds)))
+                }
                 ReferenceMatch::IdInTypes { id } => {
+                    // Type names from the map, all shorter than the prefix.
                     let ins: Vec<String> = types.iter().map(|t| b(binds, t)).collect();
                     Ok(format!(
-                        "({ty_c} IN ({}) AND {id_c} = {})",
+                        "({} IN ({}) AND {})",
+                        index_prefix(&ty_c),
                         ins.join(", "),
-                        b(binds, id)
+                        text_eq(&id_c, id, binds)
                     ))
                 }
-                ReferenceMatch::BareId(id) => Ok(format!("{id_c} = {}", b(binds, id))),
+                ReferenceMatch::BareId(id) => Ok(text_eq(&id_c, id, binds)),
             }
         }
         TargetKind::Uri { col } => {
             let _ = def;
             let c = format!("«c».\"{col}\"");
             match modifier {
-                None => Ok(format!("{c} = {}", b(binds, value))),
+                None => Ok(text_eq(&c, value, binds)),
                 Some("below") => {
                     if value.is_empty() {
                         return Err(StoreError::Unsupported(
@@ -525,9 +571,9 @@ fn target_pred(
                             b(binds, &format!("{}%", like_escape(value)))
                         ))
                     } else {
-                        let eq_p = b(binds, value);
+                        let eq = text_eq(&c, value, binds);
                         let like_p = b(binds, &format!("{}/%", like_escape(value)));
-                        Ok(format!("({c} = {eq_p} OR {c} LIKE {like_p} ESCAPE '\\')"))
+                        Ok(format!("({eq} OR {c} LIKE {like_p} ESCAPE '\\')"))
                     }
                 }
                 Some(m) => Err(StoreError::Unsupported(format!(

@@ -68,7 +68,7 @@ async fn fresh(schema: &str) -> Option<MsSqlStore> {
 
 /// A `tracing` sink that keeps every line, so the test can search them.
 #[derive(Clone, Default)]
-struct Captured(Arc<Mutex<Vec<u8>>>);
+pub struct Captured(Arc<Mutex<Vec<u8>>>);
 
 impl std::io::Write for Captured {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -81,9 +81,29 @@ impl std::io::Write for Captured {
 }
 
 impl Captured {
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("lock")).into_owned()
     }
+}
+
+/// Give this thread its own subscriber until the guard is dropped.
+///
+/// `tracing` decides whether a log line is wanted when it is first reached. If
+/// that is on another test's thread, which has no subscriber, the line stays off
+/// for every thread (F-99). A process-wide subscriber that wants everything, and
+/// writes nowhere, prevents that.
+pub(crate) fn capture_log(
+    subscriber: impl tracing::Subscriber + Send + Sync + 'static,
+) -> tracing::subscriber::DefaultGuard {
+    static WANT_EVERYTHING: std::sync::Once = std::sync::Once::new();
+    WANT_EVERYTHING.call_once(|| {
+        let everything = tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        tracing::subscriber::set_global_default(everything).expect("the only global subscriber");
+    });
+    tracing::subscriber::set_default(subscriber)
 }
 
 #[tokio::test]
@@ -103,7 +123,7 @@ async fn phi_reaches_neither_the_log_nor_the_error() {
         .with_writer(move || writer.clone())
         .with_max_level(tracing::Level::DEBUG)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = capture_log(subscriber);
 
     let audit = fhir_mssql_store::Audit::default();
     let patient = json!({

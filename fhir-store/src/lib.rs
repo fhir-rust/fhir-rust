@@ -48,6 +48,8 @@ use serde_json::Value;
 pub struct PutOutcome {
     pub id: String,
     pub version_id: i64,
+    /// When the version was written, as [`Got::last_updated`].
+    pub last_updated: String,
     pub created: bool,
 }
 
@@ -267,6 +269,9 @@ pub enum CondDelete {
 pub struct Got {
     pub resource: Value,
     pub version_id: i64,
+    /// When this version was written, in the engine's own text form: UTC when
+    /// it has no offset.
+    pub last_updated: String,
 }
 
 /// One write inside a FHIR transaction Bundle.

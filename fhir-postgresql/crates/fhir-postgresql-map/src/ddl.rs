@@ -89,7 +89,7 @@ pub fn ddl_in(map: &RelMap, schema: &str) -> Vec<String> {
         for t in &rm.tables {
             out.push(create_table(s, rm, t));
             if t.kind == TableKind::History {
-                out.push(append_only_trigger(s, &t.name));
+                out.extend(append_only_triggers(s, &t.name));
             }
         }
         out.extend(search_indexes(s, rm));
@@ -215,8 +215,8 @@ fn access_log_indexes(s: &str) -> Vec<String> {
 /// application bug cannot rewrite it, and escaping this is a deliberate DBA
 /// act (`ALTER TABLE … DISABLE TRIGGER`) that leaves its own trace.
 fn append_only_guard(s: &str) -> String {
-    // UPDATE is never permitted: there is no legitimate reason to rewrite a
-    // history row in place.
+    // UPDATE and TRUNCATE are never permitted: there is no legitimate reason
+    // to rewrite a history row in place or to empty a history table.
     //
     // DELETE is permitted only inside a transaction that has set
     // `fhir_postgresql.erasure`, which is how `fhir-postgresql purge` performs a GDPR Art. 17
@@ -237,18 +237,74 @@ fn append_only_guard(s: &str) -> String {
     )
 }
 
-pub fn append_only_trigger(s: &str, table: &str) -> String {
-    let name = index_name(table, &["append_only_trg"]);
-    format!(
-        "CREATE OR REPLACE TRIGGER \"{name}\" BEFORE UPDATE OR DELETE ON \"{s}\".\"{table}\" \
-         FOR EACH ROW EXECUTE FUNCTION \"{s}\".\"fhir_postgresql_history_is_append_only\"()"
-    )
+/// The triggers that make one history table append-only (M3.17, M14.19).
+///
+/// Two, because PostgreSQL fires row triggers for `UPDATE` and `DELETE` but
+/// only a statement trigger for `TRUNCATE`.
+#[must_use]
+pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
+    [
+        ("append_only_trg", "UPDATE OR DELETE", "ROW"),
+        ("no_truncate_trg", "TRUNCATE", "STATEMENT"),
+    ]
+    .iter()
+    .map(|(suffix, events, level)| {
+        let name = index_name(table, &[suffix]);
+        format!(
+            "CREATE OR REPLACE TRIGGER \"{name}\" BEFORE {events} ON \"{s}\".\"{table}\" \
+             FOR EACH {level} EXECUTE FUNCTION \"{s}\".\"fhir_postgresql_history_is_append_only\"()"
+        )
+    })
+    .collect()
+}
+
+/// How many characters of a text column a search index holds (`M14.23a`).
+///
+/// PostgreSQL refuses a B-tree entry over 2,704 bytes, and FHIR does not limit
+/// the length of a string, an identifier, a URI or a reference. The widest
+/// search index has two text columns, so at four bytes a character this bound
+/// always fits. It is part of each index's name: a new value makes new indexes.
+pub const INDEX_PREFIX_CHARS: usize = 256;
+
+/// The indexed form of a text expression. A predicate must spell it exactly
+/// this way for the planner to use the index.
+#[must_use]
+pub fn index_prefix(expr: &str) -> String {
+    format!("left({expr}, {INDEX_PREFIX_CHARS})")
+}
+
+/// Whether `col` is a text column of `t`, which an index holds only a prefix of.
+#[must_use]
+pub fn is_text_col(t: &Table, col: &str) -> bool {
+    t.cols
+        .iter()
+        .any(|c| c.name == col && matches!(c.ty, ColTy::Text | ColTy::TextC | ColTy::TextIdx))
+}
+
+/// One search index (P6.4).
+#[derive(Debug, Clone)]
+pub struct SearchIndex {
+    pub name: String,
+    pub table: String,
+    pub sql: String,
+    /// The name this index had when it held whole text columns. An upgrade
+    /// drops that index, because it refuses long values (`M14.23a`).
+    pub supersedes: Option<String>,
+}
+
+/// The statements that create [`search_index_defs`].
+pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    search_index_defs(schema, rm)
+        .into_iter()
+        .map(|i| i.sql)
+        .collect()
 }
 
 /// One index per distinct search-target column set (P6.4). Index names share
 /// the relation namespace with tables, so they get a `_ix` suffix and the
-/// same 63-byte discipline.
-pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+/// same 63-byte discipline. A text column is indexed by its prefix.
+#[must_use]
+pub fn search_index_defs(schema: &str, rm: &ResourceMap) -> Vec<SearchIndex> {
     use crate::model::TargetKind;
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -272,17 +328,41 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
                 TargetKind::Quantity { value, .. } => vec![value],
                 TargetKind::Reference { c_type, c_id, .. } => vec![c_type, c_id],
             };
-            let table = &rm.tables[crate::model::index(t.table)].name;
+            let def = &rm.tables[crate::model::index(t.table)];
+            let table = &def.name;
             let key = format!("{table}:{}", cols.join(","));
             if !seen.insert(key) {
                 continue;
             }
-            let name = index_name(table, &cols);
-            let collist: Vec<String> = cols.iter().map(|c| format!("\"{c}\"")).collect();
-            out.push(format!(
-                "CREATE INDEX \"{name}\" ON \"{schema}\".\"{table}\" ({})",
-                collist.join(", ")
-            ));
+            let whole = index_name(table, &cols);
+            let bounded = cols.iter().any(|c| is_text_col(def, c));
+            let (name, supersedes) = if bounded {
+                let bound = format!("left{INDEX_PREFIX_CHARS}");
+                let named: Vec<&str> = cols.iter().copied().chain([bound.as_str()]).collect();
+                (index_name(table, &named), Some(whole))
+            } else {
+                (whole, None)
+            };
+            let collist: Vec<String> = cols
+                .iter()
+                .map(|c| {
+                    let quoted = format!("\"{c}\"");
+                    if is_text_col(def, c) {
+                        index_prefix(&quoted)
+                    } else {
+                        quoted
+                    }
+                })
+                .collect();
+            out.push(SearchIndex {
+                sql: format!(
+                    "CREATE INDEX \"{name}\" ON \"{schema}\".\"{table}\" ({})",
+                    collist.join(", ")
+                ),
+                name,
+                table: table.clone(),
+                supersedes,
+            });
         }
     }
     out
@@ -465,6 +545,65 @@ mod tests {
         let all = schema_wide_objects("r5").join("\n");
         assert!(all.contains("fhir_postgresql_history_is_append_only"));
         assert!(all.contains("LANGUAGE plpgsql"));
+    }
+}
+
+#[cfg(test)]
+mod search_index_tests {
+    use super::*;
+
+    /// `M14.23a`: no search index holds a whole text column, every index name
+    /// is unique and legal, and no superseded name is one still in use.
+    #[test]
+    fn every_search_index_bounds_its_text_columns() {
+        let mut bounded = 0;
+        for version in RelMap::bundled_versions() {
+            let map = RelMap::bundled(version).expect("bundled map");
+            let mut names = std::collections::BTreeSet::new();
+            let mut superseded = std::collections::BTreeSet::new();
+            for rm in map.resources.values() {
+                for ix in search_index_defs("s", rm) {
+                    assert!(ix.name.len() <= 63, "{}", ix.name);
+                    let t = rm
+                        .tables
+                        .iter()
+                        .find(|t| t.name == ix.table)
+                        .expect("table");
+                    let (_, cols) = ix
+                        .sql
+                        .rsplit_once(&format!("\"{}\" (", t.name))
+                        .expect("cols");
+                    for c in t.cols.iter().filter(|c| is_text_col(t, &c.name)) {
+                        let quoted = format!("\"{}\"", c.name);
+                        assert_eq!(
+                            cols.matches(&quoted).count(),
+                            cols.matches(&index_prefix(&quoted)).count(),
+                            "{}",
+                            ix.sql
+                        );
+                    }
+                    if let Some(old) = ix.supersedes {
+                        superseded.insert(old);
+                        bounded += 1;
+                    }
+                    assert!(names.insert(ix.name.clone()), "duplicate {}", ix.name);
+                }
+            }
+            assert!(
+                names.is_disjoint(&superseded),
+                "{version}: a name is reused"
+            );
+        }
+        assert!(bounded > 0, "no text index checked");
+    }
+
+    /// `M3.17`: a history table refuses `TRUNCATE` as well as row changes.
+    #[test]
+    fn both_append_only_triggers_are_emitted() {
+        let all = append_only_triggers("r5", "patient_history").join("\n");
+        assert!(all.contains("BEFORE UPDATE OR DELETE ON"), "{all}");
+        assert!(all.contains("BEFORE TRUNCATE ON"), "{all}");
+        assert!(all.contains("FOR EACH STATEMENT"), "{all}");
     }
 }
 

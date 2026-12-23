@@ -23,11 +23,14 @@
 //! - **The driver is async**, so unlike the SQLite store there is no
 //!   `spawn_blocking` around every call.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use fhir_mysql_map::fold::{FOLD_VERSION, stale_fold_marker};
 use fhir_mysql_map::model::{ColTy, RelMap};
 use mysql_async::prelude::*;
-use mysql_async::{Opts, Pool};
+use mysql_async::{Conn, Opts, Pool};
 
 use crate::{StoreError, UpgradeReport};
 
@@ -106,23 +109,50 @@ fn cell_text(v: &mysql_async::Value, ty: ColTy, name: &str) -> Result<Option<Str
     })
 }
 
-/// A history row's chain tip: `(version_id, sha256 link, sha3 link)`.
-type ChainTip = (i64, Option<Vec<u8>>, Option<Vec<u8>>);
+/// A history row's chain tip:
+/// `(version_id, last_updated, sha256 link, sha3 link)`.
+type ChainTip = (i64, String, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// What the next history row starts from.
+struct NextVersion {
+    version_id: i64,
+    last_updated: String,
+    prev_256: Option<Vec<u8>>,
+    prev_3: Option<Vec<u8>>,
+}
+
+/// How long one statement may run by default (`M14.39`).
+pub const DEFAULT_STATEMENT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long to wait for a named lock, in seconds: a write for another write of
+/// the same resource id, an upgrade for another upgrade.
+const LOCK_WAIT_SECS: u32 = 20;
+
+/// Meta key: the fold that wrote the `_norm` values. Absent means version 1.
+const META_FOLD_VERSION: &str = "fold_version";
+
+/// Meta key: present while an upgrade still owes a backfill (`L13`).
+const META_BACKFILL_PENDING: &str = "backfill_pending";
 
 /// A pool bound to one relational map.
 ///
-/// `Debug` is derived rather than hand-written and deliberately shallow: the
-/// pool's own `Debug` would print connection options, and a DSN can carry a
-/// password. A store that leaks credentials into a log line on the way to
-/// reporting some unrelated error is a poor trade.
-///
 /// Unlike SQLite, MySQL is a real multi-writer server, so pooling is worth
 /// having: concurrent writers make progress rather than serialising.
-#[derive(Debug)]
 pub struct MySqlStore {
     pool: Pool,
     map: Arc<RelMap>,
     keys: crate::chain::KeyRing,
+}
+
+/// The schema and the signing key's id only. The pool's own `Debug` prints the
+/// connection options, password included.
+impl std::fmt::Debug for MySqlStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MySqlStore")
+            .field("schema", &self.map.schema)
+            .field("chain_key_id", &self.keys.signing().map(|k| k.id()))
+            .finish_non_exhaustive()
+    }
 }
 
 impl MySqlStore {
@@ -155,12 +185,35 @@ impl MySqlStore {
         map: Arc<RelMap>,
         ssl: crate::ssl::SslMode,
     ) -> Result<Self, StoreError> {
+        Self::connect_with_timeout(url, map, ssl, Some(statement_timeout_from_env()?)).await
+    }
+
+    /// Connect with an explicit TLS mode and statement time limit (`M14.39`).
+    ///
+    /// `None` leaves the server's own setting in place. [`connect`](Self::connect)
+    /// and [`connect_with`](Self::connect_with) take the limit from
+    /// `FHIR_MYSQL_STATEMENT_TIMEOUT_MS`, or [`DEFAULT_STATEMENT_TIMEOUT`].
+    ///
+    /// # Errors
+    /// As [`connect_with`](Self::connect_with), and if the limit is under a
+    /// millisecond, which the server would read as no limit, or too large for
+    /// the server to hold.
+    pub async fn connect_with_timeout(
+        url: &str,
+        map: Arc<RelMap>,
+        ssl: crate::ssl::SslMode,
+        statement_timeout: Option<Duration>,
+    ) -> Result<Self, StoreError> {
         crate::ssl::install_tls_provider();
         let opts = Opts::from_url(url).map_err(|e| StoreError::Db(format!("bad DSN: {e}")))?;
-        let builder = ssl.apply(
+        let mut builder = ssl.apply(
             mysql_async::OptsBuilder::from_opts(opts),
             crate::ssl::root_ca_from_env().as_deref(),
         );
+        if let Some(limit) = statement_timeout {
+            // `setup` runs on every new connection and after every reset.
+            builder = builder.setup(vec![statement_limit_sql(limit)?]);
+        }
         let pool = Pool::new(builder);
         // Fail here rather than at first use: a store that constructs
         // successfully and then cannot talk to anything is a worse diagnostic
@@ -200,6 +253,18 @@ impl MySqlStore {
         self.keys.signing().map(|k| k.id().to_string())
     }
 
+    /// A connection without the statement time limit, for work whose length
+    /// follows the size of the data: installing, upgrading, backfilling and
+    /// walking all of history (`M14.39`).
+    async fn maintenance_conn(&self) -> Result<Conn, StoreError> {
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        // The limit comes back before the connection serves anyone else, even
+        // where the DSN turns resets off.
+        conn.reset_connection(true);
+        NO_STATEMENT_LIMIT.ignore(&mut conn).await.map_err(db_err)?;
+        Ok(conn)
+    }
+
     /// Is the server reachable?
     pub async fn ping(&self) -> Result<(), StoreError> {
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
@@ -213,6 +278,9 @@ impl MySqlStore {
     /// a different one it refuses. Until 0.6.10 a second call failed on the
     /// first `CREATE TABLE` whatever the checksum (**F-166**).
     ///
+    /// It also refuses an installed schema that is not
+    /// [`search_ready`](Self::search_ready) (`L13`).
+    ///
     /// Returns the number of statements applied. **Not atomic** — MySQL commits
     /// DDL implicitly, so a failure part-way leaves the statements that already
     /// ran (M14.22). The error names how many succeeded, because an operator
@@ -221,8 +289,10 @@ impl MySqlStore {
     pub async fn init(&self, checksum: &str) -> Result<usize, StoreError> {
         // G2.5: installing the same artifact again does nothing, and a schema
         // installed from another artifact is refused before any statement runs.
-        if let Some(installed) = self.installed_checksum().await? {
+        let mut conn = self.maintenance_conn().await?;
+        if let Some(installed) = self.installed_checksum_in(&mut conn).await? {
             if installed == checksum {
+                self.search_ready_in(&mut conn).await?;
                 return Ok(0);
             }
             return Err(StoreError::Other(format!(
@@ -231,7 +301,6 @@ impl MySqlStore {
             )));
         }
         let statements = fhir_mysql_map::ddl::ddl(&self.map);
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
         let mut applied = 0usize;
         for s in &statements {
             if let Err(e) = s.as_str().ignore(&mut conn).await {
@@ -260,9 +329,15 @@ impl MySqlStore {
         conn.exec_drop(
             format!(
                 "INSERT INTO {schema}.`fhir_mysql_meta` (`key`, `value`) \
-                 VALUES ('map_checksum', ?), ('fhir_version', ?), ('map_asset', ?)"
+                 VALUES ('map_checksum', ?), ('fhir_version', ?), ('map_asset', ?), \
+                        ('{META_FOLD_VERSION}', ?)"
             ),
-            (checksum, self.map.fhir_version.as_str(), &asset_hex),
+            (
+                checksum,
+                self.map.fhir_version.as_str(),
+                &asset_hex,
+                FOLD_VERSION.to_string(),
+            ),
         )
         .await
         .map_err(db_err)?;
@@ -272,6 +347,10 @@ impl MySqlStore {
     /// The checksum of the installed schema, or `None` if none is installed.
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreError> {
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        self.installed_checksum_in(&mut conn).await
+    }
+
+    async fn installed_checksum_in(&self, conn: &mut Conn) -> Result<Option<String>, StoreError> {
         let present: Option<i64> = conn
             .exec_first(
                 "SELECT 1 FROM information_schema.tables \
@@ -283,12 +362,71 @@ impl MySqlStore {
         if present.is_none() {
             return Ok(None);
         }
+        self.meta(conn, "map_checksum").await
+    }
+
+    /// One value from the meta table, which must exist.
+    async fn meta(&self, conn: &mut Conn, key: &str) -> Result<Option<String>, StoreError> {
         let schema = quote_ident(&self.map.schema);
-        conn.query_first(format!(
-            "SELECT `value` FROM {schema}.`fhir_mysql_meta` WHERE `key` = 'map_checksum'"
-        ))
+        conn.exec_first(
+            format!("SELECT `value` FROM {schema}.`fhir_mysql_meta` WHERE `key` = ?"),
+            (key,),
+        )
         .await
         .map_err(db_err)
+    }
+
+    /// The fold that wrote the installed `_norm` values; absent means 1 (`L12`).
+    async fn installed_fold_version(&self, conn: &mut Conn) -> Result<u32, StoreError> {
+        match self.meta(conn, META_FOLD_VERSION).await? {
+            None => Ok(1),
+            Some(v) => v.parse().map_err(|_| {
+                StoreError::Other(format!(
+                    "schema {}: the recorded fold version is not a number",
+                    self.map.schema
+                ))
+            }),
+        }
+    }
+
+    /// Can string searches be trusted to find every stored name (`L13`)?
+    ///
+    /// `Ok` only when the stored folded values were written by this build's fold
+    /// and no backfill is outstanding. Otherwise a search would silently miss
+    /// rows, so a server MUST NOT mount the schema.
+    ///
+    /// # Errors
+    /// If the schema is not installed or not ready, naming the remedy, or on a
+    /// database failure.
+    pub async fn search_ready(&self) -> Result<(), StoreError> {
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        if self.installed_checksum_in(&mut conn).await?.is_none() {
+            return Err(StoreError::Other(format!(
+                "schema {} is not installed; run init",
+                self.map.schema
+            )));
+        }
+        self.search_ready_in(&mut conn).await
+    }
+
+    async fn search_ready_in(&self, conn: &mut Conn) -> Result<(), StoreError> {
+        let schema = &self.map.schema;
+        let version = self.installed_fold_version(conn).await?;
+        let stale = stale_fold_marker(version)
+            .map_err(|e| StoreError::Other(format!("schema {schema}: {e}")))?;
+        if stale.is_some() {
+            return Err(StoreError::Other(format!(
+                "schema {schema}: its search values were folded under fold version {version} and \
+                 this build uses {FOLD_VERSION}, so searches would miss names; run upgrade (L13)"
+            )));
+        }
+        if self.meta(conn, META_BACKFILL_PENDING).await?.is_some() {
+            return Err(StoreError::Other(format!(
+                "schema {schema}: an upgrade has not finished filling the search values, so \
+                 searches would miss names; run upgrade again (L13)"
+            )));
+        }
+        Ok(())
     }
 
     /// Upgrade an installed schema to this store's map: additive changes (new
@@ -341,9 +479,36 @@ impl MySqlStore {
     /// guarantee of its own — each *resource* moves inside an InnoDB
     /// transaction, so no resource is ever half-carried, and the drops run only
     /// after every moved source is verified empty. A failure part-way is
-    /// reported with what had been applied, and rerunning resumes.
+    /// reported with what had been applied, and rerunning resumes: the plan is
+    /// made against the live catalogue, so what an earlier run already did is
+    /// not repeated.
+    ///
+    /// The upgrade also refolds values written under an older fold (`L13`), even
+    /// when the checksum is already the current one. No older build may write
+    /// to the schema afterwards: it would store values folded the old way.
+    ///
+    /// One upgrade of a schema runs at a time. A rerun waits for a statement the
+    /// interrupted run left executing on the server.
     pub async fn upgrade_with(
         &self,
+        checksum: &str,
+        opts: crate::UpgradeOpts,
+    ) -> Result<UpgradeReport, StoreError> {
+        let held = NamedLock::acquire(
+            self.maintenance_conn().await?,
+            &[&self.map.schema],
+            "another upgrade of this schema is still running (M14.38)",
+        )
+        .await;
+        let mut held = held.map_err(TxError::into_inner)?;
+        let done = self.upgrade_in(&mut held.conn, checksum, opts).await;
+        held.release().await;
+        done
+    }
+
+    async fn upgrade_in(
+        &self,
+        conn: &mut Conn,
         checksum: &str,
         opts: crate::UpgradeOpts,
     ) -> Result<UpgradeReport, StoreError> {
@@ -354,7 +519,6 @@ impl MySqlStore {
         // syntax error, which is how this was caught against a live server.
         let esc = quote_ident(&s);
         let raw = s.as_str();
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
 
         // Distinguish "never installed" from "installed before the asset was
         // recorded": the remedies differ, `init` versus a reload.
@@ -389,7 +553,12 @@ impl MySqlStore {
         )
         .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
-        let (adds, destructive) = self.diff_maps(&old_map, raw, &esc)?;
+        // Before anything changes: a fold this build does not know is refused.
+        let stale = stale_fold_marker(self.installed_fold_version(&mut *conn).await?)
+            .map_err(|e| StoreError::Other(format!("schema {s}: {e}")))?;
+
+        let live = Catalogue::read(&mut *conn, &s).await?;
+        let (adds, destructive) = self.diff_maps(&old_map, raw, &esc, &live)?;
         // O10.4b: a moved column is not a drop. A map change that relocates
         // an element between tables (G2.6a's force-split, F-90) reaches the
         // diff as an ADD plus a DROP, and `allow_destructive` was defined
@@ -397,7 +566,10 @@ impl MySqlStore {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = old_map.moved_columns(&self.map);
+        let mut moved = old_map.moved_columns(&self.map);
+        // Columns are dropped only once verified empty, so a source that is
+        // gone was carried by an earlier run.
+        moved.retain(|(t, col, _)| live.has_column(t, col));
         if !moved.is_empty() && !opts.reshred_moved {
             let mut data_bearing: Vec<String> = Vec::new();
             for (t, col, nt) in &moved {
@@ -463,26 +635,22 @@ impl MySqlStore {
             }
             Ok(())
         };
-        apply(&adds, &mut applied, &mut conn).await?;
+        apply(&adds, &mut applied, &mut *conn).await?;
 
         // Reconciliation: objects the per-resource diff cannot see. The two
         // tables carry IF NOT EXISTS; the indexes do not, so they are filtered.
-        let have_ix = self.installed_indexes(&mut conn, &s).await?;
+        let after_adds = Catalogue::read(&mut *conn, &s).await?;
         let mut reconcile: Vec<String> = fhir_mysql_map::ddl::schema_wide_objects(raw)
             .into_iter()
-            .filter(|stmt| match index_name_of(stmt) {
-                Some(name) => !have_ix.contains(&name),
-                None => true,
-            })
+            .filter(|stmt| !after_adds.has_index_of(stmt))
             .collect();
         for rm in self.map.resources.values() {
             if let Some((_, hist)) = rm.find_table(fhir_mysql_map::model::TableKind::History) {
-                let have = self.installed_columns(&mut conn, &s, &hist.name).await?;
                 reconcile.extend(
                     fhir_mysql_map::ddl::history_audit_columns(raw, &hist.name)
                         .into_iter()
                         .filter(|stmt| match added_column_name(stmt) {
-                            Some(c) => !have.contains(&c),
+                            Some(c) => !after_adds.has_column(&hist.name, &c),
                             None => true,
                         }),
                 );
@@ -490,7 +658,7 @@ impl MySqlStore {
                 reconcile.extend(fhir_mysql_map::ddl::append_only_triggers(raw, &hist.name));
             }
         }
-        apply(&reconcile, &mut applied, &mut conn).await?;
+        apply(&reconcile, &mut applied, &mut *conn).await?;
 
         // O10.4c: carry data across relocated columns by re-shredding each
         // affected resource. Placed after the additive DDL (the new tables must
@@ -534,7 +702,6 @@ impl MySqlStore {
                     .exec(format!("SELECT `id` FROM {esc}.{base_q} ORDER BY `id`"), ())
                     .await
                     .map_err(db_err)?;
-                let mut reader = self.pool.get_conn().await.map_err(db_err)?;
                 // O10.4e: this resource's moved sources, as one question each.
                 let sources: Vec<String> = moved
                     .iter()
@@ -555,10 +722,10 @@ impl MySqlStore {
                     .collect();
                 for id in ids {
                     let mut attempt: u32 = 0;
-                    let Some(value) = (loop {
-                        let res: Result<Option<serde_json::Value>, TxError> = async {
+                    let carried = loop {
+                        let res: Result<bool, TxError> = async {
                             let mut tx = conn
-                                .start_transaction(mysql_async::TxOpts::default())
+                                .start_transaction(repeatable_read())
                                 .await
                                 .map_err(tx_db_err)?;
                             // Lock the row **before** reading the resource (O10.4d). A writer
@@ -582,7 +749,7 @@ impl MySqlStore {
                                 .map_err(tx_db_err)?;
                             let Some((version_id, ts)) = row else {
                                 tx.rollback().await.map_err(tx_db_err)?;
-                                return Ok(None);
+                                return Ok(false);
                             };
                             // O10.4e: nothing in a moved source, nothing to carry. This resource may
                             // already be in the new shape, and rewriting it from the old shape would
@@ -598,16 +765,16 @@ impl MySqlStore {
                             }
                             if !holds {
                                 tx.rollback().await.map_err(tx_db_err)?;
-                                return Ok(None);
+                                return Ok(false);
                             }
-                            // A second connection, as the read opens its own transaction.
-                            // It does not wait for the lock, and nobody can change the
-                            // row while it is held.
+                            // The snapshot dates from the first plain read, which
+                            // came after the lock. An earlier run may have dropped
+                            // part of the old shape, hence `live`.
                             let Some(value) =
-                                recon_with_map(&mut reader, &esc, old_rm, &id).await?
+                                recon_in(&mut tx, &esc, old_rm, &id, Some(&live)).await?
                             else {
                                 tx.rollback().await.map_err(tx_db_err)?;
-                                return Ok(None);
+                                return Ok(false);
                             };
                             tx.exec_drop(
                                 format!("DELETE FROM {esc}.{base_q} WHERE `id` = ?"),
@@ -621,8 +788,25 @@ impl MySqlStore {
                                 &mut tx, &esc, &base_q, new_rm, &id, version_id, &ts, &out,
                             )
                             .await?;
+
+                            // Verified before the commit, while the row is still
+                            // locked: afterwards an ordinary write would read as a
+                            // re-shred gone wrong.
+                            let back = recon_in(&mut tx, &esc, new_rm, &id, None).await?;
+                            if back.as_ref().map(fhir_mysql_map::canon::canonicalize)
+                                != Some(fhir_mysql_map::canon::canonicalize(&value))
+                            {
+                                tx.rollback().await.map_err(tx_db_err)?;
+                                return Err(TxError::Fatal(StoreError::Other(format!(
+                                    "re-shred verification failed for {rtype}/{id}: the \
+                                     new-shape reconstruction is not byte-identical. This \
+                                     resource was rolled back; {reshredded} resource(s) \
+                                     carried before it remain carried; no column has been \
+                                     dropped (M14.38)"
+                                ))));
+                            }
                             tx.commit().await.map_err(tx_db_err)?;
-                            Ok(Some(value))
+                            Ok(true)
                         }
                         .await;
                         match res {
@@ -632,30 +816,10 @@ impl MySqlStore {
                                 attempt = deadlock_backoff(attempt, e).await?;
                             }
                         }
-                    }) else {
-                        continue;
                     };
-
-                    // Verify outside the write transaction: it is committed, so
-                    // this reads what any other client would.
-                    let back = recon_with_map(&mut conn, &esc, new_rm, &id)
-                        .await?
-                        .ok_or_else(|| {
-                            StoreError::Other(format!(
-                                "re-shred wrote {rtype}/{id} but it did not read back"
-                            ))
-                        })?;
-                    if fhir_mysql_map::canon::canonicalize(&back)
-                        != fhir_mysql_map::canon::canonicalize(&value)
-                    {
-                        return Err(StoreError::Other(format!(
-                            "re-shred verification failed for {rtype}/{id}: the new-shape \
-                             reconstruction is not byte-identical. {reshredded} resource(s) \
-                             were carried before this one and remain carried; no column has \
-                             been dropped (M14.38)"
-                        )));
+                    if carried {
+                        reshredded += 1;
                     }
-                    reshredded += 1;
                 }
             }
             // Every moved source must now be empty, checked before the drops so
@@ -679,29 +843,26 @@ impl MySqlStore {
             }
         }
 
-        apply(&destructive, &mut applied, &mut conn).await?;
+        apply(&destructive, &mut applied, &mut *conn).await?;
 
-        let new_hex = hex_encode(
-            &self
-                .map
-                .to_gz_bytes()
-                .map_err(|e| StoreError::Other(e.to_string()))?,
-        );
-        for (k, v) in [
-            ("map_checksum", checksum),
-            ("fhir_version", self.map.fhir_version.as_str()),
-            ("map_asset", new_hex.as_str()),
-        ] {
-            conn.exec_drop(
-                format!("UPDATE {esc}.`fhir_mysql_meta` SET `value` = ? WHERE `key` = ?"),
-                (v, k),
-            )
-            .await
-            .map_err(db_err)?;
+        // The new checksum, the fold version and the outstanding backfill are
+        // recorded together, so no interruption leaves a schema that looks
+        // current while its search values are not (L13).
+        let mut attempt = 0;
+        loop {
+            match self.record_upgrade(&mut *conn, checksum, stale).await {
+                Ok(()) => break,
+                Err(TxError::Fatal(e)) => return Err(e),
+                Err(TxError::Deadlock(e)) => attempt = deadlock_backoff(attempt, e).await?,
+            }
         }
-        drop(conn);
-
-        let folded = self.backfill_norm().await?;
+        let folded = self.backfill_in(&mut *conn).await?;
+        conn.exec_drop(
+            format!("DELETE FROM {esc}.`fhir_mysql_meta` WHERE `key` = ?"),
+            (META_BACKFILL_PENDING,),
+        )
+        .await
+        .map_err(db_err)?;
         Ok(UpgradeReport {
             reshredded,
             additive: n_add,
@@ -710,40 +871,65 @@ impl MySqlStore {
         })
     }
 
-    /// Index names already present in this schema, so the non-idempotent
-    /// `CREATE INDEX` statements can be skipped rather than fail (**F-28**).
-    async fn installed_indexes(
+    /// Record this store's map as the installed one, with the backfill still
+    /// outstanding, and empty the folded values the installed fold left stale.
+    ///
+    /// Only the `_norm` columns hold folded text here: this dialect has no
+    /// bounded adjuncts (`U9`, `ddl::TEXT_ADJUNCTS`).
+    async fn record_upgrade(
         &self,
-        conn: &mut mysql_async::Conn,
-        schema: &str,
-    ) -> Result<std::collections::HashSet<String>, StoreError> {
-        let rows: Vec<String> = conn
-            .exec(
-                "SELECT DISTINCT index_name FROM information_schema.statistics \
-                 WHERE table_schema = ?",
-                (schema,),
+        conn: &mut Conn,
+        checksum: &str,
+        stale: Option<&str>,
+    ) -> Result<(), TxError> {
+        let esc = quote_ident(&self.map.schema);
+        let asset = hex_encode(
+            &self
+                .map
+                .to_gz_bytes()
+                .map_err(|e| StoreError::Other(e.to_string()))?,
+        );
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(tx_db_err)?;
+        if let Some(marker) = stale {
+            for (table, _, dst) in self.norm_columns() {
+                tx.exec_drop(
+                    format!("UPDATE {esc}.`{table}` SET `{dst}` = NULL WHERE `{dst}` LIKE ?"),
+                    (format!("%{marker}%"),),
+                )
+                .await
+                .map_err(tx_db_err)?;
+            }
+        }
+        let fold_version = FOLD_VERSION.to_string();
+        for (k, v) in [
+            ("map_checksum", checksum),
+            ("fhir_version", self.map.fhir_version.as_str()),
+            ("map_asset", asset.as_str()),
+            (META_FOLD_VERSION, fold_version.as_str()),
+            (META_BACKFILL_PENDING, "1"),
+        ] {
+            tx.exec_drop(
+                format!("REPLACE INTO {esc}.`fhir_mysql_meta` (`key`, `value`) VALUES (?, ?)"),
+                (k, v),
             )
             .await
-            .map_err(db_err)?;
-        Ok(rows.into_iter().collect())
+            .map_err(tx_db_err)?;
+        }
+        tx.commit().await.map_err(tx_db_err)
     }
 
-    /// The columns a table actually has, for the audit-envelope diff.
-    async fn installed_columns(
-        &self,
-        conn: &mut mysql_async::Conn,
-        schema: &str,
-        table: &str,
-    ) -> Result<std::collections::HashSet<String>, StoreError> {
-        let rows: Vec<String> = conn
-            .exec(
-                "SELECT column_name FROM information_schema.columns \
-                 WHERE table_schema = ? AND table_name = ?",
-                (schema, table),
-            )
-            .await
-            .map_err(db_err)?;
-        Ok(rows.into_iter().collect())
+    /// Every `(table, source column, folded column)` of this store's map.
+    fn norm_columns(&self) -> Vec<(&str, &str, &str)> {
+        let tables = self.map.resources.values().flat_map(|rm| &rm.tables);
+        tables
+            .flat_map(|t| {
+                let pairs = t.norm_cols.iter();
+                pairs.map(|(src, dst)| (t.name.as_str(), src.as_str(), dst.as_str()))
+            })
+            .collect()
     }
 
     /// Diff the installed map against this store's, by name, across all
@@ -751,11 +937,15 @@ impl MySqlStore {
     /// destructive: it is an error, because a type change means the shred writes
     /// a different value shape and rewriting stored data is a migration somebody
     /// must design (`L12`).
+    ///
+    /// What `live` shows an interrupted upgrade already did is left out, so the
+    /// upgrade can be run again (`M14.38`).
     fn diff_maps(
         &self,
         old_map: &RelMap,
         raw: &str,
         esc: &str,
+        live: &Catalogue,
     ) -> Result<(Vec<String>, Vec<String>), StoreError> {
         use std::collections::{BTreeMap, HashSet};
         let (mut adds, mut destructive) = (Vec::new(), Vec::new());
@@ -771,7 +961,12 @@ impl MySqlStore {
             for t in &rm.tables {
                 new_names.insert(t.name.as_str());
                 let Some(old_t) = old_tables.get(t.name.as_str()) else {
-                    adds.push(fhir_mysql_map::ddl::create_table(raw, rm, t));
+                    let create = fhir_mysql_map::ddl::create_table(raw, rm, t);
+                    // A table of that name with another shape is not ours: the
+                    // CREATE then fails and is reported.
+                    if !live.has_table_of(&t.name, &create) {
+                        adds.push(create);
+                    }
                     continue;
                 };
                 let old_cols: BTreeMap<&str, ColTy> =
@@ -779,12 +974,23 @@ impl MySqlStore {
                 let new_cols: HashSet<&str> = t.cols.iter().map(|c| c.name.as_str()).collect();
                 for c in &t.cols {
                     match old_cols.get(c.name.as_str()) {
-                        None => adds.push(format!(
-                            "ALTER TABLE {esc}.`{}` ADD COLUMN `{}` {}",
-                            t.name,
-                            c.name,
-                            fhir_mysql_map::ddl::col_sql(c.ty)
-                        )),
+                        None => {
+                            let def = fhir_mysql_map::ddl::col_sql(c.ty);
+                            match live.column(&t.name, &c.name) {
+                                None => adds.push(format!(
+                                    "ALTER TABLE {esc}.`{}` ADD COLUMN `{}` {def}",
+                                    t.name, c.name
+                                )),
+                                Some(found) if !found.is(def) => {
+                                    return Err(StoreError::Other(format!(
+                                        "column {}.{} already exists as {}, not {def}; manual \
+                                         migration required",
+                                        t.name, c.name, found.data_type
+                                    )));
+                                }
+                                Some(_) => {}
+                            }
+                        }
                         Some(old_ty) if *old_ty != c.ty => {
                             return Err(StoreError::Other(format!(
                                 "column {}.{} changed type {:?} → {:?}; manual migration required",
@@ -795,7 +1001,7 @@ impl MySqlStore {
                     }
                 }
                 for name in old_cols.keys() {
-                    if !new_cols.contains(name) {
+                    if !new_cols.contains(name) && live.has_column(&t.name, name) {
                         destructive.push(format!(
                             "ALTER TABLE {esc}.`{}` DROP COLUMN `{name}`",
                             t.name
@@ -810,7 +1016,7 @@ impl MySqlStore {
         // schema half upgraded.
         let mut gone: Vec<_> = old_tables
             .values()
-            .filter(|t| !new_names.contains(t.name.as_str()))
+            .filter(|t| !new_names.contains(t.name.as_str()) && live.tables.contains_key(&t.name))
             .collect();
         gone.sort_by_key(|t| t.kind == fhir_mysql_map::model::TableKind::Base);
         for t in gone {
@@ -823,7 +1029,7 @@ impl MySqlStore {
             .collect();
         for rm in self.map.resources.values() {
             for stmt in fhir_mysql_map::ddl::search_indexes(raw, rm) {
-                if !old_ix.contains(&stmt) {
+                if !old_ix.contains(&stmt) && !live.has_index_of(&stmt) {
                     adds.push(stmt);
                 }
             }
@@ -845,22 +1051,15 @@ impl MySqlStore {
     /// patients — in bounded batches, and is **resumable**: each pass looks only
     /// at rows still NULL, so an interrupted run resumes where it stopped.
     pub async fn backfill_norm(&self) -> Result<usize, StoreError> {
+        let mut conn = self.maintenance_conn().await?;
+        self.backfill_in(&mut conn).await
+    }
+
+    async fn backfill_in(&self, conn: &mut Conn) -> Result<usize, StoreError> {
         const BATCH: usize = 1000;
         let esc = quote_ident(&self.map.schema);
-        let mut work: Vec<(String, String, String)> = Vec::new();
-        for rm in self.map.resources.values() {
-            for t in &rm.tables {
-                for (src, dst) in &t.norm_cols {
-                    work.push((t.name.clone(), src.clone(), dst.clone()));
-                }
-            }
-        }
-        if work.is_empty() {
-            return Ok(0);
-        }
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
         let mut total = 0usize;
-        for (tn, src, dst) in &work {
+        for (tn, src, dst) in self.norm_columns() {
             loop {
                 let vals: Vec<String> = conn
                     .exec(
@@ -926,7 +1125,7 @@ impl MySqlStore {
 
     /// Drop the schema and everything in it.
     pub async fn drop_schema(&self) -> Result<(), StoreError> {
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let mut conn = self.maintenance_conn().await?;
         format!("DROP SCHEMA IF EXISTS {}", quote_ident(&self.map.schema))
             .ignore(&mut conn)
             .await
@@ -993,6 +1192,14 @@ enum TxError {
     Fatal(StoreError),
 }
 
+impl TxError {
+    fn into_inner(self) -> StoreError {
+        match self {
+            Self::Deadlock(e) | Self::Fatal(e) => e,
+        }
+    }
+}
+
 impl From<StoreError> for TxError {
     fn from(e: StoreError) -> Self {
         Self::Fatal(e)
@@ -1045,15 +1252,109 @@ fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The index name in a `CREATE INDEX \`name\` ON …` statement, so an upgrade can
-/// skip one that already exists (**F-28**).
-///
-/// `None` means the statement was not that shape, and the caller then applies it
-/// rather than skipping — a redundant statement fails loudly, a wrongly skipped
-/// one loses an index silently.
-fn index_name_of(stmt: &str) -> Option<String> {
+/// What the live schema holds. An upgrade is planned against this as well as
+/// against the last recorded map, which an interrupted upgrade leaves behind
+/// (`M14.38`).
+struct Catalogue {
+    tables: HashMap<String, HashMap<String, LiveColumn>>,
+    /// `(table, index)`.
+    indexes: HashSet<(String, String)>,
+}
+
+struct LiveColumn {
+    data_type: String,
+    collation: Option<String>,
+}
+
+impl LiveColumn {
+    /// Is this the column that the definition `def` would create?
+    fn is(&self, def: &str) -> bool {
+        let word = |s: &str| -> String {
+            s.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        };
+        let collation = def.split_once(" COLLATE ").map(|(_, rest)| word(rest));
+        self.data_type.eq_ignore_ascii_case(&word(def))
+            && collation.is_none_or(|c| self.collation.as_deref() == Some(c.as_str()))
+    }
+}
+
+impl Catalogue {
+    async fn read(conn: &mut Conn, schema: &str) -> Result<Self, StoreError> {
+        let rows: Vec<mysql_async::Row> = conn
+            .exec(
+                "SELECT table_name, column_name, data_type, collation_name \
+                 FROM information_schema.columns WHERE table_schema = ?",
+                (schema,),
+            )
+            .await
+            .map_err(db_err)?;
+        let mut tables: HashMap<String, HashMap<String, LiveColumn>> = HashMap::new();
+        for r in rows {
+            tables.entry(col(&r, 0, "table_name")?).or_default().insert(
+                col(&r, 1, "column_name")?,
+                LiveColumn {
+                    data_type: col(&r, 2, "data_type")?,
+                    collation: col(&r, 3, "collation_name")?,
+                },
+            );
+        }
+        let indexes: Vec<(String, String)> = conn
+            .exec(
+                "SELECT DISTINCT table_name, index_name FROM information_schema.statistics \
+                 WHERE table_schema = ?",
+                (schema,),
+            )
+            .await
+            .map_err(db_err)?;
+        Ok(Self {
+            tables,
+            indexes: indexes.into_iter().collect(),
+        })
+    }
+
+    fn column(&self, table: &str, column: &str) -> Option<&LiveColumn> {
+        self.tables.get(table)?.get(column)
+    }
+
+    fn has_column(&self, table: &str, column: &str) -> bool {
+        self.column(table, column).is_some()
+    }
+
+    /// Does `table` exist with every column that `create` gives it? The server
+    /// creates a table whole or not at all.
+    fn has_table_of(&self, table: &str, create: &str) -> bool {
+        created_columns(create)
+            .iter()
+            .all(|(name, def)| self.column(table, name).is_some_and(|c| c.is(def)))
+    }
+
+    /// Does the index that `stmt` creates exist (**F-28**)? A statement of any
+    /// other kind is never "already there": applying it twice fails loudly,
+    /// and skipping it wrongly would not.
+    fn has_index_of(&self, stmt: &str) -> bool {
+        index_target(stmt).is_some_and(|target| self.indexes.contains(&target))
+    }
+}
+
+/// The `(name, definition)` of each column in a `create_table` statement, which
+/// puts every column on its own line and starts no other line with a backquote.
+fn created_columns(create: &str) -> Vec<(&str, &str)> {
+    create
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('`')?.split_once("` "))
+        .collect()
+}
+
+/// The `(table, index)` of a `CREATE INDEX \`name\` ON \`schema\`.\`table\` …`
+/// statement, or `None` for a statement of another shape.
+fn index_target(stmt: &str) -> Option<(String, String)> {
     let rest = stmt.strip_prefix("CREATE INDEX `")?;
-    rest.split_once('`').map(|(name, _)| name.to_string())
+    let (index, rest) = rest.split_once("` ON `")?;
+    let (_, rest) = rest.split_once("`.`")?;
+    let (table, _) = rest.split_once('`')?;
+    Some((table.to_string(), index.to_string()))
 }
 
 /// The column name in an `ALTER TABLE … ADD COLUMN \`name\` …` statement.
@@ -1062,9 +1363,132 @@ fn added_column_name(stmt: &str) -> Option<String> {
     rest.split_once('`').map(|(name, _)| name.to_string())
 }
 
+/// `REPEATABLE READ` by name, not left to the server's default.
+fn repeatable_read() -> mysql_async::TxOpts {
+    let mut options = mysql_async::TxOpts::default();
+    options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
+    options
+}
+
+/// Lifts the time limit from a session (`M14.39`).
+const NO_STATEMENT_LIMIT: &str = "SET SESSION max_execution_time = 0";
+
+/// The session setting that ends a query after `limit` (`M14.39`).
+///
+/// MySQL applies it to read-only `SELECT` statements. A write is bounded by
+/// `innodb_lock_wait_timeout` instead.
+fn statement_limit_sql(limit: Duration) -> Result<String, StoreError> {
+    match u32::try_from(limit.as_millis()) {
+        Ok(ms) if ms > 0 => Ok(format!("SET SESSION max_execution_time = {ms}")),
+        _ => Err(StoreError::Other(
+            "the statement timeout must be from 1 ms to 4294967295 ms".into(),
+        )),
+    }
+}
+
+/// The limit from `FHIR_MYSQL_STATEMENT_TIMEOUT_MS`, or the default when it is
+/// unset or empty. An unusable value is an error (`O10.8a`).
+fn statement_timeout_from_env() -> Result<Duration, StoreError> {
+    const NAME: &str = "FHIR_MYSQL_STATEMENT_TIMEOUT_MS";
+    match std::env::var_os(NAME).filter(|v| !v.is_empty()) {
+        None => Ok(DEFAULT_STATEMENT_TIMEOUT),
+        Some(raw) => parse_timeout_ms(raw.to_str())
+            .ok_or_else(|| StoreError::Other(format!("{NAME} must be a whole number from 1"))),
+    }
+}
+
+fn parse_timeout_ms(raw: Option<&str>) -> Option<Duration> {
+    let ms: std::num::NonZeroU32 = raw?.parse().ok()?;
+    Some(Duration::from_millis(u64::from(ms.get())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `O10.2`: a store in a log line must not carry the DSN's password.
+    #[tokio::test]
+    async fn debug_shows_the_schema_and_never_the_password() {
+        let opts = Opts::from_url("mysql://svc:Zzyzx-secret@db.example:3306").expect("dsn");
+        let store = MySqlStore {
+            pool: Pool::new(opts),
+            map: Arc::new(RelMap::bundled("r5").expect("bundled r5")),
+            keys: crate::chain::KeyRing::default(),
+        };
+        let shown = format!("{store:?} {store:#?}");
+        assert!(shown.contains("r5"), "{shown}");
+        for private in ["Zzyzx-secret", "svc", "db.example"] {
+            assert!(!shown.contains(private), "{shown}");
+        }
+    }
+
+    #[test]
+    fn an_unusable_statement_timeout_is_refused() {
+        assert_eq!(
+            parse_timeout_ms(Some("200")),
+            Some(Duration::from_millis(200))
+        );
+        for bad in [Some("30s"), Some("0"), Some("-1"), Some("4294967296"), None] {
+            assert_eq!(parse_timeout_ms(bad), None, "{bad:?}");
+        }
+        assert!(statement_limit_sql(Duration::ZERO).is_err());
+        assert!(statement_limit_sql(Duration::from_micros(999)).is_err());
+        assert!(statement_limit_sql(Duration::MAX).is_err());
+        assert_eq!(
+            statement_limit_sql(DEFAULT_STATEMENT_TIMEOUT).expect("default"),
+            "SET SESSION max_execution_time = 30000"
+        );
+    }
+
+    /// The upgrade's plan rests on reading its own statements back, so every
+    /// one the generator emits must parse (`M14.38`).
+    #[test]
+    fn every_generated_table_and_index_can_be_looked_up() {
+        let map = RelMap::bundled("r5").expect("bundled r5");
+        let mut names = HashSet::new();
+        for rm in map.resources.values() {
+            for t in &rm.tables {
+                let sql = fhir_mysql_map::ddl::create_table("r5", rm, t);
+                let made = created_columns(&sql);
+                let has = |name: &str| made.iter().any(|(n, _)| *n == name);
+                assert!(t.cols.iter().all(|c| has(&c.name)), "{sql}");
+                assert!(has("rid") || has("id"), "{sql}");
+                assert!(made.iter().all(|(_, def)| !def.starts_with("(")), "{sql}");
+            }
+            for sql in fhir_mysql_map::ddl::search_indexes("r5", rm) {
+                let (table, index) = index_target(&sql).expect(&sql);
+                assert!(rm.tables.iter().any(|t| t.name == table), "{sql}");
+                assert!(names.insert((table, index)), "{sql}");
+            }
+        }
+        assert_eq!(index_target("DROP TABLE `r5`.`patient`"), None);
+    }
+
+    #[test]
+    fn a_left_over_column_is_matched_on_type_and_collation() {
+        let live = |data_type: &str, collation: Option<&str>| LiveColumn {
+            data_type: data_type.into(),
+            collation: collation.map(String::from),
+        };
+        let exact = fhir_mysql_map::ddl::col_sql(ColTy::TextC);
+        let (_, bin) = exact.split_once(" COLLATE ").expect("a collation");
+        assert!(live("text", Some(bin)).is(exact));
+        assert!(!live("text", Some("utf8mb4_general_ci")).is(exact));
+        assert!(!live("longtext", Some(bin)).is(exact));
+        let boolean = fhir_mysql_map::ddl::col_sql(ColTy::Bool);
+        assert!(live("tinyint", None).is(boolean));
+        assert!(!live("int", None).is(boolean));
+    }
+
+    /// F-197: versions of one resource never go back in time, whatever the
+    /// clock does.
+    #[test]
+    fn a_version_is_never_older_than_the_one_before_it() {
+        let (early, late) = ("2026-01-01 00:00:00.000001", "2026-01-01 00:00:00.000002");
+        assert_eq!(not_before(late.into(), Some(early)), late);
+        assert_eq!(not_before(early.into(), Some(late)), late);
+        assert_eq!(not_before(early.into(), None), early);
+    }
 
     #[test]
     fn identifiers_are_quoted_and_escapes_are_doubled() {
@@ -1242,7 +1666,113 @@ fn opt_text(s: Option<&str>) -> mysql_async::Value {
     })
 }
 
+/// A connection holding a named lock. The pool resets it on return, so work
+/// abandoned part-way gives the lock up too (`M14.24`).
+struct NamedLock {
+    conn: Conn,
+    name: String,
+}
+
+impl NamedLock {
+    /// Lock what `parts` name on `conn`, or fail with `busy` when another
+    /// session still holds it after [`LOCK_WAIT_SECS`].
+    async fn acquire(mut conn: Conn, parts: &[&str], busy: &str) -> Result<Self, TxError> {
+        // Lock names are global to the server and at most 64 characters.
+        let digest = hex_encode(&surrogate_key(parts));
+        let name: String = "fhir:".chars().chain(digest.chars()).take(61).collect();
+        conn.reset_connection(true);
+        let got: Option<Option<i64>> = conn
+            .exec_first("SELECT GET_LOCK(?, ?)", (&name, LOCK_WAIT_SECS))
+            .await
+            .map_err(tx_db_err)?;
+        match got.flatten() {
+            Some(1) => Ok(Self { conn, name }),
+            Some(0) => Err(TxError::Fatal(StoreError::Db(busy.into()))),
+            _ => Err(TxError::Fatal(StoreError::Db(
+                "the server could not take a named lock (M14.24)".into(),
+            ))),
+        }
+    }
+
+    /// Give the lock up. The driver first rolls back a transaction that was
+    /// dropped without a commit, so nothing is written after this.
+    async fn release(mut self) {
+        let released = self
+            .conn
+            .exec_drop("DO RELEASE_LOCK(?)", (&self.name,))
+            .await;
+        if let Err(e) = released {
+            // The work is already decided, and the lock ends with the session.
+            tracing::warn!(error = %e, "could not release a named lock");
+        }
+    }
+}
+
+/// The newest history row of `id`, read once the id is locked.
+async fn chain_tip(
+    tx: &mut mysql_async::Transaction<'_>,
+    s: &str,
+    hist: &str,
+    id: &str,
+) -> Result<Option<ChainTip>, TxError> {
+    tx.exec_first(
+        format!(
+            "SELECT `version_id`, DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'), \
+                    `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
+             WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1"
+        ),
+        (id,),
+    )
+    .await
+    .map_err(tx_db_err)
+}
+
+/// The version after `tip`. Call it with the id locked: the time is taken here,
+/// so a writer that waited does not stamp the moment it started waiting.
+fn next_version(tip: Option<ChainTip>) -> Result<NextVersion, StoreError> {
+    let now = utc_micros(std::time::SystemTime::now());
+    Ok(match tip {
+        Some((version_id, last_updated, prev_256, prev_3)) => NextVersion {
+            version_id: version_id
+                .checked_add(1)
+                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+            last_updated: not_before(now, Some(&last_updated)),
+            prev_256,
+            prev_3,
+        },
+        None => NextVersion {
+            version_id: 1,
+            last_updated: now,
+            prev_256: None,
+            prev_3: None,
+        },
+    })
+}
+
+/// `now`, or the previous version's time when the clock reads earlier than that.
+/// Both are the fixed-width form, so text order is time order.
+fn not_before(now: String, previous: Option<&str>) -> String {
+    match previous {
+        Some(p) if p > now.as_str() => p.to_string(),
+        _ => now,
+    }
+}
+
 impl MySqlStore {
+    /// Serialise writes to one resource id, whether or not it has a current row
+    /// (`H5.4b`, `M14.24`).
+    ///
+    /// A row lock cannot do this alone: for an id with no row, InnoDB grants the
+    /// same gap lock to two transactions at once.
+    async fn lock_id(&self, rtype: &str, id: &str) -> Result<NamedLock, TxError> {
+        NamedLock::acquire(
+            self.pool.get_conn().await.map_err(tx_db_err)?,
+            &[&self.map.schema, rtype, id],
+            "timed out waiting for another write of the same resource (H5.4b)",
+        )
+        .await
+    }
+
     /// Store a resource, appending a history row with its hash chain.
     ///
     /// One transaction covers the whole operation. A rewrite deletes the base
@@ -1280,7 +1810,6 @@ impl MySqlStore {
         // database (M14.19/M14.20): no two engines render JSON alike, so a chain
         // written by one could never be verified by another.
         let canon = fhir_mysql_map::canon::canonicalize(resource);
-        let ts = utc_micros(std::time::SystemTime::now());
         let s = quote_ident(&self.map.schema);
         let base = quote_ident(&rm.base_table().name);
         let hist = quote_ident(
@@ -1290,122 +1819,116 @@ impl MySqlStore {
         );
 
         retry_deadlock(|| async {
-            let mut conn = self.pool.get_conn().await.map_err(tx_db_err)?;
-            let mut tx = conn
-                .start_transaction(mysql_async::TxOpts::default())
-                .await
-                .map_err(tx_db_err)?;
-
-            // H5.4: serialise writers for this resource id before reading the chain
-            // tip.
-            //
-            // Under REPEATABLE READ the tip read below is a *consistent* read: it
-            // takes no lock, so N concurrent writers all see the same tip, all
-            // compute the same next version, and all try to insert it. Correctness
-            // survives — the history primary key rejects the duplicates — but only
-            // one writer makes progress and the other N-1 get a raw
-            // `Duplicate entry … for key 'patient_history.PRIMARY'`, which a caller
-            // cannot tell from a genuine conflict or a bug. Measured before this
-            // lock existed: **1 of 8 concurrent writers succeeded** (audit F-24).
-            //
-            // `FOR UPDATE` on the base row makes them queue instead, which is what
-            // the PostgreSQL store does and what H5.4 requires. A create has no base
-            // row to lock, so racing creates of the same id still resolve on the
-            // primary key — the same backstop, and the same behaviour as PostgreSQL.
-            let _lock: Option<i64> = tx
-                .exec_first(
-                    format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
-                    (&id,),
-                )
-                .await
-                .map_err(tx_db_err)?;
-
-            let prev: Option<ChainTip> = tx
-                .exec_first(
-                    format!(
-                        "SELECT `version_id`, `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
-                         WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1"
-                    ),
-                    (&id,),
-                )
-                .await
-                .map_err(tx_db_err)?;
-            let (version_id, prev_256, prev_3) = match prev {
-                Some((v, a, b)) => (
-                    v.checked_add(1)
-                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-                    a,
-                    b,
-                ),
-                None => (1, None, None),
-            };
-
-            let existed: Option<i64> = tx
-                .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (&id,))
-                .await
-                .map_err(tx_db_err)?;
-            let existed = existed.is_some();
-            if existed {
-                tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (&id,))
+            let mut held = self.lock_id(&rtype, &id).await?;
+            let done: Result<Put, TxError> = async {
+                let mut tx = held
+                    .conn
+                    .start_transaction(repeatable_read())
                     .await
                     .map_err(tx_db_err)?;
-            }
 
-            write_shredded(&mut tx, &s, &base, rm, &id, version_id, &ts, &out).await?;
-            // 'C' and 'U' are distinct in the op column, and the op is part of the
-            // hashed preimage, so it cannot be corrected later.
-            let op = if existed { "U" } else { "C" };
-            let pre = crate::chain::preimage(&id, version_id, &ts, op, Some(&canon), &audit.actor);
-            let (row_hash, row_sha3) =
-                crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
-            let row_mac = self
-                .keys
-                .signing()
-                .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+                // H5.4: serialise writers for this resource id before reading the chain
+                // tip.
+                //
+                // Under REPEATABLE READ the tip read below is a *consistent* read: it
+                // takes no lock, so N concurrent writers all see the same tip, all
+                // compute the same next version, and all try to insert it. Correctness
+                // survives — the history primary key rejects the duplicates — but only
+                // one writer makes progress and the other N-1 get a raw
+                // `Duplicate entry … for key 'patient_history.PRIMARY'`, which a caller
+                // cannot tell from a genuine conflict or a bug. Measured before this
+                // lock existed: **1 of 8 concurrent writers succeeded** (audit F-24).
+                //
+                // `FOR UPDATE` on the base row makes them queue instead, which is what
+                // the PostgreSQL store does and what H5.4 requires. The named lock taken
+                // above covers an id with no base row (H5.4b); this one also excludes
+                // the re-shred, which takes only the row.
+                let _lock: Option<i64> = tx
+                    .exec_first(
+                        format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                        (&id,),
+                    )
+                    .await
+                    .map_err(tx_db_err)?;
 
-            tx.exec_drop(
-                format!(
-                    "INSERT INTO {s}.{hist} \
+                let NextVersion {
+                    version_id,
+                    last_updated: ts,
+                    prev_256,
+                    prev_3,
+                } = next_version(chain_tip(&mut tx, &s, &hist, &id).await?)?;
+
+                let existed: Option<i64> = tx
+                    .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (&id,))
+                    .await
+                    .map_err(tx_db_err)?;
+                let existed = existed.is_some();
+                if existed {
+                    tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (&id,))
+                        .await
+                        .map_err(tx_db_err)?;
+                }
+
+                write_shredded(&mut tx, &s, &base, rm, &id, version_id, &ts, &out).await?;
+                // 'C' and 'U' are distinct in the op column, and the op is part of the
+                // hashed preimage, so it cannot be corrected later.
+                let op = if existed { "U" } else { "C" };
+                let pre =
+                    crate::chain::preimage(&id, version_id, &ts, op, Some(&canon), &audit.actor);
+                let (row_hash, row_sha3) =
+                    crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
+                let row_mac = self
+                    .keys
+                    .signing()
+                    .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+
+                tx.exec_drop(
+                    format!(
+                        "INSERT INTO {s}.{hist} \
                        (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
                         `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
                         `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                ),
-                // Positional rather than a tuple: `Params: From<(..)>` stops at
-                // twelve elements and this row has fifteen.
-                mysql_async::Params::Positional(vec![
-                    V::Bytes(id.clone().into()),
-                    V::Int(version_id),
-                    V::Bytes(ts.clone().into()),
-                    V::Bytes(op.into()),
-                    // The canonical bytes are stored, so what is read back is
-                    // exactly what was signed.
-                    V::Bytes(canon.clone().into()),
-                    V::Bytes(audit.actor.clone().into()),
-                    opt_text(audit.actor_source.as_deref()),
-                    opt_text(audit.client.as_deref()),
-                    opt_text(audit.request_id.as_deref()),
-                    opt_text(audit.reason.as_deref()),
-                    prev_256.clone().map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_hash.clone()),
-                    prev_3.clone().map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_sha3.clone()),
-                    row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
-                ]),
-            )
-            .await
-            .map_err(tx_db_err)?;
+                    ),
+                    // Positional rather than a tuple: `Params: From<(..)>` stops at
+                    // twelve elements and this row has fifteen.
+                    mysql_async::Params::Positional(vec![
+                        V::Bytes(id.clone().into()),
+                        V::Int(version_id),
+                        V::Bytes(ts.clone().into()),
+                        V::Bytes(op.into()),
+                        // The canonical bytes are stored, so what is read back is
+                        // exactly what was signed.
+                        V::Bytes(canon.clone().into()),
+                        V::Bytes(audit.actor.clone().into()),
+                        opt_text(audit.actor_source.as_deref()),
+                        opt_text(audit.client.as_deref()),
+                        opt_text(audit.request_id.as_deref()),
+                        opt_text(audit.reason.as_deref()),
+                        prev_256.clone().map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_hash.clone()),
+                        prev_3.clone().map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_sha3.clone()),
+                        row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
+                    ]),
+                )
+                .await
+                .map_err(tx_db_err)?;
 
-            tx.commit().await.map_err(tx_db_err)?;
-            Ok(Put {
-                id: id.clone(),
-                version_id,
-                kind: if existed {
-                    PutKind::Updated
-                } else {
-                    PutKind::Created
-                },
-            })
+                tx.commit().await.map_err(tx_db_err)?;
+                Ok(Put {
+                    id: id.clone(),
+                    version_id,
+                    kind: if existed {
+                        PutKind::Updated
+                    } else {
+                        PutKind::Created
+                    },
+                })
+            }
+            .await;
+            held.release().await;
+            done
         })
         .await
     }
@@ -1659,89 +2182,81 @@ impl MySqlStore {
             .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = quote_ident(&rm.base_table().name);
         let (s, hist) = self.hist_target(rtype)?;
-        let ts = utc_micros(std::time::SystemTime::now());
 
         retry_deadlock(|| async {
-            let mut conn = self.pool.get_conn().await.map_err(tx_db_err)?;
-            let mut tx = conn
-                .start_transaction(mysql_async::TxOpts::default())
-                .await
-                .map_err(tx_db_err)?;
+            let mut held = self.lock_id(rtype, id).await?;
+            let done: Result<Option<i64>, TxError> = async {
+                let mut tx = held
+                    .conn
+                    .start_transaction(repeatable_read())
+                    .await
+                    .map_err(tx_db_err)?;
 
-            let present: Option<i64> = tx
-                .exec_first(
-                    format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
-                    (id,),
-                )
-                .await
-                .map_err(tx_db_err)?;
-            if present.is_none() {
-                return Ok(None);
-            }
+                let present: Option<i64> = tx
+                    .exec_first(
+                        format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                        (id,),
+                    )
+                    .await
+                    .map_err(tx_db_err)?;
+                if present.is_none() {
+                    return Ok(None);
+                }
 
-            let prev: Option<ChainTip> = tx
-                .exec_first(
+                let NextVersion {
+                    version_id,
+                    last_updated: ts,
+                    prev_256,
+                    prev_3,
+                } = next_version(chain_tip(&mut tx, &s, &hist, id).await?)?;
+
+                tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+                    .await
+                    .map_err(tx_db_err)?;
+
+                // No resource in the preimage: there is no content to commit to, but a
+                // tombstone still extends the chain.
+                let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+                let (row_hash, row_sha3) =
+                    crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
+                let row_mac = self
+                    .keys
+                    .signing()
+                    .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+
+                tx.exec_drop(
                     format!(
-                        "SELECT `version_id`, `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
-                         WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1"
-                    ),
-                    (id,),
-                )
-                .await
-                .map_err(tx_db_err)?;
-            let (version_id, prev_256, prev_3) = match prev {
-                Some((v, a, b)) => (
-                    v.checked_add(1)
-                        .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-                    a,
-                    b,
-                ),
-                None => (1, None, None),
-            };
-
-            tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
-                .await
-                .map_err(tx_db_err)?;
-
-            // No resource in the preimage: there is no content to commit to, but a
-            // tombstone still extends the chain.
-            let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
-            let (row_hash, row_sha3) =
-                crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
-            let row_mac = self
-                .keys
-                .signing()
-                .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
-
-            tx.exec_drop(
-                format!(
-                    "INSERT INTO {s}.{hist} \
+                        "INSERT INTO {s}.{hist} \
                        (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
                         `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
                         `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
                      VALUES (?,?,?,'D',NULL,?,?,?,?,?,?,?,?,?,?)"
-                ),
-                mysql_async::Params::Positional(vec![
-                    V::Bytes(id.to_string().into()),
-                    V::Int(version_id),
-                    V::Bytes(ts.clone().into()),
-                    V::Bytes(audit.actor.clone().into()),
-                    opt_text(audit.actor_source.as_deref()),
-                    opt_text(audit.client.as_deref()),
-                    opt_text(audit.request_id.as_deref()),
-                    opt_text(audit.reason.as_deref()),
-                    prev_256.map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_hash),
-                    prev_3.map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_sha3),
-                    row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
-                ]),
-            )
-            .await
-            .map_err(tx_db_err)?;
+                    ),
+                    mysql_async::Params::Positional(vec![
+                        V::Bytes(id.to_string().into()),
+                        V::Int(version_id),
+                        V::Bytes(ts.clone().into()),
+                        V::Bytes(audit.actor.clone().into()),
+                        opt_text(audit.actor_source.as_deref()),
+                        opt_text(audit.client.as_deref()),
+                        opt_text(audit.request_id.as_deref()),
+                        opt_text(audit.reason.as_deref()),
+                        prev_256.map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_hash),
+                        prev_3.map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_sha3),
+                        row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
+                    ]),
+                )
+                .await
+                .map_err(tx_db_err)?;
 
-            tx.commit().await.map_err(tx_db_err)?;
-            Ok(Some(version_id))
+                tx.commit().await.map_err(tx_db_err)?;
+                Ok(Some(version_id))
+            }
+            .await;
+            held.release().await;
+            done
         })
         .await
     }
@@ -1753,8 +2268,10 @@ impl MySqlStore {
     /// are skipped rather than reported: calling them breaks would train an
     /// operator to ignore the report.
     pub async fn verify_audit(&self) -> Result<Vec<crate::ChainBreak>, StoreError> {
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-        verify_audit_in(&mut conn, &self.map, &self.keys).await
+        let mut conn = self.maintenance_conn().await?;
+        Ok(verify_audit_in(&mut conn, &self.map, &self.keys, None)
+            .await?
+            .breaks)
     }
 
     /// Single cryptographic summary of every resource chain tip (`M3.16c`).
@@ -1773,10 +2290,11 @@ impl MySqlStore {
         use sha2::{Digest as _, Sha256};
 
         let s = quote_ident(&self.map.schema);
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-        let mut options = mysql_async::TxOpts::default();
-        options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
-        let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
+        let mut conn = self.maintenance_conn().await?;
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(db_err)?;
 
         let mut acc = Sha256::new();
         let mut chains = 0u64;
@@ -1830,113 +2348,125 @@ impl MySqlStore {
     /// returning how many rows were signed.
     ///
     /// Verification and counter-signing share one `REPEATABLE READ`
-    /// transaction: if any chain fails verification under this keyring, nothing
-    /// is counter-signed so forged history cannot be laundered into a new
-    /// key's authority. Counter-signatures are written to
+    /// transaction, and what is signed is the rows verification read: a row
+    /// written meanwhile is neither checked nor signed. If any chain fails
+    /// verification under this keyring, or `policy` does not cover the rows no
+    /// held key vouches for, nothing is counter-signed, so unverified history
+    /// never gets the new key's authority. Counter-signatures are written to
     /// `fhir_mysql_countersign` without touching historical `row_mac` tags.
     ///
+    /// Signing a history that was never keyed needs
+    /// [`ResignPolicy::AcceptUnsigned`](crate::chain::ResignPolicy) with the
+    /// exact counts, which a refusal reports.
+    ///
     /// # Errors
-    /// If no signing key is configured, if verification reports any break, or on
-    /// a database error.
+    /// If no signing key is configured, if verification reports any break, if
+    /// `policy` refuses the counts, or on a database error.
     pub async fn resign_history(
         &self,
         audit: &crate::Audit,
         reason: &str,
+        policy: crate::chain::ResignPolicy,
     ) -> Result<u64, StoreError> {
-        use fhir_mysql_map::model::TableKind;
         use mysql_async::Value as V;
-        use mysql_async::prelude::Queryable;
 
         let Some(signing_key) = self.keys.signing().cloned() else {
             return Err(StoreError::Other("re-signing needs a signing key".into()));
         };
 
         let s = quote_ident(&self.map.schema);
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-        let mut options = mysql_async::TxOpts::default();
-        options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
-        let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
+        let mut conn = self.maintenance_conn().await?;
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(db_err)?;
 
-        let breaks = verify_audit_in(&mut tx, &self.map, &self.keys).await?;
-        if !breaks.is_empty() {
-            let _ = tx.rollback().await;
-            return Err(StoreError::Other(format!(
+        let Verified {
+            breaks,
+            counts,
+            tags,
+        } = verify_audit_in(&mut tx, &self.map, &self.keys, Some(&signing_key)).await?;
+        if let Some(first) = breaks.first() {
+            let refusal = StoreError::Other(format!(
                 "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
                  Re-signing unverified history would give forged rows the new key's authority.",
                 breaks.len(),
-                breaks[0].rtype,
-                breaks[0].id,
-                breaks[0].version_id,
-                breaks[0].algorithm,
-                breaks[0].detail
-            )));
+                first.rtype,
+                first.id,
+                first.version_id,
+                first.algorithm,
+                first.detail
+            ));
+            tx.rollback().await.map_err(db_err)?;
+            return Err(refusal);
+        }
+        if let Err(refused) = policy.permit(&counts) {
+            tx.rollback().await.map_err(db_err)?;
+            return Err(StoreError::Other(refused.to_string()));
         }
 
         let mut total = 0u64;
-        for rm in self.map.resources.values() {
-            let Some((_, hist)) = rm.find_table(TableKind::History) else {
-                continue;
-            };
-            let table = quote_ident(&hist.name);
-            let rows: Vec<mysql_async::Row> = tx
-                .query(format!(
-                    "SELECT `id`, `version_id`, DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'), \
-                            `op`, `resource`, `actor`, `prev_hash` \
-                     FROM {s}.{table} ORDER BY `id`, `version_id`"
-                ))
-                .await
-                .map_err(db_err)?;
-            for r in rows {
-                let id: String = col(&r, 0, "id")?;
-                let version_id: i64 = col(&r, 1, "version_id")?;
-                let ts: String = col(&r, 2, "last_updated")?;
-                let op: String = col(&r, 3, "op")?;
-                let resource: Option<String> = col(&r, 4, "resource")?;
-                let row_actor: String = col(&r, 5, "actor")?;
-                let prev_256: Option<Vec<u8>> = col(&r, 6, "prev_hash")?;
-                let pre = crate::chain::preimage(
-                    &id,
-                    version_id,
-                    &ts,
-                    &op,
-                    resource.as_deref(),
-                    &row_actor,
-                );
-                let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
-                tx.exec_drop(
-                    format!(
-                        "INSERT INTO {s}.`fhir_mysql_countersign` \
-                           (`rtype`, `id`, `version_id`, `row_mac`, `actor`, `reason`) \
-                         VALUES (?, ?, ?, ?, ?, ?) \
-                         ON DUPLICATE KEY UPDATE `rtype` = `rtype`"
-                    ),
-                    mysql_async::Params::Positional(vec![
-                        V::Bytes(rm.name.clone().into()),
-                        V::Bytes(id.into()),
-                        V::Int(version_id),
-                        V::Bytes(tag.into()),
-                        V::Bytes(audit.actor.clone().into()),
-                        V::Bytes(reason.as_bytes().to_vec()),
-                    ]),
-                )
-                .await
-                .map_err(db_err)?;
-                total = total
-                    .checked_add(1)
-                    .ok_or_else(|| StoreError::Other("countersign row count overflow".into()))?;
-            }
+        for tag in tags {
+            tx.exec_drop(
+                format!(
+                    "INSERT INTO {s}.`fhir_mysql_countersign` \
+                       (`rtype`, `id`, `version_id`, `row_mac`, `actor`, `reason`) \
+                     VALUES (?, ?, ?, ?, ?, ?) \
+                     ON DUPLICATE KEY UPDATE `rtype` = `rtype`"
+                ),
+                mysql_async::Params::Positional(vec![
+                    V::Bytes(tag.rtype.into()),
+                    V::Bytes(tag.id.into()),
+                    V::Int(tag.version_id),
+                    V::Bytes(tag.mac.into()),
+                    V::Bytes(audit.actor.clone().into()),
+                    V::Bytes(reason.as_bytes().to_vec()),
+                ]),
+            )
+            .await
+            .map_err(db_err)?;
+            total = total
+                .checked_add(1)
+                .ok_or_else(|| StoreError::Other("countersign row count overflow".into()))?;
         }
         tx.commit().await.map_err(db_err)?;
+        // The checkpoint takes a connection of its own.
+        drop(conn);
 
         tracing::warn!(
             key_id = signing_key.id(),
             actor = %audit.actor,
             %reason,
             rows = total,
+            unsigned = counts.absent,
+            unverifiable = counts.unverifiable,
             "counter-signed history under a new key"
         );
         self.emit_checkpoint("after-resign").await;
         Ok(total)
+    }
+
+    /// Log the chain witness on the `audit_checkpoint` target without verifying
+    /// the chains first (`M3.16c`).
+    async fn emit_witness(&self, reason: &str, message: &str) {
+        match self.chain_witness().await {
+            Ok(witness) => tracing::info!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                fhir_version = %self.map.fhir_version,
+                keyed = self.keys.signing().is_some(),
+                %reason,
+                %witness,
+                "{message}"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
     }
 
     /// Compute a checkpoint and log it on the `audit_checkpoint` target
@@ -1946,24 +2476,10 @@ impl MySqlStore {
     /// serving, but must be loud enough to notice.
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
-            Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
-                Ok(witness) => tracing::info!(
-                    target: "audit_checkpoint",
-                    schema = %self.map.schema,
-                    fhir_version = %self.map.fhir_version,
-                    keyed = self.keys.signing().is_some(),
-                    %reason,
-                    %witness,
-                    "chain checkpoint: verified"
-                ),
-                Err(e) => tracing::error!(
-                    target: "audit_checkpoint",
-                    schema = %self.map.schema,
-                    error = %e,
-                    %reason,
-                    "chain checkpoint failed"
-                ),
-            },
+            Ok(breaks) if breaks.is_empty() => {
+                self.emit_witness(reason, "chain checkpoint: verified")
+                    .await;
+            }
             Ok(breaks) => tracing::error!(
                 target: "audit_checkpoint",
                 schema = %self.map.schema,
@@ -1982,14 +2498,34 @@ impl MySqlStore {
     }
 }
 
+/// What walking every history chain found.
+struct Verified {
+    breaks: Vec<crate::ChainBreak>,
+    counts: crate::chain::MacCounts,
+    /// The new tag for each row read, when a signing key was given.
+    tags: Vec<CounterTag>,
+}
+
+struct CounterTag {
+    rtype: String,
+    id: String,
+    version_id: i64,
+    mac: String,
+}
+
+/// Verify every history chain. With `sign`, also compute the tag that key gives
+/// each row, so that what is signed is exactly what was verified (`M3.16d`).
 async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
     conn: &mut Q,
     map: &fhir_mysql_map::model::RelMap,
     keys: &crate::chain::KeyRing,
-) -> Result<Vec<crate::ChainBreak>, StoreError> {
+    sign: Option<&crate::chain::ChainKey>,
+) -> Result<Verified, StoreError> {
     use fhir_mysql_map::model::TableKind;
     let s = quote_ident(&map.schema);
     let mut breaks = Vec::new();
+    let mut counts = crate::chain::MacCounts::default();
+    let mut tags = Vec::new();
 
     // Counter-signatures up front: one small table for the whole schema, and
     // querying it per history row would make a linear walk quadratic.
@@ -2061,10 +2597,25 @@ async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
                 },
                 &mut breaks,
             );
+            counts.record(&verdict);
             log_mac_warning(&rm.name, &id, version_id, verdict);
+            if let Some(key) = sign {
+                let pre =
+                    crate::chain::preimage(&id, version_id, &ts, &op, resource.as_deref(), &actor);
+                tags.push(CounterTag {
+                    rtype: rm.name.clone(),
+                    mac: crate::chain::mac(key, prev_256.as_deref(), &pre),
+                    id,
+                    version_id,
+                });
+            }
         }
     }
-    Ok(breaks)
+    Ok(Verified {
+        breaks,
+        counts,
+        tags,
+    })
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -2258,6 +2809,9 @@ impl MySqlStore {
     /// leave the trigger firing and the erasure failing, in a way that would
     /// look like the trigger was broken.
     ///
+    /// An erasure is followed by a chain checkpoint on the log (`M3.16c`),
+    /// which is the witness alone: it does not verify the rest of history.
+    ///
     /// What this cannot do is un-say the data: backups, replicas, and binlogs
     /// still hold it until they age out.
     pub async fn purge(
@@ -2274,127 +2828,123 @@ impl MySqlStore {
             .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = quote_ident(&rm.base_table().name);
         let (s, hist) = self.hist_target(rtype)?;
-        let ts = utc_micros(std::time::SystemTime::now());
 
-        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let report = retry_deadlock(|| async {
+            let mut held = self.lock_id(rtype, id).await?;
+            let done: Result<crate::PurgeReport, TxError> = async {
+                // Open the escape hatch on this connection only.
+                "SET @fhir_mysql_erasure = 'on'"
+                    .ignore(&mut held.conn)
+                    .await
+                    .map_err(tx_db_err)?;
+                let mut tx = held
+                    .conn
+                    .start_transaction(repeatable_read())
+                    .await
+                    .map_err(tx_db_err)?;
 
-        // Open the escape hatch on this connection, and close it before the
-        // connection returns to the pool — a pooled connection carrying a live
-        // erasure flag would let an unrelated later request delete history.
-        "SET @fhir_mysql_erasure = 'on'"
-            .ignore(&mut conn)
-            .await
-            .map_err(db_err)?;
+                let _: Option<i64> = tx
+                    .exec_first(
+                        format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                        (id,),
+                    )
+                    .await
+                    .map_err(tx_db_err)?;
 
-        let result = async {
-            let mut tx = conn
-                .start_transaction(mysql_async::TxOpts::default())
-                .await
-                .map_err(db_err)?;
+                let Some(tip) = chain_tip(&mut tx, &s, &hist, id).await? else {
+                    tx.rollback().await.map_err(tx_db_err)?;
+                    return Ok(crate::PurgeReport {
+                        versions_erased: 0,
+                        existed: false,
+                    });
+                };
 
-            let _: Option<i64> = tx
-                .exec_first(
-                    format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+                    .await
+                    .map_err(tx_db_err)?;
+                tx.exec_drop(
+                    format!("DELETE FROM {s}.{hist} WHERE `id` = ? AND `op` <> 'X'"),
                     (id,),
                 )
                 .await
-                .map_err(db_err)?;
+                .map_err(tx_db_err)?;
+                let erased = tx.affected_rows();
+                // M3.18a: earlier tombstones stay. Nothing else left means nothing
+                // to erase, so nothing is written.
+                if erased == 0 {
+                    tx.rollback().await.map_err(tx_db_err)?;
+                    return Ok(crate::PurgeReport {
+                        versions_erased: 0,
+                        existed: false,
+                    });
+                }
 
-            let tip: Option<ChainTip> = tx
-                .exec_first(
+                let NextVersion {
+                    version_id: tomb_version,
+                    last_updated: ts,
+                    prev_256: tip_256,
+                    prev_3: tip_3,
+                } = next_version(Some(tip))?;
+                let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
+                let (row_hash, row_sha3) =
+                    crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
+                let row_mac = self
+                    .keys
+                    .signing()
+                    .map(|k| crate::chain::mac(k, tip_256.as_deref(), &pre));
+
+                // `prev_hash` records the tip of the chain that was erased. Those
+                // rows are gone, so the link cannot be re-derived — that is the
+                // point. It is evidence that something was there.
+                tx.exec_drop(
                     format!(
-                        "SELECT `version_id`, `row_hash`, `row_hash_sha3` FROM {s}.{hist} \
-                         WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1 FOR UPDATE"
-                    ),
-                    (id,),
-                )
-                .await
-                .map_err(db_err)?;
-            let Some((last_version, tip_256, tip_3)) = tip else {
-                tx.rollback().await.map_err(db_err)?;
-                return Ok::<crate::PurgeReport, StoreError>(crate::PurgeReport {
-                    versions_erased: 0,
-                    existed: false,
-                });
-            };
-
-            tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
-                .await
-                .map_err(db_err)?;
-            tx.exec_drop(
-                format!("DELETE FROM {s}.{hist} WHERE `id` = ? AND `op` <> 'X'"),
-                (id,),
-            )
-            .await
-            .map_err(db_err)?;
-            let erased = tx.affected_rows();
-            // M3.18a: earlier tombstones stay. Nothing else left means nothing
-            // to erase, so nothing is written.
-            if erased == 0 {
-                tx.rollback().await.map_err(db_err)?;
-                return Ok(crate::PurgeReport {
-                    versions_erased: 0,
-                    existed: false,
-                });
-            }
-
-            let tomb_version = last_version
-                .checked_add(1)
-                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
-            let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
-            let (row_hash, row_sha3) =
-                crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
-            let row_mac = self
-                .keys
-                .signing()
-                .map(|k| crate::chain::mac(k, tip_256.as_deref(), &pre));
-
-            // `prev_hash` records the tip of the chain that was erased. Those
-            // rows are gone, so the link cannot be re-derived — that is the
-            // point. It is evidence that something was there.
-            tx.exec_drop(
-                format!(
-                    "INSERT INTO {s}.{hist} \
+                        "INSERT INTO {s}.{hist} \
                        (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
                         `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
                         `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
                      VALUES (?,?,?,'X',NULL,?,?,?,?,?,?,?,?,?,?)"
-                ),
-                mysql_async::Params::Positional(vec![
-                    V::Bytes(id.to_string().into()),
-                    V::Int(tomb_version),
-                    V::Bytes(ts.clone().into()),
-                    V::Bytes(audit.actor.clone().into()),
-                    opt_text(audit.actor_source.as_deref()),
-                    opt_text(audit.client.as_deref()),
-                    opt_text(audit.request_id.as_deref()),
-                    opt_text(audit.reason.as_deref()),
-                    tip_256.clone().map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_hash),
-                    tip_3.clone().map_or(V::NULL, V::Bytes),
-                    V::Bytes(row_sha3),
-                    row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
-                ]),
-            )
-            .await
-            .map_err(db_err)?;
-            tx.commit().await.map_err(db_err)?;
-            Ok(crate::PurgeReport {
-                versions_erased: erased,
-                existed: true,
-            })
-        }
-        .await;
+                    ),
+                    mysql_async::Params::Positional(vec![
+                        V::Bytes(id.to_string().into()),
+                        V::Int(tomb_version),
+                        V::Bytes(ts.clone().into()),
+                        V::Bytes(audit.actor.clone().into()),
+                        opt_text(audit.actor_source.as_deref()),
+                        opt_text(audit.client.as_deref()),
+                        opt_text(audit.request_id.as_deref()),
+                        opt_text(audit.reason.as_deref()),
+                        tip_256.clone().map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_hash),
+                        tip_3.clone().map_or(V::NULL, V::Bytes),
+                        V::Bytes(row_sha3),
+                        row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
+                    ]),
+                )
+                .await
+                .map_err(tx_db_err)?;
+                tx.commit().await.map_err(tx_db_err)?;
+                Ok(crate::PurgeReport {
+                    versions_erased: erased,
+                    existed: true,
+                })
+            }
+            .await;
 
-        // Close the hatch whatever happened, then report.
-        "SET @fhir_mysql_erasure = NULL"
-            .ignore(&mut conn)
-            .await
-            .map_err(db_err)?;
+            // Close the hatch whatever happened. The pool resets this connection
+            // too, so a failure here cannot leave it open for another request.
+            if let Err(e) = "SET @fhir_mysql_erasure = NULL"
+                .ignore(&mut held.conn)
+                .await
+            {
+                tracing::warn!(error = %e, "could not clear the erasure flag");
+            }
+            held.release().await;
+            done
+        })
+        .await?;
 
-        let report = result?;
         if report.existed {
-            self.emit_checkpoint("after-purge").await;
+            self.emit_witness("after-purge", "chain checkpoint").await;
         }
         Ok(report)
     }
@@ -2586,11 +3136,6 @@ async fn recon_with_map(
     rm: &fhir_mysql_map::model::ResourceMap,
     id: &str,
 ) -> Result<Option<serde_json::Value>, StoreError> {
-    use fhir_mysql_map::model::TableKind;
-    use fhir_mysql_map::reconstruct::{InRow, ReconIn};
-
-    let base = quote_ident(&rm.base_table().name);
-
     // R4.5: one snapshot for the whole reconstruction.
     //
     // A read touches the base table and every child table as separate
@@ -2600,19 +3145,39 @@ async fn recon_with_map(
     // *transaction*, and this code had none — a reader observed `name` from
     // one version beside `telecom` from the next (audit F-21).
     //
-    // Read-only, so it is rolled back rather than committed at each exit. The
-    // level is named: under a SERIALIZABLE server default these reads would
-    // lock, and the re-shred holds this row on another connection.
-    let mut options = mysql_async::TxOpts::default();
-    options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
-    let mut tx = conn.start_transaction(options).await.map_err(db_err)?;
+    // Read-only, so it is rolled back rather than committed. The level is
+    // named: under a SERIALIZABLE server default these reads would lock.
+    let mut tx = conn
+        .start_transaction(repeatable_read())
+        .await
+        .map_err(db_err)?;
+    let got = recon_in(&mut tx, s, rm, id, None).await?;
+    tx.rollback().await.map_err(db_err)?;
+    Ok(got)
+}
 
+/// [`recon_with_map`] inside a transaction the caller holds, which must give all
+/// these reads one snapshot (R4.5).
+///
+/// `live` leaves out the tables and columns the schema no longer has. Only the
+/// re-shred passes it, to read through an old map part of which an interrupted
+/// upgrade has already dropped (`M14.38`).
+async fn recon_in(
+    tx: &mut mysql_async::Transaction<'_>,
+    s: &str,
+    rm: &fhir_mysql_map::model::ResourceMap,
+    id: &str,
+    live: Option<&Catalogue>,
+) -> Result<Option<serde_json::Value>, StoreError> {
+    use fhir_mysql_map::model::TableKind;
+    use fhir_mysql_map::reconstruct::{InRow, ReconIn};
+
+    let base = quote_ident(&rm.base_table().name);
     let present: Option<i64> = tx
         .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (id,))
         .await
         .map_err(db_err)?;
     if present.is_none() {
-        tx.rollback().await.map_err(db_err)?;
         return Ok(None);
     }
 
@@ -2622,14 +3187,21 @@ async fn recon_with_map(
     };
 
     for (ti, t) in rm.tables.iter().enumerate() {
+        if live.is_some_and(|l| !l.tables.contains_key(&t.name)) {
+            continue;
+        }
         let table = quote_ident(&t.name);
         match t.kind {
             TableKind::Base | TableKind::Elem => {
                 // Carry each column's declared type, not just its name:
                 // rendering a cell back to its text image needs it (see
                 // `cell_text`).
-                let names: Vec<(String, ColTy)> =
-                    t.cols.iter().map(|c| (c.name.clone(), c.ty)).collect();
+                let names: Vec<(String, ColTy)> = t
+                    .cols
+                    .iter()
+                    .filter(|c| live.is_none_or(|l| l.has_column(&t.name, &c.name)))
+                    .map(|c| (c.name.clone(), c.ty))
+                    .collect();
                 let key = if t.kind == TableKind::Base {
                     "id"
                 } else {
@@ -2752,8 +3324,6 @@ async fn recon_with_map(
             TableKind::History => {}
         }
     }
-
-    tx.rollback().await.map_err(db_err)?;
 
     // `?` rather than flattening to `Other`: reconstruction audits row
     // consumption and reports a residue as an integrity error (R4.7). That

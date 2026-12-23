@@ -1375,3 +1375,178 @@ async fn digest_and_bounded_adjunct_collisions_are_rejected_by_source_confirmati
 
     store.drop_schema().await.expect("drop");
 }
+
+/// M14.8a: a stored number `FLOAT` cannot hold matches no search and sorts last,
+/// and does not stop the others from being found.
+#[tokio::test]
+async fn a_stored_number_out_of_range_does_not_break_the_search() {
+    let observation = |id: &str, value: &str| -> Value {
+        serde_json::from_str(&format!(
+            r#"{{"resourceType": "Observation", "id": "{id}", "status": "final",
+                "code": {{"text": "x"}},
+                "valueQuantity": {{"value": {value}, "code": "mg"}}}}"#
+        ))
+        .expect("json")
+    };
+    let Some(store) = install(
+        "fhir_mssql_sem_range",
+        &[
+            observation("huge", "1e400"),
+            observation("minus-huge", "-1e400"),
+            observation("nine", "9"),
+            observation("ten", "10"),
+            observation("tiny", "1e-400"),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("value-quantity", "gt5", &["nine", "ten"]),
+            ("value-quantity", "10||mg", &["ten"]),
+            ("value-quantity", "lt10", &["nine", "tiny"]),
+            ("value-quantity", "ne10", &["nine", "tiny"]),
+            ("value-quantity", "gt1e-400", &["nine", "ten"]),
+        ],
+    )
+    .await;
+    refused(&store, "Observation", "value-quantity", "gt1e400", "number").await;
+    for id in ["huge", "minus-huge", "tiny"] {
+        assert!(store.get("Observation", id).await.expect("get").is_some());
+    }
+    assert_eq!(
+        sorted(&store, "Observation", &[key("value-quantity", true)]).await,
+        ["ten", "nine", "tiny", "huge", "minus-huge"]
+    );
+    store.drop_schema().await.expect("drop");
+}
+
+/// M14.16a: `NVARCHAR(450)` holds 450 UTF-16 units, so a character outside the
+/// Basic Multilingual Plane counts twice when a key is written and searched.
+#[tokio::test]
+async fn long_values_outside_the_basic_plane_are_stored_and_found() {
+    let ji = |n: usize| "𠮷".repeat(n);
+    let patient = |id: &str, family: String| json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]});
+    let long_url = format!("http://e/{}", ji(300));
+    let Some(store) = install(
+        "fhir_mssql_sem_units",
+        &[
+            patient("even", ji(300)),
+            // The 450th unit falls inside a character.
+            patient("odd", format!("a{}", ji(300))),
+            json!({"resourceType": "ValueSet", "id": "v", "status": "active", "url": long_url}),
+            json!({"resourceType": "ValueSet", "id": "w", "status": "active",
+                   "url": format!("{long_url}/w")}),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    let (even, odd) = (ji(225), format!("a{}", ji(224)));
+    let whole = ji(300);
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("family", "𠮷", &["even"]),
+            ("family", &even, &["even"]),
+            ("family", &odd, &["odd"]),
+            ("family:exact", &whole, &["even"]),
+        ],
+    )
+    .await;
+    // Longer than the column: refused, not answered from the part that fits.
+    for name in ["family", "family:contains"] {
+        refused(&store, "Patient", name, &ji(226), ":exact").await;
+    }
+    expect(
+        &store,
+        "ValueSet",
+        &[
+            ("url", &long_url, &["v"]),
+            ("url:below", &long_url, &["v", "w"]),
+            ("url:below", "http://e/", &["v", "w"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// A boolean token is `true` or `false`; any other text matches nothing.
+#[tokio::test]
+async fn a_token_that_is_not_a_boolean_matches_no_boolean() {
+    let Some(store) = install("fhir_mssql_sem_bool", &patients()).await else {
+        return;
+    };
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("active", "true", &["p1"]),
+            ("active", "false", &["p2"]),
+            ("active", "|true", &["p1"]),
+            ("active", "maybe", &[]),
+            ("active", "1", &[]),
+            ("active", "", &[]),
+            ("active", "maybe,false", &["p2"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// A sort key given twice sorts as it does once.
+#[tokio::test]
+async fn a_repeated_sort_key_is_harmless() {
+    let Some(store) = install("fhir_mssql_sem_sort_twice", &patients()).await else {
+        return;
+    };
+    for (keys, want) in [
+        (
+            vec![key("birthdate", true), key("birthdate", false)],
+            ["p2", "p1", "p3"],
+        ),
+        (vec![key("_id", true), key("_id", true)], ["p3", "p2", "p1"]),
+    ] {
+        assert_eq!(sorted(&store, "Patient", &keys).await, want, "{keys:?}");
+    }
+    store.drop_schema().await.expect("drop");
+}
+
+/// P6.2i (**F-211**): a birth date in the last year, month or day of 9999 is on
+/// or after 2020, whatever its precision.
+#[tokio::test]
+async fn a_birth_date_at_the_end_of_9999_is_after_2020() {
+    let patient =
+        |id: &str, date: &str| json!({"resourceType": "Patient", "id": id, "birthDate": date});
+    let Some(store) = install(
+        "fhir_mssql_sem_9999",
+        &[
+            patient("d", "9999-12-31"),
+            patient("m", "9999-12"),
+            patient("past", "1999"),
+            patient("y", "9999"),
+        ],
+    )
+    .await
+    else {
+        return;
+    };
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("birthdate", "ge2020", &["d", "m", "y"]),
+            ("birthdate", "gt2020", &["d", "m", "y"]),
+            ("birthdate", "lt2020", &["past"]),
+            ("birthdate", "9999", &["d", "m", "y"]),
+        ],
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}

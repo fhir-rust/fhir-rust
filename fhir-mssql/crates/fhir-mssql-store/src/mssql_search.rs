@@ -23,7 +23,8 @@
 //!   1-argument `ISNULL(col)`, which returns 0/1; T-SQL's `ISNULL` is strictly
 //!   2-argument (`ISNULL(col, replacement)`), so the same trick is spelled
 //!   `CASE WHEN col IS NULL THEN 1 ELSE 0 END` instead.
-//! - **Numbers compare as `FLOAT`, never `DECIMAL`** (`M14.8`). The column
+//! - **Numbers compare as `FLOAT`, never `DECIMAL`** (`M14.8`), by `TRY_CAST`:
+//!   a stored number `FLOAT` cannot hold matches nothing (`M14.8a`). The column
 //!   holds the exact lexical form (`M3.6`), and text compares lexicographically
 //!   — under which "9" > "10" — so a search comparison still needs a numeric
 //!   cast. `DECIMAL(38, n)` has a fixed declared scale and both loses the
@@ -45,7 +46,7 @@
 //!   `exact([<col>], @P)` (`U6`), and `TargetKind::Uri` (`:below`) narrows via
 //!   `[<col>_idx]` (`NVARCHAR(450)`) conjoined with source confirmation (`U7`).
 
-use fhir_mssql_map::fold::{bounded, digest, fold, prefix_upper};
+use fhir_mssql_map::fold::{digest, fold, prefix_upper};
 use fhir_mssql_map::model::{Adjuncts, ColTy, RelMap, ResourceMap, SearchDef, TargetKind};
 use fhir_store::search::{
     ReferenceMatch, classify_reference, cursor_comparison, date_prefix, like_escape, num_prefix,
@@ -163,12 +164,49 @@ fn in_text_col(
     }
 }
 
+/// Width of the folded key columns, `NVARCHAR(450)` in `fhir-mssql-map::ddl`.
+/// SQL Server counts UTF-16 units, so a character outside the Basic
+/// Multilingual Plane takes two (`M14.16a`).
+pub(crate) const KEY_UNITS: usize = 450;
+
+/// The longest start of `s` that fits a folded key column, in whole characters.
+pub(crate) fn fit_key(s: &str) -> &str {
+    let mut units = 0usize;
+    for (at, c) in s.char_indices() {
+        units += c.len_utf16();
+        if units > KEY_UNITS {
+            return &s[..at];
+        }
+    }
+    s
+}
+
+/// What a folded key column holds for `v`, and whether it leaves no room for
+/// more: then every value that starts with `v` has this same key.
+pub(crate) fn folded_key(v: &str) -> (String, bool) {
+    let folded = fold(v);
+    let key = fit_key(&folded);
+    let full = key.len() < folded.len() || key.encode_utf16().count() == KEY_UNITS;
+    (key.to_string(), full)
+}
+
+/// A folded search term, refused when the `_norm` column cannot hold it.
+fn folded_term(value: &str) -> Result<String, StoreError> {
+    let folded = fold(value);
+    if fit_key(&folded).len() < folded.len() {
+        return Err(StoreError::Unsupported(
+            "folded string search term exceeds the 450-unit _norm bound; use :exact".to_string(),
+        ));
+    }
+    Ok(folded)
+}
+
 fn bounded_prefix_pred(idx_c: &str, prefix: &str, binds: &mut Vec<Bind>) -> Option<String> {
-    let fb = bounded(prefix, 450);
+    let (fb, full) = folded_key(prefix);
     if fb.is_empty() {
         return None;
     }
-    Some(if fb.chars().count() >= 450 {
+    Some(if full {
         format!("{idx_c} = {}", bind(binds, &fb))
     } else {
         let lo = bind(binds, &fb);
@@ -217,7 +255,7 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         // Numbers are stored as their lexical text (`M3.6`), under which "10"
         // sorts before "9": order by the same cast filtering compares with.
         TargetKind::Number { col } | TargetKind::Quantity { value: col, .. } => {
-            return Ok(format!("CAST(p.{} AS FLOAT)", quote_ident(col)));
+            return Ok(format!("TRY_CAST(p.{} AS FLOAT)", quote_ident(col)));
         }
         TargetKind::Str { col, .. }
         | TargetKind::Uri { col }
@@ -300,22 +338,24 @@ pub fn build_search_sql(
     }
     sql.push_str(&where_clause);
     let mut order: Vec<String> = Vec::new();
+    // Unlike MySQL, this engine refuses an `ORDER BY` that names a column twice
+    // (error 169). A repeated column cannot change the order, so it is skipped,
+    // and the `id` tiebreaker is added only when no key already sorts by it.
+    let mut sorted: Vec<String> = Vec::new();
     for key in sort {
         let col = sort_col(rm, key)?;
+        if sorted.contains(&col) {
+            continue;
+        }
         // T-SQL's ISNULL is 2-argument; the CASE spells the same "nulls sort
         // after values under either direction" MySQL gets from 1-arg ISNULL.
         order.push(format!(
             "CASE WHEN {col} IS NULL THEN 1 ELSE 0 END, {col} {}",
             if key.descending { "DESC" } else { "ASC" }
         ));
+        sorted.push(col);
     }
-    // The tiebreaker is only appended when no caller-supplied key already
-    // sorts by `_id`: unlike MySQL, `ORDER BY` on this engine rejects a
-    // column named twice ("A column has been specified more than once in
-    // the order by list") rather than tolerating the redundancy — found by
-    // running a `_id`-sorted search live, which MySQL's own test for the
-    // shared builder could not have caught.
-    if !sort.iter().any(|k| k.code == "_id") {
+    if !sorted.iter().any(|c| c == "p.[id]") {
         order.push("p.[id] ASC".to_string());
     }
     if count <= 0 {
@@ -585,28 +625,17 @@ fn target_pred(
                 };
             };
             let nc = format!("«c».{}", quote_ident(n));
-            let folded = fold(value);
             match modifier {
                 Some("exact") => Ok(eq_text_col("«c»", col, adjuncts, value, binds)),
                 Some("contains") => {
-                    if folded.chars().count() > 450 {
-                        return Err(StoreError::Unsupported(
-                            "folded string search term exceeds 450-character _norm bound; use :exact"
-                                .to_string(),
-                        ));
-                    }
+                    let folded = folded_term(value)?;
                     Ok(format!(
                         "{nc} LIKE {} ESCAPE '\\'",
                         bind(binds, &format!("%{}%", like_literal(&folded)))
                     ))
                 }
                 None | Some("text") => {
-                    if folded.chars().count() > 450 {
-                        return Err(StoreError::Unsupported(
-                            "folded string search term exceeds 450-character _norm bound; use :exact"
-                                .to_string(),
-                        ));
-                    }
+                    let folded = folded_term(value)?;
                     let lo = bind(binds, &folded);
                     let range = match prefix_upper(&folded) {
                         Some(hi) => format!("({nc} >= {lo} AND {nc} < {})", bind(binds, &hi)),
@@ -629,12 +658,18 @@ fn target_pred(
         TargetKind::Token { system, code } => {
             let code_c = format!("«c».{}", quote_ident(code));
             // A boolean token is a `BIT` column, which has no length to compare.
+            // Any other text matches nothing: SQL Server would fail to convert
+            // it, or read `1` and `0` as booleans, which FHIR does not.
             let is_bit = cols
                 .iter()
                 .any(|c| c.name == *code && c.ty == fhir_mssql_map::model::ColTy::Bool);
             let code_is = |v: &str, binds: &mut Vec<Bind>| {
                 if is_bit {
-                    format!("{code_c} = {}", bind(binds, v))
+                    match v {
+                        "true" => format!("{code_c} = 1"),
+                        "false" => format!("{code_c} = 0"),
+                        _ => "1 = 0".to_string(),
+                    }
                 } else {
                     eq_text_col("«c»", code, adjuncts, v, binds)
                 }
@@ -703,7 +738,7 @@ fn target_pred(
         TargetKind::Number { col } => {
             let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
             Ok(numeric_pred(
-                &format!("CAST(«c».{} AS FLOAT)", quote_ident(col)),
+                &format!("TRY_CAST(«c».{} AS FLOAT)", quote_ident(col)),
                 op,
                 num,
                 |v| format!("CAST({} AS FLOAT)", bind(binds, v)),
@@ -721,7 +756,7 @@ fn target_pred(
             let unit = parts.next();
             let (op, num) = num_prefix(num).map_err(|e| StoreError::Unsupported(e.into()))?;
             let mut pred = numeric_pred(
-                &format!("CAST(«c».{} AS FLOAT)", quote_ident(vcol)),
+                &format!("TRY_CAST(«c».{} AS FLOAT)", quote_ident(vcol)),
                 op,
                 num,
                 |v| format!("CAST({} AS FLOAT)", bind(binds, v)),
@@ -780,7 +815,7 @@ fn target_pred(
                 None => {
                     let mut parts = Vec::new();
                     if let Some(idx) = adj.and_then(|a| a.bounded.as_deref()) {
-                        let fb = bounded(value, 450);
+                        let (fb, _) = folded_key(value);
                         if !fb.is_empty() {
                             parts.push(format!("«c».{} = {}", quote_ident(idx), bind(binds, &fb)));
                         }
@@ -815,10 +850,10 @@ fn target_pred(
                         let slash = format!("{value}/");
                         let filter = idx_col.and_then(|idx| {
                             let idx_c = format!("«c».{}", quote_ident(idx));
-                            let fb = bounded(value, 450);
+                            let (fb, full) = folded_key(value);
                             if fb.is_empty() {
                                 None
-                            } else if fb.chars().count() >= 450 {
+                            } else if full {
                                 Some(format!("{idx_c} = {}", bind(binds, &fb)))
                             } else {
                                 let eq_f = format!("{idx_c} = {}", bind(binds, &fb));

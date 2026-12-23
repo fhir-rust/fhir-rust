@@ -213,7 +213,9 @@ async fn upgrade_backfills_folded_columns() {
 /// A force-split choice owns its table for **every** variant, so both
 /// `multiple_birth_boolean` and `multiple_birth_integer` move, and the choice
 /// element is repointed at the new table.
-fn with_multiple_birth_moved(full: &fhir_postgresql_map::RelMap) -> fhir_postgresql_map::RelMap {
+pub fn with_multiple_birth_moved(
+    full: &fhir_postgresql_map::RelMap,
+) -> fhir_postgresql_map::RelMap {
     use fhir_postgresql_map::model::{Table, TableKind};
     let mut m = full.clone();
     let rm = m.resources.get_mut("Patient").expect("Patient is mapped");

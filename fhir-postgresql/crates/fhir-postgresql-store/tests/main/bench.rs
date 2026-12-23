@@ -132,12 +132,12 @@ async fn bench_bulk_load_and_index_audit() {
     let cases = [
         (
             "token (identifier)",
-            "SELECT p.\"id\" FROM \"benchtest\".\"patient\" p WHERE EXISTS (SELECT 1 FROM \"benchtest\".\"patient_identifier\" c WHERE c.\"rid\" = p.\"id\" AND (c.\"system\" = 'http://bench.example/mrn' AND (c.\"value\")::text = 'MRN77'))",
+            "SELECT p.\"id\" FROM \"benchtest\".\"patient\" p WHERE EXISTS (SELECT 1 FROM \"benchtest\".\"patient_identifier\" c WHERE c.\"rid\" = p.\"id\" AND (left(c.\"system\", 256) = 'http://bench.example/mrn' AND left(c.\"value\", 256) = 'MRN77'))",
             "patient_identifier",
         ),
         (
             "reference (subject)",
-            "SELECT p.\"id\" FROM \"benchtest\".\"observation\" p WHERE (p.\"subject_ref_type\" = 'Patient' AND p.\"subject_ref_id\" = 'bench-p42')",
+            "SELECT p.\"id\" FROM \"benchtest\".\"observation\" p WHERE (left(p.\"subject_ref_type\", 256) = 'Patient' AND left(p.\"subject_ref_id\", 256) = 'bench-p42')",
             "observation",
         ),
         (

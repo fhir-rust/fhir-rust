@@ -2583,7 +2583,7 @@ async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
 /// refuses unkeyed or broken chains.
 #[tokio::test]
 async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
-    use fhir_sqlite_store::chain::{ChainKey, KeyRing};
+    use fhir_sqlite_store::chain::{ChainKey, KeyRing, ResignPolicy};
 
     let Some((dir, unkeyed)) = fresh("resign-hist", "r5").await else {
         return;
@@ -2594,7 +2594,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
 
     // Unkeyed store refuses re-signing cleanly.
     let err = unkeyed
-        .resign_history(&audit, "no signer")
+        .resign_history(&audit, "no signer", ResignPolicy::Strict)
         .await
         .expect_err("unkeyed resign must fail");
     assert!(err.to_string().contains("signing key"), "{err}");
@@ -2621,12 +2621,12 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("open k2+k1")
         .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
     let n = both
-        .resign_history(&audit, "k1 suspected compromised")
+        .resign_history(&audit, "k1 suspected compromised", ResignPolicy::Strict)
         .await
         .expect("resign");
     assert_eq!(n, 3);
     assert_eq!(
-        both.resign_history(&audit, "idempotent replay")
+        both.resign_history(&audit, "idempotent replay", ResignPolicy::Strict)
             .await
             .expect("replay"),
         3
@@ -2703,7 +2703,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("open reject")
         .with_chain_keys(KeyRing::new(vec![k2, k1]));
     let refuse = reject
-        .resign_history(&audit, "must not launder")
+        .resign_history(&audit, "must not launder", ResignPolicy::Strict)
         .await
         .expect_err("tampered chain must abort resign_history");
     assert!(
@@ -3173,5 +3173,153 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
     drop(st);
     drop(conn);
     store.drop_schema().await.expect("drop");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M3.16d: a row that no held key vouches for is signed only when the caller
+/// has said how many such rows there are, and a malformed tag never is.
+#[tokio::test]
+async fn resigning_refuses_rows_no_held_key_vouches_for_until_they_are_counted() {
+    use fhir_sqlite_store::chain::{ChainKey, KeyRing, ResignPolicy};
+
+    let Some((dir, unkeyed)) = fresh("resign-policy", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    let key = |id: &str, byte: &str| ChainKey::from_hex(id, &byte.repeat(32)).expect("key");
+    let db = dir.join("fhir.sqlite");
+    let map = relmap("r5").expect("relmap");
+    let signed = || {
+        rusqlite::Connection::open(dir.join("fhir-r5.sqlite"))
+            .expect("open the schema file")
+            .query_row("SELECT count(*) FROM fhir_sqlite_countersign", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .expect("count")
+    };
+
+    // One row without a tag, one signed by a key that is then lost, one by the
+    // key that is still held.
+    let versions = [
+        (unkeyed, "final"),
+        (
+            SqliteStore::open(&db, map.clone())
+                .await
+                .expect("open")
+                .with_chain_keys(KeyRing::new(vec![key("lost", "11")])),
+            "amended",
+        ),
+        (
+            SqliteStore::open(&db, map.clone())
+                .await
+                .expect("open")
+                .with_chain_keys(KeyRing::new(vec![key("held", "22")])),
+            "corrected",
+        ),
+    ];
+    for (store, status) in &versions {
+        let mut body = observation();
+        body["status"] = serde_json::json!(status);
+        store.put(&body, &audit).await.expect("put");
+    }
+    let (held, _) = &versions[2];
+    assert!(
+        held.verify_audit().await.expect("verify").is_empty(),
+        "the chain itself verifies"
+    );
+
+    let accept = |absent, unverifiable| ResignPolicy::AcceptUnsigned {
+        absent,
+        unverifiable,
+    };
+    for policy in [
+        ResignPolicy::Strict,
+        accept(1, 0),
+        accept(0, 1),
+        accept(2, 1),
+        accept(1, 2),
+    ] {
+        let err = held
+            .resign_history(&audit, "counts differ", policy)
+            .await
+            .expect_err("a count that differs must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("1 row(s) without a tag") && msg.contains("1 signed by a key not held"),
+            "{policy:?}: {msg}"
+        );
+        assert_eq!(signed(), 0, "{policy:?}: refused, but rows were signed");
+    }
+    assert_eq!(
+        held.resign_history(&audit, "counted", accept(1, 1))
+            .await
+            .expect("the exact counts are accepted"),
+        3
+    );
+    assert_eq!(signed(), 3);
+    // Every row now verifies under the held key.
+    assert_eq!(
+        held.resign_history(&audit, "again", ResignPolicy::Strict)
+            .await
+            .expect("nothing is unsigned any more"),
+        3
+    );
+
+    rusqlite::Connection::open(dir.join("fhir-r5.sqlite"))
+        .expect("open the schema file")
+        .execute_batch(
+            "DROP TRIGGER observation_history_append_only_upd_trg_ix; \
+             UPDATE observation_history SET row_mac = 'no key id' WHERE version_id = 1",
+        )
+        .expect("damage a tag");
+    let err = held
+        .resign_history(&audit, "malformed", accept(0, 0))
+        .await
+        .expect_err("a malformed tag is never accepted");
+    assert!(err.to_string().contains("1 with a malformed tag"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// M3.17: the installed schema refuses to replace a history row, by key or by
+/// rowid, and `purge` still works.
+#[tokio::test]
+async fn a_history_row_cannot_be_replaced() {
+    let Some((dir, store)) = fresh("history-replace", "r5").await else {
+        return;
+    };
+    let audit = fhir_sqlite_store::Audit::default();
+    store.put(&observation(), &audit).await.expect("put");
+    let conn = rusqlite::Connection::open(dir.join("fhir-r5.sqlite")).expect("open");
+    for (key, sql) in [
+        (
+            "key",
+            "INSERT OR REPLACE INTO observation_history (id, version_id, last_updated, op, actor) \
+             VALUES ('obs-1', 1, '2020-01-01 00:00:00.000000', 'C', 'someone else')",
+        ),
+        (
+            "rowid",
+            "REPLACE INTO observation_history (rowid, id, version_id, last_updated, op, actor) \
+             SELECT rowid, id, 2, last_updated, op, 'someone else' FROM observation_history",
+        ),
+    ] {
+        let err = conn.execute(sql, []).expect_err(key);
+        assert!(err.to_string().contains("append-only"), "{key}: {err}");
+    }
+    let actors: String = conn
+        .query_row(
+            "SELECT group_concat(actor) FROM observation_history",
+            [],
+            |r| r.get(0),
+        )
+        .expect("actors");
+    assert_eq!(actors, "unauthenticated");
+    drop(conn);
+    let report = store
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    assert_eq!(report.versions_erased, 1);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

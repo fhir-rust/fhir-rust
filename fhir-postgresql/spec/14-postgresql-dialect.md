@@ -178,14 +178,29 @@ were invisible while this port defined the spec.
   stripes (1024) so that a large Bundle cannot fill the shared lock table, and
   a Bundle MUST take all its stripes in one order before its first write. A
   conditional delete MUST re-run its match after locking the matched resource.
-- **M14.17** The hashed timestamp MUST be the database's own `now()`, read in
-  the same transaction and written back verbatim, so the value hashed is the
-  value stored.
+- **M14.17** The hashed timestamp MUST be the database's own clock, read in the
+  same transaction and written back verbatim, so the value hashed is the value
+  stored. The current row and its history row MUST carry the same one.
+
+  *Amended 2026-12-23 (audit **F-197**).* It MUST be read with
+  `clock_timestamp()` **after** the id's writer lock is held, and MUST NOT be
+  earlier than the previous version's. This entry used to prescribe `now()`,
+  the time the transaction began, which precedes the wait for the lock: a
+  writer that waited stored a later version with an earlier time, and a client
+  polling history with `_since` never saw it. Entries of one transaction Bundle
+  therefore no longer share one time. This orders the versions of one resource;
+  versions of different resources can still commit in another order than their
+  times.
 - **M14.18** Every connection MUST carry a `statement_timeout`, set through
   `options` at connect time. An unbounded statement is an unbounded hold on both
   the snapshot of `M14.15` and the row lock of `M14.16`.
-  **Not met (2026-12-22)** when the store is given a DSN, as `fhir-axum` does
-  ([F-191](../../spec/databases/audit.md#f-191)).
+
+  *Amended 2026-12-23 (audit **F-191**).* `connect_full` MUST add the limit,
+  however the configuration was made; it used to be added only to one built from
+  the `PG*` variables. It goes first in `options`, so a `statement_timeout` in
+  the caller's own `options` wins. The one exception is `upgrade`, whose index
+  builds can outlast any limit meant for a request: it MUST run with no limit on
+  a connection that is closed afterwards, never returned to the pool.
 - **M14.18a** *(added 2026-12-05, audit **F-148**)* A connection setting that is
   present and unusable MUST be refused, naming it, and MUST NOT be replaced by
   the default: `PGPORT` (a port from 1), `FHIR_POSTGRESQL_POOL_SIZE` and the
@@ -195,9 +210,12 @@ were invisible while this port defined the spec.
 
 ## Append-only history
 
-- **M14.19** `init` MUST emit `fhir_postgresql_history_is_append_only()` and a
-  `BEFORE UPDATE OR DELETE … FOR EACH ROW` trigger on every history table,
-  raising an exception naming `M3.17`. Escaping it requires
+- **M14.19** `init` MUST emit `fhir_postgresql_history_is_append_only()` and two
+  triggers on every history table, `BEFORE UPDATE OR DELETE … FOR EACH ROW` and
+  `BEFORE TRUNCATE … FOR EACH STATEMENT`, raising an exception naming `M3.17`.
+  Both are needed because PostgreSQL does not fire row triggers for `TRUNCATE`.
+  `TRUNCATE` is refused in every transaction, a purge's included; `upgrade` adds
+  the trigger to an existing schema. Escaping it requires
   `ALTER TABLE … DISABLE TRIGGER`, a deliberate DBA act that leaves its own
   trace.
 
@@ -205,8 +223,9 @@ were invisible while this port defined the spec.
 
 - **M14.20** No SQL folding function is used. Folding happens in Rust
   (`P6.6`, `L1`): the shredder fills the materialized `_norm` column on write,
-  the search term is folded before binding, and every index is on a plain
-  materialized column rather than a function expression.
+  the search term is folded before binding, and every index is on a materialized
+  column, or on a prefix of one (`M14.23a`), rather than on a folding
+  expression.
 - **M14.21** `ddl.rs` MUST NOT define or emit a SQL folding function (`L3`).
 
   *Amended when this was fixed.* It previously carried `NORM_FN` and
@@ -237,6 +256,19 @@ were invisible while this port defined the spec.
   *constant* pattern only, so the `LIKE` form degrades to a sequential scan in
   the generic plan while looking correct in any hand-run `EXPLAIN` with a
   literal.
+- **M14.23a** *(added 2026-12-23, audit **F-178**)* A search index MUST hold at
+  most the first 256 characters of a text column, as `left(column, 256)`
+  (`P6.4a`). PostgreSQL refuses a B-tree entry over 2,704 bytes, and FHIR does
+  not limit the length of a string, identifier, URI or reference, so an index
+  over the whole column refused a valid resource. The widest index has two text
+  columns, 2,048 bytes at four bytes a character.
+
+  A predicate MUST use the same expression, or the planner cannot use the index,
+  and MUST also compare the whole column when the search value is as long as the
+  prefix or longer, so that the index narrows and the column decides. The bound
+  is part of the index name. `upgrade` creates the prefix indexes on an existing
+  schema, drops the whole-column ones, and runs `ANALYZE` on those tables,
+  because the planner has no statistics for a new index expression.
 
 ## Driver and transport
 
@@ -318,9 +350,11 @@ were invisible while this port defined the spec.
     A failure part-way leaves each resource atomically in the old shape or the
     new one, with every old column still present.
   - **The upgrade resumes.** Rerunning it carries what is left; a resource
-    already carried costs a read and re-shreds to itself.
-    **Not met (2026-12-22):** a rerun repeats the additive DDL that already
-    committed and stops at the first duplicate ([F-179](../../spec/databases/audit.md#f-179)).
+    already carried costs a read. *Amended 2026-12-23 (audit **F-179**):* every
+    addition, every drop and every moved source MUST be checked against the
+    catalogue, because after an interruption the schema matches neither map. An
+    advisory lock admits one upgrade of a schema at a time, so a rerun waits for
+    a statement that the interrupted one left running.
   - **Reads of un-carried resources under-return the moved element while it
     runs.** Between the additive DDL and the last resource carried, a resource
     not yet re-shredded reconstructs under the new map, which no longer reads
@@ -333,6 +367,19 @@ were invisible while this port defined the spec.
   reassuring half, and a dialect story that states only the reassuring half is
   how `O10.4`'s "each dialect states its failure story" gets satisfied on paper
   and not in fact.
+
+- **M14.30** *(added 2026-12-23, audits **F-186**, **F-189**)* `init` and
+  `upgrade` MUST record in `fhir_postgresql_meta` the `fold_version` the `_norm`
+  values were written under (`L12a`; no record means 1). `upgrade`, also when
+  the checksum has not changed, MUST:
+
+  1. refold in place the values an older fold left stale;
+  2. record checksum, map, fold version and `backfill_pending` in one statement;
+  3. fill the `_norm` values that are missing, then remove `backfill_pending`.
+
+  `search_ready` MUST refuse while the recorded version is not this build's or a
+  backfill is pending (`L13`), and `init` MUST refuse with it. Writers of an
+  older release MUST be stopped first: what they fold after step 1 stays stale.
 
 ---
 

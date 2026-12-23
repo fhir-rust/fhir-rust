@@ -73,6 +73,26 @@ impl Captured {
     }
 }
 
+/// Give this thread its own subscriber until the guard is dropped.
+///
+/// `tracing` decides whether a log line is wanted when it is first reached. If
+/// that is on another test's thread, which has no subscriber, the line stays off
+/// for every thread (F-99). A process-wide subscriber that wants everything, and
+/// writes nowhere, prevents that.
+pub(crate) fn capture_log(
+    subscriber: impl tracing::Subscriber + Send + Sync + 'static,
+) -> tracing::subscriber::DefaultGuard {
+    static WANT_EVERYTHING: std::sync::Once = std::sync::Once::new();
+    WANT_EVERYTHING.call_once(|| {
+        let everything = tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        tracing::subscriber::set_global_default(everything).expect("the only global subscriber");
+    });
+    tracing::subscriber::set_default(subscriber)
+}
+
 #[tokio::test]
 async fn phi_reaches_neither_the_log_nor_the_error() {
     let Some(store) = fresh("fhir_mariadb_redact_phi").await else {
@@ -86,7 +106,7 @@ async fn phi_reaches_neither_the_log_nor_the_error() {
         .with_writer(move || writer.clone())
         .with_max_level(tracing::Level::TRACE)
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _guard = capture_log(subscriber);
 
     let audit = fhir_mariadb_store::Audit::default();
     let patient = json!({

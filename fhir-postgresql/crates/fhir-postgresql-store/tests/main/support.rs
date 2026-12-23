@@ -57,3 +57,52 @@ pub fn params(p: &[(&str, &str)]) -> Vec<(String, String)> {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect()
 }
+
+/// A plain connection, for what a store does not expose: other sessions'
+/// locks, the catalogue, and rows as they are stored.
+pub async fn raw() -> tokio_postgres::Client {
+    let cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+    let (client, conn) = cfg
+        .connect(tokio_postgres::NoTls)
+        .await
+        .expect("raw connection");
+    tokio::spawn(conn);
+    client
+}
+
+/// Wait until `count` sessions are waiting, directly or not, for `pid`.
+pub async fn wait_until_blocked(raw: &tokio_postgres::Client, pid: i32, count: i64) {
+    for _ in 0..1200 {
+        let n: i64 = raw
+            .query_one(
+                "WITH RECURSIVE waiting(pid) AS ( \
+                     SELECT $1::int \
+                     UNION \
+                     SELECT a.pid FROM pg_stat_activity a, waiting w \
+                     WHERE w.pid = ANY(pg_blocking_pids(a.pid)) \
+                 ) SELECT count(*) - 1 FROM waiting",
+                &[&pid],
+            )
+            .await
+            .expect("blocked sessions")
+            .get(0);
+        if n >= count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("no {count} session(s) waiting for {pid}");
+}
+
+/// Text that does not compress, so its stored size is its real size. `base` and
+/// `span` choose the characters.
+pub fn noise(seed: u64, chars: usize, base: u32, span: u32) -> String {
+    let mut n = seed;
+    (0..chars)
+        .map(|_| {
+            n = (n * 1_103_515_245 + 12_345) % 2_147_483_648;
+            let offset = u32::try_from((n >> 8) % u64::from(span)).expect("below span");
+            char::from_u32(base + offset).expect("a character")
+        })
+        .collect()
+}

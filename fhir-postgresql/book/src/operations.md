@@ -14,7 +14,9 @@ to the caller to remember:
 
 - **`statement_timeout`** — 30 s by default
   (`FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS` to change it), sent as `-c
-  statement_timeout=…` at connect time. An unbounded statement is an
+  statement_timeout=…` at connect time, whether the configuration came from the
+  environment or a DSN. A `statement_timeout` in the DSN's own `options` wins.
+  (A PgBouncer in between must accept the `options` startup parameter.) An unbounded statement is an
   unbounded hold on both the `REPEATABLE READ` snapshot a read takes
   (`M14.15`) and the row lock a write takes (`M14.16`), so this is not
   optional hardening — it bounds two other guarantees. A timeout that is not a
@@ -54,6 +56,11 @@ different map (a different `checksum` string), and a failed install leaves
 only the orphaned staging schema, which the next `init` call drops before
 retrying.
 
+`init` also refuses a schema whose string searches cannot be trusted, with the
+advice to run `upgrade`: one whose search columns were folded by an older
+release, or whose last upgrade did not finish filling them. `search_ready` is
+the same check on its own, for a server to make before it serves a schema.
+
 ```rust
 let report = store.upgrade("r5-v2", allow_destructive).await?;
 println!("{} additive, {} destructive, {} values backfilled",
@@ -70,6 +77,16 @@ column's type changing is never applied automatically**, destructive or not:
 `upgrade` returns `StoreError::Other` naming the column and both types, on
 the reasoning that a type change needs a real data migration, not a
 generated `ALTER COLUMN`.
+
+**After updating this library, run `upgrade` even if the map has not changed.**
+Besides the map it brings two things up to date: search values folded by an
+older release, and search indexes, which since `M14.23a` hold only the first 256
+characters of a text column so that long text can be stored. Back up first, stop
+writers of the older release, and expect it to rebuild every text search index.
+It runs without a statement timeout, on a connection of its own.
+
+An upgrade that is interrupted finishes when it is run again: it checks each
+change against what the schema really has and skips what is done (`M14.29`).
 
 An upgrade that adds a folded search column also **backfills** it before
 returning, and `report.folded` says how many distinct values it folded. This
@@ -94,7 +111,7 @@ does and does not prove):
 let breaks = store.verify_audit().await?;      // Vec<ChainBreak>, empty = clean
 let witness = store.chain_witness().await?;     // one digest over every chain head
 store.emit_checkpoint("startup").await;         // logs `witness` on the audit_checkpoint target
-let signed = store.resign_history(&audit, "key rotation 2026-08").await?;
+let signed = store.resign_history(&audit, "key rotation 2026-08", ResignPolicy::Strict).await?;
 ```
 
 - **`verify_audit`** recomputes every resource's SHA-256 and SHA-3-256 chain
@@ -118,7 +135,10 @@ let signed = store.resign_history(&audit, "key rotation 2026-08").await?;
   without touching the original `row_mac` (`M3.16d`). It verifies the whole
   chain first and refuses to run if anything fails — re-signing unverified
   history would launder a forged row into the new key's authority, which is
-  the one thing this must never do.
+  the one thing this must never do. Under `ResignPolicy::Strict` it also
+  refuses if any row has no tag that a loaded key verifies. The error gives the
+  counts; compare them with what you expect, such as the rows written before
+  keying was enabled, and pass them back in `ResignPolicy::AcceptUnsigned`.
 
 ## Keying the chain
 
@@ -187,10 +207,9 @@ prevented.
 
 ## Append-only history
 
-`init` emits `fhir_postgresql_history_is_append_only()` and a `BEFORE UPDATE
-OR DELETE … FOR EACH ROW` trigger on every history table (`M14.19`). A plain
-`UPDATE` or `DELETE` against a `*_history` table raises an exception naming
-`M3.17`; escaping it — as `purge` does, deliberately — requires setting
+`init` emits `fhir_postgresql_history_is_append_only()` and triggers for
+`UPDATE`, `DELETE` and `TRUNCATE` on every history table (`M14.19`). Any of the
+three against a `*_history` table raises an exception naming `M3.17`; escaping it — as `purge` does, deliberately — requires setting
 `fhir_postgresql.erasure` first. Disabling the trigger outright
 (`ALTER TABLE … DISABLE TRIGGER`) is the only other way through, and that is
 a DBA act that leaves its own trace in the server log.

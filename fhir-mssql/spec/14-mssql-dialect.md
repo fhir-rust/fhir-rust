@@ -91,6 +91,11 @@ schema per FHIR® version.
   lexical form, and `M3.6` requires the original textual precision survive
   round-trip. Range search is served by a derived sort column, not by this one.
 
+- **M14.8a** *(added 2026-12-23, audit **F-194**)* Search MUST read a stored
+  number with `TRY_CAST`, not `CAST`. FHIR's `decimal` allows a number `FLOAT`
+  cannot hold, and `CAST` fails the whole statement on the first one. Such a
+  value is NULL: it matches no comparison and sorts as NULL does.
+
 - **M14.9** `TextC` MUST be a **binary, code-point** collation, and `BIN2`
   rather than the deprecated `BIN` (`M3.6b`).
 
@@ -163,6 +168,12 @@ schema per FHIR® version.
   numeric range/order via query-time `CAST(... AS FLOAT)` (`M3.6a`, **F-175**
   closed). `chain_witness`, `emit_checkpoint`, and `resign_history` (`M3.16c`,
   `M3.16d`) are likewise implemented and live-verified against `fhir_mssql_countersign`.
+
+- **M14.16a** *(added 2026-12-23, audit **F-195**)* `NVARCHAR(450)` counts
+  UTF-16 code units, not characters. A value written to a bounded column MUST be
+  cut to 450 units without splitting a surrogate pair, by the write, the
+  backfill and the search term alike; counting characters makes a long value
+  outside the basic plane fail to save. A search prefix over 450 units is refused.
 
 - **M14.32** **`U10` record: which columns get adjuncts, and what the bound
   is.** Every column a `string` search parameter targets, and only those — the
@@ -243,6 +254,12 @@ schema per FHIR® version.
   own bounded batches — it is a bulk data write over existing rows, not schema
   DDL, and there is no reason to hold schema locks for however long a large
   backfill takes.
+
+  The transaction also refolds values an earlier fold left stale and records the
+  checksum, `fold_version` and `backfill_pending` together (`L12a`, `L13`);
+  `backfill_pending` is removed when the backfill ends, and `search_ready` and
+  `init` refuse until then. Indexes on a column being dropped MUST be dropped
+  first: `DROP COLUMN` fails while one exists.
 
 - **M14.36** **Table drops in the destructive diff MUST be ordered children
   before their base table.** Every non-`Base` table carries `FOREIGN KEY (rid)
@@ -551,6 +568,14 @@ schema per FHIR® version.
   `racing_writers_get_distinct_versions_and_a_verifiable_chain` confirms 8 of
   8 racing writers get distinct, consecutive versions and a chain that still
   verifies afterward.
+
+- **M14.26a** *(added 2026-12-23, `H5.4b`)* Before that row lock, `put`,
+  `delete` and `purge` MUST take an exclusive, transaction-owned
+  `sp_getapplock` named by a digest of the table and the id. A row lock holds
+  nothing when there is no current row, which is the case for a create and for
+  the erasure of a deleted resource. A negative return is an error. The re-shred
+  takes only the row lock: it rewrites current rows. A writer from a release
+  before this requirement does not take the lock, so stop old writers first.
 
 ## Post-quantum key exchange
 

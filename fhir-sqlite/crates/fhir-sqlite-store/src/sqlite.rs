@@ -23,6 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fhir_sqlite_map::fold::{FOLD_VERSION, fold, stale_fold_marker};
 use fhir_sqlite_map::model::{ColTy, RelMap, TableKind};
 use rusqlite::{Connection, OptionalExtension as _};
 
@@ -30,6 +31,16 @@ use crate::{StoreError, UpgradeReport};
 
 /// Spec P6.3: `_count` is at most 1000; a history page holds no more entries.
 const MAX_HISTORY_PAGE: i64 = 1000;
+
+/// Meta key: which fold wrote the `_norm` values (`L12`). Absent means 1.
+const FOLD_VERSION_KEY: &str = "fold_version";
+
+/// Meta key: an upgrade has not finished its backfill (`L13`). Absent means none.
+const BACKFILL_PENDING_KEY: &str = "backfill_pending";
+
+/// The most values one statement binds. `SQLITE_MAX_VARIABLE_NUMBER` is 32,766
+/// on current builds and 999 on older ones.
+const MAX_PARAMS: usize = 900;
 
 /// Render one stored cell as the **text image** the shared reconstruction
 /// engine expects, given the column's declared type.
@@ -107,8 +118,13 @@ pub(crate) fn parse_ords(s: &str) -> Result<Vec<i16>, StoreError> {
         .collect()
 }
 
-/// A history row's chain tip: `(version_id, sha256 link, sha3 link)`.
-type ChainTip = (i64, Option<Vec<u8>>, Option<Vec<u8>>);
+/// The newest history row of one id: what the next version links to.
+struct ChainTip {
+    version_id: i64,
+    last_updated: String,
+    sha256: Option<Vec<u8>>,
+    sha3: Option<Vec<u8>>,
+}
 
 /// A handle to one SQLite database file and the map describing its schema.
 ///
@@ -131,6 +147,10 @@ pub struct SqliteStore {
     keys: crate::chain::KeyRing,
 }
 
+/// How many SQLite instructions run between two looks at whether a read is still
+/// awaited: well under a millisecond's worth.
+const ABANDONED_CHECK_STEPS: std::ffi::c_int = 10_000;
+
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
 /// criteria that narrow nothing would pick whatever resource happens to be
 /// alone. An empty value matches every value, as does one that folds to empty.
@@ -138,7 +158,7 @@ fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
     let vague = |value: &str| {
         fhir_store::search::split_or(value)
             .iter()
-            .any(|alternative| fhir_sqlite_map::fold::fold(alternative).is_empty())
+            .any(|alternative| fold(alternative).is_empty())
     };
     if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
         return Err(StoreError::Unsupported(
@@ -162,6 +182,8 @@ impl SqliteStore {
     ///   than fail immediately.
     /// - `synchronous=FULL` — this stores health records with a hash chain; a
     ///   torn write is not an acceptable trade for speed.
+    /// - `secure_delete=ON` — deleted content is overwritten, so that an erasure
+    ///   does not leave it readable in the file (M3.18, M14.36).
     pub async fn open(path: impl AsRef<Path>, map: Arc<RelMap>) -> Result<Self, StoreError> {
         let path = path.as_ref().to_path_buf();
         let p = path.clone();
@@ -278,7 +300,9 @@ impl SqliteStore {
     ///
     /// Idempotent (`G2.5`): when the schema is already installed from the same
     /// `checksum` this does nothing and returns `0`; when it was installed from
-    /// a different one it refuses, and `upgrade` is the way forward. Until
+    /// a different one, or when its folded columns are out of date
+    /// ([`search_ready`](Self::search_ready)), it refuses, and `upgrade` is the
+    /// way forward. Until
     /// 0.6.12 a second call failed on the first `CREATE TABLE` whatever the
     /// checksum (**F-166**).
     /// Because SQLite's DDL is transactional, a failure part-way leaves the
@@ -289,6 +313,8 @@ impl SqliteStore {
         // installed from another artifact is refused before any statement runs.
         if let Some(installed) = self.installed_checksum().await? {
             if installed == checksum {
+                // L13: the same map does not make the folded columns current.
+                self.search_ready().await?;
                 return Ok(0);
             }
             return Err(StoreError::Other(format!(
@@ -325,6 +351,7 @@ impl SqliteStore {
                 ("map_checksum", &checksum),
                 ("fhir_version", &version),
                 ("map_asset", &asset_hex),
+                (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
             ] {
                 tx.execute(&meta, rusqlite::params![k, v]).store()?;
             }
@@ -379,6 +406,47 @@ impl SqliteStore {
                 .optional()
                 .store()?;
             Ok(v)
+        })
+        .await
+        .map_err(join_err)?
+    }
+
+    /// Whether string searches can be trusted (`L13`): the folded columns were
+    /// written by the fold this build searches with, and no backfill is left
+    /// unfinished. Otherwise rows would silently not be found.
+    ///
+    /// A server calls this before it serves a schema. [`init`](Self::init) does
+    /// when the schema is already installed; [`upgrade`](Self::upgrade) does
+    /// not, because it is the remedy.
+    ///
+    /// # Errors
+    /// Names what is out of date and the remedy; also when the schema is not
+    /// installed, or on a database error.
+    pub async fn search_ready(&self) -> Result<(), StoreError> {
+        let schema = self.map.schema.clone();
+        if self.installed_checksum().await?.is_none() {
+            return Err(StoreError::Other(format!(
+                "schema {schema} is not installed; run `init`"
+            )));
+        }
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
+            let guard = conn.blocking_lock();
+            let c = guard.unchecked_transaction().store()?;
+            let s = escape_ident(&schema);
+            if stale_marker_in(&c, &s)?.is_some() {
+                return Err(StoreError::Other(format!(
+                    "schema {schema}: the folded search columns were written by an earlier \
+                     release and would miss names (L13); run `upgrade`"
+                )));
+            }
+            if meta_value(&c, &s, BACKFILL_PENDING_KEY)?.is_some() {
+                return Err(StoreError::Other(format!(
+                    "schema {schema}: an upgrade stopped before the folded search columns were \
+                     filled, so searches would miss rows (L13); run `upgrade` to finish it"
+                )));
+            }
+            Ok(())
         })
         .await
         .map_err(join_err)?
@@ -445,7 +513,14 @@ impl SqliteStore {
     ///
     /// The backfill of folded search columns runs last and is part of the
     /// upgrade, not a step afterwards — see [`backfill_norm`](Self::backfill_norm)
-    /// for why that is not optional.
+    /// for why that is not optional. The transaction records that it is still to
+    /// come, so an upgrade that stops before it ends is not mistaken for a
+    /// finished one: [`search_ready`](Self::search_ready) refuses until
+    /// `upgrade` has been run again.
+    ///
+    /// It also refolds values an earlier fold wrote (`L12`), and brings the
+    /// indexes up to date with this release. Both can be needed when the map,
+    /// and so the checksum, has not changed.
     pub async fn upgrade(
         &self,
         checksum: &str,
@@ -590,24 +665,36 @@ impl SqliteStore {
                 reconcile.extend(fhir_sqlite_map::ddl::append_only_triggers(&esc, &hist.name));
                 history_tables.push(hist.name.clone());
             }
+            reconcile.extend(fhir_sqlite_map::ddl::superseded_indexes(&esc, rm));
         }
+        // Compared with the catalogue, not with the old map's: a release can
+        // change the indexes while the map stays the same.
+        let indexes: Vec<(String, String)> = self
+            .map
+            .resources
+            .values()
+            .flat_map(|rm| fhir_sqlite_map::ddl::named_search_indexes(&esc, rm))
+            .collect();
+        let norm_columns = self.norm_columns();
 
         let new_hex = map_asset_hex(&self.map)?;
         let (checksum, version) = (
             checksum.to_string(),
             self.map.fhir_version.as_str().to_string(),
         );
-        let (n_add, n_drop) = (adds.len(), destructive.len());
+        let n_drop = destructive.len();
         let conn = self.conn.clone();
         let esc2 = esc.clone();
         let new_map = std::sync::Arc::clone(&self.map);
         let reshred = opts.reshred_moved;
 
-        let reshredded = tokio::task::spawn_blocking(move || -> Result<usize, StoreError> {
+        let applied = tokio::task::spawn_blocking(move || -> Result<Applied, StoreError> {
             let mut c = conn.blocking_lock();
             let tx = c
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .store()?;
+            // Before anything changes: a fold this build does not know is refused.
+            let stale = stale_marker_in(&tx, &esc2)?;
 
             // Adds first: a resource type new in this artifact has no tables
             // until `adds` creates them, and reconciliation would then try to
@@ -616,6 +703,14 @@ impl SqliteStore {
                 tx.execute_batch(stmt).map_err(|e| {
                     StoreError::Other(format!("upgrade: {e}\nstatement was:\n{stmt}"))
                 })?;
+            }
+            let mut n_add = adds.len();
+            let have = index_names(&tx, &esc2)?;
+            for (_, stmt) in indexes.iter().filter(|(name, _)| !have.contains(name)) {
+                tx.execute_batch(stmt).map_err(|e| {
+                    StoreError::Other(format!("upgrade: {e}\nstatement was:\n{stmt}"))
+                })?;
+                n_add += 1;
             }
             // The audit envelope, filtered to the columns actually missing.
             for table in &history_tables {
@@ -757,34 +852,56 @@ impl SqliteStore {
                     .map_err(|e| StoreError::Other(drop_column_hint(stmt, &e.to_string())))?;
             }
 
+            let refolded = match stale {
+                Some(marker) => refold_in(&tx, &esc2, &norm_columns, marker)?,
+                None => 0,
+            };
+
+            // L13: one transaction records the new schema and that its backfill
+            // is still to come, so a stop from here on cannot look finished.
             let meta = format!(
-                "UPDATE \"{esc2}\".\"fhir_sqlite_meta\" SET \"value\" = ?2 WHERE \"key\" = ?1"
+                "INSERT OR REPLACE INTO \"{esc2}\".\"fhir_sqlite_meta\" (\"key\", \"value\") \
+                 VALUES (?1, ?2)"
             );
             for (k, v) in [
-                ("map_checksum", &checksum),
+                ("map_checksum", checksum.as_str()),
                 ("fhir_version", &version),
                 ("map_asset", &new_hex),
+                (FOLD_VERSION_KEY, &FOLD_VERSION.to_string()),
+                (BACKFILL_PENDING_KEY, "1"),
             ] {
                 tx.execute(&meta, rusqlite::params![k, v]).store()?;
             }
             tx.commit().store()?;
-            Ok(n_reshred)
+            Ok(Applied {
+                additive: n_add,
+                reshredded: n_reshred,
+                refolded,
+            })
         })
         .await
-        .map_err(join_err)?;
-        let reshredded = reshredded?;
+        .map_err(join_err)??;
 
-        let folded = self.backfill_norm().await?;
+        let backfilled = self.backfill_norm().await?;
+        self.write_transaction(move |tx| {
+            tx.execute(
+                &format!("DELETE FROM \"{esc}\".\"fhir_sqlite_meta\" WHERE \"key\" = ?1"),
+                [BACKFILL_PENDING_KEY],
+            )
+            .store()
+        })
+        .await?;
         Ok(UpgradeReport {
-            additive: n_add,
+            additive: applied.additive,
             destructive: n_drop,
-            folded,
-            reshredded,
+            folded: applied.refolded + backfilled,
+            reshredded: applied.reshredded,
         })
     }
 
     /// Diff the installed map against this store's, by name, across all
     /// resources. Returns the additive statements and the destructive ones.
+    /// Indexes are not here: `upgrade` compares those with the catalogue.
     ///
     /// A column whose *type* changed is neither: it is an error. Widening
     /// `TEXT` to `TEXT` is not what these are — a type change means the shred
@@ -846,21 +963,20 @@ impl SqliteStore {
                 destructive.push(format!("DROP TABLE \"{esc}\".\"{name}\""));
             }
         }
-        // Indexes diff by full statement text, which catches a changed column
-        // list as well as a new index.
-        let old_ix: HashSet<String> = old_map
-            .resources
-            .values()
-            .flat_map(|rm| fhir_sqlite_map::ddl::search_indexes(esc, rm))
-            .collect();
+        Ok((adds, destructive))
+    }
+
+    /// Every folded column, as `(table, source column, folded column)`.
+    fn norm_columns(&self) -> Vec<(String, String, String)> {
+        let mut out = Vec::new();
         for rm in self.map.resources.values() {
-            for stmt in fhir_sqlite_map::ddl::search_indexes(esc, rm) {
-                if !old_ix.contains(&stmt) {
-                    adds.push(stmt);
+            for t in &rm.tables {
+                for (src, dst) in &t.norm_cols {
+                    out.push((t.name.clone(), src.clone(), dst.clone()));
                 }
             }
         }
-        Ok((adds, destructive))
+        out
     }
 
     /// Populate folded search columns (P6.6) for rows written before the column
@@ -879,18 +995,14 @@ impl SqliteStore {
     /// than restarting. That matters here more than on PostgreSQL, because a
     /// SQLite writer holds the single write lock for the length of its
     /// transaction.
+    ///
+    /// On its own it does not refold what an earlier fold wrote, nor record an
+    /// unfinished upgrade as finished; [`upgrade`](Self::upgrade) does both.
     pub async fn backfill_norm(&self) -> Result<usize, StoreError> {
         const BATCH: usize = 1000;
         self.attach().await?;
         let esc = escape_ident(&self.map.schema);
-        let mut work: Vec<(String, String, String)> = Vec::new();
-        for rm in self.map.resources.values() {
-            for t in &rm.tables {
-                for (src, dst) in &t.norm_cols {
-                    work.push((t.name.clone(), src.clone(), dst.clone()));
-                }
-            }
-        }
+        let work = self.norm_columns();
         if work.is_empty() {
             return Ok(0);
         }
@@ -929,8 +1041,7 @@ impl SqliteStore {
                             ))
                             .store()?;
                         for v in &vals {
-                            up.execute(rusqlite::params![v, fhir_sqlite_map::fold::fold(v)])
-                                .store()?;
+                            up.execute(rusqlite::params![v, fold(v)]).store()?;
                         }
                     }
                     tx.commit().store()?;
@@ -1444,57 +1555,71 @@ mod tests {
         assert!(query_audit_rows(&mut statement).is_err());
 
         let columns = [("value".to_string(), ColTy::Text)];
-        let mut statement = connection.prepare("SELECT 'text' WHERE ?1 = 'p1'").unwrap();
-        let rows = query_recon_rows(&mut statement, "p1", &columns, false).unwrap();
-        assert_eq!(rows[0].cols["value"], "text");
         let mut statement = connection
-            .prepare("SELECT '{1}', 'text' WHERE ?1 = 'p1'")
+            .prepare("SELECT 'p1', 'text' WHERE ?1 = 'p1'")
             .unwrap();
-        let rows = query_recon_rows(&mut statement, "p1", &columns, true).unwrap();
-        assert_eq!(rows[0].ords, [1]);
-        let mut statement = connection.prepare("SELECT 'text' WHERE ?1 = ?2").unwrap();
-        assert!(query_recon_rows(&mut statement, "p1", &columns, false).is_err());
-        let mut statement = connection.prepare("SELECT X'00' WHERE ?1 = 'p1'").unwrap();
-        assert!(query_recon_rows(&mut statement, "p1", &columns, false).is_err());
+        let rows = query_recon_rows(&mut statement, &["p1"], &columns, false).unwrap();
+        assert_eq!(rows[0].0, "p1");
+        assert_eq!(rows[0].1.cols["value"], "text");
+        let mut statement = connection
+            .prepare("SELECT 'p1', '{1}', 'text' WHERE ?1 = 'p1'")
+            .unwrap();
+        let rows = query_recon_rows(&mut statement, &["p1"], &columns, true).unwrap();
+        assert_eq!(rows[0].1.ords, [1]);
+        let mut statement = connection
+            .prepare("SELECT 'p1', 'text' WHERE ?1 = ?2")
+            .unwrap();
+        assert!(query_recon_rows(&mut statement, &["p1"], &columns, false).is_err());
+        let mut statement = connection
+            .prepare("SELECT 'p1', X'00' WHERE ?1 = 'p1'")
+            .unwrap();
+        assert!(query_recon_rows(&mut statement, &["p1"], &columns, false).is_err());
 
-        let ext_sql = "SELECT 'path', '{1}', 1, 2, 'url', 'leaf', 's', 'value', NULL, NULL \
+        let ext_sql = "SELECT 'p1', 'path', '{1}', 1, 2, 'url', 'leaf', 's', 'value', NULL, NULL \
                        WHERE ?1 = 'p1'";
         let mut statement = connection.prepare(ext_sql).unwrap();
-        assert_eq!(query_ext_rows(&mut statement, "p1").unwrap().len(), 1);
+        assert_eq!(query_ext_rows(&mut statement, &["p1"]).unwrap().len(), 1);
         let mut statement = connection
             .prepare(&format!("{ext_sql} AND ?2 = 'extra'"))
             .unwrap();
-        assert!(query_ext_rows(&mut statement, "p1").is_err());
+        assert!(query_ext_rows(&mut statement, &["p1"]).is_err());
         let mut statement = connection
-            .prepare("SELECT X'00', '{1}', 1, 2, 'url', 'leaf', 's', 'value', NULL, NULL WHERE ?1 = 'p1'")
+            .prepare("SELECT 'p1', X'00', '{1}', 1, 2, 'url', 'leaf', 's', 'value', NULL, NULL WHERE ?1 = 'p1'")
             .unwrap();
-        assert!(query_ext_rows(&mut statement, "p1").is_err());
+        assert!(query_ext_rows(&mut statement, &["p1"]).is_err());
 
-        let deep_sql = "SELECT 'path', '{1}', 'leaf', 's', 'value', NULL, NULL \
+        let deep_sql = "SELECT 'p1', 'path', '{1}', 'leaf', 's', 'value', NULL, NULL \
                         WHERE ?1 = 'p1'";
         let mut statement = connection.prepare(deep_sql).unwrap();
-        assert_eq!(query_deep_rows(&mut statement, "p1").unwrap().len(), 1);
+        assert_eq!(query_deep_rows(&mut statement, &["p1"]).unwrap().len(), 1);
         let mut statement = connection
             .prepare(&format!("{deep_sql} AND ?2 = 'extra'"))
             .unwrap();
-        assert!(query_deep_rows(&mut statement, "p1").is_err());
+        assert!(query_deep_rows(&mut statement, &["p1"]).is_err());
         let mut statement = connection
-            .prepare("SELECT X'00', '{1}', 'leaf', 's', 'value', NULL, NULL WHERE ?1 = 'p1'")
+            .prepare("SELECT 'p1', X'00', '{1}', 'leaf', 's', 'value', NULL, NULL WHERE ?1 = 'p1'")
             .unwrap();
-        assert!(query_deep_rows(&mut statement, "p1").is_err());
+        assert!(query_deep_rows(&mut statement, &["p1"]).is_err());
 
         let mut statement = connection
-            .prepare("SELECT 1, '{\"resourceType\":\"Patient\"}' WHERE ?1 = 'p1'")
+            .prepare("SELECT 'p1', 1, '{\"resourceType\":\"Patient\"}' WHERE ?1 = 'p1'")
             .unwrap();
-        assert_eq!(query_contained_rows(&mut statement, "p1").unwrap().len(), 1);
-        let mut statement = connection.prepare("SELECT 1, '{}' WHERE ?1 = ?2").unwrap();
-        assert!(query_contained_rows(&mut statement, "p1").is_err());
+        assert_eq!(
+            query_contained_rows(&mut statement, &["p1"]).unwrap().len(),
+            1
+        );
         let mut statement = connection
-            .prepare("SELECT X'00', '{}' WHERE ?1 = 'p1'")
+            .prepare("SELECT 'p1', 1, '{}' WHERE ?1 = ?2")
             .unwrap();
-        assert!(query_contained_rows(&mut statement, "p1").is_err());
-        let mut statement = connection.prepare("SELECT 1, '{' WHERE ?1 = 'p1'").unwrap();
-        assert!(query_contained_rows(&mut statement, "p1").is_err());
+        assert!(query_contained_rows(&mut statement, &["p1"]).is_err());
+        let mut statement = connection
+            .prepare("SELECT 'p1', X'00', '{}' WHERE ?1 = 'p1'")
+            .unwrap();
+        assert!(query_contained_rows(&mut statement, &["p1"]).is_err());
+        let mut statement = connection
+            .prepare("SELECT 'p1', 1, '{' WHERE ?1 = 'p1'")
+            .unwrap();
+        assert!(query_contained_rows(&mut statement, &["p1"]).is_err());
     }
 
     #[test]
@@ -1791,6 +1916,52 @@ mod tests {
         assert!(Err::<(), _>(rusqlite::Error::InvalidQuery).store().is_err());
     }
 
+    /// O10.3: a read whose caller has gone stops, and one still waiting its turn
+    /// never starts, so the connection is free for the next request.
+    #[tokio::test]
+    async fn an_abandoned_read_gives_the_connection_back() {
+        const ENDLESS: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
+                               SELECT count(*) FROM n";
+        let mut map = map_with_column("patient", "active", "Patient.active");
+        map.resources.clear();
+        let store = SqliteStore::open(scratch("abandoned").join("a.sqlite"), Arc::new(map))
+            .await
+            .unwrap();
+        let count = |sql: &'static str| {
+            store.read_while_awaited(move |c| c.query_row(sql, [], |r| r.get::<_, i64>(0)).store())
+        };
+        let brief = std::time::Duration::from_millis(200);
+        let (first, second) = tokio::join!(
+            tokio::time::timeout(brief, count(ENDLESS)),
+            tokio::time::timeout(brief, count(ENDLESS)),
+        );
+        assert!(first.is_err() && second.is_err(), "neither can finish");
+
+        let ample = std::time::Duration::from_secs(20);
+        // Long enough to be looked at many times, and awaited throughout.
+        let counted = count(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 200000) \
+             SELECT count(*) FROM n",
+        );
+        assert_eq!(
+            tokio::time::timeout(ample, counted)
+                .await
+                .expect("the connection was not given back")
+                .unwrap(),
+            200_000
+        );
+        let _ = tokio::time::timeout(
+            ample,
+            store.read_while_awaited(|_| -> Result<(), _> { panic!("intentional test panic") }),
+        )
+        .await
+        .expect("a panic was not reported");
+        tokio::time::timeout(ample, store.ping())
+            .await
+            .expect("free")
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn store_lifecycle_accessors_and_empty_work_paths_are_observable() {
         let dir = scratch("lifecycle");
@@ -1965,6 +2136,226 @@ mod tests {
         });
         configure_attached(&attach(0), "r5").unwrap();
         release.join().unwrap();
+    }
+
+    async fn sampled(name: &str, types: &[&str]) -> (PathBuf, SqliteStore) {
+        let mut map = (*bundled_map("r5")).clone();
+        map.resources.retain(|t, _| types.contains(&t.as_str()));
+        let dir = scratch(name);
+        let store = SqliteStore::open(dir.join("fhir.sqlite"), Arc::new(map))
+            .await
+            .unwrap();
+        store.init(name).await.unwrap();
+        (dir, store)
+    }
+
+    fn named(id: &str, family: &str) -> serde_json::Value {
+        serde_json::json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]})
+    }
+
+    /// Whichever write is waiting for the lock, it is dated when it gets it, so
+    /// times rise in the order the versions were committed (`H5.4`).
+    #[tokio::test]
+    async fn a_writer_that_waited_is_dated_when_it_got_the_lock() {
+        let (dir, store) = sampled("waited", &["Patient"]).await;
+        let store = Arc::new(store);
+        let audit = crate::Audit::default();
+        store.put(&named("p", "One"), &audit).await.unwrap();
+        for op in ["U", "D", "X"] {
+            let holder = Connection::open(dir.join("fhir-r5.sqlite")).unwrap();
+            holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+            let waiting = {
+                let (store, audit) = (Arc::clone(&store), audit.clone());
+                tokio::spawn(async move {
+                    match op {
+                        "U" => store
+                            .put(&named("p", "Two"), &audit)
+                            .await
+                            .map(|p| p.version_id),
+                        "D" => store
+                            .delete("Patient", "p", &audit)
+                            .await
+                            .map(|v| v.unwrap()),
+                        _ => store.purge("Patient", "p", &audit).await.map(|_| 0),
+                    }
+                })
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let released = utc_micros(std::time::SystemTime::now());
+            holder.execute_batch("COMMIT").unwrap();
+            waiting.await.unwrap().unwrap();
+            let newest = store.history("Patient", "p").await.unwrap().remove(0);
+            assert_eq!(newest.op.to_string(), op);
+            assert!(
+                newest.last_updated >= released,
+                "{op}: dated {} but the lock was free at {released}",
+                newest.last_updated
+            );
+        }
+    }
+
+    /// A version is never dated before the one it follows, whatever the clock
+    /// says: a client polling with `_since` would not receive it.
+    #[tokio::test]
+    async fn a_version_is_not_dated_before_the_one_it_follows() {
+        const AHEAD: &str = "2999-01-01 00:00:00.000000";
+        let (_dir, store) = sampled("clock-behind", &["Patient"]).await;
+        let audit = crate::Audit::default();
+        store.put(&named("p", "One"), &audit).await.unwrap();
+        {
+            let c = store.conn.lock().await;
+            c.execute_batch(&format!(
+                "DROP TRIGGER r5.patient_history_append_only_upd_trg_ix; \
+                 UPDATE r5.patient_history SET last_updated = '{AHEAD}'"
+            ))
+            .unwrap();
+        }
+        store.put(&named("p", "Two"), &audit).await.unwrap();
+        store.delete("Patient", "p", &audit).await.unwrap();
+        let history = store.history("Patient", "p").await.unwrap();
+        assert_eq!(history.len(), 3);
+        store.purge("Patient", "p", &audit).await.unwrap();
+        let tombstone = store.history("Patient", "p").await.unwrap().remove(0);
+        assert_eq!(tombstone.op, 'X');
+        for entry in history.iter().chain([&tombstone]) {
+            assert_eq!(entry.last_updated, AHEAD, "version {}", entry.version_id);
+        }
+        // An unreadable time cannot be compared, so the clock is used.
+        let next = next_version(Some(ChainTip {
+            version_id: 1,
+            last_updated: "zzz".into(),
+            sha256: None,
+            sha3: None,
+        }))
+        .unwrap();
+        assert!(is_stored_instant(&next.ts), "{}", next.ts);
+    }
+
+    /// P6.7: how many statements a page costs depends on its types, not on how
+    /// many resources it holds.
+    #[tokio::test]
+    async fn get_all_statements_do_not_grow_with_the_page() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (_dir, store) = sampled("get-all-batch", &["Patient", "Basic"]).await;
+        let audit = crate::Audit::default();
+        let mut page = Vec::new();
+        for n in 0..100 {
+            let id = format!("p{n}");
+            let mut patient = named(&id, &format!("Family{n}"));
+            patient["extension"] =
+                serde_json::json!([{"url": "http://example.org/n", "valueInteger": n}]);
+            patient["contained"] = serde_json::json!([{"resourceType": "Basic", "id": format!("c{n}"),
+                "code": {"text": "contained"}}]);
+            store.put(&patient, &audit).await.unwrap();
+            page.push(("Patient".to_string(), id));
+        }
+        let basic = serde_json::json!({"resourceType": "Basic", "id": "p1", "code": {"text": "b"}});
+        store.put(&basic, &audit).await.unwrap();
+        store.put(&named("p7", "Rewritten"), &audit).await.unwrap();
+
+        let selects = Arc::new(AtomicUsize::new(0));
+        {
+            let seen = Arc::clone(&selects);
+            let mut c = store.conn.lock().await;
+            c.authorizer(Some(move |ctx: AuthContext<'_>| {
+                if matches!(ctx.action, AuthAction::Select) {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                Authorization::Allow
+            }))
+            .unwrap();
+        }
+        assert_eq!(store.get_all(&page[..5]).await.unwrap().len(), 5);
+        let small = selects.swap(0, Ordering::SeqCst);
+        let got = store.get_all(&page).await.unwrap();
+        let large = selects.swap(0, Ordering::SeqCst);
+        assert!(small > 0);
+        assert_eq!(small, large, "statements for 5 and for 100 resources");
+
+        assert_eq!(got.len(), page.len());
+        for ((rtype, id), got) in page.iter().zip(&got) {
+            let got = got.as_ref().unwrap();
+            let one = store.get_versioned(rtype, id).await.unwrap().unwrap();
+            assert_eq!(got.resource, one.resource, "{id}");
+            assert_eq!(got.version_id, one.version_id, "{id}");
+        }
+        assert_eq!(got[7].as_ref().unwrap().version_id, 2);
+
+        // Repeats, absences, the same id in two types, and more ids than one
+        // statement binds.
+        let mut mixed = vec![
+            ("Patient".to_string(), "p1".to_string()),
+            ("Patient".to_string(), "nobody".to_string()),
+            ("Basic".to_string(), "p1".to_string()),
+            ("Patient".to_string(), "p1".to_string()),
+        ];
+        mixed.extend((0..MAX_PARAMS).map(|n| ("Patient".to_string(), format!("absent{n}"))));
+        mixed.push(("Patient".to_string(), "p99".to_string()));
+        let got = store.get_all(&mixed).await.unwrap();
+        assert_eq!(got.len(), mixed.len());
+        let types: Vec<Option<&str>> = got[..4]
+            .iter()
+            .map(|g| g.as_ref().and_then(|g| g.resource["resourceType"].as_str()))
+            .collect();
+        assert_eq!(
+            types,
+            [Some("Patient"), None, Some("Basic"), Some("Patient")]
+        );
+        assert!(got[4..mixed.len() - 1].iter().all(Option::is_none));
+        assert_eq!(got.last().unwrap().as_ref().unwrap().resource["id"], "p99");
+    }
+
+    /// P6.4, M14.37: a history page is chosen from an index alone, in order.
+    #[tokio::test]
+    async fn a_history_page_is_chosen_from_the_index() {
+        let (_dir, store) = sampled("history-plan", &["Patient"]).await;
+        let c = store.conn.lock().await;
+        for since in [false, true] {
+            let sql = history_keys_sql("r5", "patient_history", since, 50);
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let bound = since.then_some("2020-01-01 00:00:00.000000");
+            let plan: Vec<String> = st
+                .query_map(rusqlite::params_from_iter(bound.iter()), |r| r.get(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(plan.len(), 1, "a separate sort: {plan:?}");
+            assert!(
+                plan[0].contains("USING COVERING INDEX patient_history_last_updated_version_id_ix"),
+                "{plan:?}"
+            );
+        }
+    }
+
+    /// M14.36: a reader can hold up emptying the write-ahead log. The erasure
+    /// stands, and purging again finishes it.
+    #[tokio::test]
+    async fn a_purge_held_up_by_a_reader_is_finished_by_the_next() {
+        let (dir, store) = sampled("wal-reader", &["Patient"]).await;
+        let audit = crate::Audit::default();
+        store.put(&named("p", "One"), &audit).await.unwrap();
+        store
+            .conn
+            .lock()
+            .await
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        let reader = Connection::open(dir.join("fhir-r5.sqlite")).unwrap();
+        reader
+            .execute_batch("BEGIN; SELECT count(*) FROM patient")
+            .unwrap();
+        let wal = || {
+            std::fs::metadata(dir.join("fhir-r5.sqlite-wal"))
+                .unwrap()
+                .len()
+        };
+        assert!(store.purge("Patient", "p", &audit).await.unwrap().existed);
+        assert!(wal() > 0, "the reader still needs the log");
+        reader.execute_batch("COMMIT").unwrap();
+        assert!(!store.purge("Patient", "p", &audit).await.unwrap().existed);
+        assert_eq!(wal(), 0);
     }
 
     /// A read the engine refuses is an error, never `Unknown`: `status` used
@@ -2362,6 +2753,10 @@ fn escape_ident(s: &str) -> String {
 }
 
 fn sqlite_err(e: rusqlite::Error) -> StoreError {
+    use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+    if matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked)) {
+        return StoreError::Busy(e.to_string());
+    }
     StoreError::Other(e.to_string())
 }
 
@@ -2378,7 +2773,24 @@ fn configure_connection(c: Connection) -> Result<Connection, StoreError> {
         .store()?;
     c.pragma_update(None, "busy_timeout", 30_000).store()?;
     c.pragma_update(None, "synchronous", "FULL").store()?;
+    overwrite_deleted(&c, "main")?;
     Ok(c)
+}
+
+/// M3.18: overwrite deleted content with zeros. Without this SQLite only marks
+/// the space free, and what was erased stays readable in the file.
+fn overwrite_deleted(c: &Connection, schema: &str) -> Result<(), StoreError> {
+    let on: i64 = c
+        .query_row(&format!("PRAGMA \"{schema}\".secure_delete=ON"), [], |r| {
+            r.get(0)
+        })
+        .store()?;
+    if on != 1 {
+        return Err(StoreError::Other(format!(
+            "{schema}: SQLite did not turn secure_delete on"
+        )));
+    }
+    Ok(())
 }
 
 /// How long converting a database to WAL waits for it to be free.
@@ -2388,6 +2800,7 @@ const WAL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 /// reach only `main`, and the data is here (F-131).
 fn configure_attached(c: &Connection, schema: &str) -> Result<(), StoreError> {
     let q = escape_ident(schema);
+    overwrite_deleted(c, &q)?;
     let started = std::time::Instant::now();
     // Changing the mode needs the file to itself, and SQLite does not always
     // call the busy handler for it, so wait here. A file already in WAL mode
@@ -2449,6 +2862,104 @@ fn installed_columns(
         .store()?;
     let rows = stmt.query_map([table], |r| r.get::<_, String>(0)).store()?;
     rows.collect::<Result<_, _>>().store()
+}
+
+/// What the transaction of an upgrade did.
+struct Applied {
+    additive: usize,
+    reshredded: usize,
+    refolded: usize,
+}
+
+/// The names of the indexes a schema has.
+fn index_names(
+    c: &Connection,
+    schema: &str,
+) -> Result<std::collections::HashSet<String>, StoreError> {
+    let mut stmt = c
+        .prepare(&format!(
+            "SELECT name FROM \"{schema}\".sqlite_master WHERE type = 'index'"
+        ))
+        .store()?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).store()?;
+    rows.collect::<Result<_, _>>().store()
+}
+
+/// One value from the meta table, or `None` when the key is not recorded.
+fn meta_value(c: &Connection, schema: &str, key: &str) -> Result<Option<String>, StoreError> {
+    c.query_row(
+        &format!("SELECT \"value\" FROM \"{schema}\".\"fhir_sqlite_meta\" WHERE \"key\" = ?1"),
+        [key],
+        |r| r.get(0),
+    )
+    .optional()
+    .store()
+}
+
+/// What marks a folded value of this schema as out of date, or `None` when none
+/// can be (`L13`). A fold version this build does not know is an error.
+fn stale_marker_in(c: &Connection, schema: &str) -> Result<Option<&'static str>, StoreError> {
+    let version = match meta_value(c, schema, FOLD_VERSION_KEY)? {
+        // Written before the version was recorded.
+        None => 1,
+        Some(v) => v.parse::<u32>().map_err(|_| {
+            StoreError::Other(format!(
+                "schema {schema}: the recorded fold version is not a number"
+            ))
+        })?,
+    };
+    stale_fold_marker(version).map_err(|e| {
+        StoreError::Other(format!(
+            "schema {schema}: {e}; use the release that upgraded it, or a later one"
+        ))
+    })
+}
+
+/// Refold in place the stored folded values that contain `marker`, returning
+/// how many distinct values there were. `fold(old)` is what folding the source
+/// again would give.
+fn refold_in(
+    tx: &rusqlite::Transaction<'_>,
+    schema: &str,
+    columns: &[(String, String, String)],
+    marker: &str,
+) -> Result<usize, StoreError> {
+    let mut total = 0usize;
+    for (table, _, dst) in columns {
+        let stale: Vec<String> = {
+            let mut stmt = tx
+                .prepare(&format!(
+                    "SELECT DISTINCT \"{dst}\" FROM \"{schema}\".\"{table}\" \
+                     WHERE instr(\"{dst}\", ?1) > 0"
+                ))
+                .store()?;
+            let rows = stmt
+                .query_map([marker], |r| r.get::<_, String>(0))
+                .store()?;
+            rows.collect::<Result<_, _>>().store()?
+        };
+        if stale.is_empty() {
+            continue;
+        }
+        let mut up = tx
+            .prepare(&format!(
+                "UPDATE \"{schema}\".\"{table}\" SET \"{dst}\" = ?2 WHERE \"{dst}\" = ?1"
+            ))
+            .store()?;
+        for old in &stale {
+            up.execute(rusqlite::params![old, fold(old)]).store()?;
+        }
+        total += stale.len();
+    }
+    Ok(total)
+}
+
+/// `?1, ?2, …` for a list of `n` bound values.
+fn placeholders(n: usize) -> String {
+    (1..=n)
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The column name in an `ALTER TABLE … ADD COLUMN "name" …` statement.
@@ -2541,12 +3052,33 @@ fn fetch_recon_input(
     rm: &fhir_sqlite_map::model::ResourceMap,
     id: &str,
 ) -> Result<fhir_sqlite_map::reconstruct::ReconIn, StoreError> {
-    use fhir_sqlite_map::model::TableKind;
+    fetch_recon_inputs(c, s, rm, &[id])?
+        .remove(id)
+        .ok_or_else(unread_owner)
+}
+
+type ReconInputs = std::collections::HashMap<String, fhir_sqlite_map::reconstruct::ReconIn>;
+
+/// [`fetch_recon_input`] for at most [`MAX_PARAMS`] resources of one type, with
+/// one statement for each table. Every id gets an entry.
+fn fetch_recon_inputs(
+    c: &rusqlite::Connection,
+    s: &str,
+    rm: &fhir_sqlite_map::model::ResourceMap,
+    ids: &[&str],
+) -> Result<ReconInputs, StoreError> {
     use fhir_sqlite_map::reconstruct::ReconIn;
-    let mut input = ReconIn {
-        tables: vec![Vec::new(); rm.tables.len()],
-        ..Default::default()
-    };
+    let mut inputs: ReconInputs = ids
+        .iter()
+        .map(|id| {
+            let empty = ReconIn {
+                tables: vec![Vec::new(); rm.tables.len()],
+                ..Default::default()
+            };
+            ((*id).to_string(), empty)
+        })
+        .collect();
+    let marks = placeholders(ids.len());
 
     for (ti, t) in rm.tables.iter().enumerate() {
         match t.kind {
@@ -2560,61 +3092,77 @@ fn fetch_recon_input(
                     TableKind::Base => ("id", false),
                     _ => ("rid", true),
                 };
-                let mut select: Vec<String> = Vec::new();
+                // A table with no data columns still has rows worth reading:
+                // their existence is what says the element was present at all.
+                let mut select = vec![format!("\"{key_col}\"")];
                 if want_ords {
                     select.push("\"ords\"".to_string());
                 }
                 select.extend(cols.iter().map(|(c, _)| format!("\"{c}\"")));
-                // A table with no data columns still has rows worth
-                // reading: their existence is what says the element was
-                // present at all.
-                if select.is_empty() {
-                    select.push("NULL".to_string());
-                }
                 let sql = format!(
-                    "SELECT {} FROM \"{s}\".\"{}\" WHERE \"{key_col}\" = ?1",
+                    "SELECT {} FROM \"{s}\".\"{}\" WHERE \"{key_col}\" IN ({marks})",
                     select.join(", "),
                     t.name
                 );
                 let mut st = c.prepare(&sql).store()?;
-                input.tables[ti] = query_recon_rows(&mut st, id, &cols, want_ords)?;
+                for (rid, row) in query_recon_rows(&mut st, ids, &cols, want_ords)? {
+                    input_of(&mut inputs, &rid)?.tables[ti].push(row);
+                }
             }
             TableKind::Ext => {
                 let mut st = c
                     .prepare(&format!(
-                        "SELECT \"path\", \"ords\", \"modifier\", \"ext_ord\", \"url\", \
+                        "SELECT \"rid\", \"path\", \"ords\", \"modifier\", \"ext_ord\", \"url\", \
                                 \"leaf\", \"v_kind\", \"v_text\", \"v_num\", \"v_bool\" \
-                         FROM \"{s}\".\"{}\" WHERE \"rid\" = ?1",
+                         FROM \"{s}\".\"{}\" WHERE \"rid\" IN ({marks})",
                         t.name
                     ))
                     .store()?;
-                input.ext.extend(query_ext_rows(&mut st, id)?);
+                for (rid, row) in query_ext_rows(&mut st, ids)? {
+                    input_of(&mut inputs, &rid)?.ext.push(row);
+                }
             }
             TableKind::Deep => {
                 let mut st = c
                     .prepare(&format!(
-                        "SELECT \"path\", \"ords\", \"leaf\", \"v_kind\", \"v_text\", \
+                        "SELECT \"rid\", \"path\", \"ords\", \"leaf\", \"v_kind\", \"v_text\", \
                                 \"v_num\", \"v_bool\" \
-                         FROM \"{s}\".\"{}\" WHERE \"rid\" = ?1",
+                         FROM \"{s}\".\"{}\" WHERE \"rid\" IN ({marks})",
                         t.name
                     ))
                     .store()?;
-                input.deep.extend(query_deep_rows(&mut st, id)?);
+                for (rid, row) in query_deep_rows(&mut st, ids)? {
+                    input_of(&mut inputs, &rid)?.deep.push(row);
+                }
             }
             TableKind::Contained => {
                 let mut st = c
                     .prepare(&format!(
-                        "SELECT \"ord\", \"resource\" FROM \"{s}\".\"{}\" WHERE \"rid\" = ?1",
+                        "SELECT \"rid\", \"ord\", \"resource\" FROM \"{s}\".\"{}\" \
+                         WHERE \"rid\" IN ({marks})",
                         t.name
                     ))
                     .store()?;
-                input.contained.extend(query_contained_rows(&mut st, id)?);
+                for (rid, row) in query_contained_rows(&mut st, ids)? {
+                    input_of(&mut inputs, &rid)?.contained.push(row);
+                }
             }
             TableKind::History => {}
         }
     }
 
-    Ok(input)
+    Ok(inputs)
+}
+
+fn input_of<'a>(
+    inputs: &'a mut ReconInputs,
+    rid: &str,
+) -> Result<&'a mut fhir_sqlite_map::reconstruct::ReconIn, StoreError> {
+    inputs.get_mut(rid).ok_or_else(unread_owner)
+}
+
+fn unread_owner() -> StoreError {
+    StoreError::Other("a stored row belongs to a resource that was not asked for".into())
 }
 
 /// Parse a stored ordinal image; a malformed one is corrupt stored data
@@ -2627,18 +3175,18 @@ fn ords_from_image(idx: usize, image: &str) -> rusqlite::Result<Vec<i16>> {
 
 fn query_recon_rows(
     statement: &mut rusqlite::Statement<'_>,
-    id: &str,
+    ids: &[&str],
     columns: &[(String, ColTy)],
     want_ords: bool,
-) -> Result<Vec<fhir_sqlite_map::reconstruct::InRow>, StoreError> {
+) -> Result<Vec<(String, fhir_sqlite_map::reconstruct::InRow)>, StoreError> {
     let rows = statement
-        .query_map([id], |row| {
+        .query_map(rusqlite::params_from_iter(ids), |row| {
             let mut ords = Vec::new();
-            let mut offset = 0usize;
+            let mut offset = 1usize;
             if want_ords {
-                let image: String = row.get(0)?;
-                ords = ords_from_image(0, &image)?;
-                offset = 1;
+                let image: String = row.get(1)?;
+                ords = ords_from_image(1, &image)?;
+                offset = 2;
             }
             let mut values = std::collections::HashMap::new();
             for (index, (name, ty)) in columns.iter().enumerate() {
@@ -2647,7 +3195,10 @@ fn query_recon_rows(
                     values.insert(name.clone(), value);
                 }
             }
-            Ok(fhir_sqlite_map::reconstruct::InRow { ords, cols: values })
+            Ok((
+                row.get(0)?,
+                fhir_sqlite_map::reconstruct::InRow { ords, cols: values },
+            ))
         })
         .store()?;
     rows.collect::<Result<_, _>>().store()
@@ -2655,24 +3206,25 @@ fn query_recon_rows(
 
 fn query_ext_rows(
     statement: &mut rusqlite::Statement<'_>,
-    id: &str,
-) -> Result<Vec<fhir_sqlite_map::shred::ExtRow>, StoreError> {
+    ids: &[&str],
+) -> Result<Vec<(String, fhir_sqlite_map::shred::ExtRow)>, StoreError> {
     let rows = statement
-        .query_map([id], |row| {
-            Ok(fhir_sqlite_map::shred::ExtRow {
-                path: row.get(0)?,
-                ords: ords_from_image(1, &row.get::<_, String>(1)?)?,
-                modifier: row.get::<_, i64>(2)? != 0,
-                ext_ord: row.get(3)?,
-                url: row.get(4)?,
-                leaf: row.get(5)?,
+        .query_map(rusqlite::params_from_iter(ids), |row| {
+            let ext = fhir_sqlite_map::shred::ExtRow {
+                path: row.get(1)?,
+                ords: ords_from_image(2, &row.get::<_, String>(2)?)?,
+                modifier: row.get::<_, i64>(3)? != 0,
+                ext_ord: row.get(4)?,
+                url: row.get(5)?,
+                leaf: row.get(6)?,
                 val: leaf_from_cols(
-                    &row.get::<_, String>(6)?,
-                    row.get(7)?,
+                    &row.get::<_, String>(7)?,
                     row.get(8)?,
-                    row.get::<_, Option<i64>>(9)?,
+                    row.get(9)?,
+                    row.get::<_, Option<i64>>(10)?,
                 ),
-            })
+            };
+            Ok((row.get(0)?, ext))
         })
         .store()?;
     rows.collect::<Result<_, _>>().store()
@@ -2680,41 +3232,49 @@ fn query_ext_rows(
 
 fn query_deep_rows(
     statement: &mut rusqlite::Statement<'_>,
-    id: &str,
-) -> Result<Vec<fhir_sqlite_map::shred::DeepRow>, StoreError> {
+    ids: &[&str],
+) -> Result<Vec<(String, fhir_sqlite_map::shred::DeepRow)>, StoreError> {
     let rows = statement
-        .query_map([id], |row| {
-            Ok(fhir_sqlite_map::shred::DeepRow {
-                path: row.get(0)?,
-                ords: ords_from_image(1, &row.get::<_, String>(1)?)?,
-                leaf: row.get(2)?,
+        .query_map(rusqlite::params_from_iter(ids), |row| {
+            let deep = fhir_sqlite_map::shred::DeepRow {
+                path: row.get(1)?,
+                ords: ords_from_image(2, &row.get::<_, String>(2)?)?,
+                leaf: row.get(3)?,
                 val: leaf_from_cols(
-                    &row.get::<_, String>(3)?,
-                    row.get(4)?,
+                    &row.get::<_, String>(4)?,
                     row.get(5)?,
-                    row.get::<_, Option<i64>>(6)?,
+                    row.get(6)?,
+                    row.get::<_, Option<i64>>(7)?,
                 ),
-            })
+            };
+            Ok((row.get(0)?, deep))
         })
         .store()?;
     rows.collect::<Result<_, _>>().store()
 }
 
+/// `(rid, (ord, resource))` for each contained resource.
+type ContainedRow = (String, (i16, serde_json::Value));
+
 fn query_contained_rows(
     statement: &mut rusqlite::Statement<'_>,
-    id: &str,
-) -> Result<Vec<(i16, serde_json::Value)>, StoreError> {
+    ids: &[&str],
+) -> Result<Vec<ContainedRow>, StoreError> {
     let rows = statement
-        .query_map([id], |row| {
-            Ok((row.get::<_, i16>(0)?, row.get::<_, String>(1)?))
+        .query_map(rusqlite::params_from_iter(ids), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i16>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })
         .store()?;
     let mut values = Vec::new();
     for row in rows {
-        let (ordinal, raw) = row.store()?;
+        let (rid, ordinal, raw) = row.store()?;
         let value = serde_json::from_str(&raw)
             .map_err(|error| StoreError::Other(format!("contained: {error}")))?;
-        values.push((ordinal, value));
+        values.push((rid, (ordinal, value)));
     }
     Ok(values)
 }
@@ -2733,6 +3293,8 @@ pub enum PutKind {
 pub struct Put {
     pub id: String,
     pub version_id: i64,
+    /// When the version was written (UTC).
+    pub last_updated: String,
     pub kind: PutKind,
 }
 
@@ -2945,35 +3507,65 @@ fn read_current_in(
     rm: &fhir_sqlite_map::model::ResourceMap,
     id: &str,
 ) -> Result<Option<crate::Got>, StoreError> {
-    use rusqlite::OptionalExtension as _;
+    Ok(read_many_in(c, s, rm, &[id])?.remove(id))
+}
+
+/// The current resources among `ids`, by id; an id with none is left out.
+///
+/// Each table is read once for every [`MAX_PARAMS`] ids, so the number of
+/// statements does not grow with the page (P6.7).
+fn read_many_in(
+    c: &rusqlite::Connection,
+    s: &str,
+    rm: &fhir_sqlite_map::model::ResourceMap,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, crate::Got>, StoreError> {
     let base = &rm.base_table().name;
+    let mut out = std::collections::HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(MAX_PARAMS) {
+        // The versions come from the same snapshot as the bodies: read
+        // separately, a write between the two paired an older body with a newer
+        // version, which a caller then sends back as its `If-Match`.
+        let mut st = c
+            .prepare(&format!(
+                "SELECT \"id\", \"version_id\", \"last_updated\" FROM \"{s}\".\"{base}\" \
+                 WHERE \"id\" IN ({})",
+                placeholders(chunk.len())
+            ))
+            .store()?;
+        let versions: Vec<(String, i64, String)> = st
+            .query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .store()?
+            .collect::<Result<_, _>>()
+            .store()?;
+        if versions.is_empty() {
+            continue;
+        }
 
-    // The version comes from the same snapshot as the body: read separately, a
-    // write between the two paired an older body with a newer version, which a
-    // caller then sends back as its `If-Match`.
-    let version_id: Option<i64> = c
-        .query_row(
-            &format!("SELECT \"version_id\" FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-            [id],
-            |r| r.get(0),
-        )
-        .optional()
-        .store()?;
-    let Some(version_id) = version_id else {
-        return Ok(None);
-    };
-
-    let input = fetch_recon_input(c, s, rm, id)?;
-    // `?` rather than flattening to `Other`, and here it matters more than on
-    // the write side: reconstruction audits row consumption and reports a
-    // residue as an integrity error (R4.7). That is the signal that says
-    // stored data went unread — exactly what F-20 produced — and a generic
-    // string makes it indistinguishable from an I/O hiccup (audit F-23).
-    let resource = fhir_sqlite_map::reconstruct::reconstruct(rm, &input, Some(id))?;
-    Ok(Some(crate::Got {
-        resource,
-        version_id,
-    }))
+        let present: Vec<&str> = versions.iter().map(|(id, ..)| id.as_str()).collect();
+        let mut inputs = fetch_recon_inputs(c, s, rm, &present)?;
+        for (id, version_id, last_updated) in versions {
+            let input = inputs.remove(&id).ok_or_else(unread_owner)?;
+            // `?` rather than flattening to `Other`, and here it matters more
+            // than on the write side: reconstruction audits row consumption and
+            // reports a residue as an integrity error (R4.7). That is the signal
+            // that says stored data went unread — exactly what F-20 produced —
+            // and a generic string makes it indistinguishable from an I/O
+            // hiccup (audit F-23).
+            let resource = fhir_sqlite_map::reconstruct::reconstruct(rm, &input, Some(&id))?;
+            out.insert(
+                id,
+                crate::Got {
+                    resource,
+                    version_id,
+                    last_updated,
+                },
+            );
+        }
+    }
+    Ok(out)
 }
 
 /// A write that has been shredded and is waiting for the write lock.
@@ -2993,7 +3585,6 @@ fn put_in_tx(
     audit: &crate::Audit,
     signing: Option<&crate::chain::ChainKey>,
 ) -> Result<Put, StoreError> {
-    use rusqlite::OptionalExtension as _;
     let PreparedPut {
         id,
         canon,
@@ -3002,38 +3593,18 @@ fn put_in_tx(
         hist,
         base,
     } = prepared;
-    // Rendered here, in UTC, and under the write lock so that a writer that had
-    // to wait does not record an instant earlier than the version before it. The
-    // PostgreSQL store took pains to avoid the session time zone leaking into
-    // the hashed image, and a verifier in another zone recomputing different
-    // bytes would report every row as broken.
-    let ts = utc_micros(std::time::SystemTime::now());
     let s = escape_ident(schema);
 
     // Previous version and chain tips, from history rather than the base
     // row: history is the record that cannot be deleted, so it is the
     // authority on what version number comes next even for a resource
     // that was deleted and is being recreated.
-    let prev: Option<ChainTip> = tx
-        .query_row(
-            &format!(
-                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
-                     WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-            ),
-            [&id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .store()?;
-    let (version_id, prev_sha256, prev_sha3) = match prev {
-        Some((v, a, b)) => (
-            v.checked_add(1)
-                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-            a,
-            b,
-        ),
-        None => (1, None, None),
-    };
+    let NextVersion {
+        version_id,
+        ts,
+        prev_sha256,
+        prev_sha3,
+    } = next_version(chain_tip(tx, &s, hist, id)?)?;
 
     let existed: i64 = tx
         .query_row(
@@ -3099,6 +3670,7 @@ fn put_in_tx(
     Ok(Put {
         id: id.clone(),
         version_id,
+        last_updated: ts,
         kind: if existed > 0 {
             PutKind::Updated
         } else {
@@ -3123,9 +3695,7 @@ fn delete_in_tx(
     audit: &crate::Audit,
     signing: Option<&crate::chain::ChainKey>,
 ) -> Result<Option<i64>, StoreError> {
-    use rusqlite::OptionalExtension as _;
     let Target { schema, base, hist } = target;
-    let ts = utc_micros(std::time::SystemTime::now());
     let s = escape_ident(schema);
 
     let present: i64 = tx
@@ -3139,26 +3709,12 @@ fn delete_in_tx(
         return Ok(None);
     }
 
-    let prev: Option<ChainTip> = tx
-        .query_row(
-            &format!(
-                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
-                     WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-            ),
-            [&id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .store()?;
-    let (version_id, prev_256, prev_3) = match prev {
-        Some((v, a, b)) => (
-            v.checked_add(1)
-                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
-            a,
-            b,
-        ),
-        None => (1, None, None),
-    };
+    let NextVersion {
+        version_id,
+        ts,
+        prev_sha256: prev_256,
+        prev_sha3: prev_3,
+    } = next_version(chain_tip(tx, &s, hist, id)?)?;
 
     tx.execute(
         &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
@@ -3203,6 +3759,70 @@ fn delete_in_tx(
     .store()?;
 
     Ok(Some(version_id))
+}
+
+/// The newest history row of `id`, or `None` when it has no history.
+fn chain_tip(
+    c: &Connection,
+    s: &str,
+    hist: &str,
+    id: &str,
+) -> Result<Option<ChainTip>, StoreError> {
+    c.query_row(
+        &format!(
+            "SELECT \"version_id\", \"last_updated\", \"row_hash\", \"row_hash_sha3\" \
+             FROM \"{s}\".\"{hist}\" WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
+        ),
+        [id],
+        |r| {
+            Ok(ChainTip {
+                version_id: r.get(0)?,
+                last_updated: r.get(1)?,
+                sha256: r.get(2)?,
+                sha3: r.get(3)?,
+            })
+        },
+    )
+    .optional()
+    .store()
+}
+
+/// What the version after a chain tip records.
+struct NextVersion {
+    version_id: i64,
+    ts: String,
+    prev_sha256: Option<Vec<u8>>,
+    prev_sha3: Option<Vec<u8>>,
+}
+
+/// Number and date the version that follows `tip`. The caller holds the write
+/// lock, so a writer that had to wait is dated when it got the lock.
+fn next_version(tip: Option<ChainTip>) -> Result<NextVersion, StoreError> {
+    let now = utc_micros(std::time::SystemTime::now());
+    let Some(tip) = tip else {
+        return Ok(NextVersion {
+            version_id: 1,
+            ts: now,
+            prev_sha256: None,
+            prev_sha3: None,
+        });
+    };
+    // Never earlier than the version before it, even if the clock was set
+    // back: a client polling `_since` the newest time it saw would miss it.
+    let ts = if is_stored_instant(&tip.last_updated) && tip.last_updated > now {
+        tip.last_updated
+    } else {
+        now
+    };
+    Ok(NextVersion {
+        version_id: tip
+            .version_id
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?,
+        ts,
+        prev_sha256: tip.sha256,
+        prev_sha3: tip.sha3,
+    })
 }
 
 /// Whether `id` is live, deleted or unknown, read on `c`. The caller supplies
@@ -3668,9 +4288,8 @@ impl InsertPlan {
 
 /// One multi-row `INSERT`, chunked to stay under SQLite's bound-parameter limit.
 ///
-/// `SQLITE_MAX_VARIABLE_NUMBER` is 32,766 on current builds and 999 on older
-/// ones; the conservative bound is used because exceeding it is a runtime error
-/// on exactly the resources that are large enough to matter.
+/// The conservative [`MAX_PARAMS`] is used because exceeding the limit is a
+/// runtime error on exactly the resources that are large enough to matter.
 fn insert_rows(
     tx: &rusqlite::Transaction<'_>,
     schema: &str,
@@ -3681,7 +4300,6 @@ fn insert_rows(
     if rows.is_empty() {
         return Ok(());
     }
-    const MAX_PARAMS: usize = 900;
     let per_row = cols.len().max(1);
     let chunk = (MAX_PARAMS / per_row).max(1);
 
@@ -3753,6 +4371,29 @@ fn opt_text(s: Option<&str>) -> rusqlite::types::Value {
 }
 
 // -------------------------------------------------------- history and versions
+
+/// One history row chosen for a page, before its body is read.
+struct HistoryKey {
+    /// Which of the page's tables it is in.
+    target: usize,
+    rowid: i64,
+    last_updated: String,
+    version_id: i64,
+}
+
+/// The newest `count` rows of one history table, from its `last_updated` index
+/// alone (M14.37). With `since`, `?1` is the earliest instant to include.
+fn history_keys_sql(s: &str, hist: &str, since: bool, count: i64) -> String {
+    let filter = if since {
+        " WHERE \"last_updated\" >= ?1"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT rowid, \"last_updated\", \"version_id\" FROM \"{s}\".\"{hist}\"{filter} \
+         ORDER BY \"last_updated\" DESC, \"version_id\" DESC LIMIT {count}"
+    )
+}
 
 impl SqliteStore {
     /// Every stored version of a resource, newest first.
@@ -3827,54 +4468,67 @@ impl SqliteStore {
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(
             move || -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
-                let c = conn.blocking_lock();
+                let guard = conn.blocking_lock();
+                // One snapshot, so that the rows chosen are the rows read.
+                let c = guard.unchecked_transaction().store()?;
                 let s = escape_ident(&schema);
-                type Raw = (String, i64, String, String, Option<String>);
-                let mut out: Vec<(String, String, crate::HistEntry)> = Vec::new();
-                for (t, hist) in &targets {
-                    let filter = if since.is_some() {
-                        " WHERE \"last_updated\" >= ?1"
-                    } else {
-                        ""
-                    };
-                    let sql = format!(
-                        "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \
-                         \"resource\" FROM \"{s}\".\"{hist}\"{filter} \
-                         ORDER BY \"last_updated\" DESC, \"version_id\" DESC LIMIT {count}"
-                    );
-                    let mut st = c.prepare(&sql).store()?;
-                    let map_row = |r: &rusqlite::Row<'_>| -> rusqlite::Result<Raw> {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                    };
-                    let rows: Vec<rusqlite::Result<Raw>> = match &since {
-                        Some(v) => st.query_map([v], map_row).store()?.collect(),
-                        None => st.query_map([], map_row).store()?.collect(),
-                    };
+
+                // Choose from the index first. The bodies are most of the
+                // table, and all but `count` of them would be thrown away.
+                let mut keys: Vec<HistoryKey> = Vec::new();
+                for (target, (_, hist)) in targets.iter().enumerate() {
+                    let mut st = c
+                        .prepare(&history_keys_sql(&s, hist, since.is_some(), count))
+                        .store()?;
+                    let rows = st
+                        .query_map(rusqlite::params_from_iter(since.iter()), |r| {
+                            Ok(HistoryKey {
+                                target,
+                                rowid: r.get(0)?,
+                                last_updated: r.get(1)?,
+                                version_id: r.get(2)?,
+                            })
+                        })
+                        .store()?;
                     for row in rows {
-                        let (id, version_id, last_updated, op, raw) = row.store()?;
-                        let resource = match raw {
-                            Some(txt) => Some(serde_json::from_str(&txt).map_err(|e| {
-                                StoreError::Other(format!("history {t}/{id}/{version_id}: {e}"))
-                            })?),
-                            None => None,
-                        };
-                        out.push((
-                            t.clone(),
-                            id,
-                            crate::HistEntry {
-                                version_id,
-                                last_updated,
-                                op: op.chars().next().unwrap_or('?'),
-                                resource,
-                            },
-                        ));
+                        keys.push(row.store()?);
                     }
                 }
-                out.sort_by(|a, b| {
-                    (b.2.last_updated.as_str(), b.2.version_id)
-                        .cmp(&(a.2.last_updated.as_str(), a.2.version_id))
+                keys.sort_by(|a, b| {
+                    (b.last_updated.as_str(), b.version_id)
+                        .cmp(&(a.last_updated.as_str(), a.version_id))
                 });
-                out.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+                keys.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+
+                let mut out = Vec::with_capacity(keys.len());
+                for key in keys {
+                    let (t, hist) = &targets[key.target];
+                    let (id, op, raw): (String, String, Option<String>) = c
+                        .prepare_cached(&format!(
+                            "SELECT \"id\", \"op\", \"resource\" FROM \"{s}\".\"{hist}\" \
+                             WHERE rowid = ?1"
+                        ))
+                        .store()?
+                        .query_row([key.rowid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                        .store()?;
+                    let version_id = key.version_id;
+                    let resource = match raw {
+                        Some(txt) => Some(serde_json::from_str(&txt).map_err(|e| {
+                            StoreError::Other(format!("history {t}/{id}/{version_id}: {e}"))
+                        })?),
+                        None => None,
+                    };
+                    out.push((
+                        t.clone(),
+                        id,
+                        crate::HistEntry {
+                            version_id,
+                            last_updated: key.last_updated,
+                            op: op.chars().next().unwrap_or('?'),
+                            resource,
+                        },
+                    ));
+                }
                 Ok(out)
             },
         )
@@ -4002,7 +4656,7 @@ impl SqliteStore {
 
         tokio::task::spawn_blocking(move || -> Result<Vec<crate::ChainBreak>, StoreError> {
             let c = conn.blocking_lock();
-            verify_audit_in(&c, &map, &schema, &keys)
+            Ok(verify_audit_in(&c, &map, &schema, &keys)?.0)
         })
         .await
         .map_err(join_err)?
@@ -4095,16 +4749,20 @@ impl SqliteStore {
     /// Verification and counter-signing share one `BEGIN IMMEDIATE` transaction
     /// (`M14.19a`): if any chain fails verification under this keyring, nothing
     /// is counter-signed so forged history cannot be laundered into a new
-    /// key's authority. Counter-signatures are written to `fhir_sqlite_countersign`
+    /// key's authority. The digests are unkeyed, so a chain that verifies is not
+    /// enough: every row must also verify under a held key, unless `policy`
+    /// accepts exactly the number of rows that do not. Counter-signatures are written to `fhir_sqlite_countersign`
     /// without touching historical `row_mac` tags.
     ///
     /// # Errors
-    /// If no signing key is configured, if verification reports any break, or on
-    /// a database error.
+    /// If no signing key is configured, if verification reports any break, if
+    /// `policy` does not permit the tags that were found (the error gives the
+    /// counts), or on a database error. Nothing is signed then.
     pub async fn resign_history(
         &self,
         audit: &crate::Audit,
         reason: &str,
+        policy: crate::chain::ResignPolicy,
     ) -> Result<u64, StoreError> {
         let Some(signing_key) = self.keys.signing().cloned() else {
             return Err(StoreError::Other("re-signing needs a signing key".into()));
@@ -4115,11 +4773,10 @@ impl SqliteStore {
         let keys = self.keys.clone();
         let actor = audit.actor.clone();
         let reason_str = reason.to_string();
-        let signed_at = utc_micros(std::time::SystemTime::now());
 
         let signed = self
             .write_transaction(move |tx| {
-                let breaks = verify_audit_in(tx, &map, &schema, &keys)?;
+                let (breaks, tags) = verify_audit_in(tx, &map, &schema, &keys)?;
                 if !breaks.is_empty() {
                     return Err(StoreError::Other(format!(
                         "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
@@ -4132,6 +4789,10 @@ impl SqliteStore {
                         breaks[0].detail
                     )));
                 }
+                policy
+                    .permit(&tags)
+                    .map_err(|e| StoreError::Other(e.to_string()))?;
+                let signed_at = utc_micros(std::time::SystemTime::now());
                 let s = escape_ident(&schema);
                 let mut total = 0u64;
                 for rm in map.resources.values() {
@@ -4226,14 +4887,17 @@ impl SqliteStore {
     }
 }
 
+/// Walk every history chain: what does not match, and how many rows got each
+/// verdict on their keyed tag.
 fn verify_audit_in(
     c: &rusqlite::Connection,
     map: &RelMap,
     schema: &str,
     keys: &crate::chain::KeyRing,
-) -> Result<Vec<crate::ChainBreak>, StoreError> {
+) -> Result<(Vec<crate::ChainBreak>, crate::chain::MacCounts), StoreError> {
     let s = escape_ident(schema);
     let mut breaks = Vec::new();
+    let mut tags = crate::chain::MacCounts::default();
 
     // Counter-signatures, keyed by the row they vouch for. Read up front:
     // there is one small table for the whole schema, and querying it per
@@ -4287,10 +4951,11 @@ fn verify_audit_in(
                 },
                 &mut breaks,
             );
+            tags.record(&verdict);
             log_mac_warning(&rm.name, &id, version_id, verdict);
         }
     }
-    Ok(breaks)
+    Ok((breaks, tags))
 }
 
 fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain::MacCheck) {
@@ -4406,14 +5071,11 @@ impl SqliteStore {
         let q = crate::sqlite_search::build_search_sql(
             &self.map, rm, params, count, offset, sort, after_id,
         )?;
-        let conn = self.conn.clone();
-
-        tokio::task::spawn_blocking(move || -> Result<Page, StoreError> {
-            let guard = conn.blocking_lock();
+        self.read_while_awaited(move |c| -> Result<Page, StoreError> {
             // R4.5a: one snapshot for the count and the page. The mutex hides a
             // write through this handle, not through a second connection.
             // Dropped, so rolled back: this only reads.
-            let c = guard.unchecked_transaction().store()?;
+            let c = c.unchecked_transaction().store()?;
 
             let total = if want_total {
                 // The count query uses only the leading binds; the paging binds
@@ -4434,7 +5096,43 @@ impl SqliteStore {
             Ok(crate::SearchOutcome { ids, total })
         })
         .await
-        .map_err(join_err)?
+    }
+
+    /// Run a read that stops when nobody waits for it any more.
+    ///
+    /// Every operation on this handle takes turns on one connection, and work
+    /// on a blocking thread goes on after its future is dropped. A search whose
+    /// request has timed out would hold up all the others until it finished.
+    async fn read_while_awaited<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Connection) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let awaited = Arc::new(());
+        let waiting = Arc::downgrade(&awaited);
+        let conn = self.conn.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut guard = conn.blocking_lock();
+            if waiting.strong_count() == 0 {
+                return Err(StoreError::Other("the read was abandoned".into()));
+            }
+            // Gone when this read ends, even by a panic, so that the handler
+            // cannot stop whatever uses the connection next.
+            let reading = Arc::new(());
+            let this_read = Arc::downgrade(&reading);
+            guard
+                .progress_handler(
+                    ABANDONED_CHECK_STEPS,
+                    Some(move || waiting.strong_count() == 0 && this_read.strong_count() > 0),
+                )
+                .store()?;
+            let result = read(&guard);
+            guard.progress_handler(0, None::<fn() -> bool>).store()?;
+            result
+        })
+        .await
+        .map_err(join_err)?;
+        drop(awaited);
+        result
     }
 }
 
@@ -4525,8 +5223,12 @@ impl SqliteStore {
     /// aborted erasure cannot leave the escape hatch open, because the flag
     /// rolls back with everything else.
     ///
-    /// What this cannot do is un-say the data: backups, replicas, and WAL
-    /// archives still hold it until they age out. A deployment promising erasure
+    /// The erased content is overwritten in the database file and the write-ahead
+    /// log is emptied (M14.36). Space freed before a release that did so keeps
+    /// its old content until one `VACUUM`.
+    ///
+    /// What this cannot do is un-say the data: backups and replicas still hold
+    /// it until they age out. A deployment promising erasure
     /// has to mean the whole estate.
     pub async fn purge(
         &self,
@@ -4545,124 +5247,159 @@ impl SqliteStore {
         let id = id.to_string();
         let audit = audit.clone();
         let signing = self.keys.signing().cloned();
-        let ts = utc_micros(std::time::SystemTime::now());
         let conn = self.conn.clone();
 
-        let report = tokio::task::spawn_blocking(move || -> Result<crate::PurgeReport, StoreError> {
-            let mut c = conn.blocking_lock();
-            let tx = c
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .store()?;
-            let s = escape_ident(&schema);
-
-            let tip: Option<ChainTip> = tx
-                .query_row(
-                    &format!(
-                        "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM \"{s}\".\"{hist}\" \
-                         WHERE \"id\" = ?1 ORDER BY \"version_id\" DESC LIMIT 1"
-                    ),
-                    [&id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .store()?;
-            let Some((last_version, tip_256, tip_3)) = tip else {
-                return Ok(crate::PurgeReport {
-                    versions_erased: 0,
-                    existed: false,
-                });
-            };
-
-            // Open the escape hatch, and close it before committing. Scoped to
-            // this transaction by construction.
-            tx.execute(
-                &format!("INSERT INTO \"{s}\".\"fhir_sqlite_erasure\" (\"token\") VALUES (?1)"),
-                [&id],
-            )
-            .store()?;
-
-            tx.execute(
-                &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
-                [&id],
-            )
-            .store()?;
-            let erased = tx
-                .execute(
-                    &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = ?1 AND \"op\" <> 'X'"),
-                    [&id],
-                )
-                .store()?;
-            // M3.18a: earlier tombstones stay. Nothing else left means nothing
-            // to erase, so nothing is written.
-            if erased == 0 {
-                return Ok(crate::PurgeReport {
-                    versions_erased: 0,
-                    existed: false,
-                });
-            }
-            let erased = u64::try_from(erased)
-                .map_err(|_| StoreError::Other("erased row count exceeds u64".to_string()))?;
-
-            let tomb_version = last_version
-                .checked_add(1)
-                .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
-            let pre = crate::chain::preimage(&id, tomb_version, &ts, "X", None, &audit.actor);
-            let (row_hash, row_sha3) =
-                crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
-            let row_mac = signing
-                .as_ref()
-                .map(|k| crate::chain::mac(k, tip_256.as_deref(), &pre));
-
-            // `prev_hash` deliberately records the tip of the chain that was
-            // erased. Those rows are gone, so the link cannot be re-derived —
-            // that is the point. It is evidence that something was there.
-            tx.execute(
-                &format!(
-                    "INSERT INTO \"{s}\".\"{hist}\" \
-                       (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                        \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
-                        \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
-                        \"row_mac\") \
-                     VALUES (?1,?2,?3,'X',NULL,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"
-                ),
-                rusqlite::params![
-                    &id,
-                    tomb_version,
-                    &ts,
-                    &audit.actor,
-                    &audit.actor_source,
-                    &audit.client,
-                    &audit.request_id,
-                    &audit.reason,
-                    &tip_256,
-                    &row_hash,
-                    &tip_3,
-                    &row_sha3,
-                    &row_mac,
-                ],
-            )
-            .store()?;
-
-            tx.execute(
-                &format!("DELETE FROM \"{s}\".\"fhir_sqlite_erasure\" WHERE \"token\" = ?1"),
-                [&id],
-            )
-            .store()?;
-
-            tx.commit().store()?;
-            Ok(crate::PurgeReport {
-                versions_erased: erased,
-                existed: true,
+        let report =
+            tokio::task::spawn_blocking(move || -> Result<crate::PurgeReport, StoreError> {
+                let mut c = conn.blocking_lock();
+                let target = Target { schema, base, hist };
+                let report = purge_in(&mut c, &target, &id, &audit, signing.as_ref())?;
+                // Also when nothing was left to erase, so that purging again
+                // finishes what another handle held up.
+                empty_wal(&c, &target.schema);
+                Ok(report)
             })
-        })
-        .await
-        .map_err(join_err)??;
-        // M3.16c: emit a witness checkpoint immediately after a sanctioned erasure.
+            .await
+            .map_err(join_err)??;
+        // M3.16c: a witness right after a sanctioned erasure. Not a full
+        // checkpoint: verifying all history for one erasure is out of proportion.
         if report.existed {
-            self.emit_checkpoint("after-purge").await;
+            self.emit_witness("after-purge").await;
         }
         Ok(report)
     }
+}
+
+/// The erasing transaction of [`SqliteStore::purge`].
+fn purge_in(
+    c: &mut Connection,
+    target: &Target,
+    id: &str,
+    audit: &crate::Audit,
+    signing: Option<&crate::chain::ChainKey>,
+) -> Result<crate::PurgeReport, StoreError> {
+    let Target { schema, base, hist } = target;
+    let tx = c
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .store()?;
+    let s = escape_ident(schema);
+
+    let Some(tip) = chain_tip(&tx, &s, hist, id)? else {
+        return Ok(crate::PurgeReport {
+            versions_erased: 0,
+            existed: false,
+        });
+    };
+
+    // Open the escape hatch, and close it before committing. Scoped to
+    // this transaction by construction.
+    tx.execute(
+        &format!("INSERT INTO \"{s}\".\"fhir_sqlite_erasure\" (\"token\") VALUES (?1)"),
+        [id],
+    )
+    .store()?;
+
+    tx.execute(
+        &format!("DELETE FROM \"{s}\".\"{base}\" WHERE \"id\" = ?1"),
+        [id],
+    )
+    .store()?;
+    let erased = tx
+        .execute(
+            &format!("DELETE FROM \"{s}\".\"{hist}\" WHERE \"id\" = ?1 AND \"op\" <> 'X'"),
+            [id],
+        )
+        .store()?;
+    // M3.18a: earlier tombstones stay. Nothing else left means nothing
+    // to erase, so nothing is written.
+    if erased == 0 {
+        return Ok(crate::PurgeReport {
+            versions_erased: 0,
+            existed: false,
+        });
+    }
+    let erased = u64::try_from(erased)
+        .map_err(|_| StoreError::Other("erased row count exceeds u64".to_string()))?;
+
+    let NextVersion {
+        version_id: tomb_version,
+        ts,
+        prev_sha256: tip_256,
+        prev_sha3: tip_3,
+    } = next_version(Some(tip))?;
+    let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
+    let (row_hash, row_sha3) = crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
+    let row_mac = signing
+        .as_ref()
+        .map(|k| crate::chain::mac(k, tip_256.as_deref(), &pre));
+
+    // `prev_hash` deliberately records the tip of the chain that was
+    // erased. Those rows are gone, so the link cannot be re-derived —
+    // that is the point. It is evidence that something was there.
+    tx.execute(
+        &format!(
+            "INSERT INTO \"{s}\".\"{hist}\" \
+               (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
+                \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
+                \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
+                \"row_mac\") \
+             VALUES (?1,?2,?3,'X',NULL,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"
+        ),
+        rusqlite::params![
+            id,
+            tomb_version,
+            &ts,
+            &audit.actor,
+            &audit.actor_source,
+            &audit.client,
+            &audit.request_id,
+            &audit.reason,
+            &tip_256,
+            &row_hash,
+            &tip_3,
+            &row_sha3,
+            &row_mac,
+        ],
+    )
+    .store()?;
+
+    tx.execute(
+        &format!("DELETE FROM \"{s}\".\"fhir_sqlite_erasure\" WHERE \"token\" = ?1"),
+        [id],
+    )
+    .store()?;
+
+    tx.commit().store()?;
+    Ok(crate::PurgeReport {
+        versions_erased: erased,
+        existed: true,
+    })
+}
+
+/// Move the write-ahead log into the database file and cut it to nothing: until
+/// then it can still hold pages from before an erasure (M3.18, M14.36).
+///
+/// Another handle can hold this up. After `busy_timeout` that is
+/// logged and not returned, because the erasure has been committed.
+fn empty_wal(c: &Connection, schema: &str) {
+    let busy = c.query_row(
+        &format!(
+            "PRAGMA \"{}\".wal_checkpoint(TRUNCATE)",
+            escape_ident(schema)
+        ),
+        [],
+        |r| r.get::<_, i64>(0),
+    );
+    let error = match busy {
+        Ok(0) => return,
+        Ok(_) => "another handle is using the database".to_string(),
+        Err(e) => e.to_string(),
+    };
+    tracing::warn!(
+        %schema, %error,
+        "the write-ahead log could not be emptied after an erasure and may still hold erased \
+         content; purge the same resource again"
+    );
 }
 
 // ------------------------------------------------------- the server's surface
@@ -4678,6 +5415,16 @@ impl SqliteStore {
     #[must_use]
     pub fn map(&self) -> &Arc<RelMap> {
         &self.map
+    }
+
+    /// How long an operation waits for another handle's write to end before it
+    /// fails with "database is locked": 30 seconds unless set here. A server
+    /// sets less than its request timeout, so that the client is told why.
+    ///
+    /// # Errors
+    /// On a database failure.
+    pub async fn set_busy_timeout(&self, limit: std::time::Duration) -> Result<(), StoreError> {
+        self.conn.lock().await.busy_timeout(limit).store()
     }
 
     /// Is the database reachable? Used by the readiness probe.
@@ -4710,7 +5457,8 @@ impl SqliteStore {
     }
 
     /// Several resources at once, preserving order and absence inside one
-    /// deferred WAL snapshot (`db:R4.5`, F-163).
+    /// deferred WAL snapshot (`db:R4.5`, F-163). Each table of a type is read
+    /// once per 900 ids, whatever the length of `items` (P6.7).
     ///
     /// Absence is `None` in place rather than a shorter list: the caller is
     /// resolving `_include` targets and needs to know *which* ones were missing.
@@ -4719,30 +5467,48 @@ impl SqliteStore {
         items: &[(String, String)],
     ) -> Result<Vec<Option<crate::Got>>, StoreError> {
         self.attach().await?;
-        let mut resolved = Vec::with_capacity(items.len());
+        if items.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each type with the distinct ids asked of it.
+        let mut wanted = std::collections::BTreeMap::new();
         for (rtype, id) in items {
             let rm = self
                 .map
                 .resources
                 .get(rtype.as_str())
-                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?
-                .clone();
-            resolved.push((rm, id.clone()));
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+            let (_, ids) = wanted
+                .entry(rtype.clone())
+                .or_insert_with(|| (rm.clone(), std::collections::BTreeSet::new()));
+            ids.insert(id.clone());
         }
-        if resolved.is_empty() {
-            return Ok(Vec::new());
-        }
+        let items = items.to_vec();
         let schema = self.map.schema.clone();
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || -> Result<Vec<Option<crate::Got>>, StoreError> {
             let guard = conn.blocking_lock();
             let tx = guard.unchecked_transaction().store()?;
             let s = escape_ident(&schema);
-            let mut out = Vec::with_capacity(resolved.len());
-            for (rm, id) in &resolved {
-                out.push(read_current_in(&tx, &s, rm, id)?);
+            let mut found = std::collections::HashMap::new();
+            for (rtype, (rm, ids)) in &wanted {
+                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                found.insert(rtype.as_str(), read_many_in(&tx, &s, rm, &ids)?);
             }
-            Ok(out)
+            // Copied, not moved: the caller may ask for one resource twice.
+            Ok(items
+                .iter()
+                .map(|(rtype, id)| {
+                    found
+                        .get(rtype.as_str())
+                        .and_then(|by_id| by_id.get(id))
+                        .map(|got| crate::Got {
+                            resource: got.resource.clone(),
+                            version_id: got.version_id,
+                            last_updated: got.last_updated.clone(),
+                        })
+                })
+                .collect())
         })
         .await
         .map_err(join_err)?
@@ -4937,11 +5703,8 @@ impl SqliteStore {
                 };
                 let table = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
                 let id_col = if t.table == 0 { "id" } else { "rid" };
-                for chunk in ids.chunks(900) {
-                    let marks = (1..=chunk.len())
-                        .map(|i| format!("?{i}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                for chunk in ids.chunks(MAX_PARAMS) {
+                    let marks = placeholders(chunk.len());
                     let sql = format!(
                         "SELECT DISTINCT \"{c_type}\", \"{c_id}\" FROM \"{s}\".\"{table}\" \
                          WHERE \"{id_col}\" IN ({marks}) \
@@ -5122,6 +5885,7 @@ fn put_outcome(put: Put) -> crate::PutOutcome {
     crate::PutOutcome {
         id: put.id,
         version_id: put.version_id,
+        last_updated: put.last_updated,
         created: put.kind == PutKind::Created,
     }
 }
@@ -5245,6 +6009,9 @@ impl SqliteStore {
     ///
     /// Never fatal: a checkpoint that cannot be taken must not stop the server
     /// serving, but must be loud enough to notice.
+    ///
+    /// It reads and verifies all of history. After an erasure the store logs
+    /// the witness alone.
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
             Ok(breaks) if breaks.is_empty() => match self.chain_witness().await {
@@ -5284,6 +6051,32 @@ impl SqliteStore {
 }
 
 impl SqliteStore {
+    /// Log the witness over the chain heads without verifying history, and say
+    /// that it was not verified (`M3.16c`).
+    ///
+    /// A server emits one at startup, where [`emit_checkpoint`](Self::emit_checkpoint)
+    /// would read all of history first.
+    pub async fn emit_witness(&self, reason: &str) {
+        match self.chain_witness().await {
+            Ok(witness) => tracing::info!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                fhir_version = %self.map.fhir_version,
+                keyed = self.keys.signing().is_some(),
+                %reason,
+                %witness,
+                "chain checkpoint: witness only, history not verified"
+            ),
+            Err(e) => tracing::error!(
+                target: "audit_checkpoint",
+                schema = %self.map.schema,
+                error = %e,
+                %reason,
+                "chain checkpoint failed"
+            ),
+        }
+    }
+
     /// Disclosure-log rows recorded for one resource, newest first.
     ///
     /// Answers "who looked at this patient", which is the question an audit

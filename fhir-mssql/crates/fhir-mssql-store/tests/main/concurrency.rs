@@ -367,3 +367,86 @@ async fn a_pooled_connection_does_not_keep_snapshot_isolation() {
     }
     store.drop_schema().await.expect("drop");
 }
+
+/// H5.4b: writers of an id with no current row are serialised too, so racing
+/// creates each get a version instead of colliding on one.
+#[tokio::test]
+async fn racing_creates_of_one_id_all_succeed() {
+    let Some(store) = fresh("fhir_mssql_conc_create").await else {
+        return;
+    };
+    let racers: Vec<_> = (1..=8)
+        .map(|n| {
+            let store = store.clone();
+            tokio::spawn(async move {
+                store
+                    .put(&patient("new", n), &fhir_mssql_store::Audit::default())
+                    .await
+            })
+        })
+        .collect();
+    let mut outcomes = Vec::new();
+    for r in racers {
+        let put = r.await.expect("join").expect("every writer gets its turn");
+        outcomes.push((put.version_id, put.created));
+    }
+    outcomes.sort_unstable();
+    assert_eq!(
+        outcomes,
+        (1..=8).map(|v| (v, v == 1)).collect::<Vec<_>>(),
+        "one create, then updates"
+    );
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+    store.drop_schema().await.expect("drop");
+}
+
+/// H5.4b, M3.18: an erasure of an id with no current row waits for a create of
+/// it that is under way, and then erases that version too.
+#[tokio::test]
+async fn an_erasure_waits_for_a_create_of_the_same_id() {
+    let schema = "fhir_mssql_conc_erase";
+    let Some(store) = fresh(schema).await else {
+        return;
+    };
+    let audit = fhir_mssql_store::Audit::default();
+    store.put(&patient("p", 0), &audit).await.expect("v1");
+    store.delete("Patient", "p", &audit).await.expect("v2");
+    // Version 3 stays uncommitted for a while after its last row is written.
+    store
+        .exec_raw(&format!(
+            "CREATE TRIGGER [{schema}].[slow_v3] ON [{schema}].[patient_history] AFTER INSERT AS \
+             IF EXISTS (SELECT 1 FROM inserted WHERE [version_id] = 3) WAITFOR DELAY '00:00:05'"
+        ))
+        .await
+        .expect("trigger");
+    let create = tokio::spawn({
+        let store = store.clone();
+        async move {
+            store
+                .put(&patient("p", 1), &fhir_mssql_store::Audit::default())
+                .await
+        }
+    });
+    let under_way = format!(
+        "IF NOT EXISTS (SELECT 1 FROM [{schema}].[patient_history] WITH (NOLOCK) \
+         WHERE [version_id] = 3) THROW 50001, 'not yet', 1"
+    );
+    while store.exec_raw(&under_way).await.is_err() {
+        assert!(!create.is_finished(), "the create ended unobserved");
+    }
+    let report = store.purge("Patient", "p", &audit).await.expect("purge");
+    assert_eq!(create.await.expect("join").expect("create").version_id, 3);
+
+    assert!(report.existed);
+    assert_eq!(report.versions_erased, 3, "the create's version included");
+    assert!(store.get("Patient", "p").await.expect("get").is_none());
+    let left: Vec<char> = store
+        .history("Patient", "p")
+        .await
+        .expect("history")
+        .iter()
+        .map(|h| h.op)
+        .collect();
+    assert_eq!(left, ['P']);
+    store.drop_schema().await.expect("drop");
+}

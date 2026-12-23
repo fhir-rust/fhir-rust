@@ -1153,3 +1153,132 @@ async fn escaped_separators_are_literal() {
     }
     store.drop_schema().await.expect("drop");
 }
+
+/// M14.7a: a stored number `NUMBER` cannot hold matches no search and sorts
+/// last, and does not stop the others from being found.
+#[tokio::test]
+async fn a_stored_number_out_of_range_does_not_break_the_search() {
+    let Some(store) = installed(&["Observation"]).await else {
+        return;
+    };
+    for (id, value) in [
+        ("huge", "1e400"),
+        ("minus-huge", "-1e400"),
+        ("nine", "9"),
+        ("ten", "10"),
+        ("tiny", "1e-400"),
+    ] {
+        let doc: serde_json::Value = serde_json::from_str(&format!(
+            r#"{{"resourceType": "Observation", "id": "{id}", "status": "final",
+                "code": {{"text": "x"}},
+                "valueQuantity": {{"value": {value}, "code": "mg"}}}}"#
+        ))
+        .expect("json");
+        put(&store, &doc).await;
+    }
+    expect(
+        &store,
+        "Observation",
+        &[
+            ("value-quantity", "gt5", &["nine", "ten"]),
+            ("value-quantity", "10||mg", &["ten"]),
+            ("value-quantity", "lt10", &["nine", "tiny"]),
+            ("value-quantity", "ne10", &["nine", "tiny"]),
+            ("value-quantity", "lt1e125", &["nine", "ten", "tiny"]),
+            ("value-quantity", "gt1e-400", &["nine", "ten"]),
+        ],
+    )
+    .await;
+    // A term the engine cannot hold is refused: it would find nothing.
+    for term in ["lt1e126", "gt-1e200"] {
+        let got = refusal(&store, "Observation", &[("value-quantity", term)]).await;
+        assert!(got.contains("out of range"), "{got}");
+    }
+    let sort = [SortKey {
+        code: "value-quantity".into(),
+        descending: true,
+    }];
+    let got = store
+        .search_full("Observation", &[], 10, 0, &sort, false)
+        .await
+        .expect("sort");
+    assert_eq!(got.ids, ["ten", "nine", "tiny", "huge", "minus-huge"]);
+}
+
+/// M14.7a: a session whose locale writes decimals with a comma still reads the
+/// stored ones.
+#[tokio::test]
+async fn numbers_are_found_under_a_comma_locale() {
+    let Some(store) = installed(&["Observation"]).await else {
+        return;
+    };
+    for (id, v) in [("low", 1.5), ("high", 2.5)] {
+        put(
+            &store,
+            &json!({"resourceType": "Observation", "id": id, "status": "final",
+                    "code": {"text": "a"}, "valueQuantity": {"value": v}}),
+        )
+        .await;
+    }
+    store
+        .exec_raw(
+            "CREATE OR REPLACE TRIGGER \"R5\".\"comma_locale\" AFTER LOGON ON SCHEMA \
+             BEGIN EXECUTE IMMEDIATE \
+             'ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '',.'''; END;",
+        )
+        .await
+        .expect("trigger");
+    let separator = crate::live::scalar("SELECT TO_CHAR(1.5) FROM DUAL");
+    let german = crate::live::connect(sampled(&["Observation"]))
+        .await
+        .expect("credentials");
+    let query = [("value-quantity".to_string(), "gt2.25".to_string())];
+    let found = german.search("Observation", &query, 10, 0).await;
+    let sort = [SortKey {
+        code: "value-quantity".into(),
+        descending: false,
+    }];
+    let sorted = german
+        .search_full("Observation", &[], 10, 0, &sort, false)
+        .await;
+    store
+        .exec_raw("DROP TRIGGER \"R5\".\"comma_locale\"")
+        .await
+        .expect("drop trigger");
+
+    assert_eq!(separator, "1,5", "the locale was in force");
+    assert_eq!(found.expect("search"), ["high"]);
+    assert_eq!(sorted.expect("sort").ids, ["low", "high"]);
+}
+
+/// P6.2i (**F-211**): a birth date in the last year, month or day of 9999 is on
+/// or after 2020, whatever its precision.
+#[tokio::test]
+async fn a_birth_date_at_the_end_of_9999_is_after_2020() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    for (id, date) in [
+        ("d", "9999-12-31"),
+        ("m", "9999-12"),
+        ("past", "1999"),
+        ("y", "9999"),
+    ] {
+        put(
+            &store,
+            &json!({"resourceType": "Patient", "id": id, "birthDate": date}),
+        )
+        .await;
+    }
+    expect(
+        &store,
+        "Patient",
+        &[
+            ("birthdate", "ge2020", &["d", "m", "y"]),
+            ("birthdate", "gt2020", &["d", "m", "y"]),
+            ("birthdate", "lt2020", &["past"]),
+            ("birthdate", "9999", &["d", "m", "y"]),
+        ],
+    )
+    .await;
+}

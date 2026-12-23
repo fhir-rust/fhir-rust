@@ -1090,7 +1090,7 @@ async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
 /// refuses unkeyed or broken chains.
 #[tokio::test]
 async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
-    use fhir_mariadb_store::chain::{ChainKey, KeyRing};
+    use fhir_mariadb_store::chain::{ChainKey, KeyRing, ResignPolicy};
     use mysql_async::prelude::Queryable;
 
     let schema = "fhir_mariadb_store_resign";
@@ -1101,7 +1101,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
     let audit = fhir_mariadb_store::Audit::default();
 
     let err = unkeyed
-        .resign_history(&audit, "no signer")
+        .resign_history(&audit, "no signer", ResignPolicy::Strict)
         .await
         .expect_err("unkeyed resign must fail");
     assert!(err.to_string().contains("signing key"), "{err}");
@@ -1133,12 +1133,12 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k2+k1")
         .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
     let n = both
-        .resign_history(&audit, "k1 suspected compromised")
+        .resign_history(&audit, "k1 suspected compromised", ResignPolicy::Strict)
         .await
         .expect("resign");
     assert_eq!(n, 3);
     assert_eq!(
-        both.resign_history(&audit, "idempotent replay")
+        both.resign_history(&audit, "idempotent replay", ResignPolicy::Strict)
             .await
             .expect("replay"),
         3
@@ -1214,7 +1214,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k3+k2")
         .with_chain_keys(KeyRing::new(vec![k3, k2]));
     let err = k3_store
-        .resign_history(&audit, "laundering test")
+        .resign_history(&audit, "laundering test", ResignPolicy::Strict)
         .await
         .expect_err("must refuse broken chain");
     assert!(err.to_string().contains("refusing to re-sign"), "{err}");

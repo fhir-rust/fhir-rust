@@ -345,6 +345,14 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
     *session*-scoped, not transaction-scoped, so they MUST be released
     explicitly (`RELEASE_LOCK`) on every path including error paths, rather
     than relying on transaction end.
+  - `put`, `delete` and `purge` MUST take a named lock on (schema, type, id)
+    before they start their transaction (`H5.4b`). `FOR UPDATE` cannot
+    serialise writers of an id that has no current row: InnoDB grants the same
+    gap lock to several transactions. The base row is still locked as well,
+    because the re-shred takes only that. Named locks are global to the server
+    and at most 64 characters, so the name is a digest that includes the schema.
+  - The time of a version MUST be taken once these locks are held, and MUST NOT
+    be earlier than the previous version's (**F-197**).
 - **M14.25** `SET LOCAL fhir_mysql.erasure = 'on'` MUST become a MySQL user
   session variable (`SET @erasure = 'on'`), which is a close analogue. `SET
   LOCAL search_path` MUST be dropped in favour of qualified names, and
@@ -478,10 +486,20 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   - **Nothing is dropped until every moved source is verified empty**, in the
     same call, so a failure leaves the data in place and the old columns
     readable.
-  - **Rerunning resumes.** A resource already carried re-shreds to itself and
-    costs a read.
-    **Not met (2026-12-22):** a rerun repeats the additive DDL that already
-    committed and stops at the first duplicate ([F-179](../../spec/databases/audit.md#f-179)).
+  - **Rerunning resumes** (**F-179**). The plan MUST be made against
+    `information_schema` as well as the recorded map, so that tables, columns
+    and indexes an interrupted run already added or dropped are left out. A
+    table or column of the right name but another shape MUST be refused, not
+    adopted. A resource already carried re-shreds to itself and costs a read.
+  - **One upgrade of a schema runs at a time**, held by a named lock. A rerun
+    waits for a statement the interrupted run left executing on the server.
+  - **Search is refused until it is complete** (`L13`, **F-186**, **F-189**).
+    The new checksum, `fold_version` and `backfill_pending` MUST be recorded in
+    one transaction, together with emptying the `_norm` values an older fold
+    wrote; `backfill_pending` is removed only once the backfill has finished.
+    Until then `search_ready`, and `init` with an equal checksum, MUST refuse.
+  - **No older build may write after the upgrade.** It would store values folded
+    the old way, which nothing marks as stale.
   - **Reads of un-carried resources under-return the moved element while it
     runs.** Once the additive DDL has landed, a resource not yet carried
     reconstructs under the new map, which no longer reads the old column. The
@@ -495,6 +513,19 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   The third point is the one that a dialect story is tempted to omit. `O10.4`
   requires each dialect to state its failure story; stating only the two
   reassuring halves would satisfy that on paper and not in fact.
+
+- **M14.39** Every session MUST carry a statement time limit, 30 s unless
+  `FHIR_MYSQL_STATEMENT_TIMEOUT_MS` or `connect_with_timeout` sets another
+  (**F-191**). An unusable value, zero included, MUST be refused (`O10.8a`).
+
+  The limit is `max_execution_time`, which MySQL applies only to read-only
+  `SELECT` statements. A write is bounded by `innodb_lock_wait_timeout`
+  instead, and MUST NOT be described as covered.
+
+  Work whose length follows the size of the data (`init`, `upgrade`,
+  `backfill_norm`, `drop_schema`, `verify_audit`, `chain_witness`,
+  `resign_history`) MUST run without the limit, on a connection that is reset
+  before anything else uses it.
 
 ## X15.6 dialect checklist
 
@@ -516,11 +547,13 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
 5. **Install atomicity (`G2.5`):** DDL commits implicitly (`M14.22`, non-atomic);
    `init` writes `map_checksum` last in `fhir_mysql_meta` so repeated same-map
    calls are no-ops (`0`), mismatched maps fail before DDL, and an interrupted
-   install fails explicitly as partial (**F-166**).
+   install fails explicitly as partial (**F-166**). An installed schema that is
+   not `search_ready` is refused (`M14.38`).
 6. **Snapshot isolation (`db:R4.5`):** InnoDB `REPEATABLE READ` via `START
    TRANSACTION READ ONLY` (`M14.24`).
-7. **Write serialization (`H5.4`):** `SELECT … FOR UPDATE` row locking within
-   InnoDB transactions (`M14.24`, **F-24**).
+7. **Write serialization (`H5.4`):** a `GET_LOCK` named lock per resource id,
+   then `SELECT … FOR UPDATE` row locking within InnoDB transactions
+   (`M14.24`, **F-24**, **F-196**).
 8. **Append-only enforcement (`M3.17`):** Per-table `BEFORE UPDATE` and
    `BEFORE DELETE` triggers (`DROP IF EXISTS` + `CREATE TRIGGER`, `M14.0e`)
    raising `SQLSTATE '45000'` unless session variable `@fhir_mysql_erasure` is

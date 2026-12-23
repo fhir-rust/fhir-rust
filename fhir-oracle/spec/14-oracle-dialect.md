@@ -162,6 +162,16 @@ RFC 2119 keywords.
   it does on every engine but PostgreSQL, with range search served by a derived
   sort column.
 
+- **M14.7a** *(added 2026-12-23, audit **F-194**)* Search MUST read a stored
+  number with `TO_NUMBER(… DEFAULT NULL ON CONVERSION ERROR)` and MUST set
+  `NLS_NUMERIC_CHARACTERS` to `'.,'` on its session. `NUMBER` holds less than
+  1e126 while FHIR®'s `decimal` has no such limit, and a comma locale cannot read
+  `1.5`; either fails the whole statement. A number out of range is NULL: it
+  matches no comparison and sorts as NULL does. A sort key MUST name the range
+  explicitly: `ORDER BY` places the overflowed number first or last although it
+  `IS NULL` (seen on 26ai Free, 2026-12-23). A search term out of range is
+  refused, because comparing with it would find nothing.
+
 - **M14.8** `Bool` binds to `NUMBER(1)` with a `CHECK` constraint. Oracle had no
   boolean column type before 23ai, and per `M14.4` this port does not require
   23ai.
@@ -280,7 +290,7 @@ RFC 2119 keywords.
   once.
 - **M14.20** Write serialization for `version_id` and the chain append
   (`H5.4`). **Implemented, 2026-08-04: `SELECT … FOR UPDATE`** on the base
-  row, held until commit/rollback, mirroring the pattern in `put`/`delete`
+  row (and first on the newest history row, `M14.42`), held until commit/rollback, mirroring the pattern in `put`/`delete`
   (`oracle.rs`). This is exercised by every live test in
   `tests/oracle_store.rs` in the sense that each test's single-writer
   sequence passes, but **no test races concurrent writers** the way
@@ -709,8 +719,14 @@ Three requirements are this engine's own:
   annex's `M14.35` is one transaction, the MySQL annex's `M14.35` is
   reported-partial; this port is partial-but-rerunnable.
 
-  **Not fully met (2026-12-22):** after the first moved column is dropped, a
-  rerun fails while probing that column ([F-179](../../spec/databases/audit.md#f-179)).
+  A rerun MUST take what exists from `user_tab_columns`, not from either map: a
+  moved column an earlier attempt dropped was empty by then and is not probed or
+  read again (**F-179**).
+
+  Values an earlier fold left stale are refolded before the fold version is
+  recorded. The checksum, `fold_version` and `backfill_pending` are recorded in
+  one commit; `backfill_pending` is removed when the backfill ends, and
+  `search_ready` and `init` refuse until then (`L12a`, `L13`).
 
 - **M14.36** **A meta value longer than the string bind limit MUST be
   chunked.** The map asset `upgrade` diffs against is ~1 MB of hex, and
@@ -835,6 +851,14 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   `NLSSORT(…)` into the query instead loses the primary-key index range scan.
   The reproduction is `tests/main/search_cursor.rs` run with
   `NLS_LANG=FRENCH_FRANCE.AL32UTF8`; a run without it does not exercise this.
+
+- **M14.42** *(added 2026-12-23, `H5.4b`)* `put`, `delete` and `purge` MUST lock
+  the newest history row of the id with `FOR UPDATE`, check after the wait that
+  it is still the newest, and then lock the current row, in that order. History
+  exists when there is no current row, so a create of a deleted id cannot commit
+  during its erasure. An id with no history has nothing to lock: of two racing
+  first creates, one fails on the primary key. The re-shred locks only the
+  current row, because it writes no version.
 
 ## Trademarks
 

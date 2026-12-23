@@ -61,7 +61,7 @@ fn sampled(schema: &str, want: &[&str]) -> Option<RelMap> {
 /// Removing the columns without also clearing the search targets would produce a
 /// map that cannot install — `search_indexes` would emit an index over a column
 /// no table has.
-fn pre_folding(m: &RelMap) -> RelMap {
+pub(crate) fn pre_folding(m: &RelMap) -> RelMap {
     let mut m = m.clone();
     if let Some(rm) = m.resources.get_mut("Patient") {
         for t in &mut rm.tables {
@@ -349,7 +349,7 @@ async fn upgrading_an_uninstalled_schema_says_it_is_not_installed() {
 /// **every** variant, so both `multiple_birth_boolean` and
 /// `multiple_birth_integer` move, and the choice element is repointed at the
 /// new table.
-fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
+pub(crate) fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
     use fhir_mariadb_map::model::{Table, TableKind};
     let mut m = full.clone();
     let rm = m.resources.get_mut("Patient").expect("Patient is mapped");

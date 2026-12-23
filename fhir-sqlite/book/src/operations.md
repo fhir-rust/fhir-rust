@@ -96,12 +96,30 @@ than reapplies from nothing:
 let folded = store.backfill_norm().await?;
 ```
 
+**A release can require `upgrade` although the map has not changed.** Searches
+fold names in a way that can improve between releases, and the stored columns
+then have to be refolded (`M14.35`). `search_ready` says whether searches can be
+trusted, and `init` calls it when the schema is already installed. Both refuse,
+and name `upgrade`, when the folded columns are out of date or when an earlier
+`upgrade` stopped before its backfill had ended. Run `upgrade` again to finish
+it. Stop processes that use an earlier release first: they would go on writing
+values folded the old way.
+
+```rust,ignore
+store.search_ready().await?; // before serving a schema
+```
+
 **An install predating this port's `map_asset` recording cannot be
 upgraded.** `upgrade` refuses it with a message naming that specifically —
 "installed schema predates upgrade support" — distinct from "not installed",
 because the remedies differ: a fresh `init` versus a full reload. There is no
 way to infer the old map from the installed schema alone; guessing wrong
 there corrupts data rather than merely failing loudly.
+
+**After upgrading from a release that did not overwrite deleted content, run
+`VACUUM` once** on each version's file, with the store closed, for example
+`sqlite3 fhir-r5.sqlite "VACUUM"`. Space freed before then still holds what was
+in it (`M14.36`). `VACUUM` needs free disk space of up to twice the file's size.
 
 To remove a version's schema entirely:
 

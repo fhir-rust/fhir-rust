@@ -196,6 +196,48 @@ async fn child() {
                 .expect_err("runaway statement must die server-side");
             assert!(err.to_string().contains("[57014]"), "{err}");
         }
+        // M14.18: a configuration parsed from a DSN is limited like any other.
+        "dsn-timeout" => {
+            let env = |name: &str| std::env::var(name).expect(name);
+            let dsn = format!(
+                "host={} port={} user={} password={} dbname={}",
+                env("PGHOST"),
+                env("PGPORT"),
+                env("PGUSER"),
+                env("PGPASSWORD"),
+                env("PGDATABASE")
+            );
+            for (options, want) in [
+                ("", env("FHIR_POSTGRESQL_COV_LIMIT")),
+                (
+                    " options='-c lock_timeout=5s'",
+                    env("FHIR_POSTGRESQL_COV_LIMIT"),
+                ),
+                (" options='-c statement_timeout=7s'", "7s".to_string()),
+            ] {
+                let cfg = pg_config(Some(&format!("{dsn}{options}"))).expect("dsn");
+                let store = Store::connect_full(cfg, map(), SslPolicy::Disable, None)
+                    .await
+                    .expect("connect");
+                store
+                    .execute_raw_for_test(&format!(
+                        "DO $$ BEGIN IF current_setting('statement_timeout') <> '{want}' THEN \
+                         RAISE EXCEPTION 'limit is %', current_setting('statement_timeout'); \
+                         END IF; END $$"
+                    ))
+                    .await
+                    .unwrap_or_else(|e| panic!("DSN{options}: {e}"));
+            }
+        }
+        // M14.18a: refused for a DSN as well, not only for PG* variables.
+        "refused-dsn-timeout" => {
+            let cfg = pg_config(Some("host=localhost user=u")).expect("dsn");
+            let err = failure(Store::connect_full(cfg, map(), SslPolicy::Disable, None).await);
+            assert!(
+                err.contains("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS"),
+                "{err}"
+            );
+        }
         "pool-size" => {
             let store = Arc::new(connect(SslPolicy::Disable, None).await.expect("connect"));
             store.ping().await.expect("ping");
@@ -303,6 +345,11 @@ fn an_unusable_setting_is_refused_not_replaced() {
     }
     in_child("refused-explicit-pool", &[], &[]);
     in_child(
+        "refused-dsn-timeout",
+        &[("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS", "0")],
+        &[],
+    );
+    in_child(
         "empty-is-unset",
         &[("PGPORT", ""), ("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS", "")],
         &[],
@@ -320,6 +367,17 @@ fn environment_limits_apply_to_the_live_connection() {
         &[],
     );
     in_child("pool-size", &[("FHIR_POSTGRESQL_POOL_SIZE", "1")], &[]);
+    let limit = "FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS";
+    in_child(
+        "dsn-timeout",
+        &[("FHIR_POSTGRESQL_COV_LIMIT", "30s")],
+        &[limit],
+    );
+    in_child(
+        "dsn-timeout",
+        &[("FHIR_POSTGRESQL_COV_LIMIT", "9s"), (limit, "9000")],
+        &[],
+    );
 }
 
 #[test]

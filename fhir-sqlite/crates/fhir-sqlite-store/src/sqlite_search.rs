@@ -205,7 +205,14 @@ pub fn build_search_sql(
             if key.descending { "DESC" } else { "ASC" }
         ));
     }
-    order.push("p.\"id\" ASC".to_string());
+    // The `+` keeps SQLite from reading every row in id order to avoid a sort,
+    // which it prefers to the `last_updated` index for an open range (M14.37).
+    let id_col = if sort.is_empty() && params.iter().any(|(n, _)| n == "_lastUpdated") {
+        "+p.\"id\""
+    } else {
+        "p.\"id\""
+    };
+    order.push(format!("{id_col} ASC"));
     sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
     binds.push(count.to_string());
     sql.push_str(&format!(" LIMIT ?{}", binds.len()));

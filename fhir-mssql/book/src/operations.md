@@ -42,17 +42,12 @@ T-SQL, so the DDL emitter has to spell idempotence out by hand.
 `store.drop_schema()` removes a version's schema; the test suite calls it at
 the start of nearly every test rather than assuming a clean database.
 
-**There is no `upgrade`.** The map crate emits upgrade DDL — `ALTER TABLE …
-ADD` for new columns, correctly spelled without a `COLUMN` keyword
-(`M14.32`, fixing **F-25**, where the emitter had carried MySQL's `ADD
-COLUMN` syntax that SQL Server's parser rejects outright) and with a
-`DEFAULT` on every added `NOT NULL` column (`M14.33`, fixing **F-26**, since
-SQL Server refuses a `NOT NULL` column with no default on a table that
-already has rows) — but no method on `MsSqlStore` calls it. That DDL is
-unit-tested and has never been executed against a live server, because
-nothing exists to execute it with. Do not read "the DDL is correct" as "this
-port has an upgrade path": the conformance matrix's `—` in that row means
-exactly that no store calls it. `backfill_norm` does not exist either.
+`store.upgrade(checksum, allow_destructive)` moves an installed schema to this
+build's map in one transaction (`M14.35`): a failure leaves the schema as it
+was. It then fills the folded search columns in batches. If that part is
+interrupted, `search_ready` and `init` refuse until you run `upgrade` again.
+Run it after every update of this crate, even if the map did not change: it also
+refolds values written by an earlier release.
 
 ## Session-state hygiene on a pooled connection
 

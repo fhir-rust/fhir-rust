@@ -620,19 +620,20 @@ struct PeriodEnd {
 /// The last instant a Period end covers. The sort column holds the
 /// *first* instant of the stated precision, so `2018-02` would otherwise end at
 /// midnight on 1 February. The precision is read from the lexical column.
+///
+/// Built from `LAST_DAY` and friends rather than by adding an interval, which
+/// yields NULL past the year 9999 and so would lose every value in that year.
 fn period_end_last(rm: &ResourceMap, table: u32, sort_col: &str) -> String {
     let sort = format!("«c».`{sort_col}`");
     let Some(lexical) = lexical_col(rm, table, sort_col) else {
         return sort;
     };
-    let until = |unit: &str| format!("{sort} + INTERVAL 1 {unit} - INTERVAL 1 MICROSECOND");
-    // Past year 9999 the sum is NULL, which reads as an open end: correct.
     format!(
-        "CASE CHAR_LENGTH(«c».`{lexical}`) WHEN 4 THEN {} WHEN 7 THEN {} \
-         WHEN 10 THEN {} ELSE {sort} END",
-        until("YEAR"),
-        until("MONTH"),
-        until("DAY")
+        "CASE CHAR_LENGTH(«c».`{lexical}`) \
+         WHEN 4 THEN TIMESTAMP(CONCAT(YEAR({sort}), '-12-31'), '23:59:59.999999') \
+         WHEN 7 THEN TIMESTAMP(LAST_DAY({sort}), '23:59:59.999999') \
+         WHEN 10 THEN TIMESTAMP(DATE({sort}), '23:59:59.999999') \
+         ELSE {sort} END"
     )
 }
 

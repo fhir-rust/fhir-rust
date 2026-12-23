@@ -18,6 +18,8 @@ mod connection;
 mod history_page;
 #[path = "main/live.rs"]
 mod live;
+#[path = "main/long_text.rs"]
+mod long_text;
 #[path = "main/m2_semantics.rs"]
 mod m2_semantics;
 #[path = "main/redaction.rs"]
@@ -38,3 +40,7 @@ mod support;
 mod upgrade;
 #[path = "main/upgrade_refusals.rs"]
 mod upgrade_refusals;
+#[path = "main/upgrade_resume.rs"]
+mod upgrade_resume;
+#[path = "main/version_time.rs"]
+mod version_time;

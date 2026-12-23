@@ -57,10 +57,8 @@
 //!   columns), so a 256-bit digest collision cannot leak another patient's
 //!   record (`U8`).
 //! - **Numbers compare via `TO_NUMBER`, not a fixed-scale cast.** Oracle's
-//!   bare `NUMBER` (no declared precision/scale) does not normalize the way
-//!   SQL Server's `DECIMAL(38,10)` would (`M14.7`), so there is no SQL
-//!   Server–style workaround needed — `TO_NUMBER(col)` is safe here the way
-//!   `CAST(... AS DECIMAL)` is on MySQL.
+//!   bare `NUMBER` has no declared scale to round to (`M14.7`). A stored
+//!   number `NUMBER` cannot hold matches nothing (`M14.7a`).
 //! - **Dates parse with an explicit format model**, `TO_TIMESTAMP(:n,
 //!   'YYYY-MM-DD"T"HH24:MI:SS.FF6')`, so the comparison does not depend on
 //!   `NLS_TIMESTAMP_FORMAT` matching the fixed-width UTC text this store
@@ -144,6 +142,34 @@ fn bool_token_as_i64(v: &str) -> Option<i64> {
     }
 }
 
+/// A stored decimal as a number, NULL when `NUMBER` cannot hold it, so that one
+/// such value does not fail every search that reads it (`M14.7a`).
+fn stored_number(col: &str) -> String {
+    format!("TO_NUMBER({col} DEFAULT NULL ON CONVERSION ERROR)")
+}
+
+/// [`stored_number`] as a sort key. `ORDER BY` puts a number that overflowed
+/// before or after every other, although the same expression `IS NULL`; only
+/// inside the range `NUMBER` holds is it sorted by value (`M14.7a`).
+fn sortable_number(col: &str) -> String {
+    const MAX: &str = "9.9999999999999999999999999999999999999E125";
+    let n = stored_number(col);
+    format!("CASE WHEN {n} BETWEEN -{MAX} AND {MAX} THEN {n} END")
+}
+
+/// The comparison and the number of a search term (`P6.2`), refused when
+/// `NUMBER` cannot hold it: `lt` such a number would otherwise find nothing.
+fn number_term(value: &str) -> Result<(&'static str, &str), StoreError> {
+    let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
+    if num.parse::<f64>().is_ok_and(|n| n.abs() < 1e126) {
+        Ok((op, num))
+    } else {
+        Err(StoreError::Unsupported(
+            "number out of range: this engine holds less than 1e126".into(),
+        ))
+    }
+}
+
 /// Resolve a sort key to a base-table column. Sorting on child-table
 /// parameters is not supported (kept honest with an error, not a wrong
 /// order).
@@ -190,7 +216,7 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         .iter()
         .any(|c| &c.name == col && matches!(c.ty, fhir_oracle_map::model::ColTy::Numeric));
     Ok(if is_text_number {
-        format!("TO_NUMBER(p.{})", quote_ident(col))
+        sortable_number(&format!("p.{}", quote_ident(col)))
     } else {
         format!("p.{}", quote_ident(col))
     })
@@ -877,9 +903,9 @@ fn target_pred(
             date_pred(&lo_c, hi_c.as_deref(), point_last.as_deref(), value, binds)
         }
         TargetKind::Number { col } => {
-            let (op, num) = num_prefix(value).map_err(|e| StoreError::Unsupported(e.into()))?;
+            let (op, num) = number_term(value)?;
             Ok(numeric_pred(
-                &format!("TO_NUMBER(«c».{})", quote_ident(col)),
+                &stored_number(&format!("«c».{}", quote_ident(col))),
                 op,
                 num,
                 |v| format!("TO_NUMBER({})", bind_str(binds, v)),
@@ -895,9 +921,9 @@ fn target_pred(
             let num = parts.next().unwrap_or("");
             let sys = parts.next();
             let unit = parts.next();
-            let (op, num) = num_prefix(num).map_err(|e| StoreError::Unsupported(e.into()))?;
+            let (op, num) = number_term(num)?;
             let mut pred = numeric_pred(
-                &format!("TO_NUMBER(«c».{})", quote_ident(vcol)),
+                &stored_number(&format!("«c».{}", quote_ident(vcol))),
                 op,
                 num,
                 |v| format!("TO_NUMBER({})", bind_str(binds, v)),

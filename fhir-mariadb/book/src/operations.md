@@ -25,6 +25,15 @@ returns an error naming how many statements had already been applied and
 that they remain; there is no rollback. An install that already matches the
 recorded checksum is a no-op.
 
+## Statement time limit
+
+Every session ends a statement that runs past 30 seconds (`M14.39`). Set
+`FHIR_MARIADB_STATEMENT_TIMEOUT_MS` to another number of milliseconds, or pass one
+to `MariaDbStore::connect_with_timeout`; zero and anything that is not a number
+are refused at connect. MariaDB applies it to
+statements of every kind. Installing, upgrading,
+backfilling, verifying and re-signing run without the limit.
+
 ## Upgrade
 
 ```rust,ignore
@@ -63,6 +72,14 @@ silently return fewer results, with no error at all (`M14.37`). The backfill
 selects only rows still `NULL`, in bounded batches, so it is resumable if
 interrupted — call `upgrade` again and it continues where it stopped.
 
+An upgrade that stopped part-way is finished by calling `upgrade` again: it
+plans against the live catalogue, so nothing already done is repeated
+(`M14.38`). Until it has finished, `store.search_ready()` and `init` refuse the
+schema, because string searches would miss rows. They refuse in the same way when
+the stored search values came from an older fold; `upgrade` refolds those even
+if the checksum has not changed. Stop every process running an older build before
+you upgrade, since it would go on storing values folded the old way.
+
 ## Drop
 
 ```rust,ignore
@@ -80,8 +97,8 @@ let folded = store.backfill_norm().await?;
 ```
 
 Runs the same folded-column backfill `upgrade` runs internally, without
-touching DDL — useful after a fold-rule change (`L13`, `L14`) that added no
-new column. Closes this port's share of audit **F-15**.
+touching DDL: it fills only values that are still `NULL`. After a change of the
+fold itself, run `upgrade`, which also replaces the stale values (`L13`). Closes this port's share of audit **F-15**.
 
 ## Backup
 

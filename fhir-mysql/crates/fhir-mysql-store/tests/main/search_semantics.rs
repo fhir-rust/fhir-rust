@@ -1066,3 +1066,62 @@ async fn escaped_separators_are_literal() {
     }
     s.drop_schema().await.expect("drop");
 }
+
+/// The last year a date can hold ends like any other, for a single date and for
+/// a Period, at every precision (`P6.2`).
+#[tokio::test]
+async fn dates_in_the_year_9999_are_found() {
+    let map = sampled("fhir_mysql_s_9999", &["Patient", "Encounter"]);
+    let born =
+        |id: &str, date: &str| json!({"resourceType": "Patient", "id": id, "birthDate": date});
+    let stay = |id: &str, end: &str| {
+        json!({"resourceType": "Encounter", "id": id, "status": "completed",
+               "actualPeriod": {"start": "2020-01-01", "end": end}})
+    };
+    let seed = [
+        born("day", "9999-12-31"),
+        born("month", "9999-12"),
+        born("now", "1990-05-05"),
+        born("year", "9999"),
+        stay("day", "9999-12-31"),
+        stay("month", "9999-12"),
+        stay("now", "2020-02-01"),
+        stay("year", "9999"),
+    ];
+    let Some(s) = installed(map, &seed).await else {
+        return;
+    };
+    finds!(s, "Patient",
+        "birthdate", "ge2020" => ["day", "month", "year"];
+        "birthdate", "ge9999-12-31" => ["day", "month", "year"];
+        "birthdate", "gt2020" => ["day", "month", "year"];
+        "birthdate", "gt9999-12-30" => ["day", "month", "year"];
+        "birthdate", "gt9999-12-31" => [];
+        "birthdate", "le9999-12-31" => ["day", "month", "now", "year"];
+        "birthdate", "le9999-06" => ["now", "year"];
+        "birthdate", "lt9999-12-31" => ["month", "now", "year"];
+        "birthdate", "lt2020" => ["now"];
+        "birthdate", "9999" => ["day", "month", "year"];
+        "birthdate", "9999-12" => ["day", "month"];
+        "birthdate", "9999-12-31" => ["day"];
+        "birthdate", "9999-12-01" => [];
+        "birthdate", "ne9999-12" => ["now", "year"];
+        "birthdate", "sa2020" => ["day", "month", "year"];
+        "birthdate", "sa9999-06" => ["day", "month"];
+        "birthdate", "sa9999" => [];
+        "birthdate", "eb9999" => ["now"];
+        "birthdate", "eb9999-12-31" => ["now"];
+        "birthdate", "eb1990" => [];
+    );
+    finds!(s, "Encounter",
+        "date", "ge9999-12-31" => ["day", "month", "year"];
+        "date", "gt2020-06" => ["day", "month", "year"];
+        "date", "gt9999-12-31" => [];
+        "date", "le2020-01-01" => ["day", "month", "now", "year"];
+        "date", "lt2020" => [];
+        "date", "9999-12-31" => ["day", "month", "year"];
+        "date", "sa2019" => ["day", "month", "now", "year"];
+        "date", "eb9999-12-31" => ["now"];
+    );
+    s.drop_schema().await.expect("drop");
+}

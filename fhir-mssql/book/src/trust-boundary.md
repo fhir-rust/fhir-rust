@@ -101,11 +101,11 @@ have none. A tag signed by a key this process does not hold is
 check this" and "this was altered" are different claims. Only a mismatch
 under a key this process does hold is a break.
 
-**What this port does not have:** a chain witness, a checkpoint log, or
-`resign_history`. `M3.16c`/`M3.16d` are `—` for this port in the
-conformance matrix — `chain_witness` and `resign_history` exist on
-`fhir-postgresql` and `fhir-sqlite`. Do not describe this crate as emitting periodic
-checkpoints or off-box witnesses; it does not.
+`chain_witness` returns a digest over the chain heads to keep off the server,
+and `emit_checkpoint` verifies and logs one; nothing here calls it on a
+schedule. An erasure logs the witness alone. `resign_history` counter-signs
+history under a new key. It refuses while any row is unsigned or signed by a
+key it does not hold, unless you pass the exact counts you accept.
 
 ## Erasure versus append-only history
 

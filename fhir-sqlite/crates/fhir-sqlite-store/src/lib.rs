@@ -30,6 +30,10 @@ pub enum StoreError {
     /// A database failure, as the engine reported it.
     #[error("sqlite: {0}")]
     Db(String),
+    /// Another handle kept the database locked for the whole busy timeout. The
+    /// same call can succeed later (HTTP 503 at the API layer).
+    #[error("sqlite: {0}")]
+    Busy(String),
     #[error("shred: {0}")]
     Shred(#[from] fhir_sqlite_map::ShredError),
     /// Optimistic-concurrency failure: the caller's expected version does

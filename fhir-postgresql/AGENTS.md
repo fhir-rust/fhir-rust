@@ -20,7 +20,7 @@ Normative behaviour is the monorepo core plus this port's annex:
 
 - **[`../spec/index.md`](../spec/databases/index.md)** — sections 0–16, shared.
 - **[`spec/index.md`](spec/index.md)** — this port's index and departures.
-- Annex: [`14-postgresql-dialect.md`](spec/14-postgresql-dialect.md) — 28
+- Annex: [`14-postgresql-dialect.md`](spec/14-postgresql-dialect.md) — 30
   requirements against the `X15.6` checklist (**F-14** fixed)
 
 ## Specific to this port

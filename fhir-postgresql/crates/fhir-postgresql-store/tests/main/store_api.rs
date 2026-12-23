@@ -3,13 +3,13 @@
 //! erasure, and the chain's behaviour when tampered with.
 
 use fhir_postgresql_map::model::TableKind;
-use fhir_postgresql_store::chain::{ChainKey, KeyRing};
+use fhir_postgresql_store::chain::{ChainKey, KeyRing, ResignPolicy};
 use fhir_postgresql_store::{
     AccessRecord, Audit, CondCreate, CondDelete, ResourceStatus, Store, StoreError, TxOp, TxOutcome,
 };
 use serde_json::{Value, json};
 
-use crate::support::{connect, fresh, params, reduced_map};
+use crate::support::{connect, fresh, params, raw, reduced_map, wait_until_blocked};
 
 const TYPES: &[&str] = &["Patient", "QuestionnaireResponse"];
 
@@ -541,7 +541,7 @@ async fn keys_countersigning_and_missing_chain_tables() {
     assert_eq!(unkeyed.chain_key_id(), None);
     unkeyed.put(&patient("k", "One")).await.expect("put");
     let err = unkeyed
-        .resign_history(&clerk(), "rotation")
+        .resign_history(&clerk(), "rotation", ResignPolicy::Strict)
         .await
         .expect_err("no key");
     assert!(err.to_string().contains("signing key"), "{err}");
@@ -558,7 +558,15 @@ async fn keys_countersigning_and_missing_chain_tables() {
     assert!(signed.verify_audit().await.expect("verify").is_empty());
     assert_eq!(
         signed
-            .resign_history(&clerk(), "rotation")
+            .resign_history(
+                &clerk(),
+                "rotation",
+                // The row written before keying was enabled.
+                ResignPolicy::AcceptUnsigned {
+                    absent: 1,
+                    unverifiable: 0
+                }
+            )
             .await
             .expect("resign"),
         2
@@ -580,6 +588,169 @@ async fn keys_countersigning_and_missing_chain_tables() {
     assert!(signed.chain_witness().await.is_err());
     assert!(signed.verify_audit().await.is_err());
     signed.emit_checkpoint("broken").await;
+}
+
+/// M3.16d: a row that no held key vouches for is counter-signed only when the
+/// caller states how many there are, and a malformed tag never is.
+#[tokio::test]
+async fn resigning_needs_every_row_vouched_for_or_counted() {
+    let Some(store) = fresh("cov_vouch", TYPES).await else {
+        return;
+    };
+    let keyed = |ring| {
+        let map = store.map().clone();
+        async move { connect(map).await.with_chain_keys(KeyRing::new(ring)) }
+    };
+    let k1 = keyed(vec![key("k1", "11")]).await;
+    for id in ["a", "b", "c"] {
+        k1.put(&patient(id, "One")).await.expect("put");
+    }
+    let set_tag = |id: &'static str, tag: &'static str| {
+        let sql = format!(
+            "ALTER TABLE patient_history DISABLE TRIGGER ALL;
+             UPDATE patient_history SET row_mac = {tag} WHERE id = '{id}';
+             ALTER TABLE patient_history ENABLE TRIGGER ALL;"
+        );
+        let store = &store;
+        async move { store.execute_raw_for_test(&sql).await.expect("set tag") }
+    };
+    let accept = |absent, unverifiable| ResignPolicy::AcceptUnsigned {
+        absent,
+        unverifiable,
+    };
+    let refused = |store: &Store, policy| {
+        let map = store.map().clone();
+        async move {
+            let err = connect(map)
+                .await
+                .with_chain_keys(KeyRing::new(vec![key("k2", "22"), key("k1", "11")]))
+                .resign_history(&clerk(), "rotation", policy)
+                .await
+                .expect_err("must refuse");
+            err.to_string()
+        }
+    };
+
+    set_tag("a", "NULL").await;
+    set_tag("b", "'lost:00'").await;
+    // The digests still verify: only the tags say that nobody vouches.
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+    for policy in [
+        ResignPolicy::Strict,
+        accept(1, 0),
+        accept(0, 1),
+        accept(2, 1),
+    ] {
+        let text = refused(&store, policy).await;
+        assert!(
+            text.contains("1 row(s) without a tag, 1 signed by a key not held"),
+            "{policy:?}: {text}"
+        );
+    }
+    set_tag("c", "'no colon'").await;
+    let text = refused(&store, accept(1, 1)).await;
+    assert!(text.contains("1 with a malformed tag"), "{text}");
+
+    let watch = raw().await;
+    let signatures = || async {
+        watch
+            .query_one(
+                "SELECT count(*) FROM cov_vouch.fhir_postgresql_countersign",
+                &[],
+            )
+            .await
+            .expect("count")
+            .get::<_, i64>(0)
+    };
+    assert_eq!(signatures().await, 0, "a refusal signs nothing");
+
+    set_tag("c", "NULL").await;
+    let k2 = keyed(vec![key("k2", "22"), key("k1", "11")]).await;
+    let signed = k2
+        .resign_history(&clerk(), "rotation", accept(2, 1))
+        .await
+        .expect("the stated counts are right");
+    assert_eq!((signed, signatures().await), (3, 3));
+    // Now every row is vouched for, so nothing needs accepting.
+    k2.resign_history(&clerk(), "again", ResignPolicy::Strict)
+        .await
+        .expect("strict");
+}
+
+/// M3.16d: verification and signing see the same rows. One written while the
+/// signatures wait is not signed.
+#[tokio::test]
+async fn a_row_written_during_resigning_is_not_signed() {
+    let Some(store) = fresh("cov_slip", TYPES).await else {
+        return;
+    };
+    let keyed = connect(store.map().clone())
+        .await
+        .with_chain_keys(KeyRing::new(vec![key("k1", "11")]));
+    keyed.put(&patient("p", "One")).await.expect("put");
+
+    let mut holder = raw().await;
+    let watch = raw().await;
+    let pid: i32 = holder
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .expect("pid")
+        .get(0);
+    let hold = holder.transaction().await.expect("begin");
+    hold.batch_execute("LOCK TABLE cov_slip.fhir_postgresql_countersign IN SHARE MODE")
+        .await
+        .expect("signatures wait");
+    let resigning = tokio::spawn(async move {
+        keyed
+            .resign_history(&clerk(), "rotation", ResignPolicy::Strict)
+            .await
+    });
+    wait_until_blocked(&watch, pid, 1).await;
+    // A type that is verified after `Patient`.
+    connect(store.map().clone())
+        .await
+        .with_chain_keys(KeyRing::new(Vec::new()))
+        .put(
+            &json!({"resourceType": "QuestionnaireResponse", "id": "late",
+                     "status": "completed", "questionnaire": "http://example.org/q"}),
+        )
+        .await
+        .expect("an untagged row");
+    hold.rollback().await.expect("release");
+    assert_eq!(resigning.await.expect("join").expect("resign"), 1);
+    let late: i64 = watch
+        .query_one(
+            "SELECT count(*) FROM cov_slip.fhir_postgresql_countersign WHERE id = 'late'",
+            &[],
+        )
+        .await
+        .expect("count")
+        .get(0);
+    assert_eq!(late, 0, "a row nobody verified was signed");
+}
+
+/// M3.17, M14.19: `TRUNCATE` is refused like `UPDATE` and `DELETE`, also where
+/// a purge may delete, and a purge still works.
+#[tokio::test]
+async fn history_cannot_be_truncated() {
+    let Some(store) = fresh("cov_truncate", TYPES).await else {
+        return;
+    };
+    store.put(&patient("p", "One")).await.expect("put");
+    for sql in [
+        "TRUNCATE patient_history",
+        "TRUNCATE patient CASCADE; TRUNCATE patient_history CASCADE",
+        "SET LOCAL fhir_postgresql.erasure = 'on'; TRUNCATE patient_history",
+    ] {
+        let err = store.execute_raw_for_test(sql).await.expect_err(sql);
+        assert!(err.to_string().contains("append-only"), "{sql}: {err}");
+    }
+    assert_eq!(
+        store.history("Patient", "p").await.expect("history").len(),
+        1
+    );
+    let report = store.purge("Patient", "p", &clerk()).await.expect("purge");
+    assert_eq!(report.versions_erased, 1);
 }
 
 /// Contained resources, primitive and modifier extensions, content nested

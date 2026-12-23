@@ -34,6 +34,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
+use fhir_postgresql_map::fold::{FOLD_VERSION, fold, stale_fold_marker};
 use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, TableKind};
 use fhir_postgresql_map::reconstruct::{InRow, ReconIn, reconstruct};
 use fhir_postgresql_map::shred::{DeepRow, ExtRow, ShredOut, SqlVal, shred};
@@ -132,6 +133,64 @@ async fn snapshot(
         .map_err(StoreError::Pg)
 }
 
+/// Where a resource's chain ends, and the time its next version gets.
+struct ChainTip {
+    version: Option<i64>,
+    sha256: Option<Vec<u8>>,
+    sha3: Option<Vec<u8>>,
+    /// UTC, as the pre-image spells it (`YYYY-MM-DD HH24:MI:SS.US`).
+    ///
+    /// Rendered with an explicit format rather than `::text`: the default
+    /// follows the session's TimeZone, so a verifier in another zone would
+    /// recompute different bytes and report every row as broken.
+    stamp: String,
+}
+
+impl ChainTip {
+    /// The stamp as input for a `timestamptz` column.
+    fn stamp_input(&self) -> String {
+        format!("{}+00", self.stamp)
+    }
+}
+
+/// Read the tip of `id`'s chain. The caller holds the id's writer lock
+/// (`Store::lock_current`, H5.4b), so no version can be appended in between.
+///
+/// The stamp is `clock_timestamp()` and never earlier than the previous
+/// version's (M14.17). `now()` is the transaction's start, which precedes the
+/// wait for the lock: a writer that waited would commit a later version with
+/// an earlier time, and a client polling with `_since` would never see it.
+async fn chain_tip(
+    tx: &tokio_postgres::Transaction<'_>,
+    schema: &str,
+    hist: &str,
+    id: &str,
+) -> Result<ChainTip, StoreError> {
+    let row = tx
+        .query_one(
+            &format!(
+                "SELECT prev.\"version_id\", prev.\"row_hash\", prev.\"row_hash_sha3\", \
+                        to_char(greatest(clock_timestamp(), prev.\"last_updated\") \
+                                AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') \
+                 FROM (SELECT 1) one \
+                 LEFT JOIN LATERAL ( \
+                     SELECT h.\"version_id\", h.\"row_hash\", h.\"row_hash_sha3\", \
+                            h.\"last_updated\" \
+                     FROM \"{schema}\".\"{hist}\" h \
+                     WHERE h.\"id\" = $1::text ORDER BY h.\"version_id\" DESC LIMIT 1 \
+                 ) prev ON true"
+            ),
+            &[&id],
+        )
+        .await?;
+    Ok(ChainTip {
+        version: row.get(0),
+        sha256: row.get(1),
+        sha3: row.get(2),
+        stamp: row.get(3),
+    })
+}
+
 /// Append one history row with its audit envelope, hash links, and keyed
 /// tag (spec M3.15, M3.16, M3.16a, M3.16b).
 ///
@@ -151,34 +210,8 @@ async fn append_history(
     resource_json: Option<&String>,
     audit: &Audit,
     keys: &crate::chain::KeyRing,
+    tip: &ChainTip,
 ) -> Result<(), StoreError> {
-    // One read gathers everything the chain commits to. It is safe to split
-    // this from the insert because the write path already holds this id's
-    // writer lock (`Store::lock_current`, H5.4b), so no other writer can append
-    // a version in between.
-    //
-    // The timestamp is rendered in UTC with an explicit format rather than
-    // `::text`: the default rendering follows the session's TimeZone, so a
-    // verifier connecting from another zone would recompute different bytes
-    // and report every row as broken.
-    let row = tx
-        .query_one(
-            &format!(
-                "SELECT now() AS ts, \
-                        to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') AS ts_utc, \
-                        (($1::text)::jsonb)::text AS canon, \
-                        prev.\"row_hash\", prev.\"row_hash_sha3\" \
-                 FROM (SELECT 1) one \
-                 LEFT JOIN LATERAL ( \
-                     SELECT h.\"row_hash\", h.\"row_hash_sha3\" FROM \"{schema}\".\"{hist}\" h \
-                     WHERE h.\"id\" = $2::text ORDER BY h.\"version_id\" DESC LIMIT 1 \
-                 ) prev ON true"
-            ),
-            &[&resource_json, &id],
-        )
-        .await?;
-    let ts: std::time::SystemTime = row.get(0);
-    let ts_utc: String = row.get(1);
     // The *stored* normalized form, not the submitted text: jsonb reorders
     // keys and rewrites number spellings, so hashing the input would make
     // every chain fail the moment it was checked against what was saved.
@@ -192,18 +225,23 @@ async fn append_history(
     // agree by construction rather than by both happening to call the same SQL
     // cast. This is what `M14.13` means by fixing the pre-image making the
     // column type stop mattering.
-    let canon: Option<String> = row
-        .get::<_, Option<String>>(2)
-        .map(|stored| canon_of(&stored));
-    let prev_sha256: Option<Vec<u8>> = row.get(3);
-    let prev_sha3: Option<Vec<u8>> = row.get(4);
+    let canon: Option<String> = match resource_json {
+        None => None,
+        Some(json) => {
+            let stored: String = tx
+                .query_one("SELECT (($1::text)::jsonb)::text", &[json])
+                .await?
+                .get(0);
+            Some(canon_of(&stored))
+        }
+    };
 
-    let pre = crate::chain::preimage(id, version, &ts_utc, op, canon.as_deref(), &audit.actor);
+    let pre = crate::chain::preimage(id, version, &tip.stamp, op, canon.as_deref(), &audit.actor);
     let (row_hash, row_hash_sha3) =
-        crate::chain::link(prev_sha256.as_deref(), prev_sha3.as_deref(), &pre);
+        crate::chain::link(tip.sha256.as_deref(), tip.sha3.as_deref(), &pre);
     let row_mac = keys
         .signing()
-        .map(|k| crate::chain::mac(k, prev_sha256.as_deref(), &pre));
+        .map(|k| crate::chain::mac(k, tip.sha256.as_deref(), &pre));
 
     tx.execute(
         &format!(
@@ -212,14 +250,15 @@ async fn append_history(
                 \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
                 \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
                 \"row_mac\") \
-             VALUES ($1::text, $2::bigint, $3::timestamptz, $4::text, ($5::text)::jsonb, \
+             VALUES ($1::text, $2::bigint, ($3::text)::timestamptz, $4::text, \
+                     ($5::text)::jsonb, \
                      $6::text, $7::text, $8::text, $9::text, $10::text, \
                      $11::bytea, $12::bytea, $13::bytea, $14::bytea, $15::text)"
         ),
         &[
             &id,
             &version,
-            &ts,
+            &tip.stamp_input(),
             &op,
             &resource_json,
             &audit.actor,
@@ -227,9 +266,9 @@ async fn append_history(
             &audit.client,
             &audit.request_id,
             &audit.reason,
-            &prev_sha256,
+            &tip.sha256,
             &row_hash,
-            &prev_sha3,
+            &tip.sha3,
             &row_hash_sha3,
             &row_mac,
         ],
@@ -306,6 +345,19 @@ fn id_lock_key(schema: &str, rtype: &str, id: &str) -> (i32, i32) {
     )
 }
 
+/// The advisory-lock key that admits one upgrade of a schema at a time.
+fn upgrade_lock_key(schema: &str) -> i64 {
+    criteria_lock_key(schema, "upgrade", &[])
+}
+
+fn add_column(schema: &str, table: &str, c: &fhir_postgresql_map::model::Column) -> String {
+    format!(
+        "ALTER TABLE \"{schema}\".\"{table}\" ADD COLUMN \"{}\" {}",
+        c.name,
+        fhir_postgresql_map::ddl::col_sql(c.ty)
+    )
+}
+
 /// Hold the writer lock for `key` until the transaction ends.
 async fn lock_key(tx: &tokio_postgres::Transaction<'_>, key: (i32, i32)) -> Result<(), StoreError> {
     tx.execute("SELECT pg_advisory_xact_lock($1, $2)", &[&key.0, &key.1])
@@ -324,6 +376,71 @@ fn hist_entry(row: tokio_postgres::Row) -> Result<HistEntry, StoreError> {
             .map(|t| serde_json::from_str(&t).map_err(|e| StoreError::Other(e.to_string())))
             .transpose()?,
     })
+}
+
+/// What [`Store::check_history`] found.
+struct CheckedHistory<'a> {
+    breaks: Vec<ChainBreak>,
+    counts: crate::chain::MacCounts,
+    signatures: Vec<Signature<'a>>,
+}
+
+/// A counter-signature to append (M3.16d).
+struct Signature<'a> {
+    rtype: &'a str,
+    id: String,
+    version_id: i64,
+    tag: String,
+}
+
+/// See [`Store::fold_state`].
+struct FoldState {
+    /// The marker that stale folded values contain, when there can be any.
+    stale: Option<&'static str>,
+    /// An upgrade recorded its map but has not finished filling `_norm`.
+    pending: bool,
+}
+
+/// The tables, columns and indexes a schema really has. An interrupted upgrade
+/// leaves it between two maps, so neither map says what exists (M14.29).
+#[derive(Default)]
+struct Catalogue {
+    relations: std::collections::HashSet<String>,
+    columns: std::collections::HashSet<(String, String)>,
+}
+
+impl Catalogue {
+    async fn read(client: &tokio_postgres::Client, schema: &str) -> Result<Self, StoreError> {
+        let mut found = Self::default();
+        for row in client
+            .query(
+                "SELECT c.relname::text, a.attname::text \
+                 FROM pg_catalog.pg_class c \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 LEFT JOIN pg_catalog.pg_attribute a \
+                   ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'i')",
+                &[&schema],
+            )
+            .await?
+        {
+            let relation: String = row.get(0);
+            if let Some(column) = row.get::<_, Option<String>>(1) {
+                found.columns.insert((relation.clone(), column));
+            }
+            found.relations.insert(relation);
+        }
+        Ok(found)
+    }
+
+    fn has(&self, relation: &str) -> bool {
+        self.relations.contains(relation)
+    }
+
+    fn has_column(&self, table: &str, column: &str) -> bool {
+        self.columns
+            .contains(&(table.to_string(), column.to_string()))
+    }
 }
 
 pub struct Store {
@@ -544,12 +661,18 @@ pub fn pg_config(dsn: Option<&str>) -> Result<tokio_postgres::Config, StoreError
         cfg.password(&pw);
     }
     cfg.user(&user);
-    // Runaway statements must die server-side; overridable, never unset.
-    // Zero is refused with the rest: to PostgreSQL it means no timeout.
+    cfg.options(statement_timeout_option()?);
+    Ok(cfg)
+}
+
+/// The `statement_timeout` every connection starts with (M14.18), as a libpq
+/// `options` string. Runaway statements must die server-side; overridable,
+/// never unset. Zero is refused with the rest: to PostgreSQL it means no
+/// timeout.
+fn statement_timeout_option() -> Result<String, StoreError> {
     let stmt_ms = env_setting::<std::num::NonZeroU64>("FHIR_POSTGRESQL_STATEMENT_TIMEOUT_MS")?
         .map_or(30_000, std::num::NonZeroU64::get);
-    cfg.options(format!("-c statement_timeout={stmt_ms}"));
-    Ok(cfg)
+    Ok(format!("-c statement_timeout={stmt_ms}"))
 }
 
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
@@ -597,6 +720,14 @@ impl Store {
         let mgr_cfg = ManagerConfig {
             recycling_method: RecyclingMethod::Fast,
         };
+        // A configuration parsed from a DSN carries no limit (M14.18). First,
+        // because PostgreSQL lets a later option win: the caller's own stands.
+        let limit = statement_timeout_option()?;
+        let options = match cfg.get_options() {
+            Some(own) => format!("{limit} {own}"),
+            None => limit,
+        };
+        cfg.options(options);
         let mgr = match ssl {
             SslPolicy::Disable => {
                 cfg.ssl_mode(tokio_postgres::config::SslMode::Disable);
@@ -662,7 +793,9 @@ impl Store {
     }
 
     /// Apply the generated DDL. Refuses to touch a schema installed from a
-    /// different map; a schema installed from the same map is a no-op.
+    /// different map; a schema installed from the same map is a no-op, but is
+    /// refused while [`search_ready`](Self::search_ready) says it needs an
+    /// `upgrade`.
     pub async fn init(&self, checksum: &str) -> Result<bool, StoreError> {
         let mut client = self.pool.get().await?;
         let s = &self.map.schema;
@@ -677,6 +810,7 @@ impl Store {
         if let Ok(Some(row)) = existing {
             let v: String = row.get(0);
             if v == checksum {
+                self.ready_on(&client).await?;
                 return Ok(false);
             }
             return Err(StoreError::Other(format!(
@@ -706,15 +840,90 @@ impl Store {
             .execute(
                 &format!(
                     "INSERT INTO \"{staging}\".\"fhir_postgresql_meta\" (\"key\", \"value\") \
-                     VALUES ('map_checksum', $1), ('fhir_version', $2), ('map_asset', $3)"
+                     VALUES ('map_checksum', $1), ('fhir_version', $2), ('map_asset', $3), \
+                            ('fold_version', $4)"
                 ),
-                &[&checksum, &self.map.fhir_version.as_str(), &asset_hex],
+                &[
+                    &checksum,
+                    &self.map.fhir_version.as_str(),
+                    &asset_hex,
+                    &FOLD_VERSION.to_string(),
+                ],
             )
             .await?;
         client
             .batch_execute(&format!("ALTER SCHEMA \"{staging}\" RENAME TO \"{s}\""))
             .await?;
         Ok(true)
+    }
+
+    /// Whether string searches can be trusted (`L13`): the stored folded values
+    /// were written by this build's fold, and no backfill is unfinished.
+    ///
+    /// A server checks this before it serves the schema. Searching without it
+    /// raises no error; it returns too few resources.
+    ///
+    /// # Errors
+    /// Names the remedy: run `upgrade`, or, for a fold version this build does
+    /// not know, use a newer build.
+    pub async fn search_ready(&self) -> Result<(), StoreError> {
+        let client = self.pool.get().await?;
+        self.ready_on(&client).await
+    }
+
+    async fn ready_on(&self, client: &tokio_postgres::Client) -> Result<(), StoreError> {
+        let s = &self.map.schema;
+        let state = self.fold_state(client).await?;
+        if state.stale.is_some() {
+            return Err(StoreError::Other(format!(
+                "schema {s} holds search values folded by an older release, so string searches \
+                 would miss resources (L13); run upgrade"
+            )));
+        }
+        if state.pending {
+            return Err(StoreError::Other(format!(
+                "schema {s} has an unfinished search backfill, so string searches would miss \
+                 resources (L13); run upgrade to finish it"
+            )));
+        }
+        Ok(())
+    }
+
+    /// What the meta table says about the stored folded values.
+    async fn fold_state(&self, client: &tokio_postgres::Client) -> Result<FoldState, StoreError> {
+        let s = &self.map.schema;
+        let rows = client
+            .query(
+                &format!(
+                    "SELECT \"key\", \"value\" FROM \"{s}\".\"fhir_postgresql_meta\" \
+                     WHERE \"key\" IN ('fold_version', 'backfill_pending')"
+                ),
+                &[],
+            )
+            .await
+            .map_err(|e| match e.code() {
+                Some(&tokio_postgres::error::SqlState::UNDEFINED_TABLE) => {
+                    StoreError::Other(format!("schema {s} is not installed; run init"))
+                }
+                _ => StoreError::Pg(e),
+            })?;
+        // No record means version 1 (L12a).
+        let mut version = 1u32;
+        let mut pending = false;
+        for row in rows {
+            match row.get::<_, &str>(0) {
+                "fold_version" => {
+                    version = row.get::<_, &str>(1).parse().map_err(|_| {
+                        StoreError::Other(format!("schema {s}: fold_version is not a number"))
+                    })?;
+                }
+                _ => pending = true,
+            }
+        }
+        let stale = stale_fold_marker(version).map_err(|e| {
+            StoreError::Other(format!("schema {s}: {e}; use a release that knows it"))
+        })?;
+        Ok(FoldState { stale, pending })
     }
 
     /// Upgrade an installed schema to this store's map: additive changes
@@ -750,8 +959,19 @@ impl Store {
     /// part-way therefore leaves some resources in the new shape and some in
     /// the old, and **no data lost** — the drops run only after every moved
     /// source is verified empty, in the same call. Rerunning the upgrade
-    /// resumes: resources already carried re-shred to themselves and cost a
-    /// read.
+    /// resumes: every change is checked against what the schema really has, so
+    /// what was already applied is skipped, and a resource already carried
+    /// costs a read.
+    ///
+    /// The upgrade runs on a connection of its own with no
+    /// `statement_timeout` (M14.18), because an index build on a large table
+    /// outlasts any limit meant for a request. A second upgrade of the same
+    /// schema waits for the first.
+    ///
+    /// Folded search values are brought up to date last (`L13`). Until that
+    /// is done [`search_ready`](Self::search_ready) refuses, and an upgrade
+    /// interrupted there finishes when it is run again. **Stop writers of an
+    /// older release first**: what they fold after the refold stays stale.
     ///
     /// The window that costs something is visibility, not durability. Between
     /// the additive DDL and the last resource carried, a resource not yet
@@ -767,7 +987,13 @@ impl Store {
         opts: UpgradeOpts,
     ) -> Result<UpgradeReport, StoreError> {
         let s = &self.map.schema;
-        let mut client = self.pool.get().await?;
+        // Out of the pool for good, so that the settings and the lock below end
+        // with it however this call ends, cancellation included.
+        let mut client = deadpool_postgres::Object::take(self.pool.get().await?);
+        client.batch_execute("SET statement_timeout = 0").await?;
+        client
+            .execute("SELECT pg_advisory_lock($1)", &[&upgrade_lock_key(s)])
+            .await?;
         let old_hex: String = client
             .query_opt(
                 &format!(
@@ -788,7 +1014,11 @@ impl Store {
         let old_map = RelMap::from_gz_bytes(&old_bytes)
             .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
 
-        // Diff tables and columns by name across all resources.
+        let stale = self.fold_state(&client).await?.stale;
+        let live = Catalogue::read(&client, s).await?;
+
+        // Diff tables and columns by name across all resources, and keep only
+        // what the schema still lacks (or, for a drop, still has).
         use std::collections::HashMap;
         let mut adds: Vec<String> = Vec::new();
         // Objects the per-resource diff cannot see, because they are not in
@@ -802,7 +1032,9 @@ impl Store {
                 reconcile.extend(fhir_postgresql_map::ddl::history_audit_columns(
                     s, &hist.name,
                 ));
-                reconcile.push(fhir_postgresql_map::ddl::append_only_trigger(s, &hist.name));
+                reconcile.extend(fhir_postgresql_map::ddl::append_only_triggers(
+                    s, &hist.name,
+                ));
             }
         }
         let mut destructive: Vec<String> = Vec::new();
@@ -817,7 +1049,15 @@ impl Store {
             for t in &rm.tables {
                 new_names.insert(t.name.as_str());
                 match old_tables.get(t.name.as_str()) {
-                    None => adds.push(fhir_postgresql_map::ddl::create_table(s, rm, t)),
+                    None if !live.has(&t.name) => {
+                        adds.push(fhir_postgresql_map::ddl::create_table(s, rm, t));
+                    }
+                    // Made by an upgrade that did not finish.
+                    None => {
+                        for c in t.cols.iter().filter(|c| !live.has_column(&t.name, &c.name)) {
+                            adds.push(add_column(s, &t.name, c));
+                        }
+                    }
                     Some(old_t) => {
                         let old_cols: HashMap<&str, ColTy> =
                             old_t.cols.iter().map(|c| (c.name.as_str(), c.ty)).collect();
@@ -825,12 +1065,8 @@ impl Store {
                             t.cols.iter().map(|c| c.name.as_str()).collect();
                         for c in &t.cols {
                             match old_cols.get(c.name.as_str()) {
-                                None => adds.push(format!(
-                                    "ALTER TABLE \"{s}\".\"{}\" ADD COLUMN \"{}\" {}",
-                                    t.name,
-                                    c.name,
-                                    fhir_postgresql_map::ddl::col_sql(c.ty)
-                                )),
+                                None if live.has_column(&t.name, &c.name) => {}
+                                None => adds.push(add_column(s, &t.name, c)),
                                 Some(old_ty) if *old_ty != c.ty => {
                                     return Err(StoreError::Other(format!(
                                         "column {}.{} changed type {:?} → {:?}; manual migration required",
@@ -841,7 +1077,7 @@ impl Store {
                             }
                         }
                         for name in old_cols.keys() {
-                            if !new_col_names.contains(name) {
+                            if !new_col_names.contains(name) && live.has_column(&t.name, name) {
                                 destructive.push(format!(
                                     "ALTER TABLE \"{s}\".\"{}\" DROP COLUMN \"{name}\"",
                                     t.name
@@ -853,7 +1089,7 @@ impl Store {
             }
         }
         for name in old_tables.keys() {
-            if !new_names.contains(name) {
+            if !new_names.contains(name) && live.has(name) {
                 destructive.push(format!("DROP TABLE \"{s}\".\"{name}\" CASCADE"));
             }
         }
@@ -864,7 +1100,9 @@ impl Store {
         // move by name, independent of the flag; an empty source proceeds.
         // Checked before the destructive gate: "rerun with
         // --allow-destructive" is the wrong advice for a relocation.
-        let moved = old_map.moved_columns(&self.map);
+        let mut moved = old_map.moved_columns(&self.map);
+        // A source already dropped was verified empty first.
+        moved.retain(|(t, c, _)| live.has_column(t, c));
         if !moved.is_empty() && !opts.reshred_moved {
             let mut data_bearing: Vec<String> = Vec::new();
             for (t, c, nt) in &moved {
@@ -891,17 +1129,24 @@ impl Store {
                 )));
             }
         }
-        // Index diff by full statement text.
-        let old_ix: std::collections::HashSet<String> = old_map
+        // Indexes by name, against the schema itself: the statements an older
+        // release ran for the same map can differ from this one's.
+        let mut reindexed: BTreeSet<String> = BTreeSet::new();
+        let mut superseded: BTreeSet<String> = BTreeSet::new();
+        for (rm, wanted) in old_map
             .resources
             .values()
-            .flat_map(|rm| fhir_postgresql_map::ddl::search_indexes(s, rm))
-            .collect();
-        for rm in self.map.resources.values() {
-            for stmt in fhir_postgresql_map::ddl::search_indexes(s, rm) {
-                if !old_ix.contains(&stmt) {
-                    adds.push(stmt);
+            .map(|rm| (rm, false))
+            .chain(self.map.resources.values().map(|rm| (rm, true)))
+        {
+            for ix in fhir_postgresql_map::ddl::search_index_defs(s, rm) {
+                if wanted && !live.has(&ix.name) {
+                    adds.push(ix.sql);
+                    if ix.supersedes.is_some() {
+                        reindexed.insert(ix.table);
+                    }
                 }
+                superseded.extend(ix.supersedes.filter(|old| live.has(old)));
             }
         }
 
@@ -923,6 +1168,19 @@ impl Store {
             let joined: Vec<String> = chunk.iter().map(|x| x.to_string()).collect();
             tx.batch_execute(&joined.join(";\n")).await?;
             tx.commit().await?;
+        }
+
+        // M14.23a: an index over a whole text column refuses long values.
+        for name in &superseded {
+            client
+                .batch_execute(&format!("DROP INDEX IF EXISTS \"{s}\".\"{name}\""))
+                .await?;
+        }
+        // The planner has no statistics for an index expression until then.
+        for table in &reindexed {
+            client
+                .batch_execute(&format!("ANALYZE \"{s}\".\"{table}\""))
+                .await?;
         }
 
         // O10.4c: carry data across relocated columns. One transaction per
@@ -980,6 +1238,9 @@ impl Store {
                     .collect();
                 for id in ids {
                     let tx = client.transaction().await?;
+                    // The id's writer lock first, as every write takes it: the
+                    // row lock alone does not hold off a writer (H5.4b).
+                    lock_key(&tx, id_lock_key(s, rtype, &id)).await?;
                     // Lock the row for the duration: a concurrent writer
                     // would otherwise put a new version through the new map
                     // between the read and the delete, and the re-shred would
@@ -1027,8 +1288,7 @@ impl Store {
                     )
                     .await?;
                     let out = fhir_postgresql_map::shred::shred_stored(new_rm, &value)?;
-                    insert_shredded(&tx, &self.map, new_rm, &id, version_id, &out, Some(&ts))
-                        .await?;
+                    insert_shredded(&tx, &self.map, new_rm, &id, version_id, &out, &ts).await?;
                     let back = self.get_in_map(&tx, new_rm, &id).await?.ok_or_else(|| {
                         StoreError::Other(format!(
                             "re-shred wrote {rtype}/{id} but it did not read back; \
@@ -1080,18 +1340,50 @@ impl Store {
                 .to_gz_bytes()
                 .map_err(|e| StoreError::Other(e.to_string()))?,
         );
+        // L13: values an older fold wrote, before anything says they are current.
+        let refolded = match stale {
+            Some(marker) => {
+                self.fold_norm(&client, |_, dst| {
+                    (
+                        dst.to_string(),
+                        format!("strpos(t.\"{dst}\", '{marker}') > 0"),
+                    )
+                })
+                .await?
+            }
+            None => 0,
+        };
+        // One statement, so the new map is never on record without the note
+        // that its search columns are not filled yet.
         client
             .execute(
                 &format!(
-                    "UPDATE \"{s}\".\"fhir_postgresql_meta\" SET \"value\" = CASE \"key\" \
-                     WHEN 'map_checksum' THEN $1 WHEN 'map_asset' THEN $2 \
-                     WHEN 'fhir_version' THEN $3 ELSE \"value\" END \
-                     WHERE \"key\" IN ('map_checksum', 'map_asset', 'fhir_version')"
+                    "INSERT INTO \"{s}\".\"fhir_postgresql_meta\" (\"key\", \"value\") \
+                     VALUES ('map_checksum', $1), ('map_asset', $2), ('fhir_version', $3), \
+                            ('fold_version', $4), ('backfill_pending', '1') \
+                     ON CONFLICT (\"key\") DO UPDATE SET \"value\" = EXCLUDED.\"value\""
                 ),
-                &[&checksum, &new_hex, &self.map.fhir_version.as_str()],
+                &[
+                    &checksum,
+                    &new_hex,
+                    &self.map.fhir_version.as_str(),
+                    &FOLD_VERSION.to_string(),
+                ],
             )
             .await?;
-        let folded = self.backfill_norm(&mut client).await?;
+        let filled = self.backfill_norm(&client).await?;
+        client
+            .execute(
+                &format!(
+                    "DELETE FROM \"{s}\".\"fhir_postgresql_meta\" \
+                     WHERE \"key\" = 'backfill_pending'"
+                ),
+                &[],
+            )
+            .await?;
+        let folded = refolded
+            .checked_add(filled)
+            .ok_or_else(|| StoreError::Other("folded value count overflow".into()))?;
         Ok(UpgradeReport {
             reshredded,
             additive: adds.len(),
@@ -1109,54 +1401,70 @@ impl Store {
     /// failure mode a clinical search must not have, so the backfill runs as
     /// part of the upgrade rather than as a step an operator can forget.
     ///
+    /// Each pass only looks at rows still NULL, so an interrupted run resumes
+    /// where it stopped.
+    async fn backfill_norm(&self, client: &tokio_postgres::Client) -> Result<usize, StoreError> {
+        self.fold_norm(client, |src, dst| {
+            (
+                src.to_string(),
+                format!("t.\"{dst}\" IS NULL AND t.\"{src}\" IS NOT NULL"),
+            )
+        })
+        .await
+    }
+
+    /// Set every folded column to the fold of a column of the same row, for the
+    /// rows a condition selects. `pick` takes the source and folded column and
+    /// gives the column to fold and that condition, which folding must make
+    /// false. Returns how many values were folded.
+    ///
     /// Folds distinct *values* rather than rows (a surname repeats across
-    /// patients), in bounded batches, and is resumable: each pass only looks
-    /// at rows still NULL, so an interrupted run resumes where it stopped.
-    async fn backfill_norm(
+    /// patients), in bounded batches (`L14`).
+    async fn fold_norm(
         &self,
-        client: &mut deadpool_postgres::Client,
+        client: &tokio_postgres::Client,
+        pick: impl Fn(&str, &str) -> (String, String),
     ) -> Result<usize, StoreError> {
         const BATCH: usize = 1000;
         let s = &self.map.schema;
         let mut total = 0usize;
-        for rm in self.map.resources.values() {
-            for t in &rm.tables {
-                for (src, dst) in &t.norm_cols {
-                    let (tn, mut done) = (&t.name, false);
-                    while !done {
-                        let rows = client
-                            .query(
-                                &format!(
-                                    "SELECT DISTINCT \"{src}\" FROM \"{s}\".\"{tn}\" \
-                                     WHERE \"{dst}\" IS NULL AND \"{src}\" IS NOT NULL \
-                                     LIMIT {BATCH}"
-                                ),
-                                &[],
-                            )
-                            .await?;
-                        if rows.is_empty() {
-                            done = true;
-                            continue;
-                        }
-                        let vals: Vec<String> =
-                            rows.iter().map(|r| r.get::<_, String>(0)).collect();
-                        let folded: Vec<String> = vals
-                            .iter()
-                            .map(|v| fhir_postgresql_map::fold::fold(v))
-                            .collect();
-                        client
-                            .execute(
-                                &format!(
-                                    "UPDATE \"{s}\".\"{tn}\" AS t SET \"{dst}\" = v.f \
-                                     FROM (SELECT unnest($1::text[]) AS s, \
-                                                  unnest($2::text[]) AS f) v \
-                                     WHERE t.\"{src}\" = v.s AND t.\"{dst}\" IS NULL"
-                                ),
-                                &[&vals, &folded],
-                            )
-                            .await?;
-                        total += vals.len();
-                        done = vals.len() < BATCH;
+        for t in self.map.resources.values().flat_map(|rm| &rm.tables) {
+            for (src, dst) in &t.norm_cols {
+                let (from, stale) = pick(src, dst);
+                let tn = &t.name;
+                loop {
+                    let vals: Vec<String> = client
+                        .query(
+                            &format!(
+                                "SELECT DISTINCT t.\"{from}\" FROM \"{s}\".\"{tn}\" AS t \
+                                 WHERE {stale} LIMIT {BATCH}"
+                            ),
+                            &[],
+                        )
+                        .await?
+                        .iter()
+                        .map(|r| r.get(0))
+                        .collect();
+                    if vals.is_empty() {
+                        break;
+                    }
+                    let folded: Vec<String> = vals.iter().map(|v| fold(v)).collect();
+                    client
+                        .execute(
+                            &format!(
+                                "UPDATE \"{s}\".\"{tn}\" AS t SET \"{dst}\" = v.f \
+                                 FROM (SELECT unnest($1::text[]) AS s, \
+                                              unnest($2::text[]) AS f) v \
+                                 WHERE t.\"{from}\" = v.s AND {stale}"
+                            ),
+                            &[&vals, &folded],
+                        )
+                        .await?;
+                    total = total
+                        .checked_add(vals.len())
+                        .ok_or_else(|| StoreError::Other("folded value count overflow".into()))?;
+                    if vals.len() < BATCH {
+                        break;
                     }
                 }
             }
@@ -1377,19 +1685,13 @@ impl Store {
         // deleted id keeps its history rows but has no base row). The
         // history primary key backstops any create/create race on a
         // deleted id.
-        let last_any: Option<i64> = tx
-            .query_one(
-                &format!("SELECT max(\"version_id\") FROM \"{s}\".\"{hist}\" WHERE \"id\" = $1"),
-                &[&id],
-            )
-            .await?
-            .get(0);
+        let tip = chain_tip(tx, s, &hist, &id).await?;
         let version = old
             .unwrap_or(0)
-            .max(last_any.unwrap_or(0))
+            .max(tip.version.unwrap_or(0))
             .checked_add(1)
             .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
-        insert_shredded(tx, &self.map, rm, &id, version, &out, None).await?;
+        insert_shredded(tx, &self.map, rm, &id, version, &out, &tip.stamp_input()).await?;
         let op = if old.is_some() { "U" } else { "C" };
         append_history(
             tx,
@@ -1401,11 +1703,13 @@ impl Store {
             Some(&json),
             audit,
             &self.keys,
+            &tip,
         )
         .await?;
         Ok(PutOutcome {
             id,
             version_id: version,
+            last_updated: tip.stamp,
             created: old.is_none(),
         })
     }
@@ -1464,7 +1768,8 @@ impl Store {
         let row = client
             .query_opt(
                 &format!(
-                    "SELECT \"version_id\"{base_cols} FROM \"{s}\".\"{}\" WHERE \"id\" = $1",
+                    "SELECT \"version_id\", \"last_updated\"::text{base_cols} \
+                     FROM \"{s}\".\"{}\" WHERE \"id\" = $1",
                     base.name
                 ),
                 &[&id],
@@ -1472,6 +1777,7 @@ impl Store {
             .await?;
         let Some(brow) = row else { return Ok(None) };
         let version_id: i64 = brow.get(0);
+        let last_updated: String = brow.get(1);
 
         let mut input = ReconIn {
             tables: vec![Vec::new(); rm.tables.len()],
@@ -1479,7 +1785,7 @@ impl Store {
         };
         let mut bcols = std::collections::HashMap::new();
         for (i, c) in base.cols.iter().enumerate() {
-            if let Some(v) = brow.get::<_, Option<String>>(i + 1) {
+            if let Some(v) = brow.get::<_, Option<String>>(i + 2) {
                 bcols.insert(c.name.clone(), v);
             }
         }
@@ -1591,6 +1897,7 @@ impl Store {
         Ok(Some(Got {
             resource,
             version_id,
+            last_updated,
         }))
     }
 
@@ -2021,7 +2328,11 @@ impl Store {
         let version = old
             .checked_add(1)
             .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
-        append_history(tx, s, &hist, id, version, "D", None, audit, &self.keys).await?;
+        let tip = chain_tip(tx, s, &hist, id).await?;
+        append_history(
+            tx, s, &hist, id, version, "D", None, audit, &self.keys, &tip,
+        )
+        .await?;
         Ok(true)
     }
 
@@ -2226,28 +2537,16 @@ impl Store {
         // reading the chain tip and erasing the rows (H5.4b).
         self.lock_current(&tx, rm, id).await?;
 
-        let last = tx
-            .query_opt(
-                &format!(
-                    "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" \
-                     FROM \"{s}\".\"{hist}\" \
-                     WHERE \"id\" = $1 ORDER BY \"version_id\" DESC LIMIT 1 FOR UPDATE"
-                ),
-                &[&id],
-            )
-            .await?;
-        let Some(last) = last else {
+        // Both chains are terminated, not just SHA-256. A tombstone that
+        // recorded one and left the other null would leave the second chain
+        // with a hole at exactly the point an auditor looks hardest.
+        let tip = chain_tip(&tx, s, &hist, id).await?;
+        let Some(last_version) = tip.version else {
             return Ok(PurgeReport {
                 versions_erased: 0,
                 existed: false,
             });
         };
-        let last_version: i64 = last.get(0);
-        let terminated_hash: Option<Vec<u8>> = last.get(1);
-        // Both chains are terminated, not just SHA-256. A tombstone that
-        // recorded one and left the other null would leave the second chain
-        // with a hole at exactly the point an auditor looks hardest.
-        let terminated_sha3: Option<Vec<u8>> = last.get(2);
 
         // Current rows first: the child tables cascade from the base row.
         tx.execute(
@@ -2272,48 +2571,20 @@ impl Store {
 
         // The tombstone: op 'X', no resource, terminating both chains and
         // carrying its own keyed tag, so an erasure is itself attested.
-        let ts_utc: String = tx
-            .query_one(
-                "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')",
-                &[],
-            )
-            .await?
-            .get(0);
         let tomb_version = last_version
             .checked_add(1)
             .ok_or_else(|| StoreError::Unsupported("version_id overflow".into()))?;
-        let pre = crate::chain::preimage(id, tomb_version, &ts_utc, "X", None, &audit.actor);
-        let (tomb_256, tomb_3) =
-            crate::chain::link(terminated_hash.as_deref(), terminated_sha3.as_deref(), &pre);
-        let tomb_mac = self
-            .keys
-            .signing()
-            .map(|k| crate::chain::mac(k, terminated_hash.as_deref(), &pre));
-        tx.execute(
-            &format!(
-                "INSERT INTO \"{s}\".\"{hist}\" \
-                   (\"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                    \"actor\", \"actor_source\", \"client\", \"request_id\", \"reason\", \
-                    \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \"row_hash_sha3\", \
-                    \"row_mac\") \
-                 VALUES ($1::text, $2::bigint, now(), 'X', NULL, \
-                         $3::text, $4::text, $5::text, $6::text, $7::text, \
-                         $8::bytea, $9::bytea, $10::bytea, $11::bytea, $12::text)"
-            ),
-            &[
-                &id,
-                &tomb_version,
-                &audit.actor,
-                &audit.actor_source,
-                &audit.client,
-                &audit.request_id,
-                &audit.reason,
-                &terminated_hash,
-                &tomb_256,
-                &terminated_sha3,
-                &tomb_3,
-                &tomb_mac,
-            ],
+        append_history(
+            &tx,
+            s,
+            &hist,
+            id,
+            tomb_version,
+            "X",
+            None,
+            audit,
+            &self.keys,
+            &tip,
         )
         .await?;
         tx.commit().await?;
@@ -2325,6 +2596,8 @@ impl Store {
             versions = erased,
             "erased a resource and its history (GDPR Art. 17)"
         );
+        // The checkpoint takes its own connection, and this may be the only one.
+        drop(client);
         // Checkpoint immediately after the one sanctioned deletion (M3.16c).
         // A witness taken here is what separates a recorded, intentional
         // removal from the unrecorded kind: without it, both look alike to
@@ -2336,15 +2609,6 @@ impl Store {
         })
     }
 
-    /// Recompute every history hash chain and report the first break in each
-    /// (spec M3.16).
-    ///
-    /// Recomputation happens in SQL with the same expression the writer used,
-    /// so this checks the stored bytes rather than a Rust-side idea of them.
-    /// Rows written before the audit columns existed carry a null `row_hash`;
-    /// they are reported as the point the chain begins, not as tampering —
-    /// claiming a break where there is only history would train an operator
-    /// to ignore the report.
     /// A digest over every chain head in the schema — the witness value
     /// (spec M3.16b).
     ///
@@ -2417,8 +2681,13 @@ impl Store {
     /// **Verification runs first, and any finding aborts the whole
     /// operation.** Re-signing rows that do not currently verify would
     /// launder forged history into the new key's authority, which is the
-    /// one thing this must never do. It is a single transaction, so a
-    /// partial re-signing cannot be left behind either.
+    /// one thing this must never do. The digests are unkeyed and do not settle
+    /// it alone, so a row that no held key vouches for is signed only when
+    /// `policy` states how many there are.
+    ///
+    /// Verification and signing are one `REPEATABLE READ` transaction, and
+    /// each signature is made from the bytes that were verified. A row written
+    /// meanwhile is neither counted nor signed.
     ///
     /// Counter-signatures are appended, never written over `row_mac`. The
     /// original tag is evidence: replacing it would destroy the record of
@@ -2426,82 +2695,75 @@ impl Store {
     /// legitimate re-signing from a forged one.
     ///
     /// # Errors
-    /// If no key is configured, if any chain fails verification, or on a
-    /// database error.
-    pub async fn resign_history(&self, audit: &Audit, reason: &str) -> Result<u64, StoreError> {
+    /// If no key is configured, if any chain fails verification, if `policy`
+    /// does not cover the rows without a verified tag (the message gives the
+    /// counts), or on a database error.
+    pub async fn resign_history(
+        &self,
+        audit: &Audit,
+        reason: &str,
+        policy: crate::chain::ResignPolicy,
+    ) -> Result<u64, StoreError> {
+        const BATCH: usize = 1000;
         let Some(key) = self.keys.signing() else {
             return Err(StoreError::Other(
                 "re-signing needs a signing key; pass --chain-key-file".into(),
             ));
         };
-        let breaks = self.verify_audit().await?;
-        if !breaks.is_empty() {
+        let s = &self.map.schema;
+        let mut client = self.pool.get().await?;
+        let tx = client
+            .build_transaction()
+            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+            .start()
+            .await?;
+        let checked = self.check_history(&tx, Some(key)).await?;
+        if let Some(first) = checked.breaks.first() {
             return Err(StoreError::Other(format!(
                 "refusing to re-sign: {} chain break(s) found, first {}/{} version {} [{}]: {}. \
                  Re-signing unverified history would give forged rows the new key's authority.",
-                breaks.len(),
-                breaks[0].rtype,
-                breaks[0].id,
-                breaks[0].version_id,
-                breaks[0].algorithm,
-                breaks[0].detail
+                checked.breaks.len(),
+                first.rtype,
+                first.id,
+                first.version_id,
+                first.algorithm,
+                first.detail
             )));
         }
+        policy
+            .permit(&checked.counts)
+            .map_err(|e| StoreError::Other(e.to_string()))?;
 
-        let s = &self.map.schema;
-        let mut client = self.pool.get().await?;
-        let tx = client.transaction().await?;
-        let mut signed = 0u64;
-        for rm in self.map.resources.values() {
-            let Some((_, hist)) = rm.find_table(TableKind::History) else {
-                continue;
-            };
-            let rows = tx
-                .query(
-                    &format!(
-                        "SELECT \"id\", \"version_id\", \
-                                to_char(\"last_updated\" AT TIME ZONE 'UTC', \
-                                        'YYYY-MM-DD HH24:MI:SS.US'), \
-                                \"op\", (\"resource\")::text, \"actor\", \"prev_hash\" \
-                         FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
-                        hist.name
-                    ),
-                    &[],
-                )
-                .await?;
-            for row in rows {
-                let id: String = row.get(0);
-                let version_id: i64 = row.get(1);
-                let ts_utc: String = row.get(2);
-                let op: String = row.get(3);
-                let resource: Option<String> = row.get(4);
-                let actor: String = row.get(5);
-                let prev: Option<Vec<u8>> = row.get(6);
-                // Canonicalized in Rust, exactly as `append_history` and
-                // `verify_audit` do (`M14.12`, F-07); PostgreSQL's `jsonb::text`
-                // reorders keys and adds whitespace.
-                let canon = resource.as_deref().map(canon_of);
-                let pre =
-                    crate::chain::preimage(&id, version_id, &ts_utc, &op, canon.as_deref(), &actor);
-                let tag = crate::chain::mac(key, prev.as_deref(), &pre);
-                tx.execute(
-                    &format!(
-                        "INSERT INTO \"{s}\".\"fhir_postgresql_countersign\" \
-                           (\"rtype\", \"id\", \"version_id\", \"row_mac\", \"actor\", \"reason\") \
-                         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING"
-                    ),
-                    &[&rm.name, &id, &version_id, &tag, &audit.actor, &reason],
-                )
-                .await?;
-                signed += 1;
-            }
+        let insert = format!(
+            "INSERT INTO \"{s}\".\"fhir_postgresql_countersign\" \
+               (\"rtype\", \"id\", \"version_id\", \"row_mac\", \"actor\", \"reason\") \
+             SELECT r, i, v, m, $5::text, $6::text \
+             FROM unnest($1::text[], $2::text[], $3::bigint[], $4::text[]) AS new(r, i, v, m) \
+             ON CONFLICT DO NOTHING"
+        );
+        for batch in checked.signatures.chunks(BATCH) {
+            let rtypes: Vec<&str> = batch.iter().map(|x| x.rtype).collect();
+            let ids: Vec<&str> = batch.iter().map(|x| x.id.as_str()).collect();
+            let versions: Vec<i64> = batch.iter().map(|x| x.version_id).collect();
+            let tags: Vec<&str> = batch.iter().map(|x| x.tag.as_str()).collect();
+            tx.execute(
+                &insert,
+                &[&rtypes, &ids, &versions, &tags, &audit.actor, &reason],
+            )
+            .await?;
         }
         tx.commit().await?;
+        // The checkpoint takes its own connection, and this may be the only one.
+        drop(client);
+        let signed = u64::try_from(checked.signatures.len())
+            .map_err(|_| StoreError::Other("signature count overflow".into()))?;
         tracing::warn!(
             key_id = key.id(),
             actor = %audit.actor,
             %reason,
             rows = signed,
+            unsigned_accepted = checked.counts.absent,
+            unverifiable_accepted = checked.counts.unverifiable,
             "counter-signed history under a new key"
         );
         self.emit_checkpoint("after-resign").await;
@@ -2543,11 +2805,41 @@ impl Store {
         }
     }
 
+    /// Recompute every history hash chain and report every break
+    /// (spec M3.16), all of it in one snapshot.
+    ///
+    /// Rows written before the audit columns existed carry a null `row_hash`;
+    /// they are reported as the point the chain begins, not as tampering —
+    /// claiming a break where there is only history would train an operator
+    /// to ignore the report.
     pub async fn verify_audit(&self) -> Result<Vec<ChainBreak>, StoreError> {
+        let mut client = self.pool.get().await?;
+        let tx = snapshot(&mut client).await?;
+        let checked = self.check_history(&tx, None).await?;
+        tx.commit().await?;
+        Ok(checked.breaks)
+    }
+
+    /// Verify every history row the transaction sees, count the verdicts on
+    /// their tags, and, given a key, sign the same bytes with it.
+    async fn check_history(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        sign_with: Option<&crate::chain::ChainKey>,
+    ) -> Result<CheckedHistory<'_>, StoreError> {
         use crate::chain::MacCheck;
         let s = &self.map.schema;
-        let client = self.pool.get().await?;
         let mut breaks = Vec::new();
+        let mut counts = crate::chain::MacCounts::default();
+        let mut signatures = Vec::new();
+        // A schema predating the countersign table verifies as before.
+        let has_countersigns = tx
+            .query_one(
+                "SELECT to_regclass($1) IS NOT NULL",
+                &[&format!("\"{s}\".\"fhir_postgresql_countersign\"")],
+            )
+            .await?
+            .get::<_, bool>(0);
         for rm in self.map.resources.values() {
             let Some((_, hist)) = rm.find_table(TableKind::History) else {
                 continue;
@@ -2556,7 +2848,7 @@ impl Store {
             // with the same `chain::preimage` the writer used, so the two
             // cannot drift into disagreeing about what was signed — and so
             // the database is never told the format.
-            let rows = client
+            let rows = tx
                 .query(
                     &format!(
                         "SELECT \"id\", \"version_id\", \
@@ -2571,27 +2863,22 @@ impl Store {
                     &[],
                 )
                 .await?;
-            let countersigns: std::collections::HashMap<(String, i64), String> = match client
-                .query(
+            let countersigns: std::collections::HashMap<(String, i64), String> = if has_countersigns
+            {
+                tx.query(
                     &format!(
                         "SELECT \"id\", \"version_id\", \"row_mac\" \
-                         FROM \"{s}\".\"fhir_postgresql_countersign\" \
-                         WHERE \"rtype\" = $1 ORDER BY \"seq\" ASC"
+                             FROM \"{s}\".\"fhir_postgresql_countersign\" \
+                             WHERE \"rtype\" = $1 ORDER BY \"seq\" ASC"
                     ),
                     &[&rm.name],
                 )
-                .await
-            {
-                Ok(rows) => rows
-                    .into_iter()
-                    .map(|r| ((r.get(0), r.get(1)), r.get(2)))
-                    .collect(),
-                // A schema predating the countersign table verifies as before;
-                // real DB/permission failures must propagate rather than hiding tampering.
-                Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::UNDEFINED_TABLE) => {
-                    std::collections::HashMap::new()
-                }
-                Err(e) => return Err(e.into()),
+                .await?
+                .into_iter()
+                .map(|r| ((r.get(0), r.get(1)), r.get(2)))
+                .collect()
+            } else {
+                std::collections::HashMap::new()
             };
             let mut verifier = crate::chain::ChainVerifier::new(&self.keys);
             for row in rows {
@@ -2630,6 +2917,23 @@ impl Store {
                     },
                     &mut breaks,
                 );
+                counts.record(&verdict);
+                if let Some(key) = sign_with {
+                    let pre = crate::chain::preimage(
+                        &id,
+                        version_id,
+                        &ts_utc,
+                        &op,
+                        canon.as_deref(),
+                        &actor,
+                    );
+                    signatures.push(Signature {
+                        rtype: &rm.name,
+                        tag: crate::chain::mac(key, prev_hash.as_deref(), &pre),
+                        id: id.clone(),
+                        version_id,
+                    });
+                }
                 match verdict {
                     MacCheck::Unverifiable { key_id } => {
                         tracing::warn!(
@@ -2645,7 +2949,11 @@ impl Store {
                 }
             }
         }
-        Ok(breaks)
+        Ok(CheckedHistory {
+            breaks,
+            counts,
+            signatures,
+        })
     }
 
     /// The audit envelope of every history row for one resource, oldest
@@ -2870,11 +3178,10 @@ impl Store {
     }
 }
 
-/// Insert every shredded row inside the caller's transaction.
-/// Write one shredded resource's rows.
+/// Write one shredded resource's rows inside the caller's transaction.
 ///
-/// `last_updated` is `None` for an ordinary write, which stamps `now()`. The
-/// `O10.4c` re-shred passes the stored value instead: carrying a resource
+/// `last_updated` is the time of the version being written, the same one its
+/// history row carries. The `O10.4c` re-shred passes the stored value: carrying a resource
 /// across a table-shape change is a representation change, not an edit, so
 /// its timestamp must survive it (as must `version_id`, which the caller
 /// already supplies).
@@ -2885,7 +3192,7 @@ async fn insert_shredded(
     id: &str,
     version: i64,
     out: &ShredOut,
-    last_updated: Option<&str>,
+    last_updated: &str,
 ) -> Result<(), StoreError> {
     let s = &map.schema;
 
@@ -2957,17 +3264,12 @@ async fn insert_shredded(
                         params.push(Box::new(id.to_string()));
                         let p1 = params.len();
                         params.push(Box::new(version));
-                        match last_updated {
-                            None => sql.push_str(&format!("(${p1}, ${}, now()", p1 + 1)),
-                            Some(ts) => {
-                                params.push(Box::new(ts.to_string()));
-                                sql.push_str(&format!(
-                                    "(${p1}, ${}, (${}::text)::timestamptz",
-                                    p1 + 1,
-                                    p1 + 2
-                                ));
-                            }
-                        }
+                        params.push(Box::new(last_updated.to_string()));
+                        sql.push_str(&format!(
+                            "(${p1}, ${}, (${}::text)::timestamptz",
+                            p1 + 1,
+                            p1 + 2
+                        ));
                     }
                     TableKind::Elem => {
                         params.push(Box::new(id.to_string()));

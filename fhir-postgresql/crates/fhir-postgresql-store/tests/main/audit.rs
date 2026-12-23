@@ -28,7 +28,7 @@ fn spec_defs() -> Option<PathBuf> {
 
 /// A `tracing` writer that appends to a shared, cloneable buffer.
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 impl std::io::Write for Capture {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.0.lock().expect("lock").extend_from_slice(buf);
@@ -64,7 +64,7 @@ impl std::io::Write for Capture {
 /// hypothesis proposed and leaves the interest-cache race as the only
 /// mechanism consistent with the evidence. Arming this before any test does
 /// real work fixes the race regardless of which test wins it.
-fn arm_test_tracing() -> Capture {
+pub(crate) fn arm_test_tracing() -> Capture {
     static SINK: OnceLock<Capture> = OnceLock::new();
     SINK.get_or_init(|| {
         let sink = Capture::default();
@@ -453,14 +453,16 @@ async fn checkpoints_are_logged_on_their_own_target_without_phi() {
     // calling it again just clones the same shared sink rather than
     // installing a second global subscriber (see F-99 for why this must be
     // process-global rather than a thread-local `set_default` guard around
-    // this one call). Cleared here so setup noise, and anything a
-    // concurrently running test happens to log, does not obscure a genuine
-    // failure's `{logged}` printout below.
+    // this one call). Other tests write to the same sink at the same time, so
+    // only this schema's lines count.
     let sink = arm_test_tracing();
-    sink.0.lock().expect("lock").clear();
     store.emit_checkpoint("test").await;
 
     let logged = String::from_utf8(sink.0.lock().expect("lock").clone()).expect("utf8");
+    let logged: String = logged
+        .lines()
+        .filter(|l| l.contains("schema=checkpoint"))
+        .collect();
     assert!(
         logged.contains("audit_checkpoint"),
         "checkpoint must land on its own target: {logged}"
@@ -475,6 +477,37 @@ async fn checkpoints_are_logged_on_their_own_target_without_phi() {
     );
 }
 
+/// M3.16c: an erasure is followed by a checkpoint even when the store has a
+/// single connection, which the erasure itself was using.
+#[tokio::test]
+async fn an_erasure_through_the_only_connection_is_checkpointed() {
+    let Some(setup) = test_store("onlyconn").await else {
+        eprintln!("skipping: FHIR_POSTGRESQL_TEST_DB not set or spec missing");
+        return;
+    };
+    let store = Store::connect_full(
+        fhir_postgresql_store::pg_config(None).expect("cfg"),
+        Arc::new(setup.map().clone()),
+        fhir_postgresql_store::SslPolicy::from_env().expect("sslmode"),
+        Some(1),
+    )
+    .await
+    .expect("connect");
+    store.put(&patient("c1", "One")).await.expect("create");
+    let sink = arm_test_tracing();
+    let report = store
+        .purge("Patient", "c1", &Audit::cli())
+        .await
+        .expect("purge");
+    assert_eq!(report.versions_erased, 1);
+    let logged = String::from_utf8(sink.0.lock().expect("lock").clone()).expect("utf8");
+    let line = logged
+        .lines()
+        .rfind(|l| l.contains("audit_checkpoint") && l.contains("schema=onlyconn"))
+        .unwrap_or_else(|| panic!("no checkpoint: {logged}"));
+    assert!(line.contains("witness="), "{line}");
+}
+
 /// Re-signing must refuse to launder forged history, and must let a
 /// compromised key be dropped once it has run.
 ///
@@ -483,7 +516,7 @@ async fn checkpoints_are_logged_on_their_own_target_without_phi() {
 /// recovery procedure into the attack.
 #[tokio::test]
 async fn resigning_refuses_tampered_history_and_frees_the_old_key() {
-    use fhir_postgresql_store::chain::{ChainKey, KeyRing};
+    use fhir_postgresql_store::chain::{ChainKey, KeyRing, ResignPolicy};
 
     let Some(setup) = test_store("resign").await else {
         eprintln!("skipping: FHIR_POSTGRESQL_TEST_DB not set or spec missing");
@@ -514,7 +547,7 @@ async fn resigning_refuses_tampered_history_and_frees_the_old_key() {
     // k2 signs, k1 still loadable: this is where re-signing is done from.
     let both = connect(KeyRing::new(vec![k2.clone(), k1.clone()])).await;
     let signed = both
-        .resign_history(&audit, "k1 suspected compromised")
+        .resign_history(&audit, "k1 suspected compromised", ResignPolicy::Strict)
         .await
         .expect("resign");
     assert!(signed >= 2, "every history row is counter-signed: {signed}");
@@ -538,7 +571,7 @@ async fn resigning_refuses_tampered_history_and_frees_the_old_key() {
         .await
         .expect("tamper");
     let err = without_k1
-        .resign_history(&audit, "attempt after tampering")
+        .resign_history(&audit, "attempt after tampering", ResignPolicy::Strict)
         .await
         .expect_err("must refuse");
     assert!(

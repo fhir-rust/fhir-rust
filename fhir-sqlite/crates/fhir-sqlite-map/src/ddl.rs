@@ -269,8 +269,13 @@ fn access_log_indexes(s: &str) -> Vec<String> {
 /// application bug cannot rewrite it, and escaping this is a deliberate act
 /// that leaves its own trace (M3.17).
 ///
-/// Two triggers rather than PostgreSQL's one, because SQLite has no stored
+/// Three triggers rather than PostgreSQL's one, because SQLite has no stored
 /// functions to share and no combined `BEFORE UPDATE OR DELETE` event.
+///
+/// The third refuses an INSERT that names a row already there. `INSERT OR
+/// REPLACE` removes that row without firing a DELETE trigger, unless the
+/// connection has turned `recursive_triggers` on. A row can be named by its
+/// key or by its rowid; an INSERT that gives no rowid shows it as -1 here.
 ///
 /// UPDATE is never permitted: there is no legitimate reason to rewrite a
 /// history row in place. DELETE is permitted only while the erasure flag row
@@ -283,6 +288,7 @@ fn access_log_indexes(s: &str) -> Vec<String> {
 pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
     let upd = index_name(table, &["append_only_upd_trg"]);
     let del = index_name(table, &["append_only_del_trg"]);
+    let ins = index_name(table, &["append_only_ins_trg"]);
     vec![
         format!(
             "CREATE TRIGGER IF NOT EXISTS \"{s}\".\"{upd}\" BEFORE UPDATE ON \"{table}\" \
@@ -296,15 +302,38 @@ pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
              SELECT RAISE(ABORT, 'fhir-sqlite: DELETE on {table} is forbidden; history is append-only (spec M3.17)'); \
              END"
         ),
+        format!(
+            "CREATE TRIGGER IF NOT EXISTS \"{s}\".\"{ins}\" BEFORE INSERT ON \"{table}\" \
+             FOR EACH ROW WHEN EXISTS (SELECT 1 FROM \"{table}\" \
+             WHERE \"id\" = NEW.\"id\" AND \"version_id\" = NEW.\"version_id\") \
+             OR (NEW.rowid > 0 AND EXISTS (SELECT 1 FROM \"{table}\" WHERE rowid = NEW.rowid)) BEGIN \
+             SELECT RAISE(ABORT, 'fhir-sqlite: replacing a row of {table} is forbidden; history is append-only (spec M3.17)'); \
+             END"
+        ),
     ]
 }
 
-/// One index per distinct search-target column set (P6.4).
+/// One index per distinct search-target column set, and those `last_updated`
+/// needs (P6.4, M14.37).
+///
+/// A token index leads with the code: FHIR® clients often search a bare code,
+/// and an index that led with the system could not serve that. Every token
+/// search but `system|`, which names no code, uses it.
 ///
 /// The 63-byte name budget is PostgreSQL's, not SQLite's — SQLite has no
 /// meaningful identifier limit. It is kept so that a table's index names are
 /// identical across dialects, which makes the two schemas comparable.
 pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    named_search_indexes(schema, rm)
+        .into_iter()
+        .map(|(_, stmt)| stmt)
+        .collect()
+}
+
+/// [`search_indexes`] as `(index name, statement)`, so that an upgrade can
+/// create the ones a schema does not have yet. The name encodes the table and
+/// the column list, so an index over other columns has another name.
+pub fn named_search_indexes(schema: &str, rm: &ResourceMap) -> Vec<(String, String)> {
     use crate::model::TargetKind;
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -318,7 +347,7 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
                     vec![col]
                 }
                 TargetKind::Token { system, code } => match system {
-                    Some(s) => vec![s, code],
+                    Some(s) => vec![code, s],
                     None => vec![code],
                 },
                 TargetKind::Date { lo, hi } => match hi {
@@ -333,15 +362,64 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
             if !seen.insert(key) {
                 continue;
             }
-            let name = index_name(table, &cols);
-            let collist: Vec<String> = cols.iter().map(|c| format!("\"{c}\"")).collect();
-            out.push(format!(
-                "CREATE INDEX \"{schema}\".\"{name}\" ON \"{table}\" ({})",
-                collist.join(", ")
-            ));
+            out.push(create_index(schema, table, &cols));
         }
     }
+    // `_lastUpdated`, and `_history` over a type or the whole system. The
+    // second column is the order a history page is read in.
+    out.push(create_index(
+        schema,
+        &rm.base_table().name,
+        &["last_updated"],
+    ));
+    if let Some((_, hist)) = rm.find_table(TableKind::History) {
+        out.push(create_index(
+            schema,
+            &hist.name,
+            &["last_updated", "version_id"],
+        ));
+    }
     out
+}
+
+fn create_index(schema: &str, table: &str, cols: &[&str]) -> (String, String) {
+    let name = index_name(table, cols);
+    let collist: Vec<String> = cols.iter().map(|c| format!("\"{c}\"")).collect();
+    let stmt = format!(
+        "CREATE INDEX \"{schema}\".\"{name}\" ON \"{table}\" ({})",
+        collist.join(", ")
+    );
+    (name, stmt)
+}
+
+/// `DROP INDEX` for the token indexes that led with the system, which releases
+/// before M14.37 created. [`search_indexes`] has a replacement for each.
+#[must_use]
+pub fn superseded_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
+    use crate::model::TargetKind;
+    let current: std::collections::BTreeSet<String> = named_search_indexes(schema, rm)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let old: std::collections::BTreeSet<String> = rm
+        .search
+        .iter()
+        .flat_map(|def| &def.targets)
+        .filter_map(|t| match &t.kind {
+            TargetKind::Token {
+                system: Some(s),
+                code,
+            } => {
+                let table = &rm.tables[crate::model::index(t.table)].name;
+                Some(index_name(table, &[s, code]))
+            }
+            _ => None,
+        })
+        .filter(|name| !current.contains(name))
+        .collect();
+    old.iter()
+        .map(|name| format!("DROP INDEX IF EXISTS \"{schema}\".\"{name}\""))
+        .collect()
 }
 
 fn index_name(table: &str, cols: &[&str]) -> String {
@@ -520,9 +598,11 @@ mod tests {
     }
 
     #[test]
-    fn append_only_triggers_cover_both_events_and_the_erasure_escape() {
+    fn append_only_triggers_cover_every_event_and_the_erasure_escape() {
         let t = append_only_triggers("r5", "patient_history");
-        assert_eq!(t.len(), 2, "SQLite needs one trigger per event");
+        assert_eq!(t.len(), 3, "SQLite needs one trigger per event");
+        assert!(t[2].contains("BEFORE INSERT ON \"patient_history\""));
+        assert!(!t[2].contains("fhir_sqlite_erasure"));
         assert!(t[0].contains("BEFORE UPDATE ON \"patient_history\""));
         assert!(t[1].contains("BEFORE DELETE ON \"patient_history\""));
         // UPDATE has no escape hatch at all; DELETE has exactly one.

@@ -156,6 +156,34 @@ async fn explain_query_plan_uses_search_indexes_without_table_scans() {
             )],
         ),
         (
+            "child bare code (identifier)",
+            patient_rm,
+            vec![("identifier".to_string(), "MRN77".to_string())],
+        ),
+        (
+            "child code without a system (identifier)",
+            patient_rm,
+            vec![("identifier".to_string(), "|MRN77".to_string())],
+        ),
+        (
+            "child bare code (code)",
+            obs_rm,
+            vec![("code".to_string(), "1042-2".to_string())],
+        ),
+        (
+            "base _lastUpdated from an instant",
+            patient_rm,
+            vec![(
+                "_lastUpdated".to_string(),
+                "ge2026-01-01T00:00:00Z".to_string(),
+            )],
+        ),
+        (
+            "base _lastUpdated day",
+            patient_rm,
+            vec![("_lastUpdated".to_string(), "2026-01-01".to_string())],
+        ),
+        (
             "single child _norm prefix (family)",
             patient_rm,
             vec![("family".to_string(), "Family42".to_string())],
@@ -217,7 +245,7 @@ async fn explain_query_plan_uses_search_indexes_without_table_scans() {
     }
 
     // Prove this gate catches a missing index (`T11.10`, `T11.12`).
-    conn.execute_batch("DROP INDEX \"r5\".\"patient_identifier_system_value_ix\";")
+    conn.execute_batch("DROP INDEX \"r5\".\"patient_identifier_value_system_ix\";")
         .expect("drop index");
     let token = build_search_sql(
         &map,

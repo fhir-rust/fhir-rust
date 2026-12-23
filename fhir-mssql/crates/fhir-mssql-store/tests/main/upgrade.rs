@@ -848,3 +848,264 @@ async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
         );
     }
 }
+
+async fn finds(store: &MsSqlStore, rtype: &str, name: &str, value: &str) -> Vec<String> {
+    store
+        .search(rtype, &[(name.into(), value.into())], 10, 0)
+        .await
+        .expect("search")
+}
+
+/// Assert a SQL condition on the server.
+async fn holds(store: &MsSqlStore, condition: &str) {
+    store
+        .exec_raw(&format!(
+            "IF NOT ({condition}) THROW 50001, 'the condition does not hold', 1"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{condition}: {e}"));
+}
+
+/// Both ways a caller learns that searches would miss resources (`L13`), each
+/// naming the remedy.
+async fn assert_not_ready(store: &MsSqlStore, checksum: &str) {
+    for err in [
+        store.search_ready().await.expect_err("search_ready"),
+        store.init(checksum).await.expect_err("init"),
+    ] {
+        assert!(err.to_string().contains("run `upgrade`"), "{err}");
+    }
+}
+
+/// L12a, L13: values folded by an earlier release are refolded by an upgrade
+/// even though the map is unchanged, the bounded adjuncts included, and until
+/// then the store says its searches cannot be trusted.
+#[tokio::test]
+async fn values_folded_by_an_earlier_release_are_refolded() {
+    let schema = "fhir_mssql_up_refold";
+    let Some(map) = sampled(schema, &["Patient", "ValueSet"]) else {
+        return;
+    };
+    let Some(d) = dsn() else {
+        return;
+    };
+    let store = MsSqlStore::connect(&d, Arc::new(map))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("same-sum").await.expect("init");
+    store
+        .search_ready()
+        .await
+        .expect("a fresh install is ready");
+    let audit = fhir_mssql_store::Audit::default();
+    for (id, family) in [("bare", "ΝΙΚΟΣ"), ("padded", "ΝΙΚΟΣ "), ("other", "Smith")] {
+        store
+            .put(
+                &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
+                &audit,
+            )
+            .await
+            .expect("patient");
+    }
+    store
+        .put(
+            &json!({"resourceType": "ValueSet", "id": "v", "status": "active",
+                    "url": "http://example.org/ΝΙΚΟΣ/a"}),
+            &audit,
+        )
+        .await
+        .expect("value set");
+
+    // As version 1 left them: a final sigma kept its own form, and no version
+    // was recorded.
+    store
+        .exec_raw(&format!(
+            "UPDATE [{schema}].[patient_name] SET [family_norm] = N'νικος' \
+               WHERE [rid] = N'bare'; \
+             UPDATE [{schema}].[patient_name] SET [family_norm] = N'νικος ' \
+               WHERE [rid] = N'padded'; \
+             UPDATE [{schema}].[value_set] SET [url_idx] = N'http://example.org/νικος/a'; \
+             DELETE FROM [{schema}].[fhir_mssql_meta] WHERE [key] = N'fold_version'"
+        ))
+        .await
+        .expect("age the values");
+    assert_not_ready(&store, "same-sum").await;
+    assert!(finds(&store, "Patient", "family", "ΝΙΚΟΣ").await.is_empty());
+
+    let report = store.upgrade("same-sum", false).await.expect("upgrade");
+    assert_eq!(report.folded, 3, "two names and one URL");
+    store.search_ready().await.expect("ready");
+    assert_eq!(store.init("same-sum").await.expect("init"), 0);
+    assert_eq!(
+        finds(&store, "Patient", "family", "ΝΙΚΟΣ").await,
+        ["bare", "padded"]
+    );
+    assert_eq!(
+        finds(&store, "Patient", "family", "ΝΙΚΟΣ ").await,
+        ["padded"]
+    );
+    for (name, value) in [
+        ("url", "http://example.org/ΝΙΚΟΣ/a"),
+        ("url:below", "http://example.org/ΝΙΚΟΣ"),
+    ] {
+        assert_eq!(
+            finds(&store, "ValueSet", name, value).await,
+            ["v"],
+            "{name}"
+        );
+    }
+    holds(
+        &store,
+        &format!(
+            "(SELECT [value] FROM [{schema}].[fhir_mssql_meta] WHERE [key] = N'fold_version') \
+             = N'{}'",
+            fhir_mssql_map::fold::FOLD_VERSION
+        ),
+    )
+    .await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// L13: an upgrade stopped during the backfill has recorded its map, so the
+/// checksum alone looks finished. The store says otherwise until a rerun ends.
+#[tokio::test]
+async fn an_upgrade_stopped_during_the_backfill_is_finished_by_a_rerun() {
+    let schema = "fhir_mssql_up_stopped";
+    let Some((_, store)) = seeded(schema).await else {
+        return;
+    };
+    store
+        .exec_raw(&format!(
+            "CREATE TRIGGER [{schema}].[stop_backfill] ON [{schema}].[patient_name] \
+             AFTER UPDATE AS THROW 50002, 'stopped', 1"
+        ))
+        .await
+        .expect("trigger");
+    let err = store
+        .upgrade("new-sum", false)
+        .await
+        .expect_err("the backfill is stopped");
+    assert!(err.to_string().contains("stopped"), "{err}");
+    assert_eq!(
+        store.installed_checksum().await.expect("checksum"),
+        Some("new-sum".into())
+    );
+    assert_not_ready(&store, "new-sum").await;
+
+    store
+        .exec_raw(&format!("DROP TRIGGER [{schema}].[stop_backfill]"))
+        .await
+        .expect("drop trigger");
+    let report = store.upgrade("new-sum", false).await.expect("rerun");
+    assert!(report.folded > 0);
+    store.search_ready().await.expect("ready");
+    assert_eq!(store.init("new-sum").await.expect("init"), 0);
+    assert_eq!(finds(&store, "Patient", "name", "amelie").await, ["keep"]);
+    store.drop_schema().await.expect("drop");
+}
+
+/// L12a: a fold version this build does not know is refused before anything
+/// changes.
+#[tokio::test]
+async fn an_unknown_fold_version_is_refused_unchanged() {
+    let schema = "fhir_mssql_up_future";
+    let Some((_, store)) = seeded(schema).await else {
+        return;
+    };
+    store
+        .exec_raw(&format!(
+            "UPDATE [{schema}].[fhir_mssql_meta] SET [value] = N'99' WHERE [key] = N'fold_version'"
+        ))
+        .await
+        .expect("a later release");
+    let before = store.table_count().await.expect("count");
+    for err in [
+        store.search_ready().await.expect_err("search_ready"),
+        store.upgrade("new-sum", true).await.expect_err("upgrade"),
+    ] {
+        assert!(err.to_string().contains("99"), "{err}");
+    }
+    assert_eq!(store.table_count().await.expect("count"), before);
+    assert_eq!(
+        store.installed_checksum().await.expect("checksum"),
+        Some("old-sum".into())
+    );
+    store.drop_schema().await.expect("drop");
+}
+
+/// O10.4: a dropped column takes its indexes with it, which SQL Server does not
+/// do by itself.
+#[tokio::test]
+async fn dropping_an_indexed_column_succeeds_with_the_flag() {
+    let schema = "fhir_mssql_up_drop_ix";
+    let Some(full) = sampled(schema, &["Patient"]) else {
+        return;
+    };
+    let Some(d) = dsn() else {
+        return;
+    };
+    let store = MsSqlStore::connect(&d, Arc::new(full.clone()))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    let column = format!(
+        "FROM sys.columns c WHERE c.object_id = OBJECT_ID(N'[{schema}].[patient_name]') \
+         AND c.name = N'family_norm'"
+    );
+    holds(
+        &store,
+        &format!(
+            "EXISTS (SELECT 1 {column} AND EXISTS (SELECT 1 FROM sys.index_columns ic \
+             WHERE ic.object_id = c.object_id AND ic.column_id = c.column_id))"
+        ),
+    )
+    .await;
+    store
+        .put(
+            &json!({"resourceType": "Patient", "id": "p", "name": [{"family": "Smith"}]}),
+            &fhir_mssql_store::Audit::default(),
+        )
+        .await
+        .expect("put");
+
+    let store = MsSqlStore::connect(&d, Arc::new(pre_folding(&full)))
+        .await
+        .expect("connect reduced");
+    let report = store.upgrade("reduced-sum", true).await.expect("upgrade");
+    assert!(report.destructive > 0);
+    holds(&store, &format!("NOT EXISTS (SELECT 1 {column})")).await;
+    assert!(store.get("Patient", "p").await.expect("get").is_some());
+    store.drop_schema().await.expect("drop");
+}
+
+/// M14.16a: the backfill cuts a folded value to the units the column holds.
+#[tokio::test]
+async fn the_backfill_fits_a_long_name_outside_the_basic_plane() {
+    let schema = "fhir_mssql_up_units";
+    let Some(full) = sampled(schema, &["Patient"]) else {
+        return;
+    };
+    let Some(d) = dsn() else {
+        return;
+    };
+    let old = MsSqlStore::connect(&d, Arc::new(pre_folding(&full)))
+        .await
+        .expect("connect");
+    old.drop_schema().await.expect("drop");
+    old.init("old-sum").await.expect("init");
+    let family = "𠮷".repeat(300);
+    old.put(
+        &json!({"resourceType": "Patient", "id": "p", "name": [{"family": family}]}),
+        &fhir_mssql_store::Audit::default(),
+    )
+    .await
+    .expect("put");
+    let store = MsSqlStore::connect(&d, Arc::new(full))
+        .await
+        .expect("connect");
+    store.upgrade("new-sum", false).await.expect("upgrade");
+    assert_eq!(finds(&store, "Patient", "family", "𠮷𠮷").await, ["p"]);
+    store.drop_schema().await.expect("drop");
+}

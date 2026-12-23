@@ -176,7 +176,7 @@ fn r3_schema_installs_in_real_sqlite() {
 }
 
 #[test]
-fn append_only_trigger_actually_refuses_an_update() {
+fn append_only_triggers_actually_refuse_update_delete_and_replace() {
     // The trigger is the load-bearing part of M3.17, and a trigger that parses
     // but never fires would be worse than none at all.
     if !have_sqlite3() {
@@ -223,6 +223,28 @@ fn append_only_trigger_actually_refuses_an_update() {
     let e = scenario("del", "DELETE FROM \"r5\".\"patient_history\";\n")
         .expect_err("DELETE on history should have been refused");
     assert!(e.contains("append-only"), "unexpected error: {e}");
+
+    // Replacing a row must be refused, whether it is named by key or by rowid.
+    for (name, insert) in [
+        ("rep-key", "(\"id\", \"version_id\") VALUES ('p1', 1)"),
+        (
+            "rep-rowid",
+            "(rowid, \"id\", \"version_id\") VALUES (1, 'p1', 2)",
+        ),
+    ] {
+        let e = scenario(
+            name,
+            &format!("INSERT OR REPLACE INTO \"r5\".\"patient_history\" {insert};\n"),
+        )
+        .expect_err("REPLACE on history should have been refused");
+        assert!(e.contains("append-only"), "unexpected error: {e}");
+    }
+    // A new version is still an ordinary insert.
+    scenario(
+        "ins",
+        "INSERT INTO \"r5\".\"patient_history\" VALUES ('p1', 2);\n",
+    )
+    .expect("a new version should be accepted");
 
     // With the flag row present, the same DELETE is permitted (M3.18 erasure).
     let ok = scenario(

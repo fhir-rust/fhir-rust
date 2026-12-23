@@ -1,7 +1,7 @@
 //! History, delete, purge, the audit chain, the access log, and what happens
 //! when stored rows or the schema are not what the store wrote.
 
-use fhir_oracle_store::chain::{ChainKey, KeyRing};
+use fhir_oracle_store::chain::{ChainKey, KeyRing, ResignPolicy};
 use fhir_oracle_store::oracle::OracleStore;
 use fhir_oracle_store::{AccessRecord, Audit, StoreError};
 use serde_json::{Value, json};
@@ -293,7 +293,8 @@ async fn purging_a_deleted_resource_leaves_one_tombstone_that_the_chain_continue
     store.delete("Patient", "p", &audit).await.expect("delete");
 
     let report = store.purge("Patient", "p", &audit).await.expect("purge");
-    assert_eq!((report.existed, report.versions_erased), (false, 2));
+    // Already deleted, but its history was still there to erase.
+    assert_eq!((report.existed, report.versions_erased), (true, 2));
     let h = store.history("Patient", "p").await.expect("history");
     assert_eq!(h.len(), 1);
     assert_eq!((h[0].version_id, h[0].op), (3, 'P'));
@@ -772,7 +773,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
     let audit = Audit::default();
 
     let err = unkeyed
-        .resign_history(&audit, "no signer")
+        .resign_history(&audit, "no signer", ResignPolicy::Strict)
         .await
         .expect_err("unkeyed resign must fail");
     assert!(err.to_string().contains("signing key"), "{err}");
@@ -794,12 +795,12 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k2+k1")
         .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
     let n = both
-        .resign_history(&audit, "k1 suspected compromised")
+        .resign_history(&audit, "k1 suspected compromised", ResignPolicy::Strict)
         .await
         .expect("resign");
     assert_eq!(n, 3);
     assert_eq!(
-        both.resign_history(&audit, "idempotent replay")
+        both.resign_history(&audit, "idempotent replay", ResignPolicy::Strict)
             .await
             .expect("replay"),
         3
@@ -853,7 +854,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k3+k2")
         .with_chain_keys(KeyRing::new(vec![k3, k2]));
     let err = k3_store
-        .resign_history(&audit, "laundering test")
+        .resign_history(&audit, "laundering test", ResignPolicy::Strict)
         .await
         .expect_err("must refuse broken chain");
     assert!(err.to_string().contains("refusing to re-sign"), "{err}");
@@ -867,4 +868,147 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
     k3_store.emit_checkpoint("after-tamper").await;
 
     k3_store.drop_schema().await.expect("drop");
+}
+
+/// M3.16d: a row no held key vouches for is signed only when the caller has
+/// accepted exactly that many, and a refusal signs nothing.
+#[tokio::test]
+async fn resign_history_signs_rows_nobody_vouches_for_only_when_their_count_is_accepted() {
+    let Some(unkeyed) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+    // Two rows without a tag, and one signed by a key that is then not held.
+    put(&unkeyed, &patient("p1", "One")).await;
+    put(&unkeyed, &patient("p1", "Two")).await;
+    let with = |id: &'static str, byte: &'static str| async move {
+        connect(sampled(&["Patient"]))
+            .await
+            .expect("credentials")
+            .with_chain_keys(KeyRing::new(vec![
+                ChainKey::from_hex(id, &byte.repeat(32)).expect("key"),
+            ]))
+    };
+    put(&with("k1", "11").await, &patient("p2", "One")).await;
+
+    let store = with("k2", "22").await;
+    let accept = |absent, unverifiable| ResignPolicy::AcceptUnsigned {
+        absent,
+        unverifiable,
+    };
+    let signed = || scalar("SELECT TO_CHAR(COUNT(*)) FROM \"R5\".\"fhir_oracle_countersign\"");
+    for policy in [
+        ResignPolicy::Strict,
+        accept(2, 0),
+        accept(1, 1),
+        accept(3, 1),
+    ] {
+        let err = store
+            .resign_history(&audit, "first signing", policy)
+            .await
+            .expect_err("the counts were not accepted")
+            .to_string();
+        assert!(
+            err.contains("2 row(s) without a tag") && err.contains("1 signed by a key not held"),
+            "{err}"
+        );
+    }
+    assert_eq!(signed(), "0");
+    for policy in [accept(2, 1), ResignPolicy::Strict] {
+        // The second time, every row is vouched for by the held key.
+        assert_eq!(
+            store
+                .resign_history(&audit, "first signing", policy)
+                .await
+                .expect("accepted"),
+            3
+        );
+    }
+    assert_eq!(signed(), "3");
+}
+
+/// M3.16c: erasing a resource that was already deleted leaves a witness in the
+/// log too, and it does not claim a verification that was not made.
+#[tokio::test]
+async fn erasing_a_deleted_resource_logs_a_witness() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+    put(&store, &patient("p", "One")).await;
+    store.delete("Patient", "p", &audit).await.expect("delete");
+
+    let sink = crate::redaction::Captured::default();
+    let writer = sink.clone();
+    let _guard = crate::redaction::capture_log(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    store.purge("Patient", "p", &audit).await.expect("purge");
+    let logged = sink.text();
+    assert!(
+        logged.lines().any(|l| l.contains("audit_checkpoint")
+            && l.contains("after-purge")
+            && l.contains("witness=")
+            && l.contains("history not verified")),
+        "{logged}"
+    );
+}
+
+/// H5.4b, M3.18: an erasure of an id with no current row waits for a create of
+/// it that is under way, and then erases that version too.
+#[tokio::test]
+async fn an_erasure_waits_for_a_create_of_the_same_id() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let audit = Audit::default();
+    put(&store, &patient("p", "One")).await;
+    store.delete("Patient", "p", &audit).await.expect("v2");
+    // Version 3 stays uncommitted for a while after its last row is written,
+    // and says so from a transaction of its own.
+    for sql in [
+        "BEGIN EXECUTE IMMEDIATE 'DROP TABLE \"R5\".\"reached\"'; \
+         EXCEPTION WHEN OTHERS THEN IF SQLCODE <> -942 THEN RAISE; END IF; END;",
+        "CREATE TABLE \"R5\".\"reached\" (n NUMBER)",
+        "CREATE OR REPLACE PROCEDURE \"R5\".\"say_reached\" AS PRAGMA AUTONOMOUS_TRANSACTION; \
+         BEGIN INSERT INTO \"R5\".\"reached\" VALUES (1); COMMIT; END;",
+        "CREATE OR REPLACE TRIGGER \"R5\".\"slow_v3\" \
+         AFTER INSERT ON \"R5\".\"patient_history\" FOR EACH ROW \
+         WHEN (NEW.\"version_id\" = 3 AND NEW.\"op\" = 'C') \
+         BEGIN \"R5\".\"say_reached\"; DBMS_SESSION.SLEEP(5); END;",
+    ] {
+        store.exec_raw(sql).await.expect(sql);
+    }
+    let writer = connect(sampled(&["Patient"])).await.expect("credentials");
+    let create =
+        tokio::spawn(async move { writer.put(&patient("p", "Back"), &Audit::default()).await });
+    while scalar("SELECT TO_CHAR(COUNT(*)) FROM \"R5\".\"reached\"") == "0" {
+        assert!(!create.is_finished(), "the create ended unobserved");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let report = store.purge("Patient", "p", &audit).await;
+    let created = create.await.expect("join");
+    for sql in [
+        "DROP PROCEDURE \"R5\".\"say_reached\"",
+        "DROP TABLE \"R5\".\"reached\"",
+    ] {
+        store.exec_raw(sql).await.expect(sql);
+    }
+    assert_eq!(created.expect("create").version_id, 3);
+    let report = report.expect("purge");
+
+    assert_eq!((report.existed, report.versions_erased), (true, 3));
+    assert!(store.get("Patient", "p").await.expect("get").is_none());
+    let left: Vec<char> = store
+        .history("Patient", "p")
+        .await
+        .expect("history")
+        .iter()
+        .map(|h| h.op)
+        .collect();
+    assert_eq!(left, ['P']);
 }

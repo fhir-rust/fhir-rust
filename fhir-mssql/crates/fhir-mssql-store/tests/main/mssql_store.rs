@@ -1111,7 +1111,7 @@ async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
 /// refuses unkeyed or broken chains.
 #[tokio::test]
 async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampered_chains() {
-    use fhir_mssql_store::chain::{ChainKey, KeyRing};
+    use fhir_mssql_store::chain::{ChainKey, KeyRing, ResignPolicy};
     use tokio_util::compat::TokioAsyncWriteCompatExt as _;
 
     let schema = "fhir_mssql_store_resign";
@@ -1122,7 +1122,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
     let audit = fhir_mssql_store::Audit::default();
 
     let err = unkeyed
-        .resign_history(&audit, "no signer")
+        .resign_history(&audit, "no signer", ResignPolicy::Strict)
         .await
         .expect_err("unkeyed resign must fail");
     assert!(err.to_string().contains("signing key"), "{err}");
@@ -1152,12 +1152,12 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k2+k1")
         .with_chain_keys(KeyRing::new(vec![k2.clone(), k1.clone()]));
     let n = both
-        .resign_history(&audit, "k1 suspected compromised")
+        .resign_history(&audit, "k1 suspected compromised", ResignPolicy::Strict)
         .await
         .expect("resign");
     assert_eq!(n, 3);
     assert_eq!(
-        both.resign_history(&audit, "idempotent replay")
+        both.resign_history(&audit, "idempotent replay", ResignPolicy::Strict)
             .await
             .expect("replay"),
         3
@@ -1264,7 +1264,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
         .expect("connect k3+k2")
         .with_chain_keys(KeyRing::new(vec![k3, k2]));
     let err = k3_store
-        .resign_history(&audit, "laundering test")
+        .resign_history(&audit, "laundering test", ResignPolicy::Strict)
         .await
         .expect_err("must refuse broken chain");
     assert!(err.to_string().contains("refusing to re-sign"), "{err}");
@@ -1288,4 +1288,168 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
 
     drop(raw);
     k3_store.drop_schema().await.expect("drop");
+}
+
+/// M3.16d: a row no held key vouches for is signed only when the caller has
+/// accepted exactly that many, and a refusal signs nothing.
+#[tokio::test]
+async fn resign_history_signs_rows_nobody_vouches_for_only_when_their_count_is_accepted() {
+    use fhir_mssql_store::chain::{ChainKey, KeyRing, ResignPolicy};
+
+    let schema = "fhir_mssql_store_resign_policy";
+    let Some(unkeyed) = fresh(schema).await else {
+        return;
+    };
+    unkeyed.init("resign").await.expect("init");
+    let audit = fhir_mssql_store::Audit::default();
+    let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
+    let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
+    let with = |key: ChainKey| async {
+        fresh_handle(schema)
+            .await
+            .with_chain_keys(KeyRing::new(vec![key]))
+    };
+    // Two rows without a tag, and one signed by a key that is then not held.
+    unkeyed
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("v1");
+    unkeyed
+        .put(&observation("obs-1", "amended"), &audit)
+        .await
+        .expect("v2");
+    with(k1)
+        .await
+        .put(&observation("obs-2", "final"), &audit)
+        .await
+        .expect("signed by k1");
+
+    let store = with(k2).await;
+    let accept = |absent, unverifiable| ResignPolicy::AcceptUnsigned {
+        absent,
+        unverifiable,
+    };
+    for policy in [
+        ResignPolicy::Strict,
+        accept(2, 0),
+        accept(1, 1),
+        accept(3, 1),
+    ] {
+        let err = store
+            .resign_history(&audit, "first signing", policy)
+            .await
+            .expect_err("the counts were not accepted")
+            .to_string();
+        assert!(
+            err.contains("2 row(s) without a tag") && err.contains("1 signed by a key not held"),
+            "{err}"
+        );
+    }
+    let signed = format!("(SELECT COUNT(*) FROM [{schema}].[fhir_mssql_countersign])");
+    holds(&store, &format!("{signed} = 0")).await;
+
+    assert_eq!(
+        store
+            .resign_history(&audit, "first signing", accept(2, 1))
+            .await
+            .expect("accepted"),
+        3
+    );
+    // Every row is now vouched for by the held key.
+    assert_eq!(
+        store
+            .resign_history(&audit, "again", ResignPolicy::Strict)
+            .await
+            .expect("strict"),
+        3
+    );
+    holds(&store, &format!("{signed} = 3")).await;
+    store.drop_schema().await.expect("drop");
+}
+
+/// Another handle on a schema that is already installed.
+async fn fresh_handle(schema: &str) -> MsSqlStore {
+    MsSqlStore::connect(
+        &dsn().expect("dsn"),
+        sampled("r5", schema, &["Observation", "Patient"]).expect("map"),
+    )
+    .await
+    .expect("connect")
+}
+
+/// Assert a SQL condition on the server.
+async fn holds(store: &MsSqlStore, condition: &str) {
+    store
+        .exec_raw(&format!(
+            "IF NOT ({condition}) THROW 50001, 'the condition does not hold', 1"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{condition}: {e}"));
+}
+
+/// M3.16c, M3.18: purge and re-sign finish on a pool that opens a single
+/// connection, the witness included, and a resource already deleted counts as
+/// one that existed.
+#[tokio::test]
+async fn purge_and_resign_complete_and_log_a_witness_on_a_pool_of_one() {
+    use fhir_mssql_store::chain::ResignPolicy;
+
+    let schema = "fhir_mssql_store_pool_of_one";
+    let Some(setup) = fresh(schema).await else {
+        return;
+    };
+    setup.init("one").await.expect("init");
+    let store = MsSqlStore::connect_with_max(
+        &dsn().expect("dsn"),
+        sampled("r5", schema, &["Observation", "Patient"]).expect("map"),
+        std::num::NonZeroU32::MIN,
+    )
+    .await
+    .expect("connect")
+    .with_chain_keys(test_keys("ci"));
+    let audit = fhir_mssql_store::Audit::default();
+    store
+        .put(&observation("obs-1", "final"), &audit)
+        .await
+        .expect("put");
+
+    let sink = crate::redaction::Captured::default();
+    let writer = sink.clone();
+    let _guard = crate::redaction::capture_log(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::INFO)
+            .finish(),
+    );
+    store
+        .resign_history(&audit, "rotation", ResignPolicy::Strict)
+        .await
+        .expect("resign");
+    store
+        .delete("Observation", "obs-1", &audit)
+        .await
+        .expect("delete");
+    let report = store
+        .purge("Observation", "obs-1", &audit)
+        .await
+        .expect("purge");
+    assert!(report.existed, "its history was still there to erase");
+    assert_eq!(report.versions_erased, 2);
+
+    let logged = sink.text();
+    let line = |reason: &str| {
+        logged
+            .lines()
+            .find(|l| l.contains("audit_checkpoint") && l.contains(reason))
+            .unwrap_or_else(|| panic!("no checkpoint for {reason}:\n{logged}"))
+    };
+    for reason in ["after-resign", "after-purge"] {
+        assert!(line(reason).contains("witness="), "{logged}");
+    }
+    assert!(
+        line("after-purge").contains("history not verified"),
+        "a purge must not claim a verification it did not make: {logged}"
+    );
+    setup.drop_schema().await.expect("drop");
 }

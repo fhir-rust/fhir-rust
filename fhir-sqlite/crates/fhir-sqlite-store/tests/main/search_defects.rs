@@ -670,19 +670,30 @@ async fn l15a_multilingual_search_and_reconstruction() {
     }
 }
 
+/// Whole seconds since the epoch, from the clock and not through a time zone.
+fn epoch_secs() -> i64 {
+    let since = std::time::UNIX_EPOCH.elapsed().expect("a clock after 1970");
+    i64::try_from(since.as_secs()).expect("seconds fit")
+}
+
 /// `P6.2h`: non-UTC process time zones (`UTC+14` / `UTC-11`) must not shift
 /// date search boundaries, history `last_updated` UTC instants, or audit chain
 /// verification. Runs each zone in a dedicated subprocess so `TZ` never races
 /// peer tests.
+///
+/// Each child compares `last_updated` with its own clock before and after the
+/// writes, so how long either child took does not matter, and a shift of either
+/// offset is caught.
 #[tokio::test]
 async fn process_timezone_does_not_shift_date_search_or_sort_columns() {
-    let Ok(tz) = std::env::var("FHIR_SQLITE_TZ_CHILD") else {
+    let Ok(offset) = std::env::var("FHIR_SQLITE_TZ_CHILD") else {
         let exe = std::env::current_exe().expect("test binary path");
-        let mut timestamps: Vec<(String, String)> = Vec::new();
-        for tz in ["Pacific/Kiritimati", "Pacific/Niue"] {
+        // POSIX zones, whose sign is the other way round. They need no zone
+        // database, without which a named zone silently means UTC.
+        for (tz, offset_hours) in [("<+14>-14", "14"), ("<-11>11", "-11")] {
             let output = std::process::Command::new(&exe)
                 .env("TZ", tz)
-                .env("FHIR_SQLITE_TZ_CHILD", tz)
+                .env("FHIR_SQLITE_TZ_CHILD", offset_hours)
                 .args([
                     "--exact",
                     "search_defects::process_timezone_does_not_shift_date_search_or_sort_columns",
@@ -690,44 +701,31 @@ async fn process_timezone_does_not_shift_date_search_or_sort_columns() {
                 ])
                 .output()
                 .expect("spawn timezone subprocess");
+            let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
-                output.status.success(),
-                "TZ={tz} subprocess failed:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&output.stdout),
+                output.status.success() && stdout.contains("FHIR_TZ_CHECKED"),
+                "TZ={tz} subprocess failed:\nstdout:\n{stdout}\nstderr:\n{}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let ts = stdout
-                .lines()
-                .find_map(|l| l.strip_prefix("FHIR_TZ_TS="))
-                .expect("child printed history timestamp")
-                .to_string();
-            timestamps.push((tz.to_string(), ts));
         }
-        // `Pacific/Kiritimati` (UTC+14) and `Pacific/Niue` (UTC-11) sit 25 hours
-        // apart in local time; if `TZ` leaked into `last_updated`, they would
-        // never land within a few minutes of each other.
-        let parse_mins = |ts: &str| -> i64 {
-            let y: i64 = ts[0..4].parse().expect("year");
-            let m: i64 = ts[5..7].parse().expect("month");
-            let d: i64 = ts[8..10].parse().expect("day");
-            let hh: i64 = ts[11..13].parse().expect("hour");
-            let mm: i64 = ts[14..16].parse().expect("min");
-            (((y * 400 + m * 32 + d) * 24 + hh) * 60) + mm
-        };
-        let delta = (parse_mins(&timestamps[0].1) - parse_mins(&timestamps[1].1)).abs();
-        assert!(
-            delta <= 5,
-            "TZ leaked into last_updated: {} ({}) vs {} ({})",
-            timestamps[0].0,
-            timestamps[0].1,
-            timestamps[1].0,
-            timestamps[1].1
-        );
         return;
     };
+    let tz = std::env::var("TZ").expect("TZ");
+    let sqlite = rusqlite::Connection::open_in_memory().expect("open");
+    let instant = |sql: &str, text: &str| -> i64 {
+        sqlite
+            .query_row(sql, [text], |r| r.get(0))
+            .expect("a time SQLite can read")
+    };
+    // The zone is in effect: midnight here is `offset` hours before midnight UTC.
+    let midnight = "2018-06-15 00:00:00";
+    assert_eq!(
+        instant("SELECT unixepoch(?1)", midnight)
+            - instant("SELECT unixepoch(?1, 'utc')", midnight),
+        offset.parse::<i64>().expect("offset") * 3600,
+        "TZ={tz} has no effect, so this test would prove nothing"
+    );
 
-    let tag = tz.replace('/', "_");
     let docs = [
         json!({
             "resourceType": "Patient",
@@ -748,7 +746,9 @@ async fn process_timezone_does_not_shift_date_search_or_sort_columns() {
             "deceasedDateTime": "2018-06-16T01:30:00Z"
         }),
     ];
-    let store = seeded(&format!("tz-{tag}"), &["Patient"], &docs).await;
+    let before = epoch_secs();
+    let store = seeded(&format!("tz{offset}"), &["Patient"], &docs).await;
+    let after = epoch_secs();
 
     assert_eq!(
         ids(&store, "Patient", "birthdate", "2018-06-15").await,
@@ -779,6 +779,12 @@ async fn process_timezone_does_not_shift_date_search_or_sort_columns() {
         "{}",
         history[0].last_updated
     );
-    println!("FHIR_TZ_TS={}", history[0].last_updated);
+    let written = instant("SELECT unixepoch(?1)", &history[0].last_updated);
+    assert!(
+        (before..=after).contains(&written),
+        "TZ={tz} leaked into last_updated: {} is {written}, written between {before} and {after}",
+        history[0].last_updated
+    );
     assert!(store.verify_audit().await.expect("verify").is_empty());
+    println!("FHIR_TZ_CHECKED");
 }

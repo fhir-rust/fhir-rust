@@ -289,7 +289,7 @@ async fn tags_that_cannot_be_checked_are_warned_about_and_countersigns_count() {
 
     let sink = Captured::default();
     let writer = sink.clone();
-    let _guard = tracing::subscriber::set_default(
+    let _guard = crate::redaction::capture_log(
         tracing_subscriber::fmt()
             .with_writer(move || writer.clone())
             .with_ansi(false)

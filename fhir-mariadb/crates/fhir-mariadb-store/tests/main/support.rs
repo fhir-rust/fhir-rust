@@ -78,3 +78,14 @@ pub async fn scalar(sql: &str) -> i64 {
     conn.disconnect().await.expect("disconnect");
     n.expect("one row")
 }
+
+/// The store's DSN with a pool of exactly one connection.
+pub fn one_connection_dsn() -> String {
+    format!("{}?pool_min=1&pool_max=1", common::dsn().expect("dsn"))
+}
+
+/// A connection of the test's own, outside every store's pool.
+pub async fn raw() -> mysql_async::Conn {
+    let opts = mysql_async::Opts::from_url(common::dsn().expect("dsn")).expect("dsn parses");
+    mysql_async::Conn::new(opts).await.expect("raw connection")
+}
