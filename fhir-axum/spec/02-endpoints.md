@@ -44,6 +44,8 @@
     `OperationOutcome` (without echoing client input, `SV2.7`). `_format`
     overrides `Accept` when present and is stripped before search/history/export/
     terminology parameter dispatch.
+    The media type tested is the one the server sends: a `q=0` on it is an
+    exclusion, whatever `*/*` allows. *Added 2026-12-23 (**F-200**).*
   - **`Content-Type` on `POST`/`PUT` (`415 Unsupported Media Type`):** `POST`
     and `PUT` requests MUST carry a `Content-Type` header whose media type is
     `application/fhir+json`, `application/json+fhir`, or `application/json`
@@ -72,7 +74,13 @@
   | `410` | existed and was deleted | `404` — **the sharpest of these**. A client resolving a dangling reference needs to know the resource was deleted rather than mistyped, and a `404` invites a retry that will never succeed |
   | `412` | `If-Match` did not match the stored version, or `If-None-Exist` criteria matched more than one resource (`SV2.14`) | `409` |
   | `500` | this server's fault | `400` |
-  | `503` | the store is unreachable | `500` — one is retryable, the other is not |
+  | `503` | the store is unreachable, busy, or refusing connections; sent with `Retry-After` | `500` — one is retryable, the other is not |
+
+- **SV2.4a** *(added 2026-12-23, **F-199**)* A `408` on a write MUST NOT be
+  documented as "not stored". The limit ends the response, not always the
+  transaction, so the write may have committed. A client MUST read the resource
+  or its history before it retries. `If-Match` on `PUT` and `If-None-Exist` on
+  `POST` make the retry itself safe.
 
 - **SV2.5** `If-Match` MUST be honoured on `PUT`, and MUST take a **weak** ETag
   (`W/"3"`), which is what FHIR specifies. A header that is present but
@@ -219,6 +227,10 @@
   a conditional create into an unconditional one, which is the
   duplicate-writing failure the header exists to prevent. The
   CapabilityStatement declares `conditionalCreate` (`SV2.9`).
+
+  A request with more than one `If-None-Exist` header MUST be a `400` too: using
+  the first would ignore criteria the client sent. *Added 2026-12-23
+  (**F-200**).*
 
   *Served since 2026-08-07. Until then this requirement recorded the gap —
   the store capability existed with no route to it (**F-58**).*
@@ -373,9 +385,16 @@
   `$export` file. The rest of `meta` is kept. A body and its version MUST come
   from one store read.
 
-  **Open work (2026-12-22):** `meta.lastUpdated` is not the server's, and
-  `Location` and `fullUrl` lack parts FHIR® requires
-  ([F-200](../../spec/databases/audit.md#f-200)).
+- **SV2.21a** *(added 2026-12-23, **F-200**)* The same responses MUST carry the
+  stored time of that version in `meta.lastUpdated`, replacing any value the
+  client sent. `Location` MUST name the version
+  (`{base}/{version}/{type}/{id}/_history/{n}`), and a Bundle's `fullUrl` MUST be
+  `{base}/{version}/{type}/{id}`.
+
+  `{base}` is `FHIR_AXUM_BASE_URL`, the `http` or `https` URL that clients use.
+  It MUST NOT come from a request header, which the client controls. When it is
+  unset the server uses its own bind address, and a start behind an acknowledged
+  proxy (`SV3.11`) MUST log a warning, because clients cannot reach that address.
 
 ## Transaction and batch Bundles
 

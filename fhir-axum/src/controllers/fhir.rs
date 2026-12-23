@@ -97,14 +97,43 @@ pub(crate) fn fhir_json(
     (status, headers, json).into_response()
 }
 
-/// Put the stored version into `meta.versionId`, keeping the rest of the
-/// stored `meta`.
+static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Set the service base, without a trailing slash, once at boot.
+pub fn set_base_url(base: String) {
+    let _ = BASE_URL.set(base);
+}
+
+/// The absolute URL of a path below the service base. `Bundle.entry.fullUrl`
+/// must be absolute, so a path alone will not do (SV2.21a).
+fn absolute(path: &str) -> String {
+    let base = BASE_URL
+        .get()
+        .map_or("http://127.0.0.1:5150", String::as_str);
+    format!("{base}/{path}")
+}
+
+/// The `Location` of the version a write created (SV2.21a).
+fn insert_location(res: &mut AxumResponse, version: &str, rtype: &str, id: &str, version_id: i64) {
+    match absolute(&format!("{version}/{rtype}/{id}/_history/{version_id}")).parse() {
+        Ok(location) => {
+            res.headers_mut().insert(header::LOCATION, location);
+        }
+        Err(e) => tracing::error!(error = %e, "the Location header could not be written"),
+    }
+}
+
+/// Put the stored version and its time into `meta.versionId` and
+/// `meta.lastUpdated`, keeping the rest of the stored `meta`.
+///
+/// Both are the server's to say. A `lastUpdated` the client sent is stored
+/// with the resource, but it is never returned as if it were the server's.
 ///
 /// Replacing `meta` wholesale dropped `meta.security`, `meta.tag` and
 /// `meta.profile` from every read — and a security label is exactly what a
 /// downstream access decision reads. A `meta` that is not an object is not
 /// valid FHIR and is replaced.
-pub(crate) fn stamp_version(body: &mut serde_json::Value, version_id: i64) {
+pub(crate) fn stamp_version(body: &mut serde_json::Value, version_id: i64, last_updated: &str) {
     let Some(obj) = body.as_object_mut() else {
         return;
     };
@@ -117,6 +146,15 @@ pub(crate) fn stamp_version(body: &mut serde_json::Value, version_id: i64) {
             "versionId".to_string(),
             serde_json::json!(version_id.to_string()),
         );
+        match instant(last_updated) {
+            Some(at) => {
+                m.insert("lastUpdated".to_string(), serde_json::json!(at));
+            }
+            None => {
+                tracing::error!(version_id, "unreadable version timestamp");
+                m.remove("lastUpdated");
+            }
+        }
     }
 }
 
@@ -162,10 +200,11 @@ async fn read(
     };
 
     match store.get_versioned(&rtype, &id).await {
-        Ok(Some((mut body, v))) => {
+        Ok(Some(got)) => {
+            let (mut body, v) = (got.resource, got.version_id);
             // The stored version travels in `meta.versionId` and the ETag; a
             // client cannot do optimistic concurrency without it.
-            stamp_version(&mut body, v);
+            stamp_version(&mut body, v, &got.last_updated);
             let v = Some(v);
             if let Err(r) = disclose(
                 store,
@@ -261,7 +300,7 @@ async fn vread(
     match store.vread(&rtype, &id, vid).await {
         Ok(Some(entry)) => match entry.resource {
             Some(mut body) => {
-                stamp_version(&mut body, entry.version_id);
+                stamp_version(&mut body, entry.version_id, &entry.last_updated);
                 if let Err(r) = disclose(
                     store,
                     &audit,
@@ -539,6 +578,72 @@ fn store_error(e: store::StoreFailure) -> AxumResponse {
     store_error_for(None, e)
 }
 
+/// How long a client is told to wait after the store could not be reached
+/// (`Retry-After`, seconds, SV2.4).
+const STORE_RETRY_AFTER_SECS: &str = "2";
+
+/// A write refused because of what is stored. The `412` says that something is
+/// there, and for a version conflict which version, so it is recorded first
+/// like any other disclosure (SV3.12). Other failures pass straight through.
+async fn refused_write(
+    store: &store::AnyStore,
+    audit: &Audit,
+    interaction: &str,
+    rtype: &str,
+    id: &str,
+    e: store::StoreFailure,
+) -> AxumResponse {
+    if let store::StoreFailure::Conflict { found, .. } = &e {
+        let found = Some(*found);
+        if let Err(r) = disclose(
+            store,
+            audit,
+            interaction,
+            Some(rtype),
+            Some(id),
+            found,
+            "version-conflict",
+            Some(0),
+        )
+        .await
+        {
+            return r;
+        }
+    }
+    store_error_for(Some(rtype), e)
+}
+
+/// The `412` for criteria that match several resources, recorded first as
+/// [`refused_write`] is.
+async fn multiple_matches(
+    store: &store::AnyStore,
+    audit: &Audit,
+    interaction: &str,
+    rtype: &str,
+    text: &str,
+) -> AxumResponse {
+    if let Err(r) = disclose(
+        store,
+        audit,
+        interaction,
+        Some(rtype),
+        None,
+        None,
+        "multiple-matches",
+        Some(0),
+    )
+    .await
+    {
+        return r;
+    }
+    outcome(
+        StatusCode::PRECONDITION_FAILED,
+        "error",
+        "multiple-matches",
+        text,
+    )
+}
+
 /// Translate a store failure into a response.
 ///
 /// `Unsupported` is the only variant safe to return verbatim: it describes the
@@ -586,12 +691,17 @@ fn store_error_for(rtype: Option<&str>, e: store::StoreFailure) -> AxumResponse 
         // SV2.4: unreachable backing store is retryable (503), not a 500 fault.
         E::Unavailable(msg) => {
             tracing::error!(error = %msg, "store unavailable");
-            outcome(
+            let mut res = outcome(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "fatal",
                 "transient",
                 "the store is temporarily unavailable",
-            )
+            );
+            res.headers_mut().insert(
+                header::RETRY_AFTER,
+                HeaderValue::from_static(STORE_RETRY_AFTER_SECS),
+            );
+            res
         }
         other => {
             tracing::error!(error = %other, "store failure");
@@ -784,7 +894,18 @@ async fn create(
     // `conditional_create_audited` holds its write gate across the
     // search-then-create, so the sequence is indivisible with respect to
     // other writers.
-    if let Some(raw) = headers.get("if-none-exist") {
+    let mut conditions = headers.get_all("if-none-exist").iter();
+    if let Some(raw) = conditions.next() {
+        // Checking one of two and ignoring the other could create a duplicate
+        // or wrongly suppress a create (SV2.14).
+        if conditions.next().is_some() {
+            return outcome(
+                StatusCode::BAD_REQUEST,
+                "error",
+                "structure",
+                "If-None-Exist must not appear more than once",
+            );
+        }
         return conditional_create(store, &version, &rtype, raw, &resource, &audit).await;
     }
 
@@ -831,8 +952,9 @@ async fn conditional_create(
         // is a disclosure whichever verb carried it.
         Ok(fhir_sqlite_store::CondCreate::Existing(existing_id)) => {
             match store.get_versioned(rtype, &existing_id).await {
-                Ok(Some((mut body, v))) => {
-                    stamp_version(&mut body, v);
+                Ok(Some(got)) => {
+                    let (mut body, v) = (got.resource, got.version_id);
+                    stamp_version(&mut body, v, &got.last_updated);
                     let v = Some(v);
                     if let Err(r) = disclose(
                         store,
@@ -859,12 +981,17 @@ async fn conditional_create(
                 Err(e) => store_error_for(Some(rtype), e),
             }
         }
-        Ok(fhir_sqlite_store::CondCreate::Multiple) => outcome(
-            StatusCode::PRECONDITION_FAILED,
-            "error",
-            "multiple-matches",
-            "If-None-Exist matched more than one resource; the criteria are not selective enough",
-        ),
+        Ok(fhir_sqlite_store::CondCreate::Multiple) => {
+            multiple_matches(
+                store,
+                audit,
+                "conditional-create",
+                rtype,
+                "If-None-Exist matched more than one resource; the criteria are not selective \
+                 enough",
+            )
+            .await
+        }
         Err(e) => store_error_for(Some(rtype), e),
     }
 }
@@ -877,11 +1004,9 @@ fn created_response(
     resource: &serde_json::Value,
 ) -> AxumResponse {
     let mut stamped = resource.clone();
-    stamp_version(&mut stamped, out.version_id);
+    stamp_version(&mut stamped, out.version_id, &out.last_updated);
     let mut res = fhir_json(StatusCode::CREATED, &stamped, Some(out.version_id));
-    if let Ok(loc) = format!("/{version}/{rtype}/{}", out.id).parse() {
-        res.headers_mut().insert(header::LOCATION, loc);
-    }
+    insert_location(&mut res, version, rtype, &out.id, out.version_id);
     res
 }
 
@@ -939,7 +1064,7 @@ async fn update(
     };
     match store.put_audited(&resource, expected, &audit).await {
         Ok(out) => {
-            stamp_version(&mut resource, out.version_id);
+            stamp_version(&mut resource, out.version_id, &out.last_updated);
             let status = if out.created {
                 StatusCode::CREATED
             } else {
@@ -947,13 +1072,11 @@ async fn update(
             };
             let mut res = fhir_json(status, &resource, Some(out.version_id));
             if out.created {
-                if let Ok(loc) = format!("/{version}/{rtype}/{}", out.id).parse() {
-                    res.headers_mut().insert(header::LOCATION, loc);
-                }
+                insert_location(&mut res, &version, &rtype, &out.id, out.version_id);
             }
             res
         }
-        Err(e) => store_error_for(Some(&rtype), e),
+        Err(e) => refused_write(store, &audit, "update", &rtype, &id, e).await,
     }
 }
 
@@ -996,7 +1119,7 @@ async fn delete_(
         .await
     {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => store_error(e),
+        Err(e) => refused_write(store, &audit, "delete", &rtype, &id, e).await,
     }
 }
 
@@ -1046,13 +1169,17 @@ async fn conditional_delete(
         Ok(fhir_sqlite_store::CondDelete::NoMatch | fhir_sqlite_store::CondDelete::Deleted) => {
             StatusCode::NO_CONTENT.into_response()
         }
-        Ok(fhir_sqlite_store::CondDelete::Multiple) => outcome(
-            StatusCode::PRECONDITION_FAILED,
-            "error",
-            "multiple-matches",
-            "the delete criteria matched more than one resource; the criteria are not \
-             selective enough",
-        ),
+        Ok(fhir_sqlite_store::CondDelete::Multiple) => {
+            multiple_matches(
+                store,
+                &audit,
+                "conditional-delete",
+                &rtype,
+                "the delete criteria matched more than one resource; the criteria are not \
+                 selective enough",
+            )
+            .await
+        }
         Err(e) => store_error(e),
     }
 }
@@ -1381,12 +1508,18 @@ mod page_count_tests {
     #[test]
     fn stamp_version_store_error_and_uninitialised_version_of() {
         let mut scalar = serde_json::json!(42);
-        stamp_version(&mut scalar, 1);
+        stamp_version(&mut scalar, 1, "2026-12-04 10:00:00");
         assert_eq!(scalar, serde_json::json!(42));
 
         let mut bad_meta = serde_json::json!({"resourceType": "Patient", "meta": "oops"});
-        stamp_version(&mut bad_meta, 7);
+        stamp_version(&mut bad_meta, 7, "2026-12-04 10:00:00.5+02");
         assert_eq!(bad_meta["meta"]["versionId"], "7");
+        assert_eq!(bad_meta["meta"]["lastUpdated"], "2026-12-04T08:00:00.5Z");
+
+        // The client's own time is not passed off as the server's.
+        let mut theirs = serde_json::json!({"meta": {"lastUpdated": "1999-01-01T00:00:00Z"}});
+        stamp_version(&mut theirs, 1, "unreadable");
+        assert!(theirs["meta"].get("lastUpdated").is_none());
 
         assert_eq!(
             store_error(store::StoreFailure::Unsupported("u".into())).status(),
@@ -1539,6 +1672,9 @@ fn include_spec(
     Ok(((*src).to_string(), (*param).to_string(), target))
 }
 
+/// How many matches one `_revinclude` search asks about.
+const REVINCLUDE_BATCH: usize = 100;
+
 struct SearchParams {
     count: i64,
     offset: i64,
@@ -1627,11 +1763,13 @@ async fn resolve_includes(
         if match_ids.is_empty() || included.len() > cap {
             continue;
         }
-        for id in match_ids {
+        // One search per hundred matches, not one per match (P6.7).
+        for ids in match_ids.chunks(REVINCLUDE_BATCH) {
+            let any_of: Vec<String> = ids.iter().map(|id| format!("{rtype}/{id}")).collect();
             let hits = store
                 .search(
                     &src,
-                    &[(param.clone(), format!("{rtype}/{id}"))],
+                    &[(param.clone(), any_of.join(","))],
                     INCLUDE_CAP + 1,
                     0,
                 )
@@ -1676,32 +1814,38 @@ async fn fetch_bundle_entries<'a>(
     mode: &str,
     entries: &mut Vec<serde_json::Value>,
 ) -> Result<(), AxumResponse> {
-    for (t, id) in items {
-        match store.get_versioned(t, id).await {
-            Ok(Some((mut resource, v))) => {
-                stamp_version(&mut resource, v);
-                entries.push(serde_json::json!({
-                    "fullUrl": format!("/{version}/{t}/{id}"),
-                    "resource": resource,
-                    "search": { "mode": mode },
-                }));
-            }
-            // A vanished match is a concurrent-delete race; a dangling include
-            // reference (including an unmapped target type) is data, not a
-            // request error (SV2.16, SV2.7).
-            Ok(None) => tracing::debug!(rtype = %t, %id, mode, "bundle target did not resolve"),
-            Err(store::StoreFailure::Unsupported(_)) if mode == "include" => {
+    // An include can name a type this release does not map: that is data, not a
+    // request error (SV2.16, SV2.7).
+    let wanted: Vec<(String, String)> = items
+        .filter(|(t, id)| {
+            let mapped = mode != "include" || store.map().resources.contains_key(*t);
+            if !mapped {
                 tracing::debug!(rtype = %t, %id, mode, "include target type is not mapped");
             }
-            Err(e) => return Err(store_error(e)),
-        }
+            mapped
+        })
+        .map(|(t, id)| (t.to_string(), id.to_string()))
+        .collect();
+    let found = store.get_all(&wanted).await.map_err(store_error)?;
+    for ((t, id), got) in wanted.iter().zip(found) {
+        let Some(got) = got else {
+            // A vanished match is a concurrent-delete race; a dangling include
+            // reference is data.
+            tracing::debug!(rtype = %t, %id, mode, "bundle target did not resolve");
+            continue;
+        };
+        let mut resource = got.resource;
+        stamp_version(&mut resource, got.version_id, &got.last_updated);
+        entries.push(serde_json::json!({
+            "fullUrl": absolute(&format!("{version}/{t}/{id}")),
+            "resource": resource,
+            "search": { "mode": mode },
+        }));
     }
     Ok(())
 }
 
-/// Format one history row as a FHIR history Bundle entry, moving `entry.resource`
-/// without cloning.
-/// A stored history timestamp as an RFC 3339 instant in UTC (SV2.17).
+/// A stored timestamp as an RFC 3339 instant in UTC (SV2.17).
 ///
 /// The backends hand back their own text: SQLite stores UTC with no offset,
 /// PostgreSQL renders `2026-12-04 10:00:00.5+02`. Neither is a FHIR instant,
@@ -1714,6 +1858,8 @@ fn instant(stored: &str) -> Option<String> {
         .map(|at| at.to_string())
 }
 
+/// Format one history row as a FHIR history Bundle entry, moving
+/// `entry.resource` without cloning.
 fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_json::Value {
     // A stamp that cannot be read is passed on as stored, and reported, rather
     // than dropped from an audit trail or replaced.
@@ -1733,7 +1879,7 @@ fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_js
         _ => "PUT",
     };
     let mut entry = serde_json::json!({
-        "fullUrl": format!("/{version}/{rtype}/{id}"),
+        "fullUrl": absolute(&format!("{version}/{rtype}/{id}")),
         "request": { "method": method, "url": format!("{rtype}/{id}") },
         "response": {
             "status": if e.resource.is_some() { "200" } else { "204" },
@@ -1742,7 +1888,7 @@ fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_js
         },
     });
     if let (Some(mut r), Some(o)) = (e.resource, entry.as_object_mut()) {
-        stamp_version(&mut r, e.version_id);
+        stamp_version(&mut r, e.version_id, &e.last_updated);
         o.insert("resource".to_string(), r);
     }
     entry
@@ -2283,18 +2429,16 @@ fn check_accept(headers: &HeaderMap, is_ndjson: bool) -> Result<(), AxumResponse
     if accept_vals.is_empty() {
         return Ok(());
     }
-    let candidates: &[&str] = if is_ndjson {
-        &[
+    let (sent, aliases) = if is_ndjson {
+        (
             "application/fhir+ndjson",
-            "application/x-ndjson",
-            "application/ndjson",
-        ]
+            ["application/x-ndjson", "application/ndjson"],
+        )
     } else {
-        &[
+        (
             "application/fhir+json",
-            "application/json+fhir",
-            "application/json",
-        ]
+            ["application/json+fhir", "application/json"],
+        )
     };
 
     let mut ranges: Vec<(String, f32)> = Vec::new();
@@ -2363,39 +2507,25 @@ fn check_accept(headers: &HeaderMap, is_ndjson: bool) -> Result<(), AxumResponse
         ));
     }
 
-    for cand in candidates {
-        let mut best_spec: Option<u8> = None;
-        let mut best_q = 0.0_f32;
-        for (media, q) in &ranges {
-            let spec = if media == cand {
-                Some(2)
-            } else if media == "application/*" {
-                Some(1)
-            } else if media == "*/*" {
-                Some(0)
-            } else {
-                None
-            };
-            if let Some(s) = spec {
-                match best_spec {
-                    None => {
-                        best_spec = Some(s);
-                        best_q = *q;
-                    }
-                    Some(prev) if s > prev => {
-                        best_spec = Some(s);
-                        best_q = *q;
-                    }
-                    Some(prev) if s == prev && *q > best_q => {
-                        best_q = *q;
-                    }
-                    Some(_) => {}
-                }
-            }
-        }
-        if best_spec.is_some() && best_q > 0.0 {
-            return Ok(());
-        }
+    // What is sent is always `sent`; the other names are older spellings of it.
+    // They count only when a client names one, never through a wildcard: `*/*`
+    // must not bring back the type that `q=0` excludes.
+    let weight_of = |name: &str| {
+        ranges
+            .iter()
+            .filter(|(media, _)| media == name)
+            .map(|(_, q)| *q)
+            .reduce(f32::max)
+    };
+    let weight = weight_of(sent)
+        .or_else(|| weight_of("application/*"))
+        .or_else(|| weight_of("*/*"));
+    let excluded = weight_of(sent) == Some(0.0);
+    let named_otherwise = aliases
+        .iter()
+        .any(|name| weight_of(name).is_some_and(|q| q > 0.0));
+    if weight.is_some_and(|q| q > 0.0) || (named_otherwise && !excluded) {
+        return Ok(());
     }
 
     Err(outcome(
@@ -2749,6 +2879,18 @@ mod negotiation_tests {
             check_accept(&h, false).unwrap_err().status(),
             StatusCode::NOT_ACCEPTABLE
         );
+
+        // The type that is sent is the one that must be acceptable.
+        for (accept, ok) in [
+            ("application/fhir+json;q=0, */*", false),
+            ("application/fhir+json;q=0, application/json", false),
+            ("application/json, */*;q=0", true),
+            ("application/json;q=0, */*", true),
+        ] {
+            let mut h = HeaderMap::new();
+            h.insert(header::ACCEPT, HeaderValue::from_static(accept));
+            assert_eq!(check_accept(&h, false).is_ok(), ok, "{accept}");
+        }
 
         let mut h = HeaderMap::new();
         h.insert(

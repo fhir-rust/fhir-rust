@@ -52,6 +52,36 @@ pub fn disclosure_fail_open() -> Result<bool, String> {
     env_flag("FHIR_AXUM_DISCLOSURE_FAIL_OPEN")
 }
 
+/// `FHIR_AXUM_BASE_URL`: the URL clients reach this service at, for `Location`
+/// and `fullUrl` (`SV2.21a`). `None` when unset.
+///
+/// # Errors
+///
+/// When it is not an absolute `http` or `https` URL, or has a query, a
+/// fragment, or credentials.
+pub fn base_url() -> Result<Option<String>, String> {
+    env_opt("FHIR_AXUM_BASE_URL")?
+        .map(|url| service_base(&url))
+        .transpose()
+}
+
+fn service_base(url: &str) -> Result<String, String> {
+    let refused = || {
+        "FHIR_AXUM_BASE_URL must be an http or https URL without a query, a fragment or \
+         credentials"
+            .to_string()
+    };
+    let uri: axum::http::Uri = url.parse().map_err(|_| refused())?;
+    let host = uri.authority().ok_or_else(refused)?;
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || url.contains(['?', '#'])
+        || host.as_str().contains('@')
+    {
+        return Err(refused());
+    }
+    Ok(url.trim_end_matches('/').to_string())
+}
+
 /// `FHIR_AXUM_EXPORT_TTL_SECS`: whole seconds, default 3600 when unset. `0` is
 /// valid and means exports expire at once: a job is created but never readable.
 pub fn export_ttl_secs() -> Result<u64, String> {
@@ -126,6 +156,26 @@ fn ttl_secs(raw: Option<&str>) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_service_base_is_an_absolute_url_or_an_error() {
+        assert_eq!(
+            service_base("https://fhir.example.org/api/"),
+            Ok("https://fhir.example.org/api".to_string())
+        );
+        for bad in [
+            "",
+            "/api",
+            "fhir.example.org",
+            "ftp://fhir.example.org",
+            "https://fhir.example.org/?a=b",
+            "https://fhir.example.org/#a",
+            "https://user:secret@fhir.example.org",
+        ] {
+            let e = service_base(bad).expect_err(bad);
+            assert!(!e.contains("secret"), "{e}");
+        }
+    }
 
     #[test]
     fn ttl_absent_is_the_default() {

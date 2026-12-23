@@ -89,6 +89,7 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
         std::env::set_var("FHIR_AXUM_BACKEND", "postgresql");
         std::env::set_var("FHIR_AXUM_PG_DSN", &dsn);
         std::env::set_var("FHIR_AXUM_ASSETS", assets.to_str().expect("utf-8"));
+        std::env::set_var("FHIR_AXUM_EXPORT_DIR", assets.join("exports"));
     }
 
     request(|request, _ctx| async move {

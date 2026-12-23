@@ -64,7 +64,8 @@ terminates a request, so it is the only one that can turn a credential into an
 - **SV3.12** *(added 2026-12-08)* Every interaction that discloses stored
   clinical data or resource existence/version status — `read` (including
   `304`, `404` and `410`), `vread`, conditional create returning an existing
-  match, `search`, instance/type/system `_history`, and Bulk Data
+  match, a write refused with `412` because of what is stored, `search`,
+  instance/type/system `_history`, and Bulk Data
   `$export-file` fetches — MUST append an access record via the store's
   `log_access` before returning the response (`PR12.5`). By default, if
   `log_access` fails, the server MUST fail closed with `503` and an

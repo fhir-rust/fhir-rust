@@ -57,6 +57,54 @@ async fn a_map_that_does_not_fit_stops_the_start() {
 
     let matching = root.join("matching");
     write_asset(&matching, "r5", &installed);
+
+    // L13: an upgrade that stopped half way hides resources from search.
+    let schema = rusqlite::Connection::open(root.join("fhir-r5.sqlite")).expect("schema file");
+    schema
+        .execute(
+            "INSERT INTO fhir_sqlite_meta (key, value) VALUES ('backfill_pending', '1')",
+            [],
+        )
+        .expect("pending");
+    let err = mount(&db, &matching).await.expect_err("unfinished upgrade");
+    assert!(err.contains("run `upgrade`"), "{err}");
+    schema
+        .execute(
+            "DELETE FROM fhir_sqlite_meta WHERE key = 'backfill_pending'",
+            [],
+        )
+        .expect("finished");
+
+    // M3.16b: an unusable key is refused, not ignored, and not shown.
+    std::env::set_var("FHIR_SQLITE_CHAIN_KEY", "not-a-usable-key");
+    let err = mount(&db, &matching).await.expect_err("unusable key");
+    assert!(!err.contains("not-a-usable-key"), "{err}");
+    std::env::set_var("FHIR_SQLITE_CHAIN_KEY", "11".repeat(32));
+    std::env::set_var("FHIR_SQLITE_CHAIN_KEY_ID", "mounted");
+
     assert_eq!(mount(&db, &matching).await.expect("mounts"), ["r5"]);
+
+    // The key in the environment signs what the server writes.
+    let store = fhir_axum::store::versions()
+        .and_then(|v| v.get("r5"))
+        .expect("mounted");
+    assert_eq!(store.chain_key_id().as_deref(), Some("mounted"));
+    store
+        .put_audited(
+            &serde_json::json!({"resourceType": "Patient", "id": "signed"}),
+            None,
+            &fhir_sqlite_store::Audit::default(),
+        )
+        .await
+        .expect("put");
+    let tag: String = schema
+        .query_row(
+            "SELECT row_mac FROM patient_history WHERE id = 'signed'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("a signed row");
+    assert!(tag.starts_with("mounted:"), "{tag}");
+    drop(schema);
     let _ = std::fs::remove_dir_all(&root);
 }

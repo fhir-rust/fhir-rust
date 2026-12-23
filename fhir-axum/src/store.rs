@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use fhir_sqlite_map::model::RelMap;
 use fhir_sqlite_store::sqlite::SqliteStore;
 use fhir_sqlite_store::{
-    AccessRecord, Audit, CondCreate, CondDelete, HistEntry, PutOutcome, ResourceStatus,
+    AccessRecord, Audit, CondCreate, CondDelete, Got, HistEntry, PutOutcome, ResourceStatus,
     SearchOutcome,
 };
 use serde_json::Value;
@@ -87,6 +87,8 @@ impl From<fhir_sqlite_store::StoreError> for StoreFailure {
             E::Unsupported(m) => Self::Unsupported(m),
             E::Conflict { expected, found } => Self::Conflict { expected, found },
             E::Shred(fhir_sqlite_map::ShredError::At { path, msg }) => Self::Invalid { path, msg },
+            // Another handle held the file past `busy_timeout` (SV2.4).
+            E::Busy(m) => Self::Unavailable(m),
             other => Self::Other(other.to_string()),
         }
     }
@@ -102,9 +104,26 @@ impl From<fhir_postgresql_store::StoreError> for StoreFailure {
                 Self::Invalid { path, msg }
             }
             E::Pool(p) => Self::Unavailable(p.to_string()),
+            E::Pg(e) if postgres_is_away(&e) => Self::Unavailable(e.to_string()),
             other => Self::Other(other.to_string()),
         }
     }
+}
+
+/// How long a request waits for another process's write to end: less than the
+/// request timeout (SV4.2), so that the answer is `503` and not `408`.
+const SQLITE_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether the server is gone, closing, or refusing for load (SV2.4): the same
+/// request can succeed later. A query ended by `statement_timeout` (57014) is
+/// not here, because it would take as long again.
+fn postgres_is_away(e: &tokio_postgres::Error) -> bool {
+    e.is_closed()
+        || e.code().is_some_and(|code| {
+            let code = code.code();
+            // 08: connection; 53: insufficient resources; 57P: shutting down.
+            code.starts_with("08") || code.starts_with("53") || code.starts_with("57P")
+        })
 }
 
 /// One mounted store, whatever engine backs it.
@@ -147,19 +166,44 @@ impl AnyStore {
     /// disagree (an older body under a newer ETag).
     ///
     /// Both backends read the two in one snapshot.
-    pub async fn get_versioned(
+    pub async fn get_versioned(&self, rtype: &str, id: &str) -> Result<Option<Got>, StoreFailure> {
+        match self {
+            Self::Sqlite(s) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
+            Self::Postgres(s, _) => s.get(rtype, id).await.map_err(StoreFailure::from),
+        }
+    }
+
+    /// Several current resources with their versions, in the order asked for
+    /// and `None` where there is none: one read of each table per type, in one
+    /// snapshot (P6.7).
+    pub async fn get_all(
         &self,
-        rtype: &str,
-        id: &str,
-    ) -> Result<Option<(Value, i64)>, StoreFailure> {
-        let got = match self {
-            Self::Sqlite(s) => s
-                .get_versioned(rtype, id)
-                .await
-                .map_err(StoreFailure::from)?,
-            Self::Postgres(s, _) => s.get(rtype, id).await.map_err(StoreFailure::from)?,
-        };
-        Ok(got.map(|g| (g.resource, g.version_id)))
+        items: &[(String, String)],
+    ) -> Result<Vec<Option<Got>>, StoreFailure> {
+        forward!(self, get_all(items))
+    }
+
+    /// Whether string searches can be trusted (L13).
+    pub async fn search_ready(&self) -> Result<(), StoreFailure> {
+        forward!(self, search_ready())
+    }
+
+    /// The id of the key that signs history, or `None` when it is unsigned.
+    #[must_use]
+    pub fn chain_key_id(&self) -> Option<String> {
+        match self {
+            Self::Sqlite(s) => s.chain_key_id(),
+            Self::Postgres(s, _) => s.chain_key_id().map(str::to_string),
+        }
+    }
+
+    /// Log a witness over the audit chain heads (M3.16c). It does not verify
+    /// history, which would hold up the start of a large database.
+    pub async fn emit_witness(&self, reason: &str) {
+        match self {
+            Self::Sqlite(s) => s.emit_witness(reason).await,
+            Self::Postgres(s, _) => s.emit_checkpoint(reason).await,
+        }
     }
 
     pub async fn vread(
@@ -419,7 +463,15 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                 let map = RelMap::from_gz_bytes(&bytes)
                     .map_err(|e| format!("{}: {e}", asset.display()))?;
                 check_release(&map, version, &asset)?;
+                // The PostgreSQL store reads its own; this one is given them.
+                // A key that cannot be used stops the boot (M3.16b).
+                let keys = fhir_sqlite_store::chain::KeyRing::from_env("FHIR_SQLITE")?;
                 let store = SqliteStore::open(db_path, Arc::new(map))
+                    .await
+                    .map_err(|e| format!("opening {db_path}: {e}"))?
+                    .with_chain_keys(keys);
+                store
+                    .set_busy_timeout(SQLITE_BUSY_WAIT)
                     .await
                     .map_err(|e| format!("opening {db_path}: {e}"))?;
                 AnyStore::Sqlite(Arc::new(store))
@@ -468,6 +520,19 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                     None => tracing::warn!(
                         version,
                         "the installed schema records no map, so it cannot be checked"
+                    ),
+                }
+                // L13: a stopped upgrade, or an older fold, hides rows from search.
+                store
+                    .search_ready()
+                    .await
+                    .map_err(|e| format!("{version}: {e}"))?;
+                match store.chain_key_id() {
+                    Some(key_id) => tracing::info!(version, %key_id, "history is signed"),
+                    None => tracing::warn!(
+                        version,
+                        "no chain key is set: history is unsigned, so whoever can write the \
+                         database can rewrite it unnoticed (M3.16b)"
                     ),
                 }
                 inner.insert(version.to_string(), store);

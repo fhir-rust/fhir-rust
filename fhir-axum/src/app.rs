@@ -102,6 +102,22 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
         );
     }
     crate::controllers::fhir::set_disclosure_fail_open(fail_open);
+    let server = &ctx.config.server;
+    let base = match crate::config::base_url().map_err(Error::Message)? {
+        Some(base) => base,
+        None => {
+            let base = format!("http://{}:{}", server.binding, server.port);
+            if acknowledged {
+                tracing::warn!(
+                    %base,
+                    "FHIR_AXUM_BASE_URL is not set, so Location and fullUrl name this listener \
+                     and not the proxy in front of it"
+                );
+            }
+            base
+        }
+    };
+    crate::controllers::fhir::set_base_url(base);
 
     // Establish how principals are proven, before anything can be written.
     //
@@ -140,7 +156,13 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
             %backend, assets = %assets,
             "no installed FHIR schemas found; serving metadata only"
         ),
-        Ok(v) => tracing::info!(%backend, versions = ?v.mounted(), "FHIR stores mounted"),
+        Ok(v) => {
+            tracing::info!(%backend, versions = ?v.mounted(), "FHIR stores mounted");
+            // M3.16c: one witness per version before any write is accepted.
+            for (_, store) in v.iter() {
+                store.emit_witness("startup").await;
+            }
+        }
         Err(e) => return Err(Error::Message(format!("opening FHIR store: {e}"))),
     }
 
@@ -342,13 +364,17 @@ pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Resu
                 // redirect a trailing slash, ahead of the credential check.
                 .fallback(|| async { StatusCode::NOT_FOUND })
                 // Shed excess concurrent requests before routing or storage (SV4.2).
-                .layer(axum::middleware::from_fn_with_state(gate, shed_overload))
-                // Time every request into the admin plane's histogram (SV4.3).
-                .layer(axum::middleware::from_fn(crate::admin::record)))
+                .layer(axum::middleware::from_fn_with_state(gate, shed_overload)))
         })
         // Outside `axa`'s own middleware, whose refusals are among those it
         // rewrites (SV2.6).
-        .map(|router| router.layer(axum::middleware::from_fn(fhir_errors)))
+        .map(|router| {
+            router
+                .layer(axum::middleware::from_fn(fhir_errors))
+                // Outermost, so that a request ended by the timeout is counted
+                // as the client saw it (SV4.3).
+                .layer(axum::middleware::from_fn(crate::admin::record))
+        })
 }
 
 /// A prepared context and its router, as `start` builds them, without listening.

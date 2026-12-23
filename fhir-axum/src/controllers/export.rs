@@ -449,8 +449,9 @@ async fn run_export(
                     return;
                 }
                 match store.get_versioned(rtype, rid).await {
-                    Ok(Some((mut resource, version_id))) => {
-                        stamp_version(&mut resource, version_id);
+                    Ok(Some(got)) => {
+                        let mut resource = got.resource;
+                        stamp_version(&mut resource, got.version_id, &got.last_updated);
                         let f = match &mut file {
                             Some(f) => f,
                             None => match create_private_file(&dir.join(format!("{rtype}.ndjson")))

@@ -451,7 +451,10 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
-    assert_eq!(hdrs.get(header::LOCATION).unwrap(), "/r5/Patient/p-upsert");
+    assert_eq!(
+        hdrs.get(header::LOCATION).unwrap(),
+        "http://127.0.0.1:5150/r5/Patient/p-upsert/_history/1"
+    );
 
     // Stale If-Match -> 412 Conflict.
     let (st, _, _) = call(

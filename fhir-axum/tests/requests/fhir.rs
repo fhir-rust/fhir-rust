@@ -273,7 +273,7 @@ async fn create_read_update_delete_round_trip() {
             .to_str()
             .expect("utf-8")
             .to_string();
-        let id = location.rsplit('/').next().expect("id").to_string();
+        let id = location.rsplit('/').nth(2).expect("id").to_string();
         assert!(!id.is_empty());
 
         // Read. The decimal must survive the whole path — HTTP in, shredded
@@ -1159,6 +1159,20 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
             .await;
         assert_eq!(del.status_code(), 204);
 
+        for id in ["undisclosed-twin-1", "undisclosed-twin-2"] {
+            let twin = request
+                .put(&format!("/r5/Patient/{id}"))
+                .add_header("authorization", &auth)
+                .json(&serde_json::json!({
+                    "resourceType": "Patient",
+                    "id": id,
+                    "name": [{"family": "Undisclosedtwin"}]
+                }))
+                .content_type(FHIR_JSON)
+                .await;
+            assert!(twin.status_code().is_success(), "{}", twin.text());
+        }
+
         let kick = request
             .get("/r5/$export?_type=Patient")
             .add_header("authorization", &auth)
@@ -1245,6 +1259,41 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
             cond_create.status_code(),
             &cond_create.text(),
         );
+
+        // A `412` says that something is stored, so it is a disclosure too.
+        let stale = "W/\"99\"";
+        let refused = [
+            (
+                "update of another version",
+                request
+                    .put("/r5/Patient/undisclosed-1")
+                    .add_header("if-match", stale)
+                    .text(r#"{"resourceType":"Patient","id":"undisclosed-1"}"#)
+                    .content_type(FHIR_JSON),
+            ),
+            (
+                "delete of another version",
+                request
+                    .delete("/r5/Patient/undisclosed-1")
+                    .add_header("if-match", stale),
+            ),
+            (
+                "conditional create matching two",
+                request
+                    .post("/r5/Patient")
+                    .add_header("if-none-exist", "family=Undisclosedtwin")
+                    .text(r#"{"resourceType":"Patient"}"#)
+                    .content_type(FHIR_JSON),
+            ),
+            (
+                "conditional delete matching two",
+                request.delete("/r5/Patient?family=Undisclosedtwin"),
+            ),
+        ];
+        for (label, req) in refused {
+            let res = req.add_header("authorization", &auth).await;
+            assert_503(label, res.status_code(), &res.text());
+        }
 
         // Opt-out (`FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`) serves despite the
         // failed log, then flipping back to false fails closed again.
@@ -1631,7 +1680,7 @@ async fn conditional_create_serves_all_four_outcomes() {
             .to_str()
             .expect("utf-8")
             .rsplit('/')
-            .next()
+            .nth(2)
             .expect("id")
             .to_string();
 
@@ -1779,7 +1828,7 @@ async fn conditional_delete_serves_all_outcomes() {
             .to_str()
             .expect("utf-8")
             .rsplit('/')
-            .next()
+            .nth(2)
             .expect("id")
             .to_string();
         let res = request
