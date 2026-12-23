@@ -21,7 +21,7 @@ of it.
 | Does it hold PHI? | In the database *you* run, in tables *you* created — and, if you run [`fhir-axum`](fhir-axum/) and use Bulk Data `$export`, in NDJSON files on its disk (see below). The libraries hold data in memory for the duration of a call. |
 | Does it write PHI to logs? | **Not at default level** — `O10.2`, and `T11.7` tests it. |
 | Does it record who accessed a record? | **Yes**, deliberately — and that record contains identifiers. See below. |
-| Can I erase a patient? | **One resource at a time.** `purge` (`M3.18`, mapped to GDPR Art. 17) removes one resource type + id — its live row and its history — and leaves a tombstone saying who erased it, when and why. It does not follow references: the patient's Observations, Encounters and so on are separate resources you must find and purge yourself. Access-log rows naming the id, backups, replicas, WAL archives and `$export` files are untouched. Deciding what a patient's record *is*, consent, and patient-context access (e.g. SMART scopes) belong to your deployment. See [Erasure](#erasure-what-purge-does-and-does-not-reach). |
+| Can I erase a patient? | **One resource at a time.** `purge` (`M3.18`, mapped to GDPR Art. 17) removes one resource type + id — its live row and its history — and leaves a tombstone saying who erased it, when and why. It does not follow references: the patient's Observations, Encounters and so on are separate resources you must find and purge yourself. Access-log rows naming the id, backups, replicas, WAL archives and `$export` files are untouched, and erased bytes can stay on disk for a time. Deciding what a patient's record *is*, consent, and patient-context access (e.g. SMART scopes) belong to your deployment. See [Erasure](#erasure-what-purge-does-and-does-not-reach). |
 | Is the database connection encrypted? | **Verifying by default on PostgreSQL, MySQL, MariaDB, and SQL Server** — `O10.7` satisfied on all four (SQL Server since **F-67** closed 2026-08-29). SQLite has no connection; Oracle's transport security is undecided (`M14.22`). |
 | Is it a medical device? | **No**, and it cannot make your deployment compliant. See "What this is not". |
 | Who do I contact? | [`SECURITY.md`](SECURITY.md) for anything sensitive; [`MAINTAINERS.md`](MAINTAINERS.md) otherwise. |
@@ -72,6 +72,12 @@ resource:
   their retention is yours (see above).
 - **Not copies.** Backups, replicas, WAL or binary-log archives, and
   `$export` files still hold the data until they age out or you remove it.
+- **Not always the bytes on disk.** A database marks deleted rows as free space
+  and overwrites them later. SQLite overwrites them during the purge
+  (`fhir-sqlite M14.36`), but a file written by an earlier release needs one
+  `VACUUM`. PostgreSQL keeps them until `VACUUM` and page reuse; MySQL, MariaDB,
+  SQL Server and Oracle keep them in free pages, undo and logs until those are
+  reused. Encrypt the storage, and destroy the key when you retire it.
 - **Not policy.** Consent, legal holds, and patient-context access control
   (who may read *this* patient, e.g. SMART scopes) are outside these
   libraries; `fhir-axum` authenticates callers but does not authorize them

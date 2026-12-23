@@ -289,6 +289,11 @@ schema per FHIR® version.
   `DROP TRIGGER` is emitted, and a `DROP`-then-`CREATE` pair MUST NOT be used:
   it leaves a window in which history is unguarded.
 
+- **M14.19b** *(added 2026-12-23)* `TRUNCATE TABLE` fires no trigger on SQL
+  Server. It needs `ALTER` on the table, so the application's login MUST NOT
+  hold `ALTER` on the schema; install and upgrade with a separate login. From
+  the engine's documentation; no test here covers it.
+
 - **M14.20** `UPDATE` MUST never be permitted. There is no legitimate reason to
   rewrite a history row in place.
 

@@ -379,6 +379,11 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   conditioned on M14.25's session variable. plpgsql, `TG_OP`, and
   `current_setting` have no equivalents; note that MariaDB needs one trigger per
   event per table, so the emitted trigger count doubles.
+- **M14.26a** *(added 2026-12-23)* `TRUNCATE TABLE` fires no trigger on MariaDB
+  and no guard can refuse it. It needs the `DROP` privilege, so the
+  application's account MUST NOT hold `DROP` on the schema; install and upgrade
+  with a separate account. `REPLACE` fires the `DELETE` trigger and is refused.
+  From the engine's documentation; no test here covers either statement.
 
 ## Driver and query construction
 

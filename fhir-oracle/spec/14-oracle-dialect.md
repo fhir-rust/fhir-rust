@@ -265,6 +265,10 @@ RFC 2119 keywords.
 
 - **M14.16** Append-only triggers (`M3.17`) MUST raise
   `RAISE_APPLICATION_ERROR(-20001, …)` naming `M3.17`.
+- **M14.16b** *(added 2026-12-23)* `TRUNCATE TABLE` is DDL on Oracle and fires no
+  `DELETE` trigger. The owner of the table can always run it, so an application
+  SHOULD connect as another user with only the grants it needs. From the
+  engine's documentation; no test here covers it.
 
 - **M14.17** The erasure escape (`M3.18`) has **no session-variable
   equivalent**. PostgreSQL uses `SET LOCAL`, SQL Server uses `SESSION_CONTEXT`,

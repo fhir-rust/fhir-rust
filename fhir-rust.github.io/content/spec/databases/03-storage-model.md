@@ -371,6 +371,10 @@ is engine-independent by construction.
   deployment applies to the application role. Escaping this is then a deliberate
   DBA act, never an application bug.
 
+  The guard MUST also refuse statements that replace or empty rows without
+  firing those triggers (`INSERT OR REPLACE`, `TRUNCATE`), where the engine
+  lets a trigger do so. *Added 2026-12-23.*
+
   Where an engine cannot express the trigger, the port MUST say so in its annex
   and MUST NOT let the grant documentation stand in for the missing control —
   a revocable grant and an in-database guard fail differently, and the whole
