@@ -177,6 +177,52 @@ impl<R: Release> From<reqwest::Error> for ReleaseClientError<R> {
     }
 }
 
+/// What a server answered to a write it carried out.
+///
+/// A server may answer without the resource, even though the client asks for it
+/// (`Prefer: return=representation`). The write has still succeeded, and
+/// sending it again could create a second resource (spec R13.7c).
+#[non_exhaustive]
+pub struct WriteResponse<R: Release> {
+    /// HTTP status code: 201 if the resource was created.
+    pub status: u16,
+    /// The `Location` header: the URL of the resource, often with its version.
+    /// The server wrote it, and it need not be on the base URL's origin.
+    pub location: Option<String>,
+    /// The `ETag` header, for a later `update_if_match`.
+    pub etag: Option<String>,
+    /// The server's copy, or `None` if the body was empty.
+    pub resource: Option<R::Resource>,
+}
+
+// Neither the resource nor its URL is printed (spec R13.10).
+impl<R: Release> std::fmt::Debug for WriteResponse<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WriteResponse")
+            .field("status", &self.status)
+            .field("has_location", &self.location.is_some())
+            .field("etag", &self.etag)
+            .field("has_resource", &self.resource.is_some())
+            .finish()
+    }
+}
+
+impl<R: Release> WriteResponse<R> {
+    /// The server's copy, for the methods that return only that.
+    fn into_resource(self) -> Result<R::Resource, ReleaseClientError<R>> {
+        let Self {
+            status, location, ..
+        } = self;
+        self.resource.ok_or_else(|| ReleaseClientError::Status {
+            status,
+            body: format!(
+                "the write succeeded, but the response has no body; do not repeat it. Location: {}",
+                location.as_deref().unwrap_or("not given")
+            ),
+        })
+    }
+}
+
 /// An async FHIR REST client for a single service base URL, speaking release `R`.
 ///
 /// Most code wants the release-specific alias — [`Client`] for R5, or
@@ -481,10 +527,7 @@ impl<R: Release> ReleaseClient<R> {
     ) -> Result<T, ReleaseClientError<R>> {
         let status = resp.status().as_u16();
         let bytes = self.body_capped_bytes(resp).await?;
-        ::serde_json::from_slice(&bytes).map_err(|e| ReleaseClientError::Status {
-            status,
-            body: format!("malformed FHIR JSON: {e}"),
-        })
+        parse_json(status, &bytes)
     }
 
     /// `GET [base]/[type]/[id]` — read the current version of a resource.
@@ -508,11 +551,7 @@ impl<R: Release> ReleaseClient<R> {
     ) -> Result<(R::Resource, Option<String>), ReleaseClientError<R>> {
         let url = self.url(&[resource_type, id])?;
         let resp = self.send(self.http.get(url)).await?;
-        let etag = resp
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
+        let etag = header_text(&resp, &reqwest::header::ETAG);
         Ok((self.json(resp).await?, etag))
     }
 
@@ -542,19 +581,60 @@ impl<R: Release> ReleaseClient<R> {
         })?;
         Ok(req
             .header(reqwest::header::CONTENT_TYPE, R::json_media_type())
+            .header("Prefer", "return=representation")
             .body(bytes))
     }
 
+    /// Send a write and read the answer, which may have no body.
+    async fn write(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
+        let resp = self.send(req).await?;
+        let status = resp.status().as_u16();
+        let location = header_text(&resp, &reqwest::header::LOCATION);
+        let etag = header_text(&resp, &reqwest::header::ETAG);
+        let bytes = self.body_capped_bytes(resp).await?;
+        let resource = if bytes.trim_ascii().is_empty() {
+            None
+        } else {
+            Some(parse_json(status, &bytes)?)
+        };
+        Ok(WriteResponse {
+            status,
+            location,
+            etag,
+            resource,
+        })
+    }
+
     /// `POST [base]/[type]` — create a resource; returns the server's copy.
+    ///
+    /// If the server creates it but sends no copy, this is an
+    /// [`Status`](ReleaseClientError::Status) error with a 2xx `status`:
+    /// nothing failed, and calling this again would create a duplicate. Use
+    /// [`create_with_response`](Self::create_with_response) to get the
+    /// `Location` instead.
     pub async fn create<T: Serialize>(
         &self,
         resource_type: &str,
         resource: &T,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
+        self.create_with_response(resource_type, resource)
+            .await?
+            .into_resource()
+    }
+
+    /// `create`, also returning the status, `Location` and `ETag`, and
+    /// succeeding when the server sends no copy (spec R13.7c).
+    pub async fn create_with_response<T: Serialize>(
+        &self,
+        resource_type: &str,
+        resource: &T,
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
         let req = self.json_write_request(self.http.post(url), resource_type, resource)?;
-        let resp = self.send(req).await?;
-        self.json(resp).await
+        self.write(req).await
     }
 
     /// `POST [base]/[type]` with `If-None-Exist` — create only if the search
@@ -563,34 +643,65 @@ impl<R: Release> ReleaseClient<R> {
     /// The server answers 201 with the new resource, or 200 with the existing
     /// one. This is how a client avoids creating a duplicate patient when a
     /// previous attempt's response was lost (spec R13.7).
+    ///
+    /// An answer without a copy is an error, as for [`create`](Self::create).
     pub async fn create_conditional<T: Serialize>(
         &self,
         resource_type: &str,
         resource: &T,
         if_none_exist: &str,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
+        self.create_conditional_with_response(resource_type, resource, if_none_exist)
+            .await?
+            .into_resource()
+    }
+
+    /// `create_conditional`, returning what
+    /// [`create_with_response`](Self::create_with_response) does.
+    pub async fn create_conditional_with_response<T: Serialize>(
+        &self,
+        resource_type: &str,
+        resource: &T,
+        if_none_exist: &str,
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
         let url = self.url(&[resource_type])?;
         let req = self.json_write_request(
             self.http.post(url).header("If-None-Exist", if_none_exist),
             resource_type,
             resource,
         )?;
-        let resp = self.send(req).await?;
-        self.json(resp).await
+        self.write(req).await
     }
 
     /// `PUT [base]/[type]/[id]` — update (or create) a resource at a known id.
+    ///
+    /// An answer without a copy is an error, as for [`create`](Self::create).
     pub async fn update<T: Serialize>(
         &self,
         resource_type: &str,
         id: &str,
         resource: &T,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
+        self.update_with_response(resource_type, id, resource)
+            .await?
+            .into_resource()
+    }
+
+    /// `update`, returning what
+    /// [`create_with_response`](Self::create_with_response) does.
+    pub async fn update_with_response<T: Serialize>(
+        &self,
+        resource_type: &str,
+        id: &str,
+        resource: &T,
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
         self.put(resource_type, id, resource, None).await
     }
 
     /// `update`, but only if the server's current version still matches
     /// `etag` — otherwise the server answers 412 and nothing is overwritten.
+    ///
+    /// An answer without a copy is an error, as for [`create`](Self::create).
     pub async fn update_if_match<T: Serialize>(
         &self,
         resource_type: &str,
@@ -598,6 +709,20 @@ impl<R: Release> ReleaseClient<R> {
         resource: &T,
         etag: &str,
     ) -> Result<R::Resource, ReleaseClientError<R>> {
+        self.update_if_match_with_response(resource_type, id, resource, etag)
+            .await?
+            .into_resource()
+    }
+
+    /// `update_if_match`, returning what
+    /// [`create_with_response`](Self::create_with_response) does.
+    pub async fn update_if_match_with_response<T: Serialize>(
+        &self,
+        resource_type: &str,
+        id: &str,
+        resource: &T,
+        etag: &str,
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
         self.put(resource_type, id, resource, Some(etag)).await
     }
 
@@ -607,14 +732,13 @@ impl<R: Release> ReleaseClient<R> {
         id: &str,
         resource: &T,
         etag: Option<&str>,
-    ) -> Result<R::Resource, ReleaseClientError<R>> {
+    ) -> Result<WriteResponse<R>, ReleaseClientError<R>> {
         let url = self.url(&[resource_type, id])?;
         let mut req = self.json_write_request(self.http.put(url), resource_type, resource)?;
         if let Some(etag) = etag {
             req = req.header(reqwest::header::IF_MATCH, etag);
         }
-        let resp = self.send(req).await?;
-        self.json(resp).await
+        self.write(req).await
     }
 
     /// `DELETE [base]/[type]/[id]`.
@@ -740,6 +864,22 @@ impl<R: Release> ReleaseClient<R> {
         let resp = self.send(self.http.get(url)).await?;
         self.json(resp).await
     }
+}
+
+fn parse_json<T: ::serde::de::DeserializeOwned, R: Release>(
+    status: u16,
+    bytes: &[u8],
+) -> Result<T, ReleaseClientError<R>> {
+    ::serde_json::from_slice(bytes).map_err(|e| ReleaseClientError::Status {
+        status,
+        body: format!("malformed FHIR JSON: {e}"),
+    })
+}
+
+/// A response header, if it is present and is text.
+fn header_text(resp: &reqwest::Response, name: &reqwest::header::HeaderName) -> Option<String> {
+    let value = resp.headers().get(name)?;
+    value.to_str().ok().map(str::to_string)
 }
 
 /// The JSON to send for a write of `resource` as a `resource_type`.

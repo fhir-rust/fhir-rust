@@ -455,9 +455,12 @@ impl Ctx<'_> {
             // a primitive: the value cannot cross as it stands. If the target
             // is no longer a primitive, drop any `_field` sibling too so an
             // orphaned primitive extension is not emitted on a complex element.
-            if let (Some(s), Some(t)) = (src_type, tgt_type)
-                && meta::json_kind(s) != meta::json_kind(t)
-            {
+            let src_kind = src_meta.and_then(|m| m.json_kind(base));
+            let tgt_kind = tgt_meta.json_kind(base);
+            if src_kind.is_some() && tgt_kind.is_some() && src_kind != tgt_kind {
+                // An element with no type code reuses a backbone.
+                let s = src_type.unwrap_or("BackboneElement");
+                let t = tgt_type.unwrap_or("BackboneElement");
                 if !sibling || !obj.contains_key(base) {
                     self.losses.push(Loss {
                         path: here,

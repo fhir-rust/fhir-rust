@@ -369,6 +369,7 @@ async fn typed_writes_send_resource_type() {
             .and(path(at))
             .and(header("accept", "application/fhir+json"))
             .and(header("content-type", "application/fhir+json"))
+            .and(header("prefer", "return=representation"))
             .and(body_json(sent.clone()))
             .respond_with(reply())
             .expect(times)
@@ -419,4 +420,97 @@ async fn a_write_whose_body_contradicts_the_type_sends_nothing() {
         }
     }
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// Audit F-202 (spec R13.7c): a server may answer a write without a body. It
+/// has succeeded all the same, and the `Location` is how to find the resource.
+#[tokio::test]
+async fn a_write_answered_without_a_body_keeps_its_location_and_etag() {
+    let server = MockServer::start().await;
+    let at = "https://fhir.example/Patient/abc/_history/1";
+    for (verb, on, status, body) in [
+        ("POST", "/Patient", 201, ""),
+        ("PUT", "/Patient/abc", 200, " \r\n"),
+        ("PUT", "/Patient/none", 204, ""),
+    ] {
+        let mut answer = ResponseTemplate::new(status).set_body_string(body);
+        if status != 204 {
+            answer = answer
+                .insert_header("location", at)
+                .insert_header("etag", "W/\"1\"");
+        }
+        Mock::given(method(verb))
+            .and(path(on))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+    }
+    let client = Client::new(server.uri());
+    let patient = Patient::default();
+    for (status, response) in [
+        (201, client.create_with_response("Patient", &patient).await),
+        (
+            201,
+            client
+                .create_conditional_with_response("Patient", &patient, "identifier=x")
+                .await,
+        ),
+        (
+            200,
+            client
+                .update_with_response("Patient", "abc", &patient)
+                .await,
+        ),
+        (
+            200,
+            client
+                .update_if_match_with_response("Patient", "abc", &patient, "W/\"0\"")
+                .await,
+        ),
+    ] {
+        let response = response.expect("the write succeeded");
+        assert_eq!(response.status, status);
+        assert_eq!(response.location.as_deref(), Some(at));
+        assert_eq!(response.etag.as_deref(), Some("W/\"1\""));
+        assert!(response.resource.is_none());
+        assert!(!format!("{response:?}").contains("abc"), "{response:?}");
+    }
+    let bare = client.update_with_response("Patient", "none", &patient);
+    let bare = bare.await.expect("the write succeeded");
+    assert_eq!((bare.status, bare.location, bare.etag), (204, None, None));
+
+    // The methods that return only the resource have none to return. Their
+    // error carries the 2xx status and the location.
+    match client.create("Patient", &patient).await {
+        Err(ClientError::Status { status: 201, body }) => {
+            assert!(body.contains("succeeded") && body.contains(at), "{body}");
+        }
+        other => panic!("expected the status, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_write_answered_with_the_resource_returns_it_with_its_headers() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/Patient"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .insert_header("location", "Patient/abc/_history/1")
+                .insert_header("etag", "W/\"1\"")
+                .set_body_json(::serde_json::json!({"resourceType": "Patient", "id": "abc"})),
+        )
+        .mount(&server)
+        .await;
+    let response = Client::new(server.uri())
+        .create_with_response("Patient", &Patient::default())
+        .await
+        .unwrap();
+    assert_eq!(response.status, 201);
+    assert_eq!(response.location.as_deref(), Some("Patient/abc/_history/1"));
+    assert_eq!(response.etag.as_deref(), Some("W/\"1\""));
+    match response.resource {
+        Some(Resource::Patient(p)) => assert_eq!(p.id.unwrap().0, "abc"),
+        other => panic!("expected the patient, got {other:?}"),
+    }
 }

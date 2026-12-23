@@ -16,6 +16,8 @@ mod coded_r5;
 mod content_reference;
 #[path = "main/convert_releases.rs"]
 mod convert_releases;
+#[path = "main/convert_type_changes.rs"]
+mod convert_type_changes;
 #[path = "main/facade_features.rs"]
 mod facade_features;
 #[path = "main/invariants_corpus.rs"]
@@ -55,5 +57,7 @@ mod xml_depth;
 mod xml_element_order;
 #[path = "main/xml_elements.rs"]
 mod xml_elements;
+#[path = "main/xml_narratives.rs"]
+mod xml_narratives;
 #[path = "main/xml_resource_type.rs"]
 mod xml_resource_type;

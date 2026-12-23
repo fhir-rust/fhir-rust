@@ -1,0 +1,1 @@
+<Patient xmlns="http://hl7.org/fhir" xmlns:h="http://www.w3.org/1999/xhtml"><text><status value="generated"/><h:div class="c"><h:p>a &amp; b&#160;<h:br /></h:p><!-- c --><![CDATA[d]]></h:div></text><active value="true"/></Patient>

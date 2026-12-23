@@ -32,6 +32,7 @@ cargo-fuzz = true
 r2 = ["fhir/r2"]
 r3 = ["fhir/r3"]
 r4 = ["fhir/r4"]
+r4b = ["fhir/r4b"]
 r5 = ["fhir/r5"]
 r6 = ["fhir/r6"]
 
@@ -91,6 +92,22 @@ test = false
 doc = false
 bench = false
 required-features = ["r4"]
+
+[[bin]]
+name = "parse_xml_r4b"
+path = "fuzz_targets/parse_xml_r4b.rs"
+test = false
+doc = false
+bench = false
+required-features = ["r4b"]
+
+[[bin]]
+name = "roundtrip_json_r4b"
+path = "fuzz_targets/roundtrip_json_r4b.rs"
+test = false
+doc = false
+bench = false
+required-features = ["r4b"]
 
 [[bin]]
 name = "parse_xml_r5"

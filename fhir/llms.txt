@@ -70,7 +70,7 @@ for generated `Type::builder()`s), `bundle_util` (Bundle iteration, paging,
 the transaction/batch builder), `extension_ext` (`ExtensionExt`/
 `ModifierExtensionExt`: `extension(url)`, `set_extension`, …), `summary`
 (the `_summary=true` view), `temporal` (date/time parsing and
-precision-aware comparison), `xml` (feature `xml`: `to_xml`/`from_xml`),
+precision-aware comparison), `xml` (feature `xml`: `to_xml`/`try_to_xml`/`from_xml`),
 `abstract_types`/`properties`/`todo` (generator support modules; the
 generator itself is `fhir-codegen`).
 

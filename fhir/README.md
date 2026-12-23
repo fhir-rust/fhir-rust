@@ -39,7 +39,9 @@ Per release, under `fhir::r5`, `fhir::r4`, `fhir::r3`, `fhir::r2`, and
   that walks every field recursively.
 - **Builders, a prelude, extension helpers, `Bundle` utilities**, and summary
   serialization.
-- Optional **async REST client** (`client`) and **FHIR XML** (`xml`).
+- Optional **async REST client** (`client`) and **FHIR XML** (`xml`). XML keeps a
+  narrative's XHTML as written, without sanitizing it. `try_to_xml` reports a
+  narrative that is not well-formed; `to_xml` writes it as plain text.
 
 And a **code generator** that reads the bundled specification JSON for a release
 and emits that release's Rust model (the unpublished `fhir-codegen` crate in

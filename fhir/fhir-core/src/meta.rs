@@ -136,6 +136,15 @@ impl ElementMeta {
         self.types.iter().map(|t| t.code)
     }
 
+    /// The JSON shape of the element under the name `name`. One that reuses a
+    /// backbone through `contentReference` has no type code, and is an object.
+    pub(crate) fn json_kind(&self, name: &str) -> Option<JsonKind> {
+        match self.chosen_type(name) {
+            Some(code) => Some(json_kind(code)),
+            None => self.content_reference.map(|_| JsonKind::Complex),
+        }
+    }
+
     /// The type selected by a JSON or XML element name such as `valueBoolean`.
     pub(crate) fn chosen_type(&self, name: &str) -> Option<&'static str> {
         if self.is_choice() {
@@ -275,6 +284,7 @@ pub enum JsonKind {
 ///
 /// assert_eq!(json_kind("decimal"), JsonKind::Number);
 /// assert_eq!(json_kind("Quantity"), JsonKind::Complex);
+/// assert_eq!(json_kind("BackboneElement"), JsonKind::Complex);
 /// // `integer64` is a string in FHIR JSON, deliberately.
 /// assert_eq!(json_kind("integer64"), JsonKind::String);
 /// ```
@@ -283,6 +293,7 @@ pub fn json_kind(code: &str) -> JsonKind {
     match code {
         "integer" | "decimal" | "positiveInt" | "unsignedInt" => JsonKind::Number,
         "boolean" => JsonKind::Boolean,
+        "BackboneElement" | "Element" => JsonKind::Complex,
         _ if is_datatype(code) => JsonKind::Complex,
         _ => JsonKind::String,
     }
@@ -494,6 +505,10 @@ mod tests {
         assert_eq!(el.chosen_type("valueBoolean"), Some("boolean"));
         assert_eq!(el.chosen_type("valueQuantity"), Some("Quantity"));
         assert_eq!(el.chosen_type("valueString"), None);
+        assert_eq!(el.json_kind("valueBoolean"), Some(JsonKind::Boolean));
+        assert_eq!(el.json_kind("valueString"), None);
+        let reused = find(EXTRA, "Questionnaire.item.item").unwrap();
+        assert_eq!(reused.json_kind("item"), Some(JsonKind::Complex));
         assert_eq!(choice_suffix(el, "valueBoolean"), Some("Boolean"));
         assert_eq!(choice_suffix(el, "value"), None);
         assert_eq!(
@@ -525,6 +540,8 @@ mod tests {
         assert_eq!(json_kind("boolean"), JsonKind::Boolean);
         assert_eq!(json_kind("decimal"), JsonKind::Number);
         assert_eq!(json_kind("Quantity"), JsonKind::Complex);
+        assert_eq!(json_kind("BackboneElement"), JsonKind::Complex);
+        assert_eq!(json_kind("Element"), JsonKind::Complex);
         assert_eq!(json_kind("string"), JsonKind::String);
         assert!(is_datatype("Quantity"));
         assert!(!is_datatype("BackboneElement"));

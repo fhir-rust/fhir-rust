@@ -29,7 +29,7 @@ fhir-core = "3.4"
 | temporal parsing | partial dates and times, kept verbatim (`1974-12` is not `1974-12-01`) |
 | `Bundle` helpers, summary serialization | the operations that are the same in every release |
 | `convert` | converting a resource between releases, with a report of what was lost |
-| `xml` *(feature)* | FHIR XML |
+| `xml` *(feature)* | FHIR XML, including the XHTML of a narrative, which is kept as written and not sanitized |
 | `client` *(feature)* | an async REST client |
 
 ## Why precision is load-bearing

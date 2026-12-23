@@ -37,6 +37,17 @@ pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
     ::fhir_core::xml::to_xml_with(resource, resource_type, declared_order)
 }
 
+/// As [`to_xml`], refusing a resource that XML cannot represent.
+///
+/// `to_xml` cannot fail, so it writes a `Narrative.div` that is not a
+/// well-formed XHTML `<div>` as text, and leaves out `Narrative._div` (R6.17).
+///
+/// # Errors
+/// Returns an error in either case, or if the resource does not serialize.
+pub fn try_to_xml<T: Serialize>(resource: &T, resource_type: &str) -> Result<String, XmlError> {
+    ::fhir_core::xml::try_to_xml_with(resource, resource_type, declared_order)
+}
+
 /// The element order of a resource held as JSON, from its typed form.
 fn declared_order(value: &Value) -> Option<::fhir_core::xml::ElementOrder> {
     let resource = <crate::r2::resources::Resource as ::serde::Deserialize>::deserialize(value);

@@ -129,10 +129,28 @@ elements exist, never in how an element is mapped.
 - **R6.16** *(added 2026-12-07, audit **F-158**)* The XML reader MUST name an
   element by its local name once its prefix is resolved, so that a prefix never
   changes what a document says. An element outside the FHIR® namespace, other
-  than the XHTML of a narrative, MUST be refused, not dropped.
-  **Open work (2026-12-22):** `Narrative.div` content and stray text are
-  dropped, and a typed read of a resource with a narrative fails
-  ([F-203](../../spec/databases/audit.md#f-203)).
+  than the XHTML of a narrative, MUST be refused, not dropped. So MUST text
+  other than white space outside a narrative (`<gender>male</gender>`), and a
+  document type declaration anywhere. Comments and processing instructions
+  outside a narrative are ignored.
+- **R6.17** *(added 2026-12-22, audit **F-203**)* `Narrative.div` is a string in
+  JSON and an XHTML element in XML, and MUST be the same markup in both:
+  attributes, white space, character references, comments and CDATA sections
+  are copied, not rebuilt.
+  - The string MUST be complete on its own. If the namespace is declared
+    outside the `<div>`, or bound to a prefix, the reader declares it on the
+    `<div>` and drops the prefix. The writer declares it if the string does not.
+  - Both directions MUST refuse markup that is not one well-formed `<div>` with
+    every element in the XHTML namespace. References are limited to the five
+    XML defines and numeric ones, so `&nbsp;` is refused. Processing
+    instructions and declarations are refused. Elements nest at most
+    `MAX_DEPTH` deep within the `<div>`.
+  - `xml::try_to_xml` refuses, and names, what cannot be written, including a
+    `_div` sibling, which XML has no place for. `xml::to_xml` cannot fail: it
+    writes such a string as the escaped text of a `<div>`, never as markup, and
+    leaves out `_div`.
+  - The markup is checked, not sanitized. Scripts and event handlers are kept,
+    so an application MUST sanitize a narrative before displaying it.
 - **R6.15** The XML writer MUST write an element's children in the order its
   definition lists them. The order is that in which the typed model serializes
   its fields, which the generator takes from the StructureDefinition snapshot. A

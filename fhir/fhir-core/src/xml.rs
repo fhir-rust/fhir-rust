@@ -14,8 +14,14 @@
 //! Scope: this handles primitives, primitive extensions (`_field`) and `id`
 //! attributes, complex elements, arrays, element `id` and extension `url`
 //! attributes, `value[x]` choices, and embedded/contained resources
-//! (`Bundle.entry.resource`, `Parameters.parameter.resource`, `contained`).
-//! Not yet handled: embedded XHTML `Narrative.div`.
+//! (`Bundle.entry.resource`, `Parameters.parameter.resource`, `contained`),
+//! and `Narrative.div`, which JSON holds as a string and XML as an XHTML
+//! element. Its markup is copied unchanged and is not sanitized.
+//!
+//! The reader refuses what it cannot represent rather than dropping it: text
+//! outside a narrative, elements of other namespaces, unexpected attributes,
+//! and document type declarations. Comments and processing instructions
+//! outside a narrative are ignored.
 
 use ::serde::Serialize;
 use ::serde::de::DeserializeOwned;
@@ -24,6 +30,7 @@ use quick_xml::XmlVersion;
 use quick_xml::events::attributes::Attribute;
 use std::collections::HashMap;
 
+mod narrative;
 mod order;
 use order::Order;
 
@@ -67,6 +74,10 @@ impl ElementOrder {
 /// `serde_json::Value` does not keep that order, and the models hold some
 /// embedded resources (`Bundle.entry.resource`) as one, so call a release's
 /// own `to_xml` (`fhir::r5::xml::to_xml`), which restores it.
+///
+/// This cannot fail, so a `Narrative.div` that is not a well-formed XHTML
+/// `<div>` is written as the text of one, and `Narrative._div`, which XML has
+/// no place for, is left out. Use [`try_to_xml`] to be told instead.
 #[must_use]
 pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
     to_xml_with(resource, resource_type, |_| None)
@@ -92,6 +103,46 @@ pub fn to_xml_with<T: Serialize>(
     order_embedded(&value, &mut order, typed);
     write_complex(&mut out, resource_type, obj, &order, true, true);
     out
+}
+
+/// As [`to_xml`], refusing a resource that XML cannot represent.
+///
+/// # Errors
+/// Returns an error if the resource does not serialize, if a `Narrative.div`
+/// is not a well-formed XHTML `<div>`, or if one has a `_div` sibling.
+pub fn try_to_xml<T: Serialize>(resource: &T, resource_type: &str) -> Result<String, XmlError> {
+    try_to_xml_with(resource, resource_type, |_| None)
+}
+
+/// As [`to_xml_with`], refusing what [`try_to_xml`] refuses.
+///
+/// # Errors
+/// As [`try_to_xml`].
+pub fn try_to_xml_with<T: Serialize>(
+    resource: &T,
+    resource_type: &str,
+    typed: fn(&Value) -> Option<ElementOrder>,
+) -> Result<String, XmlError> {
+    let value = ::serde_json::to_value(resource)
+        .map_err(|_| XmlError::Custom("the resource does not serialize".into()))?;
+    check_narratives(&value)?;
+    Ok(to_xml_with(resource, resource_type, typed))
+}
+
+/// Refuse a value holding a narrative that cannot be written as it is.
+fn check_narratives(value: &Value) -> Result<(), XmlError> {
+    match value {
+        Value::Array(items) => items.iter().try_for_each(check_narratives),
+        Value::Object(members) => members.iter().try_for_each(|(key, child)| match child {
+            Value::String(div) if key == NARRATIVE_DIV => narrative::checked(div).map(|_| ()),
+            Value::Null => Ok(()),
+            _ if key.strip_prefix('_') == Some(NARRATIVE_DIV) => Err(XmlError::Custom(
+                "Narrative._div has no place in FHIR XML".into(),
+            )),
+            child => check_narratives(child),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Give every resource embedded below `value` the order its type declares.
@@ -199,7 +250,7 @@ fn write_complex(
         }
         if let Some(base) = k.strip_prefix('_') {
             // Merged when the base primitive key is visited.
-            if obj.contains_key(base) {
+            if obj.contains_key(base) || base == NARRATIVE_DIV {
                 continue;
             }
             open(out);
@@ -207,6 +258,10 @@ fn write_complex(
             continue;
         }
         open(out);
+        if let Some(div) = narrative_div(k, value) {
+            narrative::write(out, div);
+            continue;
+        }
         let ext_key = format!("_{k}");
         if let Some(ext) = obj.get(&ext_key) {
             write_primitive_pair(out, k, Some(value), Some(ext), order.member(&ext_key));
@@ -314,6 +369,15 @@ fn write_one_primitive(
     } else {
         out.push_str("/>");
     }
+}
+
+/// The name of the element typed `xhtml`, in every release. No other element
+/// has this name.
+const NARRATIVE_DIV: &str = "div";
+
+/// The string in `value` if `key` names a narrative's `<div>`.
+fn narrative_div<'v>(key: &str, value: &'v Value) -> Option<&'v str> {
+    value.as_str().filter(|_| key == NARRATIVE_DIV)
 }
 
 /// The names of the elements typed `Resource`, in every release.
@@ -479,7 +543,7 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
             Event::Start(e) => break (e, false),
             Event::Empty(e) => break (e, true),
             Event::Comment(_) | Event::PI(_) => {}
-            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Text(t) if narrative::is_white_space(&t) => {}
             Event::Text(_) | Event::CData(_) => {
                 return Err(XmlError::Custom(
                     "unexpected text before root element".into(),
@@ -525,7 +589,7 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
         match reader.read_event()? {
             Event::Eof => break,
             Event::Comment(_) | Event::PI(_) => {}
-            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Text(t) if narrative::is_white_space(&t) => {}
             _ => {
                 return Err(XmlError::Custom(
                     "unexpected trailing content after root element".into(),
@@ -540,7 +604,6 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
 enum AttrScope {
     Root,
     Element,
-    Xhtml,
 }
 
 #[derive(Default)]
@@ -564,9 +627,6 @@ fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(quick_xml::Error::from)?;
         let value = attr.normalized_value(version)?;
-        if scope == AttrScope::Xhtml {
-            continue;
-        }
         let key = attr.key.as_ref();
         match key {
             "id" if scope == AttrScope::Element => attrs.id = Some(value.into_owned()),
@@ -636,11 +696,22 @@ fn read_children(
                     "unexpected end of XML inside element".into(),
                 ));
             }
-            _ => continue,
+            Event::Comment(_) | Event::PI(_) => continue,
+            Event::Text(t) if narrative::is_white_space(&t) => continue,
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
+                return Err(XmlError::Custom(format!(
+                    "text inside <{elem_name}>, where FHIR XML allows only elements"
+                )));
+            }
+            Event::End(_) | Event::Decl(_) | Event::DocType(_) => {
+                return Err(XmlError::Custom(format!(
+                    "unexpected markup inside <{elem_name}>"
+                )));
+            }
         };
         // Resolved before the children are read, while its bindings are in scope.
         let (child_name, xhtml, _) = element_name(reader, start.name(), require_ns)?;
-        if xhtml && context != "xhtml" && !(context == "Narrative" && child_name == "div") {
+        if xhtml && !(context == "Narrative" && child_name == NARRATIVE_DIV) {
             return Err(XmlError::Custom(format!(
                 "XHTML element <{child_name}> outside a narrative"
             )));
@@ -721,7 +792,7 @@ fn read_embedded_resource(
             Event::Start(e) => break (e, false),
             Event::Empty(e) => break (e, true),
             Event::Comment(_) | Event::PI(_) => {}
-            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Text(t) if narrative::is_white_space(&t) => {}
             Event::End(e) if e.name().as_ref() == container_name => {
                 return Err(XmlError::Custom(format!(
                     "empty embedded resource container <{container_name}>"
@@ -766,7 +837,7 @@ fn read_embedded_resource(
         match reader.read_event()? {
             Event::End(e) if e.name().as_ref() == container_name => break,
             Event::Comment(_) | Event::PI(_) => {}
-            Event::Text(t) if t.as_ref().bytes().all(|b| b.is_ascii_whitespace()) => {}
+            Event::Text(t) if narrative::is_white_space(&t) => {}
             Event::Eof => {
                 return Err(XmlError::Custom(
                     "unexpected end of XML waiting for closing resource container".into(),
@@ -799,21 +870,22 @@ fn read_element(
         return Err(XmlError::TooDeep { limit: MAX_DEPTH });
     }
     let tag = start.name().into_inner();
-    let attrs = read_attrs(
-        reader,
-        start,
-        version,
-        if xhtml {
-            AttrScope::Xhtml
-        } else {
-            AttrScope::Element
-        },
-    )?;
+    if xhtml {
+        let div = narrative::read(reader, start, is_empty)?;
+        let value = Some(Value::String(div));
+        return Ok((ReadChild::Primitive(PrimItem { value, ext: None }), false));
+    }
+    let attrs = read_attrs(reader, start, version, AttrScope::Element)?;
     let path = format!("{parent_context}.{name}");
     let meta = element_meta(table, &path, parent_context, name);
     let multiple = meta.is_some_and(ElementMeta::is_multiple);
     let type_code = meta.and_then(|el| el.chosen_type(name)).unwrap_or("");
 
+    if type_code == "xhtml" {
+        return Err(XmlError::Custom(
+            "Narrative.div is not in the XHTML namespace".into(),
+        ));
+    }
     if type_code == "Resource" {
         if is_empty {
             return Err(XmlError::Custom(format!(
@@ -836,9 +908,7 @@ fn read_element(
     // The child context: primitive children (extensions) live under `Element`;
     // a named datatype switches context to that type; a backbone (or unknown)
     // keeps the path.
-    let child_context = if xhtml {
-        "xhtml"
-    } else if primitive {
+    let child_context = if primitive {
         "Element"
     } else if is_datatype(type_code) {
         type_code
