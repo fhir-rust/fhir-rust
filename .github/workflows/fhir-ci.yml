@@ -150,6 +150,10 @@ jobs:
       # validated; --release because the sweep is ~2,000 draws per release.
       - name: fhir-fake tests
         if: matrix.name == 'r5'
+        # One crate at a time: optimising several of the six models at once
+        # exceeds the runner's memory (exit 143), as in the corpus job.
+        env:
+          CARGO_BUILD_JOBS: "1"
         run: cargo test --release -p fhir-fake --all-features
       - name: fhir-cli tests
         if: matrix.name == 'r5'
@@ -298,6 +302,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
+          components: rustfmt # fhir-codegen's tests format what they generate
       # rust-toolchain.toml pins the development toolchain, which would
       # otherwise override the one just installed (F-206).
       - name: Use the minimum version
