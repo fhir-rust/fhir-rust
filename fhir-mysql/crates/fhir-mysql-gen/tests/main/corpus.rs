@@ -178,9 +178,15 @@ const KNOWN_BAD_ID: &[(&str, &str)] = &[(
     "questionnaireresponse-extensions-QuestionnaireResponse-item-subject.json",
 )];
 
+/// Set in CI, where a corpus that was not fetched is a failure and not a skip.
+fn corpus_required() -> bool {
+    std::env::var_os("FHIR_MYSQL_REQUIRE_CORPUS").is_some()
+}
+
 #[test]
 fn roundtrip_full_corpus() {
     let (Some(corpus), Some(spec)) = (corpus_root(), spec_root()) else {
+        assert!(!corpus_required(), "the corpus or the spec dir is missing");
         eprintln!("skipping: corpus or spec dir missing");
         return;
     };
@@ -203,6 +209,10 @@ fn roundtrip_full_corpus() {
         };
         let defs = spec.join(sdir).join("fhir-definitions-json");
         if !ex.exists() || !defs.exists() {
+            assert!(
+                !corpus_required(),
+                "{sdir}: its examples or its definitions are missing"
+            );
             continue;
         }
         let map = fhir_mysql_gen::generate(&defs, schema).expect("generate");
