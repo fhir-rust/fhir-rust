@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-map"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flate2",
  "fnv",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-store"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "fhir-oracle-map",
  "fhir-store",

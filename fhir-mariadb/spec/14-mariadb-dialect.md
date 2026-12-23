@@ -383,7 +383,8 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   and no guard can refuse it. It needs the `DROP` privilege, so the
   application's account MUST NOT hold `DROP` on the schema; install and upgrade
   with a separate account. `REPLACE` fires the `DELETE` trigger and is refused.
-  From the engine's documentation; no test here covers either statement.
+  Checked by hand on MariaDB 11.4.13, 2026-12-23
+  (**F-215**); no automated test covers either statement.
 
 ## Driver and query construction
 

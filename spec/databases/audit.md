@@ -250,6 +250,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-215](#f-215) | Medium | On Oracle, `TRUNCATE` empties a history table (Oracle) | **fixed** 2026-12-23, not released |
 | [F-214](#f-214) | Low | A number outside Oracle's range sorts first or last instead of as missing (Oracle) | **fixed** 2026-12-23 |
 | [F-213](#f-213) | Low | Date searches miss values in the year 9999 (MySQL, MariaDB) | **fixed** 2026-12-23 |
 | [F-212](#f-212) | Low | Every workspace is below 99% line coverage, and nothing enforces the threshold (Tests) | **open**: partly fixed 2026-12-23 |
@@ -8312,6 +8313,31 @@ largest or smallest value.
 **Fixed 2026-12-23** (released the same day). The sort uses only numbers Oracle can hold
 (`fhir-oracle M14.7a`). Test, live on Oracle 26ai Free:
 `a_stored_number_out_of_range_does_not_break_the_search`.
+
+## F-215
+
+**On Oracle, `TRUNCATE` empties a history table.** Severity: Medium. Applies to:
+Oracle. **Closed**, found 2026-12-23 while testing what each annex says about
+`TRUNCATE`.
+
+`M3.17` requires the guard to refuse `TRUNCATE` where the engine lets a trigger
+do so. The annex (`fhir-oracle M14.16b`) said the owner can always run it, from
+the engine's documentation. Oracle has `BEFORE TRUNCATE` triggers on a schema,
+and the port did not create one. On a schema installed by `fhir-oracle-store`
+0.7.0, the store's own user emptied `patient_history`.
+
+The other engines, probed by hand on a minimal table with each port's triggers:
+MySQL 8.4.13 and MariaDB 11.4.13 refuse `REPLACE` and `ON DUPLICATE KEY UPDATE`,
+run `TRUNCATE` for an account with `DROP`, and deny it to one without. Azure SQL
+Edge refuses `MERGE`, runs `TRUNCATE` for the owner, and denies it to a login
+without `ALTER`. None of the three has a trigger for `TRUNCATE`, so their annexes
+stand.
+
+**Fixed 2026-12-23** in `fhir-oracle` 0.7.1, not released. `init` and `upgrade`
+create the schema trigger and `drop_schema` removes it. Tests, live on Oracle
+26ai Free, both failing before the fix:
+`history_refuses_truncate_and_merge_even_for_the_owner`,
+`upgrade_adds_the_truncate_guard_and_drop_schema_removes_it`.
 
 ## Withheld 2026-12-22
 

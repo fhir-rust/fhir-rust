@@ -319,6 +319,7 @@ pub fn ddl_in(map: &RelMap, schema: &str) -> Vec<String> {
 pub fn schema_wide_objects(s: &str) -> Vec<String> {
     let mut out = vec![access_log_table(s), countersign_table(s)];
     out.extend(access_log_indexes(s));
+    out.push(truncate_guard(s));
     out
 }
 
@@ -535,6 +536,40 @@ pub fn append_only_triggers(s: &str, table: &str) -> Vec<String> {
          \x20 END IF;\n\
          END;"
     )]
+}
+
+/// Name of the schema trigger [`truncate_guard`] creates.
+const TRUNCATE_GUARD: &str = "fhir_oracle_no_truncate_trg";
+
+/// Refuse `TRUNCATE` of a history table (`M3.17`, `M14.16b`).
+///
+/// `TRUNCATE` is DDL here and fires no row trigger, so
+/// [`append_only_triggers`] cannot see it. A trigger on the schema can, and
+/// needs no privilege beyond the `CREATE TRIGGER` those already need.
+///
+/// It is refused during a declared erasure too: `purge` deletes rows of one
+/// resource and never empties a table. History tables are known by the suffix
+/// `_history`, which the current table of `FamilyMemberHistory` shares, so
+/// that one is refused as well.
+fn truncate_guard(s: &str) -> String {
+    format!(
+        "CREATE OR REPLACE TRIGGER \"{s}\".\"{TRUNCATE_GUARD}\"\n\
+         BEFORE TRUNCATE ON \"{s}\".SCHEMA\n\
+         BEGIN\n\
+         \x20 IF ora_dict_obj_type = 'TABLE' \
+         AND ora_dict_obj_name LIKE '%\\_history' ESCAPE '\\' THEN\n\
+         \x20   raise_application_error(-20003, \
+         'fhir-oracle: TRUNCATE forbidden; history is append-only (M3.17)');\n\
+         \x20 END IF;\n\
+         END;"
+    )
+}
+
+/// Remove the guard `truncate_guard` created. Dropping the tables does not:
+/// it belongs to the schema.
+#[must_use]
+pub fn drop_truncate_guard(s: &str) -> String {
+    format!("DROP TRIGGER \"{s}\".\"{TRUNCATE_GUARD}\"")
 }
 
 /// One index per distinct search-target column set (P6.4).
@@ -1021,6 +1056,32 @@ mod tests {
         assert!(trg[0].contains("BEFORE UPDATE OR DELETE"));
         assert!(trg[0].contains("CREATE OR REPLACE TRIGGER"));
         assert!(trg[0].contains("raise_application_error"));
+    }
+
+    /// `M14.16b`: `init` and `upgrade` both apply the schema-wide objects.
+    #[test]
+    fn the_truncate_guard_is_a_schema_wide_object() {
+        let all = schema_wide_objects("R5").join("\n");
+        assert!(all.contains("BEFORE TRUNCATE ON \"R5\".SCHEMA"), "{all}");
+        assert!(all.contains(r"LIKE '%\_history' ESCAPE '\'"), "{all}");
+        assert!(drop_truncate_guard("R5").contains(TRUNCATE_GUARD));
+    }
+
+    /// The guard knows history tables by name, so every one must have it.
+    #[test]
+    fn every_history_table_has_the_guarded_suffix() {
+        for version in crate::model::RelMap::bundled_versions() {
+            let map = crate::model::RelMap::bundled(version).expect("bundled map");
+            for (rtype, rm) in &map.resources {
+                for t in rm.tables.iter().filter(|t| t.kind == TableKind::History) {
+                    assert!(
+                        t.name.ends_with("_history"),
+                        "{version} {rtype}: {}",
+                        t.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]

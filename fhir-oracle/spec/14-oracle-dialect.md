@@ -265,10 +265,17 @@ RFC 2119 keywords.
 
 - **M14.16** Append-only triggers (`M3.17`) MUST raise
   `RAISE_APPLICATION_ERROR(-20001, …)` naming `M3.17`.
-- **M14.16b** *(added 2026-12-23)* `TRUNCATE TABLE` is DDL on Oracle and fires no
-  `DELETE` trigger. The owner of the table can always run it, so an application
-  SHOULD connect as another user with only the grants it needs. From the
-  engine's documentation; no test here covers it.
+- **M14.16b** *(added 2026-12-23, revised the same day, **F-215**)* `TRUNCATE
+  TABLE` is DDL on Oracle and fires no `DELETE` trigger. `init` and `upgrade` MUST
+  create a schema trigger, `BEFORE TRUNCATE ON <schema>.SCHEMA`, that raises
+  `-20003` naming `M3.17` for every table whose name ends in `_history`, during a
+  declared erasure too. It needs only the `CREATE TRIGGER` the row triggers need.
+  `drop_schema` MUST drop it: it belongs to no table. The current table of
+  `FamilyMemberHistory` has the same suffix and is refused as well. The owner can
+  still drop the trigger or the table, so an application SHOULD connect as
+  another user with only the grants it needs. Tests, live:
+  `history_refuses_truncate_and_merge_even_for_the_owner`,
+  `upgrade_adds_the_truncate_guard_and_drop_schema_removes_it`.
 
 - **M14.17** The erasure escape (`M3.18`) has **no session-variable
   equivalent**. PostgreSQL uses `SET LOCAL`, SQL Server uses `SESSION_CONTEXT`,

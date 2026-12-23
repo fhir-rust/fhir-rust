@@ -207,6 +207,15 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       partial `instant` values and to an integer written `-0`
       ([F-190](spec/databases/audit.md#f-190)).
 
+### Found after the release
+
+- [x] On Oracle, `TRUNCATE` empties a history table
+      ([F-215](spec/databases/audit.md#f-215), Medium). Fixed in `fhir-oracle`
+      0.7.1.
+- [ ] Release `fhir-oracle` 0.7.1; users then run `upgrade` once.
+- [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
+      run at load 50 to 60, and none of eight reruns. Unexplained.
+
 ### Owner decisions
 
 - [x] Fold `ς` to `σ`, enforce the lexical rules on write, and let an

@@ -25,6 +25,12 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.1 — not released
+
+- **Fixed:** `TRUNCATE` of a history table is refused, also for the schema's owner
+  (`M3.17`, `M14.16b`, **F-215**). An existing schema gains this with one
+  `upgrade`; `init` with the installed checksum changes nothing.
+
 ## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing

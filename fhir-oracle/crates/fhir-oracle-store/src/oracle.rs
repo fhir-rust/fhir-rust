@@ -1235,6 +1235,8 @@ impl OracleStore {
                     let _ = conn.execute(ddl, &[]);
                 },
             )?;
+            // Not attached to a table, so no `DROP TABLE` above removed it.
+            let _ = conn.execute(&fhir_oracle_map::ddl::drop_truncate_guard(&map.schema), &[]);
             conn.commit().map_err(db_err)?;
             Ok(())
         })

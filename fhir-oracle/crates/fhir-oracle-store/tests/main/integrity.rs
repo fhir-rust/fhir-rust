@@ -283,6 +283,71 @@ async fn history_refuses_update_and_delete_before_and_after_a_purge() {
     assert_eq!(store.history("Patient", "keep").await.expect("h").len(), 1);
 }
 
+/// `M3.17`, `M14.16b`: `TRUNCATE` fires no row trigger, so a schema trigger
+/// refuses it, also for the owner and also during a declared erasure. `MERGE`
+/// reaches the row trigger. Other tables of the schema can still be emptied.
+#[tokio::test]
+async fn history_refuses_truncate_and_merge_even_for_the_owner() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    put(&store, &patient("p", "One")).await;
+    let h = "\"R5\".\"patient_history\"";
+    for (sql, why) in [
+        (format!("TRUNCATE TABLE {h}"), "TRUNCATE forbidden"),
+        (format!("TRUNCATE TABLE {h} CASCADE"), "TRUNCATE forbidden"),
+        (
+            format!(
+                "BEGIN DBMS_APPLICATION_INFO.SET_CLIENT_INFO('fhir_oracle_erasure=on'); \
+                 EXECUTE IMMEDIATE 'TRUNCATE TABLE {h}'; END;"
+            ),
+            "TRUNCATE forbidden",
+        ),
+        (
+            format!(
+                "MERGE INTO {h} h USING (SELECT 'p' AS i FROM DUAL) s ON (h.\"id\" = s.i) \
+                 WHEN MATCHED THEN UPDATE SET h.\"actor\" = 'forged'"
+            ),
+            "UPDATE forbidden",
+        ),
+    ] {
+        let err = store.exec_raw(&sql).await.expect_err(&sql);
+        assert!(err.to_string().contains(why), "{sql}: {err}");
+    }
+    assert_eq!(store.history("Patient", "p").await.expect("h").len(), 1);
+
+    store
+        .exec_raw("TRUNCATE TABLE \"R5\".\"fhir_oracle_access_log\"")
+        .await
+        .expect("only history is guarded");
+}
+
+fn truncate_guards() -> String {
+    scalar(
+        "SELECT TO_CHAR(COUNT(*)) FROM user_triggers \
+         WHERE base_object_type LIKE 'SCHEMA%' AND triggering_event LIKE 'TRUNCATE%'",
+    )
+}
+
+/// An install made before the guard existed gains it from `upgrade`, and
+/// `drop_schema` leaves nothing behind.
+#[tokio::test]
+async fn upgrade_adds_the_truncate_guard_and_drop_schema_removes_it() {
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    assert_eq!(truncate_guards(), "1", "installed by init");
+    store
+        .exec_raw("DROP TRIGGER \"R5\".\"fhir_oracle_no_truncate_trg\"")
+        .await
+        .expect("as before 0.7.1");
+    assert_eq!(truncate_guards(), "0");
+    store.upgrade("next", false).await.expect("upgrade");
+    assert_eq!(truncate_guards(), "1", "added by upgrade");
+    store.drop_schema().await.expect("drop");
+    assert_eq!(truncate_guards(), "0", "removed with the schema");
+}
+
 #[tokio::test]
 async fn purging_a_deleted_resource_leaves_one_tombstone_that_the_chain_continues_from() {
     let Some(store) = installed(&["Patient"]).await else {
