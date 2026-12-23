@@ -1,0 +1,61 @@
+name: fhir-cli winget package
+
+# Writes the winget manifests of the published fhir-cli release, then validates
+# them and installs from them on Windows, before they are submitted to
+# microsoft/winget-pkgs. Run it by dispatch once fhir-cli-release.yml is done.
+# The version is that of fhir/fhir-cli/Cargo.toml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-11-arm]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write the manifests
+        shell: bash
+        run: |
+          python scripts/release-winget.py winget
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' fhir/fhir-cli/Cargo.toml | head -1)
+          echo "V=$v" >> "$GITHUB_ENV"
+          echo "MANIFESTS=winget/manifests/f/fhir-rust/fhir/$v" >> "$GITHUB_ENV"
+      # These images have no winget. windows-2025 has one too old for schema
+      # 1.28, and it cannot be updated there.
+      - name: Install the current winget
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Install-Module Microsoft.WinGet.Client -Repository PSGallery -Force
+          Repair-WinGetPackageManager -Latest -AllUsers
+          winget --version
+      - name: Validate and install
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          winget validate --manifest $env:MANIFESTS --disable-interactivity
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $env:MANIFESTS --accept-source-agreements --accept-package-agreements --disable-interactivity
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+          (Get-Command fhir).Source
+          $found = fhir --version
+          if ($found -notmatch [regex]::Escape($env:V)) { throw "fhir --version printed '$found'" }
+          fhir fake -q -s 1 -f ndjson Patient
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests-${{ matrix.runner }}
+          path: winget/manifests
+          if-no-files-found: error

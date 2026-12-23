@@ -239,9 +239,9 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
   pushed (the binaries build from it), then `scripts/release-apt.py` and
   `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
-- [ ] winget (`fhir-rust.fhir`): the release workflow builds the Windows zips,
-  installs from the manifests of `scripts/release-winget.py` and keeps them as
-  its artifact `winget-manifests`. To do for each release: a pull request with
+- [ ] winget (`fhir-rust.fhir`): the release workflow builds the Windows zips, and
+  `fhir-cli-winget.yml`, run by dispatch, installs from the manifests of
+  `scripts/release-winget.py` on x64 and Arm64. To do for each release: a pull request with
   them to `microsoft/winget-pkgs`. After the first is accepted, remove the
   "once winget lists it" notes (`INSTALL.md`, the READMEs, `llms.*`).
 - [ ] With the next `fhir` version: `fhir/llms.json` names the winget package

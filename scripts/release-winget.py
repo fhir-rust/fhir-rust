@@ -9,8 +9,9 @@ place: the files go under manifests/f/fhir-rust/fhir/<version>/. A pull request
 to microsoft/winget-pkgs publishes them. The manifests name the Windows zips
 that .github/workflows/fhir-cli-release.yml attached to the GitHub release
 fhir-cli-v<version>, with the checksum of each after release-apt.py's
-`download` has verified it. That workflow also installs from these manifests
-and keeps them as its artifact `winget-manifests`. Needs gh and Python 3.
+`download` has verified it. .github/workflows/fhir-cli-winget.yml installs from
+these manifests on Windows x64 and Arm64: run it before the pull request. Needs
+gh and Python 3.
 
 HL7 and FHIR are the registered trademarks of Health Level Seven
 International and their use does not constitute an endorsement by HL7.
