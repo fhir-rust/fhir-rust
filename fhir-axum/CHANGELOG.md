@@ -9,6 +9,25 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## Unreleased — changes of 2026-12-23
+
+- **Changed:** a schema whose `upgrade` is needed or unfinished stops the start
+  (`L13`, **F-186**). Run the store's `upgrade` first.
+- **Changed:** responses carry the stored time in `meta.lastUpdated`, `Location`
+  names the version, and `fullUrl` is absolute. Set the new `FHIR_AXUM_BASE_URL`
+  to the URL clients use (`SV2.21a`, **F-200**).
+- **Changed:** more than one `If-None-Exist` header is a `400`, and `q=0` on the
+  type the server sends is a `406` (**F-200**).
+- **Fixed:** a busy or unreachable database answers `503` with `Retry-After`, and
+  `/metrics` counts requests that time out (**F-199**). A `408` on a write does not
+  mean that it was not stored (`SV2.4a`).
+- **Fixed:** search pages are read together, and `_revinclude` runs for up to 100
+  matches at a time (**F-192**).
+- **Added:** SQLite history is signed when `FHIR_SQLITE_CHAIN_KEY` is set, as
+  PostgreSQL's is with its own variable. The start logs a warning when no key is
+  set, and a chain checkpoint for each release (`M3.16b`, `M3.16c`).
+- **Security:** fixes whose detail is published with the release.
+
 ## 0.4.9 — 2026-12-22
 
 - No change to the crate's code. The `fhir` dev-dependency is now path-only:

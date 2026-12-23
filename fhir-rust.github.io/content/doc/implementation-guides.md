@@ -204,6 +204,7 @@ export FHIR_AXUM_DB=/var/lib/fhir/clinic.sqlite
 export FHIR_AXUM_ASSETS=./fhir-sqlite/crates/fhir-sqlite-map/assets
 export FHIR_AXUM_ADMIN_BIND=127.0.0.1:9090      # loopback-only /health and /ready
 export FHIR_AXUM_MAX_IN_FLIGHT=512              # 503 + Retry-After above limit (`SV4.2`)
+export FHIR_AXUM_BASE_URL=https://fhir.example.org # in Location and fullUrl (`SV2.21a`)
 export FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true   # required for non-loopback HTTP bind (`SV4.4`)
 
 # 2. Validate configuration, then start (db migrations stay in the store crates):

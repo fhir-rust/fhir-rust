@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — changes of 2026-12-23
+
+- **Upgrade needed:** the relational map and the fold changed, so every existing
+  schema needs one `upgrade`. Until it has finished, `init` and the new
+  `search_ready` refuse the schema, because searches would miss names (`L13`,
+  **F-186**). Make a backup first.
+- **Breaking:** `resign_history` takes a `ResignPolicy`. `Strict` refuses rows
+  that no held key vouches for; the caller can accept them only by stating their
+  exact counts (`M3.16d`). `Got` and `PutOutcome` gain `last_updated`.
+- **Changed:** a `put` checks the lexical form of `positiveInt`, `unsignedInt`,
+  `time`, `uri`, `oid`, `uuid`, `id`, `code`, `base64Binary` and `integer64`,
+  and refuses what breaks it. Some resources that were accepted are now refused;
+  stored ones still read (`V9.1a` to `V9.1c`, **F-190**, **F-211**).
+- **Fixed:** a Greek name is found whichever sigma the prefix ends in (`L6`,
+  **F-189**).
+- **Fixed:** a resource with long searchable text is stored. Text columns are
+  indexed by a prefix, and `upgrade` replaces the old indexes (**F-178**).
+- **Fixed:** an interrupted `upgrade` can be run again, and it runs without the
+  statement timeout (**F-179**).
+- **Fixed:** the 30 s statement timeout applies to a DSN connection too, unless
+  its `options` set one (`M14.18`, **F-191**).
+- **Fixed:** each version's time is taken after the wait for the lock, never
+  earlier than the one before (`M14.17`, **F-197**).
+- **Fixed:** `TRUNCATE` of a history table is refused (`M3.17`).
+- **Security:** fixes whose detail is published with the release.
+
 ## 0.6.12 — 2026-12-16
 
 - **Search (`Uri :below`):** `search.rs` now handles the `:below` modifier on

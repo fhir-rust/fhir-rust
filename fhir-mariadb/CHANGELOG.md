@@ -12,6 +12,32 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## Unreleased — changes of 2026-12-23
+
+- **Upgrade needed:** the relational map and the fold changed, so every existing
+  schema needs one `upgrade`. Until it has finished, `init` and the new
+  `search_ready` refuse the schema, because searches would miss names (`L13`,
+  **F-186**). Make a backup first.
+- **Breaking:** `resign_history` takes a `ResignPolicy`. `Strict` refuses rows
+  that no held key vouches for; the caller can accept them only by stating their
+  exact counts (`M3.16d`). `Got` and `PutOutcome` gain `last_updated`.
+- **Changed:** a `put` checks the lexical form of `positiveInt`, `unsignedInt`,
+  `time`, `uri`, `oid`, `uuid`, `id`, `code`, `base64Binary` and `integer64`,
+  and refuses what breaks it. Some resources that were accepted are now refused;
+  stored ones still read (`V9.1a` to `V9.1c`, **F-190**, **F-211**).
+- **Fixed:** a Greek name is found whichever sigma the prefix ends in (`L6`,
+  **F-189**).
+- **Fixed:** an interrupted `upgrade` can be run again (**F-179**), and ordinary
+  writes during it no longer stop it (**F-196**).
+- **Fixed:** `put`, `delete` and `purge` of one id take turns, and each version's
+  time is taken after the wait, never earlier than the one before (**F-196**,
+  **F-197**).
+- **Changed:** every connection has a 30 s statement limit, set with
+  `FHIR_MARIADB_STATEMENT_TIMEOUT_MS` or `connect_with_timeout` (`M14.39`,
+  **F-191**). It covers statements of every kind.
+- **Fixed:** date searches find values in the year 9999 (**F-213**).
+- **Security:** fixes whose detail is published with the release.
+
 ## 0.6.13 — 2026-12-22
 
 - **Fixed** (`fhir-mariadb-store`): a TLS connection panicked when the program also

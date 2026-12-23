@@ -18,7 +18,10 @@ lacking them.
   `Retry-After`, never queues unboundedly. Statement timeouts are set per pool
   connection. The statement-timeout half is in force wherever a port opens
   connections: an unbounded statement is an unbounded hold on a snapshot
-  (`R4.5`) and on a row lock (`H5.4`).
+  (`R4.5`) and on a row lock (`H5.4`). The limit MUST apply however the
+  connection was configured, a DSN included. Work whose length follows the size
+  of the data (`upgrade`, a backfill, chain verification) MUST run without it.
+  *Amended 2026-12-23 (audit **F-191**).*
 - **O10.4** Schema migrations: a metadata table records artifact versions;
   `init --upgrade` applies generated migration DDL between artifact versions
   transactionally where possible, and refuses destructive changes without an

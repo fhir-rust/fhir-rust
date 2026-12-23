@@ -46,9 +46,11 @@
   Storage resolves microseconds, so six or more digits stand for one
   microsecond; the digits past the sixth are dropped, except where the engine
   itself reads the value (PostgreSQL), which rounds them as it rounded the
-  stored value. Where the end would fall after year 9999, it is the last
-  microsecond of 9999, excluded. Every port takes the unit from
-  `fhir_store::search` (`date_bounds_utc`, `date_step_micros`).
+  stored value. A range that runs to the end of 9999 has no
+  upper bound, so its last day and last microsecond are found (amended
+  2026-12-23, audit **F-211**). Every port takes the unit from
+  `fhir_store::search` (`date_range_utc`, `date_range_ymd`,
+  `date_step_micros`).
 - **P6.2f** A quantity query's `system` or `code` that has no column to be
   tested against MUST NOT be dropped. A `Money` element has no `system`
   column and its code is an ISO 4217 currency, so the system
@@ -79,7 +81,10 @@
   values for paging where those are bound.
 - **P6.4** The generator MUST emit indexes for: every base-table search column,
   every child-table foreign key + `ords`, reference `(ref_type, ref_id)` pairs,
-  and token `(system, code)` pairs.
+  and token pairs. A token index SHOULD lead with the code, because an index that
+  leads with the system cannot serve a search for a bare code. SQLite's does
+  (`fhir-sqlite M14.37`); the other five ports still lead with the system.
+  *Amended 2026-12-23 (audit **F-193**).*
 - **P6.4a** Where an engine cannot index a column as bound — a `TEXT`/`MAX`
   column that exceeds an index key limit — the port MUST NOT silently drop the
   index and leave the search to scan. It MUST either narrow the bound type for

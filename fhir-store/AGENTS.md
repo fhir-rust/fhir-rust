@@ -54,7 +54,7 @@ cargo test
 ```
 
 No server, no container, no `scripts/db.sh` — this crate touches no
-database. All 14 tests in `chain.rs` run offline, every time.
+database. Every test runs offline.
 
 ## Status
 

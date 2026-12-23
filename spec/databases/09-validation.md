@@ -4,7 +4,7 @@
   lexical rules, choice exclusivity, required bindings) always runs — it is
   inherent to shredding against the map. *Primitive lexical rules* are the ones
   `V9.1a` lists.
-- **V9.1a** A written value MUST be in the lexical space of its FHIR primitive
+- **V9.1a** A written value MUST be in the lexical space of its FHIR® primitive
   type, for these types: `boolean`, `integer`, `positiveInt`, `unsignedInt`,
   `integer64`, `decimal`, `date`, `dateTime`, `instant`, `time`, `uri`, `url`,
   `canonical`, `oid`, `uuid`, `code`, `id` and `base64Binary`. A refusal names
@@ -82,3 +82,9 @@
 ---
 
 Part of the [fhir-databases specification](index.md).
+
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven
+International and their use of these trademarks does not constitute an
+endorsement by HL7.

@@ -12,8 +12,10 @@ it was rewritten, is the failure mode this file exists to prevent.
 **Documentation and publish-readiness pass:** 2026-08-01 (**F-30** to **F-34**).
 **Comprehensive re-audit:** 2026-08-06 (**F-73** to **F-84** — see [that
 pass's own section](#the-2026-08-06-pass) below).
-**Repository audit:** 2026-12-22 (**F-178** to **F-212**, all open; see
-[the dated report](../../docs/audits/2026-12-22.md)).
+**Repository audit:** 2026-12-22 (**F-178** to **F-212**; see
+[the dated report](../../docs/audits/2026-12-22.md)). The fixes of 2026-12-23 are not released.
+Still open: **F-204** to **F-208**, until their workflows run on a hosted runner,
+**F-212**, and the eight withheld findings.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -247,33 +249,35 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
-| [F-212](#f-212) | Low | Every workspace is below 99% line coverage, and nothing enforces the threshold (Tests) | **open** 2026-12-22 |
-| [F-211](#f-211) | Low | Smaller defects (Several) | **open** 2026-12-22 |
-| [F-210](#f-210) | **High** | `fhir-axum` locks a dependency with two new advisories, so its security gate fails (Supply chain) | **open** 2026-12-22 |
-| [F-209](#f-209) | Medium | Two source gates stop reading a file at its first test module (CI) | **open** 2026-12-22 |
-| [F-208](#f-208) | Medium | A port change that breaks `fhir` does not run `fhir`'s CI (CI) | **open** 2026-12-22 |
-| [F-207](#f-207) | Medium | The full example corpus never runs in CI, and the skip reads as a pass (CI) | **open** 2026-12-22 |
-| [F-206](#f-206) | Medium | The minimum-version jobs do not test the minimum version (CI) | **open** 2026-12-22 |
-| [F-205](#f-205) | Medium | Released binaries have no checksums, SBOM or provenance (Release tooling) | **open** 2026-12-22 |
-| [F-204](#f-204) | **High** | The new release workflow should fail to build both Linux binaries (Release tooling) | **open** 2026-12-22 |
-| [F-203](#f-203) | Medium | FHIR® XML with a narrative cannot be read, and stray text is dropped silently (fhir model) | **open** 2026-12-22 |
-| [F-202](#f-202) | Medium | The client reports a successful create as an error when the server sends no body (fhir model) | **open** 2026-12-22 |
-| [F-201](#f-201) | Medium | Strict cross-release conversion can return a document the target release rejects (fhir model) | **open** 2026-12-22 |
-| [F-200](#f-200) | Medium | Responses depart from the FHIR® HTTP rules in five places (fhir-axum) | **open** 2026-12-22 |
-| [F-199](#f-199) | Medium | Overload is handled badly, and the metrics hide it (fhir-axum) | **open** 2026-12-22 |
-| [F-197](#f-197) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (PostgreSQL, MySQL, MariaDB, SQLite) | **open** 2026-12-22 |
-| [F-196](#f-196) | Medium | Concurrent writes can fail a legitimate `put` or abort a healthy upgrade (MySQL, MariaDB) | **open** 2026-12-22 |
-| [F-195](#f-195) | Medium | Three inputs reach SQL Server as errors instead of being handled (SQL Server) | **open** 2026-12-22 |
-| [F-194](#f-194) | Medium | One stored value or a client locale can break numeric search (SQL Server, Oracle) | **open** 2026-12-22 |
-| [F-193](#f-193) | Medium | Common searches scan whole tables (SQLite) | **open** 2026-12-22 |
-| [F-192](#f-192) | Medium | A search page is read one resource at a time, and the matrix says otherwise (fhir-axum, SQLite) | **open** 2026-12-22 |
-| [F-191](#f-191) | Medium | Queries have no time limit on the common connection paths (PostgreSQL, MySQL, MariaDB, fhir-axum) | **open** 2026-12-22 |
-| [F-190](#f-190) | Medium | The shredder does not apply the lexical rules `V9.1` says always run (All six ports) | **open** 2026-12-22 |
-| [F-189](#f-189) | Medium | A Greek name typed in capitals is not found when the prefix ends in sigma (All six ports) | **open** 2026-12-22 |
-| [F-188](#f-188) | Medium | An upgrade that drops an indexed column always fails (SQL Server) | **open** 2026-12-22 |
-| [F-186](#f-186) | Medium | `upgrade` records success before the search columns are backfilled (All six ports) | **open** 2026-12-22 |
-| [F-179](#f-179) | **High** | An interrupted `upgrade` cannot be rerun, though the annexes say rerunning resumes (PostgreSQL, MySQL, MariaDB, Oracle) | **open** 2026-12-22 |
-| [F-178](#f-178) | **High** | `fhir-postgresql` refuses a valid resource whose searchable text is long (PostgreSQL) | **open** 2026-12-22 |
+| [F-214](#f-214) | Low | A number outside Oracle's range sorts first or last instead of as missing (Oracle) | **fixed** 2026-12-23 |
+| [F-213](#f-213) | Low | Date searches miss values in the year 9999 (MySQL, MariaDB) | **fixed** 2026-12-23 |
+| [F-212](#f-212) | Low | Every workspace is below 99% line coverage, and nothing enforces the threshold (Tests) | **open**: partly fixed 2026-12-23 |
+| [F-211](#f-211) | Low | Smaller defects (Several) | **fixed** 2026-12-23 |
+| [F-210](#f-210) | **High** | `fhir-axum` locks a dependency with two new advisories, so its security gate fails (Supply chain) | **fixed** 2026-12-23 |
+| [F-209](#f-209) | Medium | Two source gates stop reading a file at its first test module (CI) | **fixed** 2026-12-23 |
+| [F-208](#f-208) | Medium | A port change that breaks `fhir` does not run `fhir`'s CI (CI) | **open**: fixed in source, hosted run pending |
+| [F-207](#f-207) | Medium | The full example corpus never runs in CI, and the skip reads as a pass (CI) | **open**: fixed in source, hosted run pending |
+| [F-206](#f-206) | Medium | The minimum-version jobs do not test the minimum version (CI) | **open**: fixed in source, hosted run pending |
+| [F-205](#f-205) | Medium | Released binaries have no checksums, SBOM or provenance (Release tooling) | **open**: fixed in source, hosted run pending |
+| [F-204](#f-204) | **High** | The new release workflow should fail to build both Linux binaries (Release tooling) | **open**: fixed in source, hosted run pending |
+| [F-203](#f-203) | Medium | FHIR® XML with a narrative cannot be read, and stray text is dropped silently (fhir model) | **fixed** 2026-12-23 |
+| [F-202](#f-202) | Medium | The client reports a successful create as an error when the server sends no body (fhir model) | **fixed** 2026-12-23 |
+| [F-201](#f-201) | Medium | Strict cross-release conversion can return a document the target release rejects (fhir model) | **fixed** 2026-12-23 |
+| [F-200](#f-200) | Medium | Responses depart from the FHIR® HTTP rules in five places (fhir-axum) | **fixed** 2026-12-23 |
+| [F-199](#f-199) | Medium | Overload is handled badly, and the metrics hide it (fhir-axum) | **fixed** 2026-12-23 |
+| [F-197](#f-197) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (PostgreSQL, MySQL, MariaDB, SQLite) | **fixed** 2026-12-23 |
+| [F-196](#f-196) | Medium | Concurrent writes can fail a legitimate `put` or abort a healthy upgrade (MySQL, MariaDB) | **fixed** 2026-12-23 |
+| [F-195](#f-195) | Medium | Three inputs reach SQL Server as errors instead of being handled (SQL Server) | **fixed** 2026-12-23 |
+| [F-194](#f-194) | Medium | One stored value or a client locale can break numeric search (SQL Server, Oracle) | **fixed** 2026-12-23 |
+| [F-193](#f-193) | Medium | Common searches scan whole tables (SQLite) | **fixed** 2026-12-23 |
+| [F-192](#f-192) | Medium | A search page is read one resource at a time, and the matrix says otherwise (fhir-axum, SQLite) | **fixed** 2026-12-23 |
+| [F-191](#f-191) | Medium | Queries have no time limit on the common connection paths (PostgreSQL, MySQL, MariaDB, fhir-axum) | **fixed** 2026-12-23 |
+| [F-190](#f-190) | Medium | The shredder does not apply the lexical rules `V9.1` says always run (All six ports) | **fixed** 2026-12-23 |
+| [F-189](#f-189) | Medium | A Greek name typed in capitals is not found when the prefix ends in sigma (All six ports) | **fixed** 2026-12-23 |
+| [F-188](#f-188) | Medium | An upgrade that drops an indexed column always fails (SQL Server) | **fixed** 2026-12-23 |
+| [F-186](#f-186) | Medium | `upgrade` records success before the search columns are backfilled (All six ports) | **fixed** 2026-12-23 |
+| [F-179](#f-179) | **High** | An interrupted `upgrade` cannot be rerun, though the annexes say rerunning resumes (PostgreSQL, MySQL, MariaDB, Oracle) | **fixed** 2026-12-23 |
+| [F-178](#f-178) | **High** | `fhir-postgresql` refuses a valid resource whose searchable text is long (PostgreSQL) | **fixed** 2026-12-23 |
 | F-180 to F-185, F-187, F-198 | Withheld | [Security findings withheld](#withheld-2026-12-22) until a fixed version is published | **open** 2026-12-22 |
 | [F-177](#f-177) | Medium | Recursive ordinal paths can exceed the 255-byte columns in four ports. The MySQL shredder accepted a 258-byte path. | **fixed** 2026-12-15 (`M3.4a`, MySQL/MariaDB `M14.11`, SQL Server `M14.14`, Oracle `M14.14`): each port's `ddl::ORDS_MAX_BYTES` (`None` on pg/sqlite; `Some(255)` on mysql/mariadb/mssql/oracle) is enforced at shred time before SQL; offline unit/gen tests + live SQLite 256/300-byte round-trip passed (`unreleased` bumps; live server containers not run on this host) |
 | [F-176](#f-176) | Medium | What the required-binding check of `V9.4` does not cover: no port emits `M3.7`'s `CHECK`; value sets a release cannot enumerate (external grammars, filters, and in R5 the code systems published by terminology.hl7.org, `Condition.clinicalStatus` among them) are not checked; contained and inline resources and spilled subtrees are not checked | **closed** 2026-12-16 by owner decision: `M3.7` amended to ratify shredder write enforcement (with `V9.4a` and `V9.4b` stating the current scope limits without adding SQL `CHECK` migrations or bundling `hl7.terminology`) |
@@ -313,7 +317,7 @@ own closures — every one of them contradicted the summary table above.*
 
 | Finding | Why it is not fixed here |
 | --- | --- |
-| [F-178](#f-178) to [F-212](#f-212) | Filed 2026-12-22 by an audit that changed no code. The order of work is in [`plan.md`](../../plan.md#audit-of-2026-12-22) and the tasks in [`tasks.md`](../../tasks.md#audit-of-2026-12-22). |
+| [F-178](#f-178) to [F-212](#f-212) | Fixed on 2026-12-23 except **F-204** to **F-208** (hosted run pending), **F-212** and the withheld findings. The order of work is in [`plan.md`](../../plan.md#audit-of-2026-12-22) and the tasks in [`tasks.md`](../../tasks.md#audit-of-2026-12-22). |
 | [F-177](#f-177) | Test the encoded ordinal size at the storage boundary. MySQL and MariaDB require a shred-time refusal. The SQL Server and Oracle annexes differ on permitted depth. |
 | ~~[F-176](#f-176)~~ | Closed 2026-12-16: owner ratified shared-shredder write enforcement and existing `V9.4a`/`V9.4b` scope boundaries (`M3.7`, `M3.7a` amended). |
 | ~~[F-175](#f-175)~~ | Closed 2026-12-16: owner ratified query-time numeric casts over verbatim `TEXT` (`M3.6a`, `fhir-sqlite` `M14.11`, and `fhir-mysql`/`fhir-mariadb` `M14.14`/`M14.15` amended). |
@@ -7623,7 +7627,7 @@ server opt-out) normative.
 ## F-178
 
 **`fhir-postgresql` refuses a valid resource whose searchable text is long.**
-Severity: High. Applies to: PostgreSQL. **Open**, found 2026-12-22.
+Severity: High. Applies to: PostgreSQL. **Closed**, found 2026-12-22.
 
 Every string search target gets a B-tree over the whole folded column, and
 PostgreSQL refuses an index entry over 2,704 bytes. 33 R5 search targets index
@@ -7642,11 +7646,18 @@ Evidence: Reproduced on PostgreSQL 19: 5,000 characters of this repository's
 own prose failed on an indexed `text` column; 3,000 passed. Not run through
 `put`.
 
+**Fixed 2026-12-23** (unreleased). Text columns are indexed by a bounded
+prefix, `upgrade` replaces the whole-column indexes, and the search builder
+adds the matching predicate. Tests, live on PostgreSQL 19:
+`long_searchable_text_is_stored_found_and_returned`,
+`text_searches_use_the_prefix_indexes`,
+`an_upgrade_replaces_whole_column_indexes`.
+
 ## F-179
 
 **An interrupted `upgrade` cannot be rerun, though the annexes say rerunning
 resumes.** Severity: High. Applies to: PostgreSQL, MySQL, MariaDB, Oracle.
-**Open**, found 2026-12-22.
+**Closed**, found 2026-12-22.
 
 On PostgreSQL, MySQL and MariaDB the new map is recorded last, so a rerun
 diffs against the old map and repeats plain `CREATE TABLE`, `ADD COLUMN` and
@@ -7667,10 +7678,16 @@ the schema with a fresh install, on all four engines.
 
 Evidence: Confirmed in source. Not run against an engine.
 
+**Fixed 2026-12-23** (unreleased). Each of the four stores compares its
+planned statements with the live catalogue, so a rerun does only what is left.
+Upgrades run without the statement timeout. Tests, live on all four engines,
+stop an upgrade in each phase and rerun it (`upgrade_resume.rs`; Oracle's
+`upgrade_state.rs`).
+
 ## F-186
 
 **`upgrade` records success before the search columns are backfilled.**
-Severity: Medium. Applies to: All six ports. **Open**, found 2026-12-22.
+Severity: Medium. Applies to: All six ports. **Closed**, found 2026-12-22.
 
 The new checksum is stored before `backfill_norm` runs. If the process stops
 between them, `init` reports the schema as current and `fhir-axum` mounts it,
@@ -7685,10 +7702,15 @@ serve searches until it completes.
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased). The meta table records `fold_version` and
+`backfill_pending`. While either is out of date `search_ready` and `init`
+refuse, and `fhir-axum` does not mount the schema; `upgrade` finishes the
+work. Tested live on all six engines.
+
 ## F-188
 
 **An upgrade that drops an indexed column always fails.** Severity: Medium.
-Applies to: SQL Server. **Open**, found 2026-12-22.
+Applies to: SQL Server. **Closed**, found 2026-12-22.
 
 The upgrade emits `ALTER TABLE … DROP COLUMN` without dropping dependent
 indexes, which SQL Server refuses. Upgrading from the R5 map at `2f90562`
@@ -7703,10 +7725,14 @@ first. Test: upgrade a schema whose moved column is an indexed reference.
 Evidence: Confirmed in source; the refusal is known engine behaviour and was
 not run.
 
+**Fixed 2026-12-23** (unreleased). The upgrade finds and drops the dependent
+indexes first. Test, live on Azure SQL Edge:
+`dropping_an_indexed_column_succeeds_with_the_flag`.
+
 ## F-189
 
 **A Greek name typed in capitals is not found when the prefix ends in sigma.**
-Severity: Medium. Applies to: All six ports. **Open**, found 2026-12-22.
+Severity: Medium. Applies to: All six ports. **Closed**, found 2026-12-22.
 
 `fold` lowercases a final `Σ` to `ς` and any other to `σ`, and does not unify
 them. A stored `ΣΤΑΣΙΝΟΠΟΥΛΟΣ` folds to `στασινοπουλος`; the search
@@ -7723,10 +7749,15 @@ property test that a folded prefix is a prefix of the folded whole.
 Evidence: Reproduced with the project's own `fold` and `prefix_upper`: the
 stored name is outside the range the prefix searches.
 
+**Fixed 2026-12-23** (unreleased). The fold maps `ς` to `σ` (`L6`),
+`FOLD_VERSION` is 2 (`L12a`), and `upgrade` refolds the stored values that
+hold a final sigma. Tests: `a_capital_prefix_ending_in_sigma_finds_the_name`
+in the shared core, and a refold test live on each engine.
+
 ## F-190
 
 **The shredder does not apply the lexical rules `V9.1` says always run.**
-Severity: Medium. Applies to: All six ports. **Open**, found 2026-12-22.
+Severity: Medium. Applies to: All six ports. **Closed**, found 2026-12-22.
 
 `positiveInt` and `unsignedInt` are treated as `integer`, and `time`, `uri`,
 `oid`, `uuid` and unbound `code` as plain strings. `telecom.rank: -5` and
@@ -7742,10 +7773,16 @@ test for each kind, naming the path.
 Evidence: Reproduced: both resources shred without error, and the R5 `Patient`
 type refuses the first with "invalid number".
 
+**Fixed 2026-12-23** (unreleased). The primitive kinds are in the map and are
+checked on write only (`V9.1a` to `V9.1c`); stored rows still read. Test:
+`lexical_rules.rs` in all six ports. Values inside extensions and contained
+resources are not checked, and neither are partial `instant` values or an
+integer written `-0`.
+
 ## F-191
 
 **Queries have no time limit on the common connection paths.** Severity:
-Medium. Applies to: PostgreSQL, MySQL, MariaDB, fhir-axum. **Open**, found
+Medium. Applies to: PostgreSQL, MySQL, MariaDB, fhir-axum. **Closed**, found
 2026-12-22.
 
 `pg_config` adds `statement_timeout` only when it builds the configuration
@@ -7763,10 +7800,15 @@ statement_timeout`.
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased). PostgreSQL applies its 30 s default to a
+DSN connection too. MySQL uses `max_execution_time`, which the server applies
+only to `SELECT`, and MariaDB `max_statement_time` (`M14.39`). On SQLite, a
+search whose request was dropped is interrupted. Tested live on each engine.
+
 ## F-192
 
 **A search page is read one resource at a time, and the matrix says
-otherwise.** Severity: Medium. Applies to: fhir-axum, SQLite. **Open**, found
+otherwise.** Severity: Medium. Applies to: fhir-axum, SQLite. **Closed**, found
 2026-12-22.
 
 `P6.7` requires one query per resource type. The server calls `get_versioned`
@@ -7784,10 +7826,15 @@ grow with the page.
 Evidence: Confirmed in source; the statement count is an estimate, not a
 measurement.
 
+**Fixed 2026-12-23** (unreleased). The server reads a page through `get_all`
+and runs `_revinclude` for up to 100 matches at a time. Tests:
+`get_all_statements_do_not_grow_with_the_page` (SQLite) and a `_revinclude`
+page over one batch (`edge.rs`). No timing was taken.
+
 ## F-193
 
 **Common searches scan whole tables.** Severity: Medium. Applies to: SQLite.
-**Open**, found 2026-12-22.
+**Closed**, found 2026-12-22.
 
 Token indexes lead with `system`, so `code=8480-6` and `identifier=12345` scan
 the child table; 541 R5 parameters have this shape. `last_updated` has no
@@ -7804,10 +7851,15 @@ query-plan cases for a bare token, `_lastUpdated` and system history.
 Evidence: Confirmed in source; the token plan was reproduced on a minimal
 table. Not timed.
 
+**Fixed 2026-12-23** (unreleased) on SQLite: indexes on `(code, system)`, on
+`last_updated`, and on history times (`M14.37`). A query-plan test covers
+each. A search for a system alone now scans instead, and the other five ports
+still index `(system, code)` (`P6.4`). No timing was taken.
+
 ## F-194
 
 **One stored value or a client locale can break numeric search.** Severity:
-Medium. Applies to: SQL Server, Oracle. **Open**, found 2026-12-22.
+Medium. Applies to: SQL Server, Oracle. **Closed**, found 2026-12-22.
 
 Decimals are stored as text and cast when searched. A valid but huge value
 such as `1e400` should overflow `FLOAT` and `TO_NUMBER` and fail every search
@@ -7825,10 +7877,17 @@ match. Test: store `1e400` and search quantities; repeat under
 Evidence: Suspected: the casts are confirmed in source, the engine errors were
 not run.
 
+**Fixed 2026-12-23** (unreleased). A stored
+number the engine cannot hold matches no numeric comparison and sorts as
+missing, and Oracle conversions no longer depend on the session locale. See
+also [F-214](#f-214). Tests:
+`a_stored_number_out_of_range_does_not_break_the_search`,
+`numbers_are_found_under_a_comma_locale`.
+
 ## F-195
 
 **Three inputs reach SQL Server as errors instead of being handled.**
-Severity: Medium. Applies to: SQL Server. **Open**, found 2026-12-22.
+Severity: Medium. Applies to: SQL Server. **Closed**, found 2026-12-22.
 
 Adjunct text is cut to 450 characters, but `NVARCHAR(450)` counts UTF-16
 units, so a string with 226 or more characters outside the BMP should fail to
@@ -7843,10 +7902,15 @@ case for each input.
 
 Evidence: Confirmed in source; the engine errors were not run.
 
+**Fixed 2026-12-23** (unreleased). Tests, live on Azure SQL Edge:
+`long_values_outside_the_basic_plane_are_stored_and_found`,
+`a_token_that_is_not_a_boolean_matches_no_boolean`,
+`a_repeated_sort_key_is_harmless`.
+
 ## F-196
 
 **Concurrent writes can fail a legitimate `put` or abort a healthy upgrade.**
-Severity: Medium. Applies to: MySQL, MariaDB. **Open**, found 2026-12-22.
+Severity: Medium. Applies to: MySQL, MariaDB. **Closed**, found 2026-12-22.
 
 There is no lock for an id with no current row, so a `put` racing a `purge`
 gets a raw duplicate-key error (`H5.4b`). `purge` has no deadlock retry,
@@ -7862,11 +7926,16 @@ write during a re-shred.
 
 Evidence: Confirmed in source; the races were not run.
 
+**Fixed 2026-12-23** (unreleased). `put`, `delete` and `purge` take a named
+lock per id, `purge` retries a deadlock, and the re-shred is verified inside
+its transaction. Tests, live on MySQL 8.4 and MariaDB 11.4: `write_order.rs`
+and `ordinary_writes_during_a_reshred_do_not_stop_it`.
+
 ## F-197
 
 **`last_updated` can go backwards, so a client polling history can miss a
 version.** Severity: Medium. Applies to: PostgreSQL, MySQL, MariaDB, SQLite.
-**Open**, found 2026-12-22.
+**Closed**, found 2026-12-22.
 
 The time is taken before the writer waits for its lock. A writer that waited
 commits a later version with an earlier time. A client that polls with
@@ -7882,10 +7951,14 @@ with versions.
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased). The time is taken once the lock is held and
+is never earlier than the previous version's. Tests on all four
+engines hold the lock and queue a writer.
+
 ## F-199
 
 **Overload is handled badly, and the metrics hide it.** Severity: Medium.
-Applies to: fhir-axum. **Open**, found 2026-12-22.
+Applies to: fhir-axum. **Closed**, found 2026-12-22.
 
 A request that times out on SQLite keeps running and holds the only
 connection, and a write answered `408` can still commit. A busy or lost
@@ -7902,10 +7975,15 @@ appears in `/metrics`; a locked database answers `503`.
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased). Busy and unreachable databases answer `503`
+with `Retry-After`, abandoned SQLite searches stop, metrics count requests
+that time out, and `SV2.4a` states that a `408` on a write is indeterminate.
+Tests: `edge.rs`, `an_abandoned_read_gives_the_connection_back`.
+
 ## F-200
 
 **Responses depart from the FHIR® HTTP rules in five places.** Severity:
-Medium. Applies to: fhir-axum. **Open**, found 2026-12-22.
+Medium. Applies to: fhir-axum. **Closed**, found 2026-12-22.
 
 `meta.lastUpdated` is never set, and a client's own value is echoed as if it
 were the server's. `Location` lacks `/_history/{version}`. `fullUrl` is a
@@ -7923,10 +8001,14 @@ for each of the five.
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased): `SV2.21a`, `SV2.14` and `SV2.3a`, with
+`FHIR_AXUM_BASE_URL` for the absolute URLs. Test: `edge.rs`; each of the
+changes was removed in turn and the test failed.
+
 ## F-201
 
 **Strict cross-release conversion can return a document the target release
-rejects.** Severity: Medium. Applies to: fhir model. **Open**, found
+rejects.** Severity: Medium. Applies to: fhir model. **Closed**, found
 2026-12-22.
 
 `json_kind` classes a backbone element as a JSON string, so a change from a
@@ -7945,10 +8027,14 @@ unreported.
 Evidence: Reproduced: `strict` returned `Ok`, and the R5 `ServiceRequest` type
 refused the result.
 
+**Fixed 2026-12-23** (unreleased). Backbone elements are objects to the
+converter. Test: `no_change_between_an_object_and_a_scalar_goes_unreported`
+over every ordered release pair.
+
 ## F-202
 
 **The client reports a successful create as an error when the server sends no
-body.** Severity: Medium. Applies to: fhir model. **Open**, found 2026-12-22.
+body.** Severity: Medium. Applies to: fhir model. **Closed**, found 2026-12-22.
 
 A server may answer `201` with an empty body and a `Location`. The client
 tries to parse the empty body, returns an error with status 201 and drops the
@@ -7963,10 +8049,15 @@ success as its own outcome carrying `Location` and `ETag`. Test: mock an empty
 
 Evidence: Confirmed in source.
 
+**Fixed 2026-12-23** (unreleased). Writes ask for the representation, and new
+`*_with_response` methods keep the status, `Location` and `ETag` of an empty
+answer. `create` and `update` still return an error then, but it says that the
+write succeeded. Tested against a mock server only.
+
 ## F-203
 
 **FHIR® XML with a narrative cannot be read, and stray text is dropped
-silently.** Severity: Medium. Applies to: fhir model. **Open**, found
+silently.** Severity: Medium. Applies to: fhir model. **Closed**, found
 2026-12-22.
 
 The content of `Narrative.div` is discarded on reading, so a typed read of any
@@ -7986,6 +8077,10 @@ narrative through typed XML.
 
 Evidence: Reproduced for reading a narrative, writing one, and text inside
 `gender`.
+
+**Fixed 2026-12-23** (unreleased). Narratives keep their XHTML both ways, and
+text outside a narrative is refused. The reader is stricter: it refuses `<div
+value="…"/>`, which earlier versions wrote. Test: `xml_narratives.rs`.
 
 ## F-204
 
@@ -8007,6 +8102,9 @@ the pinned toolchain. Test: run the workflow by dispatch before the next
 Evidence: Confirmed in source, and the override is visible in hosted logs. The
 workflow has never run.
 
+**Fixed in the source 2026-12-23**, but open until the workflow has run on a
+hosted runner: dispatch it before the next `fhir-cli-v*` tag.
+
 ## F-205
 
 **Released binaries have no checksums, SBOM or provenance.** Severity: Medium.
@@ -8026,6 +8124,11 @@ Test: both scripts refuse an altered archive.
 
 Evidence: Confirmed in source.
 
+**Fixed in the source 2026-12-23**, but open until the workflow has run on a
+hosted runner. The build token is read-only, a separate job publishes
+`SHA256SUMS`, an SBOM and attestations, and both scripts refuse an altered
+archive (self-test in the gates).
+
 ## F-206
 
 **The minimum-version jobs do not test the minimum version.** Severity:
@@ -8043,6 +8146,9 @@ Test: a 1.99-only feature makes the job fail.
 
 Evidence: Confirmed in a hosted log ("1.100.1 … is currently in use").
 
+**Fixed in the source 2026-12-23**, but open until the nine jobs have run on a
+hosted runner. Each sets the declared toolchain and asserts its version.
+
 ## F-207
 
 **The full example corpus never runs in CI, and the skip reads as a pass.**
@@ -8059,6 +8165,11 @@ Proposed fix: Run `corpus::` where the corpus is fetched, and fail there on a
 skip. Test: remove the corpus in that job and watch it fail.
 
 Evidence: Confirmed in source.
+
+**Fixed in the source 2026-12-23**, but open until the jobs have run on a
+hosted runner. They run `corpus::` where the corpus is fetched and set
+`FHIR_<ENGINE>_REQUIRE_CORPUS`, under which a missing corpus or release fails.
+Checked locally on SQLite both ways.
 
 ## F-208
 
@@ -8078,10 +8189,14 @@ asserts that a `fhir-mysql` change selects `fhir`.
 
 Evidence: Confirmed in source.
 
+**Fixed in the source 2026-12-23**, but open until the new workflow has run on
+a hosted runner. `bin/test-ci-local` asserts that a port change selects
+`fhir`.
+
 ## F-209
 
 **Two source gates stop reading a file at its first test module.** Severity:
-Medium. Applies to: CI. **Open**, found 2026-12-22.
+Medium. Applies to: CI. **Closed**, found 2026-12-22.
 
 Both cut the file at the first `#[cfg(test)]`. About 9,500 lines of non-test
 code in 107 files are never scanned, including 2,343 in `sqlite.rs`, about
@@ -8097,10 +8212,14 @@ self-test with a violation after a test module.
 
 Evidence: Counted in this audit.
 
+**Closed 2026-12-23.** Both gates remove only the test items and scan the
+rest. Their self-tests hold a violation after a test module. The newly scanned
+code had none.
+
 ## F-210
 
 **`fhir-axum` locks a dependency with two new advisories, so its security gate
-fails.** Severity: High. Applies to: Supply chain. **Open**, found 2026-12-22.
+fails.** Severity: High. Applies to: Supply chain. **Closed**, found 2026-12-22.
 
 `cargo deny check` fails on RUSTSEC-2026-0705 and RUSTSEC-2026-0710, both
 fixed in 0.18.2. `orion` arrives through `pasetors`, and the server only
@@ -8115,9 +8234,12 @@ already has 0.18.2. Test: `cargo deny check` passes in all nine workspaces.
 
 Evidence: Run in this audit.
 
+**Closed 2026-12-23.** `fhir-axum` locks `orion` 0.18.2 and `cargo deny check`
+passes.
+
 ## F-211
 
-**Smaller defects.** Severity: Low. Applies to: Several. **Open**, found
+**Smaller defects.** Severity: Low. Applies to: Several. **Closed**, found
 2026-12-22.
 
 A date search for `9999-12-31` matches nothing. An `integer64` written `"007"`
@@ -8136,6 +8258,8 @@ refusal test for a non-canonical `integer64`.
 Evidence: Confirmed in source, except Codeberg's settings, which are not
 visible.
 
+**Fixed 2026-12-23** (unreleased), each in place. R4B has both fuzz targets.
+
 ## F-212
 
 **Every workspace is below 99% line coverage, and nothing enforces the
@@ -8151,6 +8275,36 @@ threshold as the gaps close. The missing tests named in this audit matter more
 than the percentage. Test: the hosted job fails when coverage drops.
 
 Evidence: See [the report](../../docs/audits/2026-12-22.md#coverage).
+
+**Partly fixed 2026-12-23.** `fhir-store` coverage runs in CI at the existing
+95% threshold (not yet run on a hosted runner). The 99% target is an owner
+decision.
+
+## F-213
+
+**Date searches on MySQL and MariaDB miss values in the year 9999.** Severity:
+Low. Applies to: MySQL, MariaDB. **Closed**, found 2026-12-23 while fixing
+[F-211](#f-211).
+
+The end of a stored span was built by adding an interval, which gives NULL
+past the year 9999. A period or date ending in that year then matched no
+search. Some systems write such dates for "no end".
+
+**Fixed 2026-12-23** (unreleased). The end is built from the parts of the date.
+Test, live on MySQL 8.4 and MariaDB 11.4: `dates_in_the_year_9999_are_found`.
+
+## F-214
+
+**A number outside Oracle's range sorts first or last instead of as missing.**
+Severity: Low. Applies to: Oracle. **Closed**, found 2026-12-23 while fixing
+[F-194](#f-194).
+
+An overflowed conversion `IS NULL`, but `ORDER BY` still places it as the
+largest or smallest value.
+
+**Fixed 2026-12-23** (unreleased). The sort uses only numbers Oracle can hold
+(`fhir-oracle M14.7a`). Test, live on Oracle 26ai Free:
+`a_stored_number_out_of_range_does_not_break_the_search`.
 
 ## Withheld 2026-12-22
 

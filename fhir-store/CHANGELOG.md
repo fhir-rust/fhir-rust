@@ -11,6 +11,17 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## Unreleased — changes of 2026-12-23
+
+- **Breaking:** `Got` and `PutOutcome` gain `last_updated`, the stored time of
+  the version, so that a server can report it (`fhir-axum SV2.21a`).
+- **Added:** `chain::{MacCounts, ResignPolicy, ResignRefused}`, with which
+  `resign_history` states how many unsigned rows its caller accepts
+  (`M3.16d`).
+- **Added:** `search::{date_range_utc, date_range_ymd, endless_range_pred,
+  YEAR_10000}`. A range to the end of 9999 has no upper bound, so its last day is
+  found (**F-211**). `date_bounds_utc` and `date_bounds_ymd` are deprecated.
+
 ## 0.3.9 — 2026-12-10
 
 - **Fixed** (**F-162**, `M3.16b`, `M3.16d`): `KeyRing` now tracks `has_signing`

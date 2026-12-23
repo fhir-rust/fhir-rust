@@ -244,6 +244,11 @@ This crate was `fhir-loco`, built on Loco, until 2026-12-06. It is now plain
 Axum with [`axa`](https://crates.io/crates/axa). `src/app.rs` reads in the
 order things happen: settings, startup checks (`prepare`), router, serve.
 
+Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use, such as
+`https://fhir.example.org/api`: `Location` and `fullUrl` are built from it
+(`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or `FHIR_POSTGRESQL_CHAIN_KEY`, to
+sign the history (`M3.16b`); the start logs a warning when no key is set.
+
 There are no configuration files. `APP_ENV` names the environment, and a release
 build without it is production. `fhir_axum-cli check` prints the settings a
 start would use. Defaults that matter: port 5150, loopback (`BINDING` changes

@@ -2,7 +2,46 @@
 
 - **V9.1** Structural validation (element existence, cardinality, primitive
   lexical rules, choice exclusivity, required bindings) always runs — it is
-  inherent to shredding against the map.
+  inherent to shredding against the map. *Primitive lexical rules* are the ones
+  `V9.1a` lists.
+- **V9.1a** A written value MUST be in the lexical space of its FHIR® primitive
+  type, for these types: `boolean`, `integer`, `positiveInt`, `unsignedInt`,
+  `integer64`, `decimal`, `date`, `dateTime`, `instant`, `time`, `uri`, `url`,
+  `canonical`, `oid`, `uuid`, `code`, `id` and `base64Binary`. A refusal names
+  the path (`R4.3`) and never the value (`A7.11`).
+
+  The rules for `positiveInt`, `unsignedInt`, `time`, `uri`, `url`,
+  `canonical`, `oid`, `uuid`, `code`, `id` and `base64Binary`, and the
+  canonical spelling of `integer64`, apply **on write only**, as `V9.4a` and
+  `db:R4.6a` do: reads, searches, exports and deletes do not shred, and
+  `upgrade` re-shreds a stored resource without them, so a store written before
+  they existed keeps every row it holds. The generator records the rule on the
+  element in the map; a map stored before this requirement has none and
+  enforces none. *Added 2026-12-22 (**F-190**).*
+- **V9.1b** Where the releases' published regexes differ, a value is accepted if
+  any supported release accepts it, so that no release refuses what its own
+  specification allows:
+
+  | Type | Accepted | Differences between releases |
+  | --- | --- | --- |
+  | `positiveInt`, `unsignedInt` | no sign, no leading zero, 32 bits | none |
+  | `time` | `hh:mm:ss`, optional fraction | `:60` from R4; R5 allows at most 9 fraction digits |
+  | `uri`, `url`, `canonical` | no whitespace | R3 publishes no regex |
+  | `oid` | `urn:oid:`, dotted arcs, no leading zero | from R4 the first arc is 0 to 2 and a second is needed |
+  | `uuid` | `urn:uuid:`, lowercase | none |
+  | `code` | not empty; single whitespace, inside only | R5 allows only a space |
+  | `id` | 1 to 64 of `[A-Za-z0-9-.]` | none |
+  | `base64Binary` | groups of four, padding last; whitespace ignored | R3 publishes no regex; R5 allows no whitespace |
+
+  `integer64` is narrower than its regex: `+5` is valid R5, but the column
+  returns `5`, so a spelling it would change is refused rather than altered
+  (`db:R4.2`, **F-211**).
+- **V9.1c** What is not checked: `string`, `markdown` and `xhtml` content
+  (length, emptiness, control characters, markup); an `instant` beyond the
+  `dateTime` rule, so a partial one is accepted; and anything the shredder
+  stores as leaves or as JSON rather than walks: extension values, a contained
+  or inline resource, and a subtree past the recursion cut. The strict mode of
+  `V9.2` covers more.
 - **V9.2** **[service]** A strict mode additionally deserializes through the
   typed [`fhir`](https://crates.io/crates/fhir) crate model for the resource's
   version and rejects on any mismatch. In this monorepo the mode is a library
@@ -43,3 +82,9 @@
 ---
 
 Part of the [fhir-databases specification](index.md).
+
+## Trademarks
+
+HL7®, and FHIR® are the registered trademarks of Health Level Seven
+International and their use of these trademarks does not constitute an
+endorsement by HL7.

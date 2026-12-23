@@ -24,6 +24,29 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased — changes of 2026-12-23
+
+- **Upgrade needed:** the relational map and the fold changed, so every existing
+  schema needs one `upgrade`. Until it has finished, `init` and the new
+  `search_ready` refuse the schema, because searches would miss names (`L13`,
+  **F-186**). Make a backup first.
+- **Breaking:** `resign_history` takes a `ResignPolicy`. `Strict` refuses rows
+  that no held key vouches for; the caller can accept them only by stating their
+  exact counts (`M3.16d`). `Got` and `PutOutcome` gain `last_updated`.
+- **Changed:** a `put` checks the lexical form of `positiveInt`, `unsignedInt`,
+  `time`, `uri`, `oid`, `uuid`, `id`, `code`, `base64Binary` and `integer64`,
+  and refuses what breaks it. Some resources that were accepted are now refused;
+  stored ones still read (`V9.1a` to `V9.1c`, **F-190**, **F-211**).
+- **Fixed:** a Greek name is found whichever sigma the prefix ends in (`L6`,
+  **F-189**).
+- **Fixed:** `upgrade` drops the indexes of a column before the column
+  (**F-188**).
+- **Fixed:** a stored number out of range no longer breaks numeric searches; it
+  matches none (**F-194**).
+- **Fixed:** long text outside the basic plane is stored, a token that is not a
+  boolean matches no boolean, and a repeated sort key is harmless (**F-195**).
+- **Security:** fixes whose detail is published with the release.
+
 ## 0.6.14 — 2026-12-16
 
 - **Search & DDL (`M14.16`, `P6.4a`, `U4a`, `U6`, `U7`, `U8`, `Uri :below`):**

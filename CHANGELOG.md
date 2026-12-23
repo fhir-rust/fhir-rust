@@ -22,6 +22,14 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## Unreleased — fixes for the audit of 2026-12-22
+
+- Fixes for the findings of [the audit](docs/audits/2026-12-22.md); the
+  [register](spec/databases/audit.md) says how each was tested and what is still
+  open. Each family's changelog has the detail.
+- Every existing database needs one `upgrade` with these versions, and some APIs
+  change. The changelogs of `fhir-store`, the ports and `fhir-axum` say which.
+
 ## 2026-12-22 — `fhir` is a thin wrapper over everything
 
 - `fhir` 5.1.0 adds features `fake`, `sqlite`, `postgresql`, `mysql`,
