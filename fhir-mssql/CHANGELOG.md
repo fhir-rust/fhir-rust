@@ -24,7 +24,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.7.1 — not released
+## 0.7.1 — 2026-12-23
 
 - **Fixed:** an `integer` written `-0` is refused. It was stored and came back as
   `0` (`V9.1a`, `db:R4.2`, **F-217**).
