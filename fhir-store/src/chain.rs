@@ -393,6 +393,130 @@ pub enum MacCheck {
     Malformed,
 }
 
+/// How many history rows got each [`MacCheck`] verdict (`M3.16d`).
+///
+/// `resign_history` records every row it verifies here, inside the transaction
+/// that signs, then asks [`ResignPolicy::permit`] before it signs anything.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MacCounts {
+    /// The row's own tag, or a counter-signature standing in for it, verified.
+    pub verified: u64,
+    /// No tag stored, and no counter-signature that verifies.
+    pub absent: u64,
+    /// The tag names a key this process does not hold.
+    pub unverifiable: u64,
+    /// The tag is not in `<key-id>:<hex>` form.
+    pub malformed: u64,
+    /// The tag does not match its row.
+    pub mismatch: u64,
+}
+
+impl MacCounts {
+    /// Count one row.
+    pub fn record(&mut self, verdict: &MacCheck) {
+        let n = match verdict {
+            MacCheck::Ok => &mut self.verified,
+            MacCheck::Absent => &mut self.absent,
+            MacCheck::Unverifiable { .. } => &mut self.unverifiable,
+            MacCheck::Malformed => &mut self.malformed,
+            MacCheck::Mismatch => &mut self.mismatch,
+        };
+        *n += 1;
+    }
+}
+
+/// Which history a re-signing may vouch for (`M3.16d`).
+///
+/// The digests are unkeyed, so whoever can write SQL can forge a row whose
+/// chain verifies and clear its tag. Signing such a row gives the forgery the
+/// new key's authority, so a row no held key vouches for is signed only when
+/// the operator has said how many there are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ResignPolicy {
+    /// Every row must already verify under a key this process holds.
+    #[default]
+    Strict,
+    /// The operator accepts exactly this many rows that no held key vouches
+    /// for, having compared the figures with what they expect: the rows written
+    /// before keying was enabled, or signed by a key that is lost. The counts
+    /// must match exactly. Also how an unkeyed history is signed the first time.
+    AcceptUnsigned { absent: u64, unverifiable: u64 },
+}
+
+impl ResignPolicy {
+    /// Whether rows with these verdicts may be signed. Chain breaks are the
+    /// caller's to refuse first, as before; a mismatch is refused here too.
+    ///
+    /// # Errors
+    /// [`ResignRefused`], carrying the counts, when the policy does not cover
+    /// them. A malformed or mismatched tag is refused under every policy.
+    pub fn permit(self, found: &MacCounts) -> Result<(), ResignRefused> {
+        let (absent, unverifiable) = match self {
+            Self::Strict => (0, 0),
+            Self::AcceptUnsigned {
+                absent,
+                unverifiable,
+            } => (absent, unverifiable),
+        };
+        if found.malformed == 0
+            && found.mismatch == 0
+            && found.absent == absent
+            && found.unverifiable == unverifiable
+        {
+            Ok(())
+        } else {
+            Err(ResignRefused {
+                policy: self,
+                found: *found,
+            })
+        }
+    }
+}
+
+/// Why [`ResignPolicy::permit`] refused. It names counts, never a row or a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResignRefused {
+    pub policy: ResignPolicy,
+    pub found: MacCounts,
+}
+
+impl std::fmt::Display for ResignRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let MacCounts {
+            absent,
+            unverifiable,
+            malformed,
+            mismatch,
+            ..
+        } = self.found;
+        write!(
+            f,
+            "re-signing refused (M3.16d): {absent} row(s) without a tag, {unverifiable} signed by \
+             a key not held, {malformed} with a malformed tag, {mismatch} with a tag that does \
+             not match"
+        )?;
+        if malformed != 0 || mismatch != 0 {
+            return write!(f, "; malformed and mismatched tags are never accepted");
+        }
+        match self.policy {
+            ResignPolicy::Strict => write!(
+                f,
+                "; load the missing keys, or accept exactly these counts after checking them"
+            ),
+            ResignPolicy::AcceptUnsigned {
+                absent,
+                unverifiable,
+            } => write!(
+                f,
+                "; the caller accepted {absent} without a tag and {unverifiable} signed by a key \
+                 not held, and the counts must match exactly"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ResignRefused {}
+
 /// Every key this process can verify with: an optional active signing key
 /// (`has_signing == true`, always at index 0 when present), plus any retired
 /// keys kept so that history signed under them still checks out without ever
@@ -824,6 +948,129 @@ mod tests {
             link(None, None, b"x"),
             link(Some(&GENESIS), Some(&GENESIS), b"x")
         );
+    }
+
+    fn counts(absent: u64, unverifiable: u64, malformed: u64, mismatch: u64) -> MacCounts {
+        MacCounts {
+            verified: 3,
+            absent,
+            unverifiable,
+            malformed,
+            mismatch,
+        }
+    }
+
+    #[test]
+    fn strict_resigning_refuses_every_row_no_held_key_vouches_for() {
+        assert_eq!(ResignPolicy::default(), ResignPolicy::Strict);
+        assert_eq!(ResignPolicy::Strict.permit(&counts(0, 0, 0, 0)), Ok(()));
+        for bad in [
+            counts(1, 0, 0, 0),
+            counts(0, 1, 0, 0),
+            counts(0, 0, 1, 0),
+            counts(0, 0, 0, 1),
+        ] {
+            let e = ResignPolicy::Strict.permit(&bad).expect_err("refused");
+            assert_eq!(e.found, bad);
+        }
+    }
+
+    #[test]
+    fn accepting_unsigned_rows_needs_the_exact_counts() {
+        let accept = |absent, unverifiable| ResignPolicy::AcceptUnsigned {
+            absent,
+            unverifiable,
+        };
+        assert_eq!(accept(2, 1).permit(&counts(2, 1, 0, 0)), Ok(()));
+        // The first signing of a history that was never keyed.
+        let unkeyed = MacCounts {
+            absent: 5,
+            ..MacCounts::default()
+        };
+        assert_eq!(accept(5, 0).permit(&unkeyed), Ok(()));
+        // One more or one fewer than the operator saw is not what they saw.
+        for (policy, found) in [
+            (accept(2, 1), counts(3, 1, 0, 0)),
+            (accept(2, 1), counts(1, 1, 0, 0)),
+            (accept(2, 1), counts(2, 2, 0, 0)),
+            (accept(2, 1), counts(2, 0, 0, 0)),
+            (accept(1, 2), counts(2, 1, 0, 0)),
+            // Never accepted, whatever the other counts say.
+            (accept(2, 1), counts(2, 1, 1, 0)),
+            (accept(2, 1), counts(2, 1, 0, 1)),
+        ] {
+            assert!(policy.permit(&found).is_err(), "{policy:?} {found:?}");
+        }
+        let e = accept(2, 1).permit(&counts(3, 1, 0, 0)).unwrap_err();
+        let text = e.to_string();
+        assert!(
+            text.contains("3 row(s) without a tag") && text.contains("accepted 2 without"),
+            "{text}"
+        );
+    }
+
+    /// The attack `M3.16d` must stop: a forged row, its public digests
+    /// recomputed and its tag cleared, breaks no chain. Only the count shows it.
+    #[test]
+    fn a_forged_row_with_its_tag_cleared_is_counted_and_refused() {
+        let ring = KeyRing::new(vec![key()]);
+        let resource = r#"{"resourceType":"Patient","id":"p"}"#;
+        let pre = preimage("p", 1, "t", "C", Some(resource), "who");
+        let (h256, h3) = link(None, None, &pre);
+        let tag = mac(&key(), None, &pre);
+        let verdicts = |tag: Option<&str>| {
+            let (mut breaks, mut found) = (Vec::new(), MacCounts::default());
+            let row = AuditRow {
+                rtype: "Patient",
+                id: "p",
+                version_id: 1,
+                last_updated: "t",
+                op: "C",
+                resource: Some(resource),
+                actor: "who",
+                prev_sha256: None,
+                row_sha256: Some(&h256),
+                prev_sha3: None,
+                row_sha3: Some(&h3),
+                row_mac: tag,
+                countersign: None,
+            };
+            found.record(&ChainVerifier::new(&ring).check_row(&row, &mut breaks));
+            (breaks.len(), found)
+        };
+        let (breaks, found) = verdicts(Some(&tag));
+        assert_eq!((breaks, found.verified), (0, 1));
+        assert_eq!(ResignPolicy::Strict.permit(&found), Ok(()));
+
+        let (breaks, found) = verdicts(None);
+        assert_eq!((breaks, found.absent), (0, 1), "no break shows the forgery");
+        assert!(ResignPolicy::Strict.permit(&found).is_err());
+
+        for (tag, field) in [
+            (
+                "other:00",
+                MacCounts {
+                    unverifiable: 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "no-colon",
+                MacCounts {
+                    malformed: 1,
+                    ..Default::default()
+                },
+            ),
+            (
+                "kt:00",
+                MacCounts {
+                    mismatch: 1,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert_eq!(verdicts(Some(tag)).1, field, "{tag}");
+        }
     }
 
     fn key() -> ChainKey {
