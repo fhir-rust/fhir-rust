@@ -34,9 +34,9 @@ the items are in [`tasks.md`](tasks.md#audit-of-2026-12-22).
 | 5 | Bound and speed up the server: [F-191](spec/databases/audit.md#f-191) to [F-193](spec/databases/audit.md#f-193), [F-199](spec/databases/audit.md#f-199), [F-200](spec/databases/audit.md#f-200) | Set `statement_timeout` in the PostgreSQL DSN's `options`. |
 | 6 | Make CI test what it claims: [F-207](spec/databases/audit.md#f-207) to [F-209](spec/databases/audit.md#f-209), [F-212](spec/databases/audit.md#f-212) | Run the full corpus locally before a release. |
 
-**On 2026-12-23** the work of orders 2 to 5 was done and committed, but not
-released. Orders 1 and 6 wait for their workflows to run on a hosted runner.
-Until the release, the right-hand column still applies to published versions.
+**On 2026-12-23** the work of orders 2 to 5 was released. What is still open is in
+[`tasks.md`](tasks.md#audit-of-2026-12-22). The right-hand column still applies to
+earlier versions.
 
 Each fix starts with a failing test for the interrupted, concurrent or
 oversized case, because that is the kind of test that was missing. The

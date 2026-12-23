@@ -85,7 +85,11 @@ jobs:
         run: |
           name=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
           echo "CARGO_TARGET_${name}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+      # One crate at a time: several FHIR models compiled at once can exceed the
+      # runner's memory, which ends the job with exit 143.
       - name: Build the published crate
+        env:
+          CARGO_BUILD_JOBS: "1"
         run: cargo install fhir-cli --version "$V" --locked --target "$TARGET" --root "$RUNNER_TEMP/out"
       - name: Check the program runs
         run: |
@@ -200,7 +204,7 @@ jobs:
       - name: Validate and install
         shell: pwsh
         run: |
-          $dir = "winget/manifests/f/FhirRust/Fhir/$env:V"
+          $dir = "winget/manifests/f/fhir-rust/fhir/$env:V"
           winget validate --manifest $dir
           if ($LASTEXITCODE -ne 0) { exit 1 }
           winget settings --enable LocalManifestFiles

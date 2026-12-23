@@ -25,14 +25,14 @@ winget install fhir
 cargo install fhir-cli
 ```
 
-**winget:** the package, `FhirRust.Fhir`, starts with `fhir-cli` 0.2.1 and is
+**winget:** the package, `fhir-rust.fhir`, starts with `fhir-cli` 0.2.1 and is
 there only once Microsoft has accepted it. If `winget install fhir` finds
 nothing, use `cargo install`, or unpack `fhir.exe` from the Windows zip (x64 or
 Arm64) on the
 [release page](https://github.com/fhir-rust/fhir-rust/releases?q=fhir-cli).
-If it finds more than one package, use `winget install --id FhirRust.Fhir -e`.
+If it finds more than one package, use `winget install --id fhir-rust.fhir -e`.
 
-To update: `brew upgrade fhir`, `winget upgrade FhirRust.Fhir`, or
+To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`, or
 `cargo install fhir-cli` again.
 
 On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once:

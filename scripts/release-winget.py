@@ -2,10 +2,10 @@
 """Write the winget manifests of the `fhir` command.
 
     scripts/release-winget.py ../winget-pkgs   # version of fhir/fhir-cli/Cargo.toml
-    winget validate --manifest ../winget-pkgs/manifests/f/FhirRust/Fhir/<version>
+    winget validate --manifest ../winget-pkgs/manifests/f/fhir-rust/fhir/<version>
 
 The directory is a checkout of a fork of microsoft/winget-pkgs, or any other
-place: the files go under manifests/f/FhirRust/Fhir/<version>/. A pull request
+place: the files go under manifests/f/fhir-rust/fhir/<version>/. A pull request
 to microsoft/winget-pkgs publishes them. The manifests name the Windows zips
 that .github/workflows/fhir-cli-release.yml attached to the GitHub release
 fhir-cli-v<version>, with the checksum of each after release-apt.py's
@@ -24,7 +24,7 @@ import tempfile
 
 apt = runpy.run_path(str(pathlib.Path(__file__).with_name("release-apt.py")))
 # Permanent: winget knows an installed package by this name.
-IDENTIFIER = "FhirRust.Fhir"
+IDENTIFIER = "fhir-rust.fhir"
 SCHEMA = "1.28.0"
 PLATFORMS = {"x64": "windows-x86_64", "arm64": "windows-arm64"}
 REPOSITORY = "https://github.com/fhir-rust/fhir-rust"
@@ -102,7 +102,7 @@ def main():
             ).hexdigest()
             for platform in PLATFORMS.values()
         }
-    into = pathlib.Path(sys.argv[1]).resolve() / "manifests/f/FhirRust/Fhir" / version
+    into = pathlib.Path(sys.argv[1]).resolve() / "manifests/f/fhir-rust/fhir" / version
     into.mkdir(parents=True, exist_ok=True)
     for name, text in manifests(version, sums).items():
         (into / name).write_bytes(text.encode())

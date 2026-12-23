@@ -14,7 +14,7 @@
 		"description": "The fhir command writes fake FHIR data. The database ports are libraries and have no command.",
 		"homebrew": "brew tap fhir-rust/tap && brew install fhir",
 		"winget": "winget install fhir",
-		"winget_note": "Package FhirRust.Fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
+		"winget_note": "Package fhir-rust.fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
 		"cargo": "cargo install fhir-cli",
 		"apt": "apt install fhir, after adding the repository as INSTALL.md says"
 	},

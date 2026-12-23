@@ -8,6 +8,18 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-23 — audit fixes released; every database needs one upgrade
+
+`fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
+and the model crates it uses are published. **Upgrade:** they fix the findings of
+[the audit of 2026-12-22](docs/audits/2026-12-22.md), including security defects.
+Before you do, read [`CHANGELOG.md`](CHANGELOG.md): back up, then run the store's
+`upgrade` once on each existing database. Until then `fhir-axum` does not start on
+it. Some APIs changed, and some malformed values that were stored before are now
+refused.
+
+---
+
 ## 2026-12-07 — three audit fixes released
 
 `fhir` 4.2.9, `fhir-core` 3.3.9, `fhir-axum` 0.4.1 and new patch versions of the

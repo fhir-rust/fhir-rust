@@ -17,9 +17,20 @@ when its test exists, fails without the fix (`T11.10`) and passes with it, on
 every engine named. A change to the shared core is made in all six ports at
 once (`W16.7`).
 
-**State on 2026-12-23:** the fixes are committed and not released; the evidence
-for each is in the register. Items still open below wait for a hosted run of
-the changed workflow, or for the owner.
+**State on 2026-12-23:** the fixes are released; the evidence for each is in the
+register. Items still open below wait for the release workflow, or for the owner.
+
+**Release decision, 2026-12-23** (Claude, under the 2026-09-02 delegation and the
+owner's approval of this release): `agents/release.md` §§1–4 pass at `5ef326b`.
+§1: `check-published-match` 6 matched, 0 mismatched, the rest not yet published;
+`regen-assets --check` current in all six ports; doc examples 33 of 33; tutorials
+run, tutorial 7 after a fix the hosted gate asked for; `cargo package --list` in a
+clean worktree. §2: `bin/ci-local --fast` and the live suites of all six engines
+passed here and hosted. §3: `cargo deny` ok in nine workspaces, `cargo audit` only
+allowed warnings. §4: changelogs and register current; no open High finding against
+a crate. 30 crates published from the clean worktree, none failed; afterwards 36
+matched, 0 mismatched; 18 signed tags on GitHub, GitLab and Codefloe. Tutorial 1
+then ran twice from crates.io. Codeberg has no repository to push to.
 
 ### Before the next release
 
@@ -31,7 +42,7 @@ the changed workflow, or for the owner.
       ([F-204](spec/databases/audit.md#f-204), High). Set `RUSTUP_TOOLCHAIN:
       stable` for the job, or add the target to the pinned toolchain. *Test:*
       run the workflow by dispatch before the next `fhir-cli-v*` tag.
-- [ ] **The minimum-version jobs do not test the minimum version**
+- [x] **The minimum-version jobs do not test the minimum version**
       ([F-206](spec/databases/audit.md#f-206), Medium). Set `RUSTUP_TOOLCHAIN`
       on the job and assert `rustc --version`. *Test:* a 1.99-only feature
       makes the job fail.
@@ -151,11 +162,11 @@ the changed workflow, or for the owner.
 
 ### CI, tests and the rest
 
-- [ ] **The full example corpus never runs in CI, and the skip reads as a
+- [x] **The full example corpus never runs in CI, and the skip reads as a
       pass** ([F-207](spec/databases/audit.md#f-207), Medium). Run `corpus::`
       where the corpus is fetched, and fail there on a skip. *Test:* remove
       the corpus in that job and watch it fail.
-- [ ] **A port change that breaks `fhir` does not run `fhir`'s CI**
+- [x] **A port change that breaks `fhir` does not run `fhir`'s CI**
       ([F-208](spec/databases/audit.md#f-208), Medium). Add the port,
       `fhir-store` and `fhir-axum` paths to both, and a test with
       `mysql,mariadb,mssql` enabled together. *Test:* `bin/test-ci-local`
@@ -175,19 +186,18 @@ the changed workflow, or for the owner.
 
 ### Withheld security findings
 
-- [ ] Release, then publish the detail of F-180 to F-185, F-187 and F-198 in the
+- [ ] Released 2026-12-23. Now publish the detail of F-180 to F-185, F-187 and F-198 in the
       [register](spec/databases/audit.md#withheld-2026-12-22)
-      ([SECURITY.md](SECURITY.md)). Push and release together: the diff shows
-      what was fixed.
+      ([SECURITY.md](SECURITY.md)) and review the matrix cells it affects.
 
 ### To release
 
-- [ ] Release `fhir-store` before the ports, and the ports before `fhir-axum`.
+- [x] Release `fhir-store` before the ports, and the ports before `fhir-axum`.
       The API changes are breaking: `resign_history` takes a policy, `Got` and
       `PutOutcome` gain `last_updated`, and `fhir-sqlite` gains
       `StoreError::Busy`.
-- [ ] Tell users that every existing database needs one `upgrade`: the relational
-      maps and the fold changed.
+- [x] Tell users that every existing database needs one `upgrade`: the relational
+      maps and the fold changed ([NEWS.md](NEWS.md), the changelogs).
 
 ### Follow-up
 
@@ -229,11 +239,14 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
   pushed (the binaries build from it), then `scripts/release-apt.py` and
   `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
-- [ ] winget (`FhirRust.Fhir`): the release workflow builds the Windows zips,
+- [ ] winget (`fhir-rust.fhir`): the release workflow builds the Windows zips,
   installs from the manifests of `scripts/release-winget.py` and keeps them as
   its artifact `winget-manifests`. To do for each release: a pull request with
   them to `microsoft/winget-pkgs`. After the first is accepted, remove the
   "once winget lists it" notes (`INSTALL.md`, the READMEs, `llms.*`).
+- [ ] With the next `fhir` version: `fhir/llms.json` names the winget package
+  `FhirRust.Fhir`; it is `fhir-rust.fhir`. The file is in the published 5.1.0, so
+  it cannot change before (`O10.11`).
 - [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
   --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.
 - [ ] **Owner:** decide whether to yank `fhir-random` 0.1.0 and `fhir-cli`

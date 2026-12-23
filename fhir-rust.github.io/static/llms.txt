@@ -36,7 +36,7 @@ The `fhir` command (crate `fhir-cli`) writes fake FHIR data. The database ports
 are libraries and have no command.
 
 - macOS or Linux, Homebrew: `brew tap fhir-rust/tap && brew install fhir`
-- Windows, winget: `winget install fhir` (package `FhirRust.Fhir`; from `fhir-cli` 0.2.1, once Microsoft has accepted it)
+- Windows, winget: `winget install fhir` (package `fhir-rust.fhir`; from `fhir-cli` 0.2.1, once Microsoft has accepted it)
 - Anywhere with Rust: `cargo install fhir-cli`
 - Debian or Ubuntu: `apt install fhir`, after adding the repository as [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md) says
 
