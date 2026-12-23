@@ -714,7 +714,8 @@ impl<'a> Sh<'a> {
     }
 
     /// `V9.1a`: a written primitive must be in its type's lexical space, and an
-    /// `integer64` must be spelled as its column gives it back (`db:R4.2`).
+    /// `integer` or `integer64` must be spelled as its column gives it back
+    /// (`db:R4.2`).
     /// The value is not echoed.
     fn check_lexical(&self, pc: &PrimCol, v: &Value, path: &str) -> Result<(), ShredError> {
         if !self.on_write {
@@ -728,6 +729,10 @@ impl<'a> Sh<'a> {
                 path,
                 "integer64 must have no leading zero, plus sign or negative zero (V9.1a)",
             ));
+        }
+        // Its column would give back `0`.
+        if pc.prim == Prim::Int && matches!(v, Value::Number(n) if n.to_string() == "-0") {
+            return Err(ShredError::at(path, "not a valid integer (V9.1a)"));
         }
         let Some(kind) = pc.lexical else {
             return Ok(());

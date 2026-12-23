@@ -1367,7 +1367,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "flate2",
  "fnv",
@@ -1380,7 +1380,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",

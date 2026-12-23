@@ -49,7 +49,10 @@ fn refused_path(map: &RelMap, v: &Value) -> Option<String> {
 /// release that has the type.
 #[test]
 fn each_primitive_type_is_checked_in_every_release() {
+    // `json!(-0)` is `0`; only parsing keeps the sign.
+    let negative_zero = serde_json::from_str("-0").expect("a JSON number");
     let cases = [
+        ("Integer", negative_zero, json!(0), "r3 r4 r5"),
         ("PositiveInt", json!(0), json!(1), "r3 r4 r5"),
         ("UnsignedInt", json!(-1), json!(0), "r3 r4 r5"),
         ("Time", json!("banana"), json!("08:30:00"), "r3 r4 r5"),

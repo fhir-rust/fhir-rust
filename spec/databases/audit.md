@@ -250,6 +250,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-147](#f-147) | Medium | A large search failed with a raw engine error on five ports; SQLite stopped at 999 values of one parameter | **fixed** 2026-12-05 (`P6.3b`) |
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
+| [F-217](#f-217) | Low | An integer written `-0` comes back as `0` (All six ports) | **fixed** 2026-12-23, not released |
 | [F-216](#f-216) | Medium | Common searches scan whole tables (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-23, not released |
 | [F-215](#f-215) | Medium | On Oracle, `TRUNCATE` empties a history table (Oracle) | **fixed** 2026-12-23, not released |
 | [F-214](#f-214) | Low | A number outside Oracle's range sorts first or last instead of as missing (Oracle) | **fixed** 2026-12-23 |
@@ -7779,8 +7780,8 @@ type refuses the first with "invalid number".
 **Fixed 2026-12-23** (released the same day). The primitive kinds are in the map and are
 checked on write only (`V9.1a` to `V9.1c`); stored rows still read. Test:
 `lexical_rules.rs` in all six ports. Values inside extensions and contained
-resources are not checked, and neither are partial `instant` values or an
-integer written `-0`.
+resources are not checked, and neither are partial `instant` values. An integer
+written `-0` was not checked either ([F-217](#f-217)).
 
 ## F-191
 
@@ -8379,6 +8380,20 @@ failing with the old `upgrade`:
 `an_upgrade_from_the_same_map_brings_the_indexes_up_to_date`. It checks which
 indexes exist, not which plan the server picks. Full live suites after the fix:
 PostgreSQL 101, MySQL 114, MariaDB 112, Azure SQL Edge 91, Oracle 93, 0 failed.
+
+## F-217
+
+**An integer written `-0` comes back as `0`.** Severity: Low. Applies to: All
+six ports. **Closed**, found 2026-12-23. [F-190](#f-190) listed `-0` as
+unchecked but not that the stored value changes.
+
+`-0` is valid JSON and is outside FHIR®'s `integer`, so `V9.1a` requires a
+refusal. The shredder parsed it as `0` and reported success, which `db:R4.2`
+forbids. `positiveInt`, `unsignedInt` and `integer64` already refused it, a
+`decimal` keeps its digits, and an extension value is stored as written.
+
+**Fixed 2026-12-23** in 0.7.1 of all six ports, not released: refused by path.
+Test: the `Integer` row of `lexical_rules.rs`, failing before the fix in R3.
 
 ## Withheld 2026-12-22
 

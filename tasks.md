@@ -205,9 +205,13 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       ([F-193](spec/databases/audit.md#f-193), `P6.4`). Measured first; done
       with an index on `last_updated`, which they also lacked
       ([F-216](spec/databases/audit.md#f-216)).
-- [ ] Apply the lexical rules inside extensions and contained resources, to
-      partial `instant` values and to an integer written `-0`
-      ([F-190](spec/databases/audit.md#f-190)).
+- [x] Refuse an integer written `-0`, which came back as `0`
+      ([F-217](spec/databases/audit.md#f-217)).
+- [ ] Apply the lexical rules inside extensions and contained resources, and to
+      partial `instant` values ([F-190](spec/databases/audit.md#f-190)). This
+      refuses resources that are accepted now, and the `instant` rule changes the
+      map, so every user must run `upgrade`: for the next minor version, not a
+      patch.
 
 ### Found after the release
 
@@ -217,8 +221,8 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 - [x] The `fhir` REST client had only been tested against a mock server.
       `scripts/check-client-server.sh` runs every client method against a real
       `fhir-axum` on R4 and R5; no defect found. In the gates.
-- [ ] Release 0.7.1 of `fhir-oracle`, `fhir-postgresql`, `fhir-mysql`,
-      `fhir-mariadb` and `fhir-mssql`; users then run `upgrade` once.
+- [ ] Release 0.7.1 of the six ports; users of all but `fhir-sqlite` then run
+      `upgrade` once.
 - [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60, and none of eight reruns. Unexplained.
 

@@ -12,6 +12,11 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.1 — not released
+
+- **Fixed:** an `integer` written `-0` is refused. It was stored and came back as
+  `0` (`V9.1a`, `db:R4.2`, **F-217**).
+
 ## 0.7.0 — 2026-12-23
 
 - **Upgrade needed:** the relational map and the fold changed, so every existing
