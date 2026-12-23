@@ -155,6 +155,22 @@ jobs:
         if: matrix.name == 'r5'
         run: cargo test -p fhir-cli
 
+  # The release ships fhir.exe (fhir-cli-release.yml, winget), so the command's
+  # own tests run on Windows too.
+  cli-windows:
+    name: fhir-cli tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fhir
+          key: cli-windows
+      - run: cargo test -p fhir-cli
+
   release-crate-tests:
     name: Tests (fhir-r${{ matrix.release }})
     runs-on: ubuntu-latest

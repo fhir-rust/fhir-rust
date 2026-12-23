@@ -61,3 +61,13 @@ for label, want, got in [
     if want != got:
         raise SystemExit(f"FAIL: {label}")
     print(f"ok    {label}")
+
+winget = runpy.run_path(str(pathlib.Path(__file__).with_name("release-winget.py")))
+installer = winget["manifests"]("1.2.3", {"windows-x86_64": "ab" * 32, "windows-arm64": "cd" * 32})[
+    "FhirRust.Fhir.installer.yaml"]
+for cpu, platform, digest in (("x64", "windows-x86_64", "AB" * 32), ("arm64", "windows-arm64", "CD" * 32)):
+    entry = (f"- Architecture: {cpu}\n  InstallerUrl: https://github.com/fhir-rust/fhir-rust/releases/"
+             f"download/fhir-cli-v1.2.3/fhir-1.2.3-{platform}.zip\n  InstallerSha256: {digest}\n")
+    if entry not in installer:
+        raise SystemExit(f"FAIL: the winget manifest names the {cpu} zip and its checksum")
+    print(f"ok    the winget manifest names the {cpu} zip and its checksum")

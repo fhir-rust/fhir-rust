@@ -69,7 +69,8 @@ def download(version, platform, into):
     one: it was signed by the release workflow, not by whoever can edit the
     release (F-205).
     """
-    archive = fetch(version, f"fhir-{version}-{platform}.tar.gz", into)
+    kind = "zip" if platform.startswith("windows-") else "tar.gz"
+    archive = fetch(version, f"fhir-{version}-{platform}.{kind}", into)
     sums = pathlib.Path(into) / "SHA256SUMS"
     if not sums.exists():
         fetch(version, "SHA256SUMS", into)

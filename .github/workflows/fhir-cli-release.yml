@@ -2,8 +2,8 @@ name: fhir-cli release binaries
 
 # Builds the `fhir` command from the published fhir-cli crate and attaches one
 # archive per platform, an SBOM and SHA256SUMS to the GitHub release
-# fhir-cli-v<version>. Homebrew and the apt repository ship these files
-# (scripts/release-brew.py, scripts/release-apt.py). Push the tag after
+# fhir-cli-v<version>. Homebrew, the apt repository and winget ship these files
+# (scripts/release-brew.py, release-apt.py, release-winget.py). Push the tag after
 # `cargo publish`: this installs from crates.io.
 #
 # The jobs that compile third-party code hold a read-only token (F-205). Only
@@ -53,6 +53,11 @@ jobs:
           - { platform: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
           - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { platform: windows-x86_64, runner: windows-latest, target: x86_64-pc-windows-msvc }
+          - { platform: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
     env:
       V: ${{ needs.version.outputs.version }}
       TARGET: ${{ matrix.target }}
@@ -74,6 +79,12 @@ jobs:
         run: |
           name=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
           echo "CARGO_TARGET_${name}_LINKER=rust-lld" >> "$GITHUB_ENV"
+      # The same for Windows: without this, fhir.exe needs the Visual C++ runtime.
+      - name: Link the C runtime into the Windows programs
+        if: startsWith(matrix.platform, 'windows-')
+        run: |
+          name=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
+          echo "CARGO_TARGET_${name}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
       - name: Build the published crate
         run: cargo install fhir-cli --version "$V" --locked --target "$TARGET" --root "$RUNNER_TEMP/out"
       - name: Check the program runs
@@ -83,11 +94,18 @@ jobs:
       - name: Package
         run: |
           cp fhir/fhir-cli/LICENSE.md "$RUNNER_TEMP/out/bin/"
-          tar -C "$RUNNER_TEMP/out/bin" -czf "fhir-$V-$PLATFORM.tar.gz" fhir LICENSE.md
+          if [ "${PLATFORM%%-*}" = windows ]; then
+            cd "$RUNNER_TEMP/out/bin"
+            7z a "$GITHUB_WORKSPACE/fhir-$V-$PLATFORM.zip" fhir.exe LICENSE.md
+          else
+            tar -C "$RUNNER_TEMP/out/bin" -czf "fhir-$V-$PLATFORM.tar.gz" fhir LICENSE.md
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: archive-${{ matrix.platform }}
-          path: fhir-*.tar.gz
+          path: |
+            fhir-*.tar.gz
+            fhir-*.zip
           if-no-files-found: error
 
   sbom:
@@ -145,6 +163,7 @@ jobs:
         working-directory: dist
         run: |
           [ "$(ls fhir-"$V"-*.tar.gz | wc -l)" -eq 4 ]
+          [ "$(ls fhir-"$V"-*.zip | wc -l)" -eq 2 ]
           sha256sum fhir-* > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -157,3 +176,42 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "fhir-cli $V" --notes "The \`fhir\` command, $V."
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber fhir-*
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" SHA256SUMS
+
+  # Writes the winget manifests, installs from them, and keeps them as an
+  # artifact to submit to microsoft/winget-pkgs. A failure here does not undo
+  # the release.
+  winget:
+    name: Test the winget package
+    needs: [version, publish]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fhir-cli-v${{ needs.version.outputs.version }}
+          persist-credentials: false
+      - name: Write the manifests
+        run: python scripts/release-winget.py winget
+      - name: Validate and install
+        shell: pwsh
+        run: |
+          $dir = "winget/manifests/f/FhirRust/Fhir/$env:V"
+          winget validate --manifest $dir
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          winget settings --enable LocalManifestFiles
+          winget install --manifest $dir --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $links = "$env:LOCALAPPDATA\Microsoft\WinGet\Links", "$env:ProgramFiles\WinGet\Links"
+          $env:PATH = ($links -join ';') + ";$env:PATH"
+          $found = fhir --version
+          if ($found -notmatch [regex]::Escape($env:V)) { throw "fhir --version printed '$found'" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: winget-manifests
+          path: winget/manifests
+          if-no-files-found: error

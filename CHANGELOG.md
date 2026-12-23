@@ -33,6 +33,9 @@ Versions: `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0,
   open. Each family's changelog has the detail.
 - Every existing database needs one `upgrade` with these versions, and some APIs
   change. The changelogs of `fhir-store`, the ports and `fhir-axum` say which.
+- `fhir` command: `.github/workflows/fhir-cli-release.yml` also builds Windows
+  programs (x64 and Arm64), and `scripts/release-winget.py` writes the manifests
+  for winget. The package is not in winget until Microsoft accepts them.
 
 ## 2026-12-22 — `fhir` is a thin wrapper over everything
 
