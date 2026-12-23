@@ -7,10 +7,12 @@ message Bundles, JSON or NDJSON, for DSTU2 through R5 (and the R6 ballot with
 
 ```sh
 brew tap fhir-rust/tap && brew install fhir   # macOS or Linux
+winget install fhir                           # Windows, once winget lists it
 cargo install fhir-cli                        # anywhere with Rust
 ```
 
-For Debian and Ubuntu (`apt install fhir`), see
+For Debian and Ubuntu (`apt install fhir`), and what to do while winget does
+not list it, see
 [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md#install-the-fhir-command).
 
 ## Usage

@@ -8,6 +8,16 @@
     "Four families compose one way only: model -> persistence core -> database ports -> HTTP surface. No family is normative for another; spec/index.md is the one place that says which specification governs which code.",
     "R4.x is used by two unrelated requirement sets: fhir/spec/04-resources.md and spec/databases/04-shredding-and-reconstruction.md. Resolve a bare citation by the file it appears in."
   ],
+  "install": {
+    "command": "fhir",
+    "crate": "fhir-cli",
+    "description": "The fhir command writes fake FHIR data. The database ports are libraries and have no command.",
+    "homebrew": "brew tap fhir-rust/tap && brew install fhir",
+    "winget": "winget install fhir",
+    "winget_note": "Package FhirRust.Fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
+    "cargo": "cargo install fhir-cli",
+    "apt": "apt install fhir, after adding the repository as INSTALL.md says"
+  },
   "sections": [
     {
       "title": "Start here",
@@ -21,7 +31,7 @@
         { "title": "spec/rust-checked-arithmetic/index.md", "path": "spec/rust-checked-arithmetic/index.md", "description": "Checked arithmetic and no-silent-saturation rules." },
         { "title": "spec/monorepo-github-pages/index.md", "path": "spec/monorepo-github-pages/index.md", "description": "How fhir-rust.github.io lives inside the monorepo and exports to GitHub Pages." },
         { "title": "spec/tests/optimizations/index.md", "path": "spec/tests/optimizations/index.md", "description": "Test and local CI optimizations: bin/ci-local, bin/ci-changes, .config/nextest.toml, and 4-mirror pre-push deduplication." },
-        { "title": "INSTALL.md", "path": "INSTALL.md", "description": "These are libraries, not a CLI or server; how to add one to a Rust project." }
+        { "title": "INSTALL.md", "path": "INSTALL.md", "description": "How to install the fhir command, and how to add the libraries to a Rust project." }
       ]
     },
     {

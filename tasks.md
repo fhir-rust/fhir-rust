@@ -232,8 +232,8 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [ ] winget (`FhirRust.Fhir`): the release workflow builds the Windows zips,
   installs from the manifests of `scripts/release-winget.py` and keeps them as
   its artifact `winget-manifests`. To do for each release: a pull request with
-  them to `microsoft/winget-pkgs`. After the first is accepted, add
-  `winget install fhir` to `INSTALL.md`.
+  them to `microsoft/winget-pkgs`. After the first is accepted, remove the
+  "once winget lists it" notes (`INSTALL.md`, the READMEs, `llms.*`).
 - [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
   --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.
 - [ ] **Owner:** decide whether to yank `fhir-random` 0.1.0 and `fhir-cli`

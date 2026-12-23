@@ -1,10 +1,18 @@
 {
   "name": "fhir",
   "version": "5.1.0",
-  "description": "A Rust implementation of the HL7® FHIR® data model, generated from the official FHIR specification JSON by a spec-driven code generator (the repository's unpublished `fhir-codegen` crate, not part of this package). Six releases are modelled, R6 (6.0.0-ballot3), R5 (5.0.0), R4B (4.3.0), R4 (4.0.1), R3 (3.0.2, also called STU3) and R2 (1.0.2, also called DSTU2), each as its own crate (fhir-release-N) re-exported behind a cargo feature. Every resource and datatype is a serde-serializable Rust type that round-trips to and from canonical FHIR JSON, and fhir::convert::between::<S, T> converts a document between releases with a structural LossReport.",
+  "description": "A Rust implementation of the HL7® FHIR® data model, generated from the official FHIR specification JSON by a spec-driven code generator (the repository's unpublished `fhir-codegen` crate, not part of this package). Six releases are modelled, R6 (6.0.0-ballot3), R5 (5.0.0), R4B (4.3.0), R4 (4.0.1), R3 (3.0.2, also called STU3) and R2 (1.0.2, also called DSTU2), each as its own crate (fhir-rN) re-exported behind a cargo feature. Every resource and datatype is a serde-serializable Rust type that round-trips to and from canonical FHIR JSON, and fhir::convert::between::<S, T> converts a document between releases with a structural LossReport.",
   "repository": "https://github.com/fhir-rust/fhir-rust/",
   "trademarks": "HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.",
   "import_as": "fhir",
+  "install": {
+    "library": "cargo add fhir",
+    "command": "The fhir command (crate fhir-cli) writes fake FHIR data.",
+    "homebrew": "brew tap fhir-rust/tap && brew install fhir",
+    "winget": "winget install fhir",
+    "winget_note": "Package FhirRust.Fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
+    "cargo": "cargo install fhir-cli"
+  },
   "modules": {
     "fake": "Feature `fake`: seeded random resources and message Bundles (the fhir-fake crate).",
     "sqlite": "Feature `sqlite`: the sqlite database store, R3/R4/R5; outside the semver promise.",

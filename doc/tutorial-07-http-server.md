@@ -77,9 +77,13 @@ looking for each FHIR version (most of a minute in this debug build; about
 INFO fhir_axum::app: authentication: PASETO v4.public required on every request
 INFO fhir_axum::store: schema not installed; not mounting version="r3"
 INFO fhir_axum::store: schema not installed; not mounting version="r4"
+WARN fhir_axum::store: no chain key is set: history is unsigned, so whoever can write the database can rewrite it unnoticed (M3.16b) version="r5"
 INFO fhir_axum::app: FHIR stores mounted backend=sqlite versions=["r5"]
 INFO axa::server: listening address="127.0.0.1:5150"
 ```
+
+The warning is about the hash chain of [tutorial 5](tutorial-05-history-and-audit.md):
+a deployment sets `FHIR_SQLITE_CHAIN_KEY`; this tutorial does without.
 
 It listens on loopback only. Binding anywhere else is refused unless you state
 that a TLS-terminating proxy is in front (`SV3.11`); the server speaks plain
@@ -94,7 +98,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5150/r5/Patient/examp
 ```
 
 ```json
-{"resourceType":"Patient","id":"example","active":false,"name":[{"family":"Ærø","given":["Anna","Marie"]}],"birthDate":"1974-12","meta":{"versionId":"2"}}
+{"resourceType":"Patient","id":"example","active":false,"name":[{"family":"Ærø","given":["Anna","Marie"]}],"birthDate":"1974-12","meta":{"versionId":"2","lastUpdated":"2026-12-23T11:52:02.202057Z"}}
 ```
 
 Version 2, because tutorial 1 wrote it twice; 4 if you ran tutorial 1 twice.
@@ -127,10 +131,12 @@ curl -s -i -X POST \
 HTTP/1.1 201 Created
 content-type: application/fhir+json
 etag: W/"1"
-location: /r5/Patient/bb4a0d8e-c16a-42ed-b15b-92845201220d
+location: http://127.0.0.1:5150/r5/Patient/f021a470-2423-455d-8a80-590ec5836ca3/_history/1
 ```
 
-The server assigned the id; yours will differ. Search folds accents as the
+The server assigned the id; yours will differ. `Location` names the version just
+written. Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use
+(`SV2.21a`). Search folds accents as the
 library does, so `munoz` finds `Muñoz`:
 
 ```sh
@@ -206,6 +212,8 @@ sqlite3 /path/to/first-store/clinic-r5.sqlite \
 Every command on this page was run on 2026-12-10 against `fhir-axum` 0.4.3 and
 the `fhir-sqlite` 0.6.12 database tutorial 1 leaves behind, and the output
 shown is what came back, with response headers trimmed to the ones discussed.
+The server's start, the first read and the create were run again on 2026-12-23
+with `fhir-axum` 0.5.0 and `fhir-sqlite` 0.7.0, and show that output.
 The PostgreSQL backend was not used.
 
 Since 2026-12-11 `scripts/check-tutorial-server.sh` does the same in CI: it

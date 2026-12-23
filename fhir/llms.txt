@@ -26,6 +26,14 @@ was lost.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build/test commands and the code-generator workflow
 - [CHANGELOG.md](CHANGELOG.md): release history, one entry per published version
 
+## Install
+
+- Library: `cargo add fhir` (R5; other releases are features)
+- The `fhir` command, for fake FHIR data (crate `fhir-cli`):
+  - macOS or Linux, Homebrew: `brew tap fhir-rust/tap && brew install fhir`
+  - Windows, winget: `winget install fhir` (package `FhirRust.Fhir`; from 0.2.1, once Microsoft has accepted it)
+  - Anywhere with Rust: `cargo install fhir-cli`
+
 ## Look something up
 
 - [fhir.md](fhir.md): generated, searchable index of every resource and field across every release — fastest way to answer "does X have field Y" (large; not curated — use this llms.txt for orientation, fhir.md for lookup)

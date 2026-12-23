@@ -54,7 +54,15 @@ message Bundles that pass this crate's validation**, every one labelled as test
 data (`meta.security` `HTEST`). Structurally valid, not clinically plausible.
 
 ```sh
-cargo install fhir-cli
+brew tap fhir-rust/tap && brew install fhir   # macOS or Linux
+winget install fhir                           # Windows, once winget lists it
+cargo install fhir-cli                        # anywhere with Rust
+```
+
+[INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md#install-the-fhir-command)
+has `apt` and the details.
+
+```sh
 fhir fake Patient                    # one R5 Patient
 fhir fake -r r4 -n 1000 -f ndjson    # a bulk-data style file
 fhir fake --message --focus 2 -s 42  # a reproducible message Bundle

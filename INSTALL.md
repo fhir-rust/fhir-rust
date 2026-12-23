@@ -18,9 +18,22 @@ The command-line tool for fake FHIR data (`fhir fake`), if that is all you want:
 brew tap fhir-rust/tap
 brew install fhir
 
+# Windows with winget
+winget install fhir
+
 # anywhere with Rust
 cargo install fhir-cli
 ```
+
+**winget:** the package, `FhirRust.Fhir`, starts with `fhir-cli` 0.2.1 and is
+there only once Microsoft has accepted it. If `winget install fhir` finds
+nothing, use `cargo install`, or unpack `fhir.exe` from the Windows zip (x64 or
+Arm64) on the
+[release page](https://github.com/fhir-rust/fhir-rust/releases?q=fhir-cli).
+If it finds more than one package, use `winget install --id FhirRust.Fhir -e`.
+
+To update: `brew upgrade fhir`, `winget upgrade FhirRust.Fhir`, or
+`cargo install fhir-cli` again.
 
 On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once:
 

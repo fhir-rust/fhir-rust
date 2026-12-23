@@ -179,6 +179,12 @@ It stores a patient, reads it back, searches, is refused an invalid date,
 updates, and verifies the history chain, asserting each step
 ([source](fhir-sqlite/crates/fhir-sqlite-store/examples/quickstart.rs)).
 
+For fake FHIR data on the command line, install the `fhir` command with
+`brew tap fhir-rust/tap && brew install fhir` (macOS or Linux) or
+`winget install fhir` (Windows, once winget lists it).
+[INSTALL.md](INSTALL.md#install-the-fhir-command) has the details, `apt` and
+`cargo install`.
+
 SQLite needs no server, so it is the shortest path to a working store:
 
 ```toml

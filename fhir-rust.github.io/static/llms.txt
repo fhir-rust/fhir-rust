@@ -28,7 +28,17 @@ by the file it appears in.
 - [spec/rust-checked-arithmetic/index.md](https://fhir-rust.github.io/specs/rust-checked-arithmetic/): checked arithmetic and no-silent-saturation rules
 - [spec/monorepo-github-pages/index.md](https://fhir-rust.github.io/specs/monorepo-github-pages/): how `fhir-rust.github.io/` lives inside the monorepo and exports to GitHub Pages
 - [spec/tests/optimizations/index.md](https://fhir-rust.github.io/specs/tests-optimizations/): test and local CI optimizations (`bin/ci-local`, `bin/ci-changes`, `.config/nextest.toml`, `.githooks/pre-push`)
-- [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md): these are libraries, not a CLI or server — how to add one to a Rust project
+- [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md): how to install the `fhir` command, and how to add the libraries to a Rust project
+
+## Install the `fhir` command
+
+The `fhir` command (crate `fhir-cli`) writes fake FHIR data. The database ports
+are libraries and have no command.
+
+- macOS or Linux, Homebrew: `brew tap fhir-rust/tap && brew install fhir`
+- Windows, winget: `winget install fhir` (package `FhirRust.Fhir`; from `fhir-cli` 0.2.1, once Microsoft has accepted it)
+- Anywhere with Rust: `cargo install fhir-cli`
+- Debian or Ubuntu: `apt install fhir`, after adding the repository as [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md) says
 
 ## Model — FHIR® resources and datatypes as Rust types
 

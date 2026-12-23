@@ -110,9 +110,9 @@ grep -q 'versions=\["r5"\]' "$WORK/server.log" || fail "the server did not mount
 run() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[int(sys.argv[2])])' "$WORK/curls.json" "$1" | TOKEN="$TOKEN" bash; }
 has() { case "$2" in *"$3"*) ;; *) fail "command $1: expected to find $3" "$2" ;; esac; }
 
-o="$(run 0)"; has 1 "$o" '"resourceType":"Patient"'; has 1 "$o" '"id":"example"'; has 1 "$o" '"versionId":"2"'
+o="$(run 0)"; has 1 "$o" '"resourceType":"Patient"'; has 1 "$o" '"id":"example"'; has 1 "$o" '"versionId":"2"'; has 1 "$o" '"lastUpdated":"'
 o="$(run 1)"; has 2 "$o" '401 Unauthorized'; has 2 "$o" '"resourceType":"OperationOutcome"'
-o="$(run 2)"; has 3 "$o" '201 Created'; has 3 "$o" 'location: /r5/Patient/'
+o="$(run 2)"; has 3 "$o" '201 Created'; has 3 "$o" 'location: http://127.0.0.1:5150/r5/Patient/'; has 3 "$o" '/_history/1'
 o="$(run 3)"; has 4 "$o" '"type":"searchset"'; has 4 "$o" '"total":1'
 o="$(run 4)"; has 5 "$o" '"code":"not-supported"'
 o="$(run 5)"; has 6 "$o" '"type":"history"'

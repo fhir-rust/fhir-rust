@@ -8,6 +8,16 @@
 		"Four families compose one way only: model -> persistence core -> database ports -> HTTP surface. No family is normative for another; spec/index.md is the one place that says which specification governs which code.",
 		"R4.x is used by two unrelated requirement sets: fhir/spec/04-resources.md and spec/databases/04-shredding-and-reconstruction.md. Resolve a bare citation by the file it appears in."
 	],
+	"install": {
+		"command": "fhir",
+		"crate": "fhir-cli",
+		"description": "The fhir command writes fake FHIR data. The database ports are libraries and have no command.",
+		"homebrew": "brew tap fhir-rust/tap && brew install fhir",
+		"winget": "winget install fhir",
+		"winget_note": "Package FhirRust.Fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
+		"cargo": "cargo install fhir-cli",
+		"apt": "apt install fhir, after adding the repository as INSTALL.md says"
+	},
 	"sections": [
 		{
 			"title": "Start here",
@@ -59,7 +69,7 @@
 				},
 				{
 					"title": "INSTALL.md",
-					"description": "These are libraries, not a CLI or server; how to add one to a Rust project.",
+					"description": "How to install the fhir command, and how to add the libraries to a Rust project.",
 					"url": "https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md"
 				}
 			]
