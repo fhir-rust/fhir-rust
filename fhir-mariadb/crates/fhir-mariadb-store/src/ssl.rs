@@ -167,6 +167,7 @@ mod tests {
     #[test]
     fn the_driver_tls_prefers_the_post_quantum_hybrid() {
         install_tls_provider();
+        #[allow(deprecated)] // The driver's own call is what this test checks.
         let config = rustls::ClientConfig::builder()
             .with_root_certificates(rustls::RootCertStore::empty())
             .with_no_client_auth();
