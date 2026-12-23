@@ -1,5 +1,5 @@
 # Build, lint, test — the mirror of .github/workflows/ci.yml `test` and
-# `msrv` jobs, so a Codeberg push is gated exactly as a GitHub push is.
+# `msrv` jobs, so a Codefloe push is gated exactly as a GitHub push is.
 #
 # Woodpecker shares the workspace between steps of one pipeline but gives no
 # cache between pipelines, so CARGO_HOME and CARGO_TARGET_DIR are pinned into

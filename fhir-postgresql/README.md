@@ -203,7 +203,7 @@ environment variable (`M3.16b`).
 - [`plan.md`](plan.md) — design decisions, risks, milestones.
 - [`tasks.md`](tasks.md) — the implementation work breakdown.
 - [`doc/benchmarks.md`](doc/benchmarks.md) — measured performance.
-- [`doc/ci.md`](doc/ci.md) — the gates on GitHub and Codeberg, and how
+- [`doc/ci.md`](doc/ci.md) — the gates on GitHub and Codefloe, and how
   releases are cut.
 - [`CHANGELOG.md`](CHANGELOG.md).
 

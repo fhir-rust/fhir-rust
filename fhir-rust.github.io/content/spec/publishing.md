@@ -48,7 +48,7 @@ path, a judgment made hours after an Actions major outage swallowed push
 events and stalled every hosted run. This is a repository-specific decision,
 not a statement that Trusted Publishing itself is unready: crates.io support
 for it is generally available on GitHub Actions and on GitLab.com CI (not
-self-hosted), and only Codeberg/Forgejo — one of this repository's three
+self-hosted), and only Codefloe/Forgejo — one of this repository's three
 mirrors — has no support yet upstream. Both facts and their reconciliation
 are recorded in [`spec/trusted-publishing/index.md`](trusted-publishing/index.md).
 Consequences executed the same day: the

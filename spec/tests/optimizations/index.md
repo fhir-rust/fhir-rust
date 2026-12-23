@@ -17,7 +17,7 @@ Routine local verification previously suffered from four bottlenecks:
 1. **Workspace-wide `fhir` compilation (`--workspace`):** running `cargo clippy --workspace --all-targets` in `fhir/` checks all 14 workspace crates (including `fhir-r2`..`fhir-r6` and `wiremock`/`reqwest`) in one pass (`92.92 s` real / `404.15 s` user CPU), whereas the default `r5` facade single-pass check finishes in `4.38 s` real.
 2. **Serial unit tests under integration test-groups:** `fhir-axum/.config/nextest.toml` applies the `loco-scratch` (`max-threads = 1`) group to `package(fhir-axum)` to protect `target/test-scratch/` during request integration suites, which also serialized all 50 `--lib` unit tests (`31.16 s` real across three `RelMap::bundled` loads) even though `--lib` tests never touch `target/test-scratch/`.
 3. **Full R5 SQLite schema install/upgrade in `--lib`:** `fhir-sqlite-store`'s `corrupted_schema_objects_surface_specific_read_and_audit_errors` takes `62.13 s` in unoptimized dev mode, dominating `fhir-sqlite`'s 112 `--lib` tests (`62.73 s` real total vs `25.94 s` for the other 111 tests).
-4. **Uncoordinated multi-mirror pushes and docs-only runs:** `origin` pushes to four mirrors (GitHub, GitLab, CodeFloe, Codeberg), and docs/site/port-specific changes had no unified classifier or mirror-deduplicated pre-push hook.
+4. **Uncoordinated multi-mirror pushes and docs-only runs:** `origin` pushes to several mirrors (now GitHub, GitLab and Codefloe), and docs/site/port-specific changes had no unified classifier or mirror-deduplicated pre-push hook.
 
 ---
 

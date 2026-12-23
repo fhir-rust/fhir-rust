@@ -183,7 +183,7 @@ git -C "$hook_repo" add bin .githooks fhir-mssql/src/lib.rs fhir-oracle/src/lib.
 git -C "$hook_repo" commit -q -m "base"
 base_sha="$(git -C "$hook_repo" rev-parse HEAD)"
 
-for m in github gitlab codefloe codeberg; do
+for m in github gitlab codefloe lagging; do
   git init -q --bare "$tmpdir/$m.git"
   git -C "$hook_repo" remote add "$m" "$tmpdir/$m.git"
   git -C "$hook_repo" push -q --no-verify "$m" main
@@ -196,7 +196,7 @@ git -C "$hook_repo" commit -q -m "oracle change"
 for m in github gitlab codefloe; do
   git -C "$hook_repo" push -q --no-verify "$m" main
 done
-# Note: codeberg stays behind at base_sha!
+# Note: lagging stays behind at base_sha!
 
 # Now edit fhir-mssql only and push across all 4 mirrors.
 printf 'pub fn a2() {}\n' >"$hook_repo/fhir-mssql/src/lib.rs"
@@ -219,8 +219,8 @@ done
 assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "1" "4-mirror dedup runs once across github/gitlab/codefloe"
 assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir fhir-mssql" "first mirror runs fhir-mssql"
 
-# Push to lagging mirror 4 (codeberg at base_sha): needs mssql+oracle, runs ONLY missing delta fhir-oracle!
-CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q codeberg main 2>/dev/null
+# Push to lagging mirror 4 (lagging at base_sha): needs mssql+oracle, runs ONLY missing delta fhir-oracle!
+CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q lagging main 2>/dev/null
 assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "2" "lagging mirror runs missing delta"
 assert_eq "$(sed -n '2p' "$runs_log")" "--smoke|crates=fhir-oracle|site=false|scripts=false" "delta runs only fhir-oracle"
 

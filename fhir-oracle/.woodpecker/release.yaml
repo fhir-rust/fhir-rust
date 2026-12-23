@@ -1,4 +1,4 @@
-# Tag → build artifacts and attach them to a Codeberg release.
+# Tag → build artifacts and attach them to a Codefloe release.
 #
 # As on GitHub, tagging publishes *artifacts* only. Pushing to crates.io is
 # not automated from a tag: a crates.io version is immutable, and a tag is
@@ -48,7 +48,7 @@ steps:
     image: docker.io/woodpeckerci/plugin-release
     settings:
       api_key:
-        from_secret: codeberg_token
+        from_secret: codefloe_token
       files:
         - "dist/*.tar.gz"
         - "dist/*.sha256"

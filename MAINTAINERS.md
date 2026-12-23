@@ -35,7 +35,7 @@ inventory nobody can hand over.
 | The crates.io account owning all the published crates | every published version of every crate | the maintainer | the crates.io owner list is the recovery surface, and it holds one account. Crate ownership must move before anyone else can publish, whatever repository access they have |
 | The crates.io registry token | every publish — a laptop step by decision, see the note below | the maintainer's machine (`~/.cargo/credentials.toml`); **verified 2026-08-26: GitHub stores no secret and no `crates-io` environment exists** — an earlier revision of this row claimed a repository secret that was never there | a long-lived token, not Trusted Publishing (see [`spec/trusted-publishing/index.md`](spec/trusted-publishing/index.md) for why not, checked against each forge's actual support rather than assumed); the one stored credential in the project and therefore the one that can leak, now in exactly one place |
 | The `GITHUB_TOKEN` minted per workflow run | CI results only; no artefact is published from CI | GitHub, per run; nothing stored | not applicable — there is no credential to lose |
-| The Codeberg and GitLab push mirrors | copies of the source | the maintainer's accounts on each | not applicable to continuity: they are mirrors, and GitHub is canonical |
+| The Codefloe and GitLab push mirrors | copies of the source | the maintainer's accounts on each | not applicable to continuity: they are mirrors, and GitHub is canonical |
 
 **Two honest notes on that table.**
 

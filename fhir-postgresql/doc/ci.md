@@ -1,11 +1,11 @@
 # Continuous integration and delivery
 
-fhir-postgresql is mirrored on GitHub and Codeberg, and both forges run the same
+fhir-postgresql is mirrored on GitHub and Codefloe, and both forges run the same
 gates. The two configurations are kept deliberately parallel: a change that
 passes on one and fails on the other is a bug in the pipelines, not a
 property of the forge.
 
-| Gate | GitHub Actions | Woodpecker (Codeberg) |
+| Gate | GitHub Actions | Woodpecker (Codefloe) |
 | --- | --- | --- |
 | fmt, clippy, unit tests, book | `.github/workflows/ci.yml` (`test`) | `.woodpecker/ci.yaml` |
 | MSRV | `ci.yml` (`msrv`) | `.woodpecker/ci.yaml` (`msrv` step) |
@@ -41,7 +41,7 @@ a gate that silently permits downgrade tests nothing.
 This has no Woodpecker counterpart yet. Woodpecker starts services before
 workspace steps run, so a certificate generated in a step does not exist when
 the database container boots, and the obvious workarounds (committing a test
-key, or docker-in-docker) are each worse than the gap. Codeberg pushes are
+key, or docker-in-docker) are each worse than the gap. Codefloe pushes are
 therefore covered by every gate *except* this one.
 
 ## MSRV
@@ -77,7 +77,7 @@ create by accident; an immutable published version is impossible to withdraw.
 | Secret | Used by | Purpose |
 | --- | --- | --- |
 | crates.io registry token | the maintainer's machine only (`~/.cargo/credentials.toml`); GitHub stores no secret — verified 2026-08-26 | crates.io upload, as a laptop step |
-| `codeberg_token` | Woodpecker `release.yaml` | attach artifacts to a Codeberg release |
+| `codefloe_token` | Woodpecker `release.yaml` | attach artifacts to a Codefloe release |
 
 Neither pipeline needs access to any database containing real data, and
 neither should ever be given one.

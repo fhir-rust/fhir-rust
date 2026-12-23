@@ -4,7 +4,7 @@ Trusted Publishing is a secure way to publish your Rust crates from CI/CD platfo
 
 Instead of storing long-lived API tokens in your repository secrets, Trusted Publishing allows your CI/CD platform to authenticate directly with crates.io using cryptographically signed tokens that prove the workflow's identity.
 
-We intend to add "Trusted Publishing" when it is production-ready across all our code forges (GitHub.com, GitLab.com, Codeberg.org, etc.) and across all our target destinations (Rust crates.io, NPM npmjs.com, etc.).
+We intend to add "Trusted Publishing" when it is production-ready across all our code forges (GitHub.com, GitLab.com, Codefloe.com, etc.) and across all our target destinations (Rust crates.io, NPM npmjs.com, etc.).
 
 ## Status in this repository
 
@@ -17,11 +17,11 @@ assumed, and reconciled against a decision this repository had already made.
 | --- | --- | --- |
 | GitHub Actions | **Generally available.** First platform supported, per [RFC 3691](https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html) | [crates.io Trusted Publishing docs](https://crates.io/docs/trusted-publishing) |
 | GitLab CI/CD | **Available — GitLab.com only.** Self-hosted GitLab instances are explicitly not supported yet | [crates.io development update, 2026-01-21](https://blog.rust-lang.org/2026/01/21/crates-io-development-update) |
-| Codeberg.org (Forgejo) | **Not available.** crates.io's implementation is refactored to support more providers, but Forgejo itself is still building the OIDC short-lived-token issuance Trusted Publishing needs; nothing has shipped | [Forgejo issue #9939](https://codeberg.org/forgejo/forgejo/issues/9939) |
+| Codefloe.com (Forgejo) | **Not available.** crates.io's implementation is refactored to support more providers, but Forgejo itself is still building the OIDC short-lived-token issuance Trusted Publishing needs; nothing has shipped | [Forgejo issue #9939](https://codeberg.org/forgejo/forgejo/issues/9939) |
 
 This repository mirrors to exactly the three forges named in this file's
-opening paragraph — GitHub (canonical), GitLab.com, and Codeberg.org — so the
-condition as stated (*all* forges) is not met: Codeberg/Forgejo support does
+opening paragraph — GitHub (canonical), GitLab.com, and Codefloe.com — so the
+condition as stated (*all* forges) is not met: Codefloe/Forgejo support does
 not exist yet, upstream, regardless of anything this repository could do.
 
 npm is not applicable here: `fhir-rust` publishes no npm packages, so that

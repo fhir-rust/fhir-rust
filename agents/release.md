@@ -96,9 +96,9 @@ retrofit.
 
 **GitHub Actions is the gate.** The Woodpecker files sit in each port's
 directory, where Woodpecker does not look by default, so do not count a
-Codeberg result unless you have seen its run (**F-211**).
+Codefloe result unless you have seen its run (**F-211**).
 
-| Gate | GitHub Actions (`.github/workflows/`) | Woodpecker (Codeberg) |
+| Gate | GitHub Actions (`.github/workflows/`) | Woodpecker (Codefloe) |
 | --- | --- | --- |
 | fmt, clippy, unit tests, book | `fhir-<engine>-ci.yml` (`test`) | `.woodpecker/ci.yaml` |
 | MSRV | `fhir-<engine>-ci.yml` (`msrv`) | `.woodpecker/ci.yaml` |
@@ -118,7 +118,7 @@ engine remains forbidden.
 The TLS gate is GitHub-only: Woodpecker starts services before workspace steps
 run, so a certificate generated in a step does not exist when the database
 container boots, and the workarounds (committing a test key, docker-in-docker)
-are each worse than the gap. Codeberg pushes are covered by every gate except
+are each worse than the gap. Codefloe pushes are covered by every gate except
 that one.
 
 ## MSRV
