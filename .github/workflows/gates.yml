@@ -181,6 +181,11 @@ jobs:
       - name: Tutorial 7 runs as written against a running fhir-axum
         run: ./scripts/check-tutorial-server.sh
 
+      # The fhir crate's REST client against a running fhir-axum, on R4 and R5.
+      # The client's own tests use a mock server.
+      - name: The fhir client works against a running fhir-axum
+        run: ./scripts/check-client-server.sh
+
   site-sync:
     name: fhir-rust.github.io content matches the monorepo root
     runs-on: ubuntu-latest

@@ -367,6 +367,7 @@ else
     gate check-cross-port-conformance "$root" "./scripts/check-cross-port-conformance.sh"
     gate check-tutorial-runs "$root" "./scripts/check-tutorial-runs.sh"
     gate check-tutorial-server "$root" "./scripts/check-tutorial-server.sh"
+    gate check-client-server "$root" "./scripts/check-client-server.sh"
 
     for ws in $selected_crates; do
       case "$ws" in

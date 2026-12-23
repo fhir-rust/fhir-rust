@@ -212,6 +212,9 @@ then ran twice from crates.io. Codeberg has no repository to push to.
 - [x] On Oracle, `TRUNCATE` empties a history table
       ([F-215](spec/databases/audit.md#f-215), Medium). Fixed in `fhir-oracle`
       0.7.1.
+- [x] The `fhir` REST client had only been tested against a mock server.
+      `scripts/check-client-server.sh` runs every client method against a real
+      `fhir-axum` on R4 and R5; no defect found. In the gates.
 - [ ] Release `fhir-oracle` 0.7.1; users then run `upgrade` once.
 - [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60, and none of eight reruns. Unexplained.
