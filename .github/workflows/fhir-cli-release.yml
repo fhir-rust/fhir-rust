@@ -88,8 +88,18 @@ jobs:
         run: |
           name=$(echo "$TARGET" | tr 'a-z-' 'A-Z_')
           echo "CARGO_TARGET_${name}_RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
-      # One crate at a time: several FHIR models compiled at once can exceed the
-      # runner's memory, which ends the job with exit 143.
+      # Compiling fhir-cli itself takes over 18 GB, more than a Linux runner has,
+      # and running out ends the job with exit 143. macOS and Windows add swap
+      # space by themselves.
+      - name: Add swap space on Linux
+        if: startsWith(matrix.platform, 'linux-')
+        run: |
+          sudo fallocate -l 16G /swapfile-build
+          sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build
+          sudo swapon /swapfile-build
+          free -h
+      # One crate at a time: several FHIR models compiled at once need more still.
       - name: Build the published crate
         env:
           CARGO_BUILD_JOBS: "1"
