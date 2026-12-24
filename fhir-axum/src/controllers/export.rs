@@ -594,23 +594,12 @@ async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
                 })).collect::<Vec<_>>(),
                 "error": [],
             });
-            match serde_json::to_string(&body) {
-                Ok(json) => (
-                    StatusCode::OK,
-                    [(header::CONTENT_TYPE, "application/json")],
-                    json,
-                )
-                    .into_response(),
-                Err(e) => {
-                    tracing::error!(error = %e, "failed to serialize export manifest");
-                    outcome(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "fatal",
-                        "exception",
-                        "internal serialization error",
-                    )
-                }
-            }
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "application/json")],
+                body.to_string(),
+            )
+                .into_response()
         }
     }
 }

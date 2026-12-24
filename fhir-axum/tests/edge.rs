@@ -237,6 +237,21 @@ async fn responses_carry_the_servers_facts_and_a_busy_store_says_so() {
         "{ids:?}"
     );
 
+    // SV2.16: one resource may point at more than a response may carry. That is
+    // refused, not cut short.
+    let members: Vec<Value> = (0..=1000)
+        .map(|n| json!({"reference": format!("Observation/member-{n}")}))
+        .collect();
+    let body = json!({"resourceType": "Observation", "id": "obs-panel", "status": "final",
+                      "code": {"text": "x"}, "hasMember": members});
+    let uri = "/r5/Observation/obs-panel";
+    let (st, _, text) = call(&app, Method::PUT, uri, &auth, Some(body.to_string())).await;
+    assert_eq!(st, StatusCode::CREATED, "{text}");
+    let uri = "/r5/Observation?_id=obs-panel&_include=Observation:has-member";
+    let (st, _, text) = call(&app, Method::GET, uri, &auth, None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{text}");
+    assert!(text.contains("more than 1000 resources"), "{text}");
+
     // Another process holds the write lock for longer than a request may take.
     let holder = rusqlite::Connection::open(root.join("fhir-r5.sqlite")).expect("open");
     holder.execute_batch("BEGIN IMMEDIATE").expect("hold");

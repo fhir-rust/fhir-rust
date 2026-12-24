@@ -116,6 +116,25 @@ async fn a_damaged_database_is_an_error_and_not_an_empty_one() {
     let (status, _) = call(&app, &Method::GET, "/r5/Patient/other", &headers, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // SV2.15: an export that fails part way says so, without the reason, and
+    // keeps nothing of what it had written: Observation comes before Patient.
+    for table in ["patient_name", "patient"] {
+        let hide = format!("ALTER TABLE \"{table}\" RENAME TO \"hidden\"");
+        disk.execute_batch(&hide).expect("hide");
+        let export = "/r5/$export?_type=Observation,Patient";
+        let respond_async = [headers[0], ("prefer", "respond-async")];
+        let (status, text) = call(&app, &Method::GET, export, &respond_async, None).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{text}");
+        let jobs = || std::fs::read_dir(root.join("exports")).expect("exports");
+        let begun = std::time::Instant::now();
+        while jobs().count() > 0 {
+            assert!(begun.elapsed().as_secs() < 60, "{table}: files are kept");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let show = format!("ALTER TABLE \"hidden\" RENAME TO \"{table}\"");
+        disk.execute_batch(&show).expect("show");
+    }
+
     rename("", "_lost");
     let changed = json!({"resourceType": "Patient", "id": "p-1", "name": [{"family": "Changed"}]});
     let new = json!({"resourceType": "Patient", "name": [{"family": "New"}]});

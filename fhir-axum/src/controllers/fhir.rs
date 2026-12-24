@@ -21,19 +21,6 @@ use crate::store;
 /// enough that conformance tooling rejects it.
 pub(crate) const FHIR_JSON: &str = "application/fhir+json";
 
-#[allow(clippy::result_large_err)]
-fn serialize_json(body: &serde_json::Value) -> Result<String, AxumResponse> {
-    serde_json::to_string(body).map_err(|e| {
-        tracing::error!(error = %e, "failed to serialize FHIR JSON response");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            [(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON))],
-            r#"{"resourceType":"OperationOutcome","issue":[{"severity":"fatal","code":"exception","diagnostics":"internal serialization error"}]}"#,
-        )
-            .into_response()
-    })
-}
-
 /// An OperationOutcome, which is how FHIR reports a problem.
 ///
 /// The text is deliberately about the request, never about storage: it names
@@ -65,15 +52,12 @@ pub(crate) fn outcome_at(
         "resourceType": "OperationOutcome",
         "issue": [issue]
     });
-    match serialize_json(&body) {
-        Ok(json) => (
-            status,
-            [(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON))],
-            json,
-        )
-            .into_response(),
-        Err(res) => res,
-    }
+    (
+        status,
+        [(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON))],
+        body.to_string(),
+    )
+        .into_response()
 }
 
 pub(crate) fn fhir_json(
@@ -81,10 +65,6 @@ pub(crate) fn fhir_json(
     body: &serde_json::Value,
     version_id: Option<i64>,
 ) -> AxumResponse {
-    let json = match serialize_json(body) {
-        Ok(j) => j,
-        Err(res) => return res,
-    };
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(FHIR_JSON));
     if let Some(v) = version_id {
@@ -94,7 +74,7 @@ pub(crate) fn fhir_json(
             headers.insert(header::ETAG, tag);
         }
     }
-    (status, headers, json).into_response()
+    (status, headers, body.to_string()).into_response()
 }
 
 static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
