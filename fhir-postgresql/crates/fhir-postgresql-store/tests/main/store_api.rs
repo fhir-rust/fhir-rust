@@ -100,6 +100,68 @@ async fn the_installed_map_is_read_back_or_refused() {
     assert!(store.installed_map().await.expect("no record").is_none());
 }
 
+/// A version number that has reached its end is refused. It never wraps, and a
+/// refused write leaves the resource and its history as they were.
+#[tokio::test]
+async fn a_version_past_the_last_number_is_refused_and_changes_nothing() {
+    let Some(store) = fresh("cov_version_end", TYPES).await else {
+        return;
+    };
+    store.put(&patient("p", "Kept")).await.expect("put");
+    let db = raw().await;
+    db.batch_execute(&format!(
+        "SET session_replication_role = replica; SET search_path = cov_version_end; \
+         UPDATE patient SET version_id = {0}; UPDATE patient_history SET version_id = {0}",
+        i64::MAX
+    ))
+    .await
+    .expect("the last version");
+
+    let refused = |e: StoreError| {
+        assert!(e.to_string().contains("version_id overflow"), "{e}");
+    };
+    refused(store.put(&patient("p", "Lost")).await.expect_err("put"));
+    refused(store.delete("Patient", "p").await.expect_err("delete"));
+    let audit = Audit::default();
+    refused(
+        store
+            .purge("Patient", "p", &audit)
+            .await
+            .expect_err("purge"),
+    );
+
+    let kept = store.get("Patient", "p").await.expect("get").expect("kept");
+    assert_eq!(kept.version_id, i64::MAX);
+    assert_eq!(kept.resource["name"][0]["family"], "Kept");
+    assert_eq!(
+        store.history("Patient", "p").await.expect("history").len(),
+        1
+    );
+}
+
+/// A history row that cannot be read is named. It is not left out, and what it
+/// holds is not repeated.
+#[tokio::test]
+async fn an_unreadable_history_row_is_an_error_that_names_it() {
+    let Some(store) = fresh("cov_history_damage", TYPES).await else {
+        return;
+    };
+    store.put(&patient("p", "Whole")).await.expect("put");
+    let page = || store.history_page(Some("Patient"), 10, None);
+    assert_eq!(page().await.expect("page").len(), 1);
+    // Deeper than any reader follows.
+    let deep = format!("{}\"SECRET\"{}", "[".repeat(500), "]".repeat(500));
+    let db = raw().await;
+    db.batch_execute(&format!(
+        "SET session_replication_role = replica; \
+         UPDATE cov_history_damage.patient_history SET resource = '{deep}'"
+    ))
+    .await
+    .expect("damage");
+    let e = page().await.expect_err("damaged").to_string();
+    assert!(e.contains("Patient/p/1") && !e.contains("SECRET"), "{e}");
+}
+
 #[tokio::test]
 async fn unknown_types_and_unusable_resources_are_refused() {
     let Some(store) = fresh("cov_refuse", TYPES).await else {

@@ -106,3 +106,43 @@ async fn a_renamed_base_table_is_refused_and_keeps_its_data() {
     let got = store.get("Patient", "p").await.expect("get").expect("kept");
     assert_eq!(got.resource, doc);
 }
+
+/// A new map without the resource whose column moved: there is nowhere to carry
+/// the data, so it stays.
+#[tokio::test]
+async fn a_resource_the_new_map_lacks_is_refused_and_keeps_its_data() {
+    let types = ["Patient", "Practitioner"];
+    let Some(store) = fresh("cov_upgrade_dropped", &types).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "active": true});
+    store.put(&doc).await.expect("put");
+
+    // Practitioner now has what Patient had, so its columns read as moved.
+    let mut without = store.map().clone();
+    let patient = without.resources.remove("Patient").expect("Patient");
+    let target = without.resources.get_mut("Practitioner").expect("kept");
+    let known: Vec<String> = target.tables[0]
+        .cols
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    for col in &patient.tables[0].cols {
+        if !known.contains(&col.name) {
+            target.tables[0].cols.push(col.clone());
+        }
+    }
+    let opts = UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let err = connect(without)
+        .await
+        .upgrade_with("next", opts)
+        .await
+        .expect_err("nowhere to carry it");
+    let why = "Patient has moved columns but the new map does not carry";
+    assert!(err.to_string().contains(why), "{err}");
+    let got = store.get("Patient", "p").await.expect("get").expect("kept");
+    assert_eq!(got.resource, doc);
+}

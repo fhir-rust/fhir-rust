@@ -83,20 +83,21 @@ impl From<std::io::Error> for AssetError {
 
 /// Where the FHIR specification packages live.
 ///
-/// The env var first, so a caller can point at any checkout; then this
-/// monorepo's model family, which is where they actually are. There is no
+/// The directory [`ENV_SPEC_DIR`] names, if it is set, whether or not it is
+/// there: a mistyped path must fail, not select other definitions. Without it,
+/// this monorepo's model family, which is where they actually are. There is no
 /// third candidate: a fallback that cannot exist is what made every
 /// spec-dependent test skip while reporting success (**F-39**).
 #[must_use]
 pub fn definitions_root() -> Option<PathBuf> {
-    let candidates = [
-        std::env::var(ENV_SPEC_DIR).ok().map(PathBuf::from),
-        Some(PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../fhir/doc/fhir-specifications"
-        ))),
-    ];
-    candidates.into_iter().flatten().find(|p| p.exists())
+    if let Some(named) = std::env::var_os(ENV_SPEC_DIR) {
+        return Some(PathBuf::from(named));
+    }
+    let checkout = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fhir/doc/fhir-specifications"
+    ));
+    checkout.exists().then_some(checkout)
 }
 
 /// The port's `assets/` directory.

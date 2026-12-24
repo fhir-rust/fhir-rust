@@ -541,6 +541,11 @@ fn the_asset_check_fails_on_drift_and_writes_nothing() {
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("regen-assets: "), "{text}");
 
+    // A directory that is not there is named. No other one is used instead.
+    let (code, text) = check(&root.join("mistyped"));
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("mistyped"), "{text}");
+
     std::fs::remove_dir_all(&root).expect("remove scratch dir");
     assert_eq!(std::fs::read(&sums).expect("CHECKSUMS.txt"), before);
 }
