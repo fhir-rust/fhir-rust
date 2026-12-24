@@ -21,5 +21,7 @@ mod search_cursor;
 mod search_defects;
 #[path = "main/sqlite_store.rs"]
 mod sqlite_store;
+#[path = "main/store_api.rs"]
+mod store_api;
 #[path = "main/upgrade.rs"]
 mod upgrade;

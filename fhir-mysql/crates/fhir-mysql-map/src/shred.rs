@@ -1012,6 +1012,14 @@ mod tests {
     use crate::model::{Adjuncts, ColTy, Column, Lexical, Node, RefCols, Table, TableKind};
     use serde_json::json;
 
+    /// The path and message of a refusal, which must name a path.
+    fn refused_at<T: std::fmt::Debug>(result: Result<T, ShredError>) -> (String, String) {
+        let Err(ShredError::At { path, msg }) = result else {
+            panic!("expected ShredError::At, got {result:?}")
+        };
+        (path, msg)
+    }
+
     fn prim_elem(json: &str, col: &str, prim: Prim, sort: Option<&str>) -> Elem {
         Elem {
             json: json.into(),
@@ -1412,14 +1420,10 @@ mod tests {
             ),
         ] {
             let held = json!({"resourceType": "Thing", path: bad});
-            match shred(&rm, &held) {
-                Err(ShredError::At { path: at, msg }) => {
-                    assert_eq!(at, path);
-                    assert!(msg.contains("(V9.1a)"), "{msg}");
-                    assert!(!msg.contains("banana") && !msg.contains("-5"), "{msg}");
-                }
-                other => panic!("{path} must be refused, got {other:?}"),
-            }
+            let (at, msg) = refused_at(shred(&rm, &held));
+            assert_eq!(at, path);
+            assert!(msg.contains("(V9.1a)"), "{msg}");
+            assert!(!msg.contains("banana") && !msg.contains("-5"), "{msg}");
             shred_stored(&rm, &held).expect("a stored row is carried");
             shred(&rm, &json!({"resourceType": "Thing", path: good})).expect("a valid value");
         }
@@ -1451,15 +1455,9 @@ mod tests {
     fn resource_type_mismatch_does_not_echo_submitted_value() {
         let mut rm = synthetic_rm();
         rm.name = "Patient".into();
-        let err = shred(&rm, &json!({"resourceType": "zzmarkzz"})).unwrap_err();
-        match &err {
-            ShredError::At { path, msg } => {
-                assert_eq!(path, "resourceType");
-                assert_eq!(msg, "expected \"Patient\"");
-                assert!(!msg.contains("zzmarkzz"), "echoed value: {msg}");
-            }
-            other => panic!("expected ShredError::At, got {other:?}"),
-        }
+        let (path, msg) = refused_at(shred(&rm, &json!({"resourceType": "zzmarkzz"})));
+        assert_eq!(path, "resourceType");
+        assert_eq!(msg, "expected \"Patient\"");
     }
 
     #[test]
@@ -1495,17 +1493,12 @@ mod tests {
         over_256.extend(std::iter::repeat_n(-1_i16, 83));
         over_256.push(-10);
         assert_eq!(ords_byte_len(&over_256), Some(256));
-        let err = check_ords_bound("QuestionnaireResponse", "item.item", &over_256, Some(255))
-            .expect_err("256 bytes must be refused");
-        match err {
-            ShredError::At { path, msg } => {
-                assert_eq!(path, "item.item");
-                assert!(msg.contains("QuestionnaireResponse"), "{msg}");
-                assert!(msg.contains("256 bytes"), "{msg}");
-                assert!(msg.contains("255-byte column capacity"), "{msg}");
-            }
-            other => panic!("expected ShredError::At, got {other:?}"),
-        }
+        let refused = check_ords_bound("QuestionnaireResponse", "item.item", &over_256, Some(255));
+        let (path, msg) = refused_at(refused);
+        assert_eq!(path, "item.item");
+        assert!(msg.contains("QuestionnaireResponse"), "{msg}");
+        assert!(msg.contains("256 bytes"), "{msg}");
+        assert!(msg.contains("255-byte column capacity"), "{msg}");
         check_ords_bound("QuestionnaireResponse", "item.item", &over_256, None)
             .expect("unbounded schemas accept 256+ bytes");
     }

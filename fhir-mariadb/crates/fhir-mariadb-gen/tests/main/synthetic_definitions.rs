@@ -91,6 +91,14 @@ impl Defs {
                 "CodeableReference",
                 vec![element("CodeableReference.reference", &["Reference"], "1")],
             ),
+            // A `code` that is no code.
+            (
+                "Odd",
+                vec![
+                    element("Odd.system", &["uri"], "1"),
+                    element("Odd.code", &["Name"], "1"),
+                ],
+            ),
             // Too wide to flatten alone; the two halves are so together.
             ("Wide", strings("Wide", 151)),
             ("Left", strings("Left", 80)),
@@ -400,6 +408,7 @@ fn a_search_parameter_compiles_or_says_why_not() {
         element("T.about", &["CodeableReference"], "1"),
         element("T.value[x]", &["string", "Quantity"], "1"),
         element("T.big[x]", &["Left", "Right", "string"], "1"),
+        element("T.odd", &["Odd"], "1"),
     ]);
     let cases = [
         ("composite", "T.status", Err("not compiled")),
@@ -439,6 +448,7 @@ fn a_search_parameter_compiles_or_says_why_not() {
             Err("no choice variant \"valueUri\""),
         ),
         ("token", "T.name", Err("name")),
+        ("token", "T.odd", Err("no token shape")),
         ("string", "T.name", Ok(2)),
         ("string", "T.value", Ok(1)),
         ("string", "T.big.ofType(string)", Ok(1)),
@@ -456,6 +466,7 @@ fn a_search_parameter_compiles_or_says_why_not() {
         ("number", "T.flag", Err("non-numeric")),
         ("reference", "T.ref", Ok(1)),
         ("reference", "T.about", Ok(1)),
+        ("reference", "T.ref.reference", Ok(1)),
         ("reference", "T.name", Err("no reference shape")),
         ("date", "T.value", Err("no compilable choice variant")),
         ("uri", "T.name", Err("cannot compile Uri on complex")),
@@ -507,6 +518,29 @@ fn a_search_parameter_compiles_or_says_why_not() {
     let target = &find(&format!("p{at:02}")).targets[0];
     assert_eq!(Some(target.table), big.table);
     assert!(matches!(target.kind, TargetKind::Str { .. }));
+}
+
+/// A second pass finds the folded columns of the first and adds none.
+#[test]
+fn folded_columns_are_added_once() {
+    let mut defs = Defs::new(&[element("T.x", &["string"], "1")]);
+    defs.params.push(json!({
+        "resourceType": "SearchParameter", "code": "x", "type": "string",
+        "base": ["T"], "expression": "T.x"
+    }));
+    let map = defs.generate("folded").expect("generate");
+    let json = |map: &RelMap| serde_json::to_value(map).expect("JSON");
+
+    let mut again = map.clone();
+    let rm = again.resources.get_mut("T").expect("T");
+    let target = &mut rm.search[0].targets[0];
+    let TargetKind::Str { norm, .. } = &mut target.kind else {
+        panic!("{target:?}")
+    };
+    assert!(norm.take().is_some());
+    assert_ne!(json(&again), json(&map));
+    fhir_mariadb_gen::search::add_norm_columns(&mut again);
+    assert_eq!(json(&again), json(&map));
 }
 
 /// `regen-assets --check` with invented definitions: every asset differs, the
