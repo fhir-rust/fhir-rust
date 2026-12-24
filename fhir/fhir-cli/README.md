@@ -33,15 +33,28 @@ fhir fake --help                        # every option
 | --- | --- |
 | `-r, --release` | `r2` `r3` `r4` `r4b` `r5` (default) `r6` |
 | `-n, --count` | how many (an array unless `ndjson`) |
-| `-s, --seed` | reproduce a run; without it a seed is chosen and printed to stderr |
+| `-s, --seed` | repeat a run exactly; without it each run is different (below) |
 | `--fill`, `--max-depth`, `--max-repeat` | how much of each resource is populated |
 | `--message`, `--focus` | emit message Bundles |
 | `-f, --format` | `pretty` (default), `json`, `ndjson` |
 | `-o, --output` | write to a file |
-| `-q, --quiet` | don't print the chosen seed |
+| `-q, --quiet` | don't print the random seed |
 
 Exit status: `0` success (also when `head` closes the pipe), `1` failure, `2`
 usage error.
+
+### Repeat a run
+
+Each run takes a random seed and prints it to stderr, apart from the data:
+
+```sh
+$ fhir fake -n 3 Patient > patients.json
+fhir: seed 11240679235123550172 (to repeat this run, pass --seed 11240679235123550172 with the same options)
+$ fhir fake -n 3 --seed 11240679235123550172 Patient > again.json   # the same bytes
+```
+
+The seed repeats a run only with the same options and the same version of
+`fhir`. It can be any whole number from 0 to 18446744073709551615.
 
 ## The output is test data
 

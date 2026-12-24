@@ -5,6 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.2 (fhir-cli) — 2026-12-24
+
+- **Changed:** `fhir fake` without `--seed` takes a random seed from the
+  operating system. It used the time in nanoseconds, so two runs started
+  together had nearly the same seed. The seed is still printed to stderr, and
+  `--seed` with it and the same other options repeats the run exactly. The output
+  for a given seed is unchanged.
+
 ## 5.1.0 (fhir) / 3.4.0 (fhir-core) / 4.3.0 (fhir-r2, r3, r4, r4b, r5, r6) / 0.2.0 (fhir-fake) / 0.2.1 (fhir-cli) — 2026-12-23
 
 - **Added** (`fhir` 5.1.0): features `fake`, `sqlite`, `postgresql`, `mysql`,

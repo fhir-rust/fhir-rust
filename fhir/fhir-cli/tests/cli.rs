@@ -80,13 +80,71 @@ fn one_resource_is_a_marked_json_object() {
     assert_eq!(json["meta"]["security"][0]["code"], "HTEST");
 }
 
+/// The seed that a run without `--seed` printed to stderr.
+fn printed_seed(output: &Output) -> u64 {
+    let note = String::from_utf8_lossy(&output.stderr);
+    note.strip_prefix("fhir: seed ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|seed| seed.parse().ok())
+        .unwrap_or_else(|| panic!("no seed in {note:?}"))
+}
+
+#[test]
+fn the_printed_seed_repeats_the_run_exactly() {
+    for args in [
+        ["fake"].as_slice(),
+        &["fake", "-n", "3", "Patient", "Observation"],
+        &[
+            "fake", "-r", "r4", "-n", "5", "-f", "ndjson", "--fill", "0.8",
+        ],
+        &["fake", "--message", "--focus", "2", "-f", "json"],
+    ] {
+        let first = fhir(args);
+        let seed = printed_seed(&first).to_string();
+        for option in ["--seed", "-s"] {
+            let again = fhir(&[args, &[option, &seed]].concat());
+            assert_eq!(stdout(&first), stdout(&again), "{args:?} {option} {seed}");
+            assert!(again.stderr.is_empty(), "a given seed is not reported");
+        }
+    }
+}
+
+#[test]
+fn each_run_without_a_seed_gets_a_random_one() {
+    let runs: Vec<Output> = (0..4).map(|_| fhir(&["fake", "Patient"])).collect();
+    let seeds: std::collections::HashSet<u64> = runs.iter().map(printed_seed).collect();
+    let outputs: std::collections::HashSet<String> = runs.iter().map(stdout).collect();
+    assert_eq!((seeds.len(), outputs.len()), (4, 4));
+
+    // Random, not the time: a clock in nanoseconds would be within the hour.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    for seed in seeds {
+        let apart = now.abs_diff(u128::from(seed));
+        assert!(apart > 3_600_000_000_000, "{seed} is the clock");
+    }
+}
+
+#[test]
+fn every_u64_is_a_seed_and_nothing_else_is() {
+    for seed in ["0", "18446744073709551615"] {
+        stdout(&fhir(&["fake", "--seed", seed, "Patient"]));
+    }
+    for seed in ["-1", "18446744073709551616", "x", ""] {
+        let refused = fhir(&["fake", &format!("--seed={seed}"), "Patient"]);
+        assert_eq!(refused.status.code(), Some(2), "{seed:?}");
+    }
+}
+
 #[test]
 fn a_seed_reproduces_the_output_and_its_absence_is_reported() {
     let a = stdout(&fhir(&["fake", "-s", "42", "-n", "3"]));
     let b = stdout(&fhir(&["fake", "-s", "42", "-n", "3"]));
     assert_eq!(a, b);
 
-    // Without --seed the chosen one goes to stderr, never into the data.
+    // Without --seed the random one goes to stderr, never into the data.
     let unseeded = fhir(&["fake", "Patient"]);
     let note = String::from_utf8_lossy(&unseeded.stderr);
     assert!(note.contains("pass --seed"), "{note}");

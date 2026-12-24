@@ -18,10 +18,11 @@
 //!
 //! ## Seeds
 //!
-//! Without `--seed`, a seed is taken from the clock and **printed to stderr**
-//! (`fhir: seed 1734801234567 …`), so any run can be reproduced exactly by
-//! passing it back. Output goes to stdout (or `--output`), so the note never
-//! mixes with the data.
+//! Without `--seed`, each run takes a random seed from the operating system and
+//! **prints it to stderr** (`fhir: seed 11240679235123550172 …`). Pass it back
+//! with `--seed` and the same other options, and the same version of `fhir`
+//! repeats the run exactly, byte for byte. Output goes to stdout (or
+//! `--output`), so the note never mixes with the data.
 //!
 //! ## Output is test data
 //!
@@ -101,8 +102,8 @@ struct FakeArgs {
     #[arg(short = 'n', long, default_value_t = 1)]
     count: usize,
 
-    /// The seed. The same seed and options always give the same output.
-    /// Without one, a seed is chosen and printed to stderr.
+    /// Repeat a run exactly: the same seed and options give the same output.
+    /// Without it, each run takes a random seed and prints it to stderr.
     #[arg(short, long)]
     seed: Option<u64>,
 
@@ -135,7 +136,7 @@ struct FakeArgs {
     #[arg(short, long, value_name = "FILE")]
     output: Option<PathBuf>,
 
-    /// Do not print the chosen seed to stderr.
+    /// Do not print the random seed to stderr. The run cannot then be repeated.
     #[arg(short, long)]
     quiet: bool,
 }
@@ -233,9 +234,14 @@ macro_rules! with_release {
 
 /// `fhir fake`: pick the release, then run generically over it.
 fn fake(args: &FakeArgs) -> Result<(), Failure> {
-    let seed = args.seed.unwrap_or_else(clock_seed);
+    let seed = match args.seed {
+        Some(seed) => seed,
+        None => random_seed()?,
+    };
     if args.seed.is_none() && !args.quiet {
-        eprintln!("fhir: seed {seed} (pass --seed {seed} to reproduce)");
+        eprintln!(
+            "fhir: seed {seed} (to repeat this run, pass --seed {seed} with the same options)"
+        );
     }
     let options = Options::default()
         .with_fill(args.fill)
@@ -391,16 +397,9 @@ fn not_compiled(release: Release) -> Failure {
     .into()
 }
 
-/// A seed from the clock: nanoseconds since the Unix epoch, folded to 64 bits.
-fn clock_seed() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| {
-            let nanos = d.as_nanos();
-            // Fold the high bits in rather than truncating them away.
-            u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or(0)
-                ^ u64::try_from(nanos >> 64).unwrap_or(0)
-        })
+/// A seed from the operating system's random source.
+fn random_seed() -> Result<u64, Failure> {
+    getrandom::u64().map_err(|e| format!("no random seed ({e}); pass one with --seed").into())
 }
 
 /// The most each size option accepts. Far beyond any useful test instance,

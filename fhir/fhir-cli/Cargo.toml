@@ -1,6 +1,6 @@
 [package]
 name = "fhir-cli"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.98"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
@@ -33,6 +33,7 @@ r6 = ["fhir/r6", "fhir-fake/r6"]
 clap = { version = "4.6", features = ["derive"] } # Argument parsing, help and errors.
 fhir = { path = "..", version = "5.1.0", default-features = false }
 fhir-fake = { path = "../fhir-fake", version = "0.2.0", default-features = false }
+getrandom = "0.4" # The seed of a run without --seed.
 serde = { version = "~1.0.230" }
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }
 

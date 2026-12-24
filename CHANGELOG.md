@@ -22,6 +22,11 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-24 — `fhir-cli` 0.2.2
+
+- `fhir fake` takes a random seed for each run, no longer the time. `--seed`
+  repeats a run exactly, as before.
+
 ## 2026-12-23 — the six database ports 0.7.1
 
 - A search for a bare code or on `_lastUpdated` reads an index on PostgreSQL,
