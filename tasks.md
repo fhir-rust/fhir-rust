@@ -2491,7 +2491,8 @@ something.
 - [x] Companion features on `fhir` (`R12.19`, `R12.20`); typed conversion moved
       to `fhir-core`; `fhir-fake` off the facade, with sorted keys in messages.
 - [x] Release binaries built by `fhir-cli-release.yml`; `release-apt.py` and
-      `release-brew.py` package what it attached (no order between them).
+      `release-brew.py` package what it attached (no order between them). Attach
+      the bottles it writes to a release in the tap before pushing the formula.
 - [ ] A shared `fhir-relational` crate for the mapping and generator code now
       copied in all six ports (`X15.1` would change from identical copies to
       one crate).
