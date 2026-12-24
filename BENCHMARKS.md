@@ -83,9 +83,9 @@ last whole percent it reached. The target is 99 % (**F-212**).
 | --- | --- | --- |
 | `fhir` | 99.29 % | none |
 | `fhir-store` | 99.52 % | none |
-| `fhir-axum` | 97.10 % | SQLite and PostgreSQL 19 |
+| `fhir-axum` | 97.14 % | SQLite and PostgreSQL 19 |
 | `fhir-sqlite` | 98.31 % | SQLite |
-| `fhir-postgresql` | 97.83 % | PostgreSQL 19 |
+| `fhir-postgresql` | 98.13 % | PostgreSQL 19 |
 | `fhir-mysql` | 97.91 % | MySQL 8.4 |
 | `fhir-mariadb` | 98.03 % | MariaDB 11.4 |
 | `fhir-mssql` | 97.16 % | Azure SQL Edge |
