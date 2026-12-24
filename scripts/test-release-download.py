@@ -21,7 +21,9 @@ case "$1 $2" in
       shift
     done
     cp "$RELEASE/$name" "$dir/$name" ;;
-  "attestation verify") exit "$VERIFY" ;;
+  "attestation verify")
+    case "$*" in *"--source-ref refs/tags/fhir-cli-v1.2.3"*) exit "$VERIFY" ;; esac
+    exit 65 ;;
   *) exit 64 ;;
 esac
 """
@@ -61,6 +63,14 @@ for label, want, got in [
     if want != got:
         raise SystemExit(f"FAIL: {label}")
     print(f"ok    {label}")
+
+# A version is held to its tag, unless it is pinned to one commit in full.
+if apt["built_from"]("9.9.9") != ["--source-ref", "refs/tags/fhir-cli-v9.9.9"]:
+    raise SystemExit("FAIL: a version is held to its tag")
+for version, commit in apt["DISPATCHED"].items():
+    if len(commit) != 40 or apt["built_from"](version)[-2:] != ["--source-digest", commit]:
+        raise SystemExit(f"FAIL: {version} is held to one commit")
+print("ok    a version is held to its tag, or to one commit")
 
 winget = runpy.run_path(str(pathlib.Path(__file__).with_name("release-winget.py")))
 installer = winget["manifests"]("1.2.3", {"windows-x86_64": "ab" * 32, "windows-arm64": "cd" * 32})[

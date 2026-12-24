@@ -32,6 +32,10 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO = "fhir-rust/fhir-rust"
+# Versions built by dispatch rather than by their tag, each with the one commit
+# whose workflow built it. 0.2.2: the workflow at the tag ran out of memory on
+# linux-arm64; this commit, on main, differs from the tag in that workflow only.
+DISPATCHED = {"0.2.2": "1a2c2b3d4fdcd5aaf6637648ef5caf8da1b2b4c0"}
 PLATFORMS = {"amd64": "linux-x86_64", "arm64": "linux-arm64"}
 
 
@@ -62,6 +66,13 @@ def check(archive, sums):
         raise ValueError(f"{archive.name} does not match SHA256SUMS")
 
 
+def built_from(version):
+    """What the attestation must name: the version's tag, or its one commit."""
+    if version in DISPATCHED:
+        return ["--source-ref", "refs/heads/main", "--source-digest", DISPATCHED[version]]
+    return ["--source-ref", f"refs/tags/fhir-cli-v{version}"]
+
+
 def download(version, platform, into):
     """The released archive for one platform, checked before it is used.
 
@@ -77,7 +88,7 @@ def download(version, platform, into):
     check(archive, sums.read_text())
     subprocess.run(["gh", "attestation", "verify", str(archive), "--repo", REPO,
                     "--signer-workflow", f"{REPO}/.github/workflows/fhir-cli-release.yml",
-                    "--source-ref", f"refs/tags/fhir-cli-v{version}"], check=True)
+                    *built_from(version)], check=True)
     return archive
 
 
