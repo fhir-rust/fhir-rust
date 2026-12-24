@@ -18,6 +18,8 @@ mod search_cursor;
 mod search_semantics;
 #[path = "main/ssl_live.rs"]
 mod ssl_live;
+#[path = "main/store_failures.rs"]
+mod store_failures;
 #[path = "main/store_paths.rs"]
 mod store_paths;
 #[path = "main/upgrade.rs"]
