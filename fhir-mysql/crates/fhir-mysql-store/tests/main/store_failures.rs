@@ -7,7 +7,8 @@ use fhir_mysql_store::{StoreError, UpgradeOpts};
 use serde_json::json;
 
 use crate::common;
-use crate::support::{connect, ids, installed, params, put, sampled};
+use crate::support::{connect, ids, installed, params, put, raw, sampled};
+use crate::upgrade::with_multiple_birth_moved;
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
@@ -141,5 +142,45 @@ async fn less_common_search_forms_are_answered_or_refused() {
         };
         assert!(m.contains(says), "{name}={value}: {m}");
     }
+    store.drop_schema().await.expect("drop");
+}
+
+/// O10.4c: a re-shred reads each resource back and compares it before any old
+/// column is dropped. A trigger changes a name as it is rewritten, standing for
+/// any fault that would lose data: the old shape and the data must survive.
+#[tokio::test]
+async fn a_reshred_that_reads_back_differently_is_undone() {
+    use mysql_async::prelude::Queryable;
+    let schema = "fhir_mysql_f_verify";
+    let map = sampled(schema, &["Patient"]);
+    let Some(store) = installed(&map).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "multipleBirthBoolean": true,
+                     "name": [{"family": "Twin"}]});
+    put(&store, doc.clone()).await;
+    raw()
+        .await
+        .query_drop(format!(
+            "CREATE TRIGGER `{schema}`.garble BEFORE INSERT ON `{schema}`.patient_name \
+             FOR EACH ROW SET NEW.family = 'changed'"
+        ))
+        .await
+        .expect("trigger");
+    let opts = UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let new = connect(&with_multiple_birth_moved(&map)).await;
+    let result = new.upgrade_with("next", opts).await;
+    let err = result.expect_err("it differs").to_string();
+    assert!(
+        err.contains("re-shred verification failed for Patient/p"),
+        "{err}"
+    );
+    let sum = store.installed_checksum().await.expect("checksum");
+    assert_eq!(sum.as_deref(), Some("sum"));
+    let got = store.get("Patient", "p").await.expect("get");
+    assert_eq!(got.as_ref(), Some(&doc));
     store.drop_schema().await.expect("drop");
 }

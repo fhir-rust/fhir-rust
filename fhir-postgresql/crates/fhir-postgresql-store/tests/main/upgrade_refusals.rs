@@ -6,6 +6,7 @@ use fhir_postgresql_store::UpgradeOpts;
 use serde_json::json;
 
 use crate::support::{connect, fresh, reduced_map};
+use crate::upgrade::with_multiple_birth_moved;
 
 async fn refusal(store: &fhir_postgresql_store::Store, why: &str) {
     let err = store
@@ -145,4 +146,42 @@ async fn a_resource_the_new_map_lacks_is_refused_and_keeps_its_data() {
     assert!(err.to_string().contains(why), "{err}");
     let got = store.get("Patient", "p").await.expect("get").expect("kept");
     assert_eq!(got.resource, doc);
+}
+
+/// O10.4c: a re-shred reads each resource back and compares it before any old
+/// column is dropped. A trigger changes a name as it is rewritten, standing for
+/// any fault that would lose data: the old shape and the data must survive.
+#[tokio::test]
+async fn a_reshred_that_reads_back_differently_is_undone() {
+    let Some(store) = fresh("cov_upgrade_verify", &["Patient"]).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "multipleBirthBoolean": true,
+                     "name": [{"family": "Twin"}]});
+    store.put(&doc).await.expect("put");
+    for sql in [
+        "CREATE FUNCTION garble() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN NEW.family = 'changed'; RETURN NEW; END $$",
+        "CREATE TRIGGER garble BEFORE INSERT ON patient_name \
+         FOR EACH ROW EXECUTE FUNCTION garble()",
+    ] {
+        store.execute_raw_for_test(sql).await.expect(sql);
+    }
+    let map = with_multiple_birth_moved(store.map());
+    let opts = UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let new = connect(map).await;
+    let result = new.upgrade_with("next", opts).await;
+    let err = result.expect_err("it differs").to_string();
+    assert!(
+        err.contains("re-shred verification failed for Patient/p"),
+        "{err}"
+    );
+    let sum = store.installed_checksum().await.expect("checksum");
+    assert_eq!(sum.as_deref(), Some("reduced-checksum"));
+    let got = store.get("Patient", "p").await.expect("get").expect("kept");
+    assert_eq!(got.resource, doc);
+    store.drop_schema().await.expect("drop");
 }

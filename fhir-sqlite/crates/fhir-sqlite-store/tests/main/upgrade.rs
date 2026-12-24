@@ -642,6 +642,52 @@ async fn reshred_carries_data_across_the_real_g26a_shape_change() {
     assert_eq!(again.reshredded, 0, "nothing moves twice");
 }
 
+/// O10.4c: a re-shred reads each resource back and compares it before any old
+/// column is dropped. A trigger changes a value as it is rewritten, standing for
+/// any fault that would lose data: the old shape and the data must survive.
+#[tokio::test]
+async fn a_reshred_that_reads_back_differently_is_undone() {
+    let (Some(old), Some(new)) = (pre_g26a_parameters(), current_parameters()) else {
+        eprintln!("skipping: fixture or bundled map missing");
+        return;
+    };
+    let dir = scratch("reshred-verify");
+    let db = dir.join("fhir.sqlite");
+    let store = SqliteStore::open(&db, Arc::new(old))
+        .await
+        .expect("open old");
+    store.init("pre-g26a-sum").await.expect("init old");
+    let doc = json!({"resourceType": "Parameters", "id": "p", "parameter": [
+        {"name": "ref", "valueReference": {"reference": "Patient/p1"}}]});
+    store.put(&doc, &Audit::cli()).await.expect("seed");
+    let file = dir.join(format!("fhir-{}.sqlite", store.schema()));
+    rusqlite::Connection::open(file)
+        .expect("open the schema file")
+        .execute_batch(
+            "CREATE TRIGGER garble AFTER INSERT ON parameters_parameter \
+             BEGIN UPDATE parameters_parameter SET name = 'changed'; END",
+        )
+        .expect("trigger");
+
+    let opts = fhir_sqlite_store::UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let new = SqliteStore::open(&db, Arc::new(new))
+        .await
+        .expect("open new");
+    let result = new.upgrade_with("next", opts).await;
+    let err = result.expect_err("it differs").to_string();
+    assert!(
+        err.contains("re-shred verification failed for Parameters/p"),
+        "{err}"
+    );
+    let sum = store.installed_checksum().await.expect("checksum");
+    assert_eq!(sum.as_deref(), Some("pre-g26a-sum"));
+    let got = store.get("Parameters", "p").await.expect("get");
+    assert_eq!(got, Some(doc));
+}
+
 /// O10.4e: only a resource holding data in a moved column is rewritten.
 #[tokio::test]
 async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {

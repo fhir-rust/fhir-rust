@@ -380,3 +380,42 @@ async fn searches_do_not_depend_on_companion_columns() {
     }
     store.drop_schema().await.expect("drop");
 }
+
+/// O10.4c: a re-shred reads each resource back and compares it before any old
+/// column is dropped. A trigger changes a name as it is rewritten, standing for
+/// any fault that would lose data: the old shape and the data must survive.
+#[tokio::test]
+async fn a_reshred_that_reads_back_differently_is_undone() {
+    let schema = "fhir_mssql_f_verify";
+    let map = sampled(schema, &["Patient"]);
+    let Some(store) = installed(&map).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "multipleBirthBoolean": true,
+                     "name": [{"family": "Twin"}]});
+    put(&store, &doc).await;
+    sql(
+        &store,
+        format!(
+            "CREATE TRIGGER [{schema}].[garble] ON [{schema}].[patient_name] AFTER INSERT \
+             AS UPDATE [{schema}].[patient_name] SET [family] = N'changed'"
+        ),
+    )
+    .await;
+    let opts = UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let new = connect(&with_multiple_birth_moved(&map)).await;
+    let result = new.upgrade_with("next", opts).await;
+    let err = result.expect_err("it differs").to_string();
+    assert!(
+        err.contains("re-shred verification failed for Patient/p"),
+        "{err}"
+    );
+    let sum = store.installed_checksum().await.expect("checksum");
+    assert_eq!(sum.as_deref(), Some("sum"));
+    let got = store.get("Patient", "p").await.expect("get");
+    assert_eq!(got.as_ref(), Some(&doc));
+    store.drop_schema().await.expect("drop");
+}

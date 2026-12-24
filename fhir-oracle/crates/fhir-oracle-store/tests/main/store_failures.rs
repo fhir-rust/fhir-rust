@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use fhir_oracle_map::ddl::search_index_gaps;
 use fhir_oracle_map::model::{RelMap, TargetKind};
 use fhir_oracle_store::{Audit, StoreError, UpgradeOpts};
 use serde_json::{Value, json};
@@ -236,4 +237,60 @@ async fn long_strings_are_found_exactly_and_refused_folded() {
         assert!(why.contains("use :exact"), "{param}: {why}");
     }
     store.drop_schema().await.expect("drop");
+}
+
+/// O10.4c: a re-shred reads each resource back and compares it before any old
+/// column is dropped. A trigger changes a name as it is rewritten, standing for
+/// any fault that would lose data: the old shape and the data must survive.
+#[tokio::test]
+async fn a_reshred_that_reads_back_differently_is_undone() {
+    let map = sampled(&["Patient"]);
+    let Some(store) = installed(&["Patient"]).await else {
+        return;
+    };
+    let doc = json!({"resourceType": "Patient", "id": "p", "multipleBirthBoolean": true,
+                     "name": [{"family": "Twin"}]});
+    put(&store, &doc).await;
+    store
+        .exec_raw(
+            "CREATE TRIGGER \"R5\".\"garble\" BEFORE INSERT ON \"R5\".\"patient_name\" \
+             FOR EACH ROW BEGIN :NEW.\"family\" := 'changed'; END;",
+        )
+        .await
+        .expect("trigger");
+    let opts = UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let new = connect(with_multiple_birth_moved(&map))
+        .await
+        .expect("creds");
+    let result = new.upgrade_with("next", opts).await;
+    let err = result.expect_err("it differs").to_string();
+    assert!(
+        err.contains("re-shred verification failed for Patient/p"),
+        "{err}"
+    );
+    let sum = store.installed_checksum().await.expect("checksum");
+    assert_eq!(sum.as_deref(), Some("sum"));
+    let got = store.get("Patient", "p").await.expect("get");
+    assert_eq!(got.as_ref(), Some(&doc));
+    new.drop_schema().await.expect("drop");
+    store.drop_schema().await.expect("drop");
+}
+
+/// M14.32: a search target with no index is enumerable, and R5 has none.
+#[test]
+fn every_r5_search_target_has_an_index() {
+    let mut map = RelMap::bundled("r5").expect("bundled r5 map");
+    for (name, rm) in &map.resources {
+        assert_eq!(search_index_gaps(rm), Vec::<String>::new(), "{name}");
+    }
+    // Without its companion columns, a text column cannot be indexed.
+    let patient = map.resources.get_mut("Patient").expect("Patient");
+    for table in &mut patient.tables {
+        table.adjunct_cols.clear();
+    }
+    let gaps = search_index_gaps(patient);
+    assert!(gaps.iter().any(|g| g == "patient:gender"), "{gaps:?}");
 }
