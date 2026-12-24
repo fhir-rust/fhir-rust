@@ -24,8 +24,13 @@ assembled from, and lives in the per-family changelogs above.
 
 ## 2026-12-24 — `fhir-cli` 0.2.2
 
-- `fhir fake` takes a random seed for each run, no longer the time. `--seed`
-  repeats a run exactly, as before.
+- **Changed:** `fhir fake` without `--seed` takes a random seed from the
+  operating system. It used the time in nanoseconds, so two runs started together
+  had nearly the same seed. The seed is still printed to stderr, and `--seed` with
+  it and the same other options repeats the run exactly. The output for a given
+  seed is unchanged.
+- This entry is not in `fhir/CHANGELOG.md`, which is part of the published `fhir`
+  5.1.0 and changes only with its version (`O10.11`).
 
 ## 2026-12-23 — the six database ports 0.7.1
 
