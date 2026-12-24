@@ -62,6 +62,44 @@ async fn install_probes_and_reinstall() {
     );
 }
 
+/// `fhir-axum` compares the installed map with its own before serving, so a
+/// record it cannot read must be an error, never "not installed".
+#[tokio::test]
+async fn the_installed_map_is_read_back_or_refused() {
+    let Some(map) = reduced_map("cov_installed_map", TYPES) else {
+        return;
+    };
+    let types: Vec<String> = map.resources.keys().cloned().collect();
+    let store = connect(map).await;
+    store.drop_schema().await.expect("drop");
+    assert!(store.installed_map().await.expect("absent").is_none());
+
+    assert!(store.init("sum-1").await.expect("init"));
+    let installed = store.installed_map().await.expect("read");
+    let installed = installed.expect("installed");
+    assert_eq!(installed.resources.into_keys().collect::<Vec<_>>(), types);
+
+    let db = raw().await;
+    let set = |value: &'static str| {
+        let sql = "UPDATE \"cov_installed_map\".\"fhir_postgresql_meta\" \
+                   SET \"value\" = $1 WHERE \"key\" = 'map_asset'";
+        let db = &db;
+        async move { assert_eq!(db.execute(sql, &[&value]).await.expect("damage"), 1) }
+    };
+    for (value, says) in [
+        ("zz", "bad hex asset"),
+        ("00", "stored map asset unreadable"),
+    ] {
+        set(value).await;
+        let e = store.installed_map().await.expect_err(value).to_string();
+        assert!(e.contains(says), "{e}");
+    }
+    let sql = "DELETE FROM \"cov_installed_map\".\"fhir_postgresql_meta\" \
+               WHERE \"key\" = 'map_asset'";
+    db.execute(sql, &[]).await.expect("remove");
+    assert!(store.installed_map().await.expect("no record").is_none());
+}
+
 #[tokio::test]
 async fn unknown_types_and_unusable_resources_are_refused() {
     let Some(store) = fresh("cov_refuse", TYPES).await else {

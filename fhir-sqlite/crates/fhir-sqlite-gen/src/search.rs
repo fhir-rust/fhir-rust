@@ -9,7 +9,7 @@ use std::path::Path;
 
 use fhir_sqlite_map::model::index;
 use fhir_sqlite_map::model::{
-    Elem, ElemKind, Prim, RelMap, ResourceMap, SearchDef, SearchTarget, SearchTy, TargetKind,
+    ColTy, Elem, ElemKind, Prim, RelMap, ResourceMap, SearchDef, SearchTarget, SearchTy, TargetKind,
 };
 use serde_json::Value;
 
@@ -685,12 +685,17 @@ pub fn add_norm_columns(map: &mut RelMap) {
 ///
 /// Idempotent: a map already carrying adjuncts is left unchanged.
 pub fn add_adjunct_columns(map: &mut RelMap) {
-    use crate::names::Registry;
-    use fhir_sqlite_map::model::{Adjuncts, ColTy, Column, TableKind};
-
-    if !fhir_sqlite_map::ddl::TEXT_ADJUNCTS {
-        return;
+    if fhir_sqlite_map::ddl::TEXT_ADJUNCTS {
+        add_adjuncts_where(map, fhir_sqlite_map::ddl::needs_adjunct);
     }
+}
+
+/// [`add_adjunct_columns`] for a dialect in which `needs_adjunct` says which
+/// types cannot be indexed, so that every port tests the pass, also one that
+/// needs no adjuncts.
+fn add_adjuncts_where(map: &mut RelMap, needs_adjunct: fn(ColTy) -> bool) {
+    use crate::names::Registry;
+    use fhir_sqlite_map::model::{Adjuncts, Column, TableKind};
 
     for rm in map.resources.values_mut() {
         let mut regs: Vec<Registry> = rm
@@ -804,7 +809,7 @@ pub fn add_adjunct_columns(map: &mut RelMap) {
             // the dialect must also be unable to index or compare it. Without
             // this, a token search over a boolean grows two derived columns
             // that nothing can ever read.
-            if !fhir_sqlite_map::ddl::needs_adjunct(src.ty) {
+            if !needs_adjunct(src.ty) {
                 continue;
             }
             let path = src.path.clone();
@@ -905,8 +910,156 @@ mod where_restriction_tests {
 
 #[cfg(test)]
 mod adjunct_rules {
+    use std::collections::BTreeMap;
+
+    use super::add_adjuncts_where;
     use fhir_sqlite_map::ddl::{TEXT_ADJUNCTS, needs_adjunct};
-    use fhir_sqlite_map::model::ColTy;
+    use fhir_sqlite_map::model::{
+        ColTy, Column, Node, RelMap, ResourceMap, SearchDef, SearchTarget, SearchTy, Table,
+        TableKind, TargetKind,
+    };
+
+    /// `U2a`: a column gets the adjuncts of the operations a search performs on
+    /// it, the union when several parameters reach it, and none when the
+    /// dialect can index its type or no search reaches it.
+    #[test]
+    fn each_column_gets_the_adjuncts_its_searches_use() {
+        let table = |name: &str, kind, cols: &[(&str, ColTy)]| Table {
+            name: name.into(),
+            kind,
+            path: "T".into(),
+            cols: cols
+                .iter()
+                .map(|(name, ty)| Column {
+                    name: (*name).into(),
+                    ty: *ty,
+                    path: format!("T.{name}"),
+                })
+                .collect(),
+            norm_cols: Vec::new(),
+            adjunct_cols: Vec::new(),
+        };
+        let text = |name| (name, ColTy::Text);
+        let base = [
+            text("name"),
+            text("name_h"),
+            text("sys"),
+            text("code"),
+            text("both"),
+            text("link"),
+            text("r_type"),
+            text("r_id"),
+            text("r_url"),
+            text("unsearched"),
+            ("flag", ColTy::Bool),
+            ("day", ColTy::Date),
+        ];
+        let str_of = |col: &str| TargetKind::Str {
+            col: col.into(),
+            norm: None,
+        };
+        let token = |system: Option<&str>, code: &str| TargetKind::Token {
+            system: system.map(Into::into),
+            code: code.into(),
+        };
+        let targets = [
+            str_of("name"),
+            token(Some("sys"), "code"),
+            str_of("both"),
+            token(None, "both"),
+            token(None, "flag"),
+            token(None, "gone"),
+            TargetKind::Uri { col: "link".into() },
+            TargetKind::Reference {
+                c_type: "r_type".into(),
+                c_id: "r_id".into(),
+                c_url: "r_url".into(),
+                types: Vec::new(),
+            },
+            TargetKind::Date {
+                lo: "day".into(),
+                hi: None,
+            },
+        ];
+        let rm = ResourceMap {
+            name: "T".into(),
+            root: 0,
+            nodes: vec![Node { elems: Vec::new() }],
+            tables: vec![
+                table("t", TableKind::Base, &base),
+                table(
+                    "t_ext",
+                    TableKind::Ext,
+                    &["url", "v_text", "leaf", "path"].map(text),
+                ),
+            ],
+            search: vec![SearchDef {
+                code: "all".into(),
+                ty: SearchTy::Token,
+                targets: targets
+                    .into_iter()
+                    .map(|kind| SearchTarget { table: 0, kind })
+                    .collect(),
+                note: None,
+            }],
+            path_bound: 0,
+            value_sets: Vec::new(),
+        };
+        let mut map = RelMap {
+            fhir_version: "5.0.0".into(),
+            schema: "r5".into(),
+            resources: BTreeMap::from([("T".to_string(), rm)]),
+        };
+        add_adjuncts_where(&mut map, |ty| ty == ColTy::Text);
+
+        let found = |map: &RelMap, table: usize| -> Vec<(String, bool, bool)> {
+            let t = &map.resources["T"].tables[table];
+            for a in &t.adjunct_cols {
+                for (name, ty) in [(&a.bounded, ColTy::TextIdx), (&a.digest, ColTy::Digest)] {
+                    if let Some(name) = name {
+                        let cols: Vec<_> = t.cols.iter().filter(|c| c.name == *name).collect();
+                        assert_eq!(cols.len(), 1, "{name}");
+                        assert_eq!(
+                            (cols[0].ty, &cols[0].path),
+                            (ty, &format!("T.{}", a.source))
+                        );
+                    }
+                }
+            }
+            t.adjunct_cols
+                .iter()
+                .map(|a| (a.source.clone(), a.bounded.is_some(), a.digest.is_some()))
+                .collect()
+        };
+        let want = |rows: &[(&str, bool, bool)]| -> Vec<(String, bool, bool)> {
+            rows.iter()
+                .map(|(s, b, d)| ((*s).to_string(), *b, *d))
+                .collect()
+        };
+        let on_base = want(&[
+            ("both", true, true),
+            ("code", false, true),
+            ("link", true, true),
+            ("name", true, true),
+            ("r_id", false, true),
+            ("r_type", false, true),
+            ("r_url", false, true),
+            ("sys", false, true),
+        ]);
+        assert_eq!(found(&map, 0), on_base);
+        let on_ext = want(&[
+            ("leaf", false, true),
+            ("url", true, true),
+            ("v_text", true, true),
+        ]);
+        assert_eq!(found(&map, 1), on_ext);
+
+        // Idempotent, as regenerating from a finished map must be.
+        let columns = map.resources["T"].tables[0].cols.len();
+        add_adjuncts_where(&mut map, |ty| ty == ColTy::Text);
+        assert_eq!(found(&map, 0), on_base);
+        assert_eq!(map.resources["T"].tables[0].cols.len(), columns);
+    }
 
     /// `U1a`, second half: the dialect decides. A type it can index and compare
     /// must never grow an adjunct, however a search reaches it.

@@ -640,6 +640,39 @@ mod tests {
         }
     }
 
+    /// This dialect needs no adjuncts, but a map that names some must get them.
+    #[test]
+    fn adjunct_columns_named_by_a_map_are_emitted() {
+        for ty in [ColTy::Text, ColTy::Numeric, ColTy::Jsonb, ColTy::Bool] {
+            assert!(!needs_adjunct(ty), "{ty:?}");
+        }
+        let table = Table {
+            name: "t".into(),
+            kind: TableKind::Ext,
+            path: String::new(),
+            cols: Vec::new(),
+            norm_cols: Vec::new(),
+            adjunct_cols: vec![
+                crate::model::Adjuncts {
+                    source: "s".into(),
+                    bounded: Some("s_idx".into()),
+                    digest: Some("s_h".into()),
+                },
+                crate::model::Adjuncts {
+                    source: "n".into(),
+                    bounded: None,
+                    digest: None,
+                },
+            ],
+        };
+        let mut sql = String::new();
+        push_adjunct_cols(&mut sql, &table);
+        assert_eq!(
+            sql,
+            ",\n  `s_idx` VARCHAR(450) COLLATE utf8mb4_nopad_bin,\n  `s_h` BINARY(32)"
+        );
+    }
+
     #[test]
     fn no_postgres_only_types_are_emitted() {
         for ty in [

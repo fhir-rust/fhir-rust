@@ -23,3 +23,5 @@ mod required_bindings;
 mod roundtrip;
 #[path = "main/row_budget.rs"]
 mod row_budget;
+#[path = "main/synthetic_definitions.rs"]
+mod synthetic_definitions;

@@ -950,6 +950,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_resign_refusal_says_what_was_found_and_what_would_help() {
+        let refuse = |policy: ResignPolicy, found| policy.permit(&found).unwrap_err().to_string();
+        let accept = ResignPolicy::AcceptUnsigned {
+            absent: 5,
+            unverifiable: 6,
+        };
+        let e = refuse(ResignPolicy::Strict, counts(1, 2, 0, 0));
+        assert!(e.contains("1 row(s) without a tag, 2 signed by"), "{e}");
+        assert!(e.contains("load the missing keys"), "{e}");
+        let e = refuse(accept, counts(1, 2, 0, 0));
+        assert!(e.contains("accepted 5 without a tag and 6 signed"), "{e}");
+        // No advice to accept what no policy accepts.
+        for (policy, found) in [
+            (ResignPolicy::Strict, counts(0, 0, 3, 0)),
+            (accept, counts(5, 6, 0, 4)),
+        ] {
+            let e = refuse(policy, found);
+            assert!(e.ends_with("tags are never accepted"), "{e}");
+        }
+    }
+
     fn counts(absent: u64, unverifiable: u64, malformed: u64, mismatch: u64) -> MacCounts {
         MacCounts {
             verified: 3,

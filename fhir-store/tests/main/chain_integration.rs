@@ -257,6 +257,14 @@ fn keyring_from_env_loads_signing_and_retired_keys_in_subprocess() {
             );
             return;
         }
+        Ok("retired_not_unicode") => {
+            let e = KeyRing::from_env(prefix).expect_err("unusable retired keys fail closed");
+            assert_eq!(
+                e,
+                "FHIR_TEST_SUB_CHAIN_KEYS_RETIRED is set but is not valid Unicode"
+            );
+            return;
+        }
         Ok(other) => panic!("unknown phase {other}"),
         Err(_) => {}
     }
@@ -299,5 +307,23 @@ fn keyring_from_env_loads_signing_and_retired_keys_in_subprocess() {
             status.success(),
             "subprocess phase {phase} failed: {status}"
         );
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt as _;
+        let status = std::process::Command::new(&exe)
+            .arg("--exact")
+            .arg("chain_integration::keyring_from_env_loads_signing_and_retired_keys_in_subprocess")
+            .env("FHIR_STORE_ENV_KEYRING_PHASE", "retired_not_unicode")
+            .env_remove("FHIR_TEST_SUB_CHAIN_KEY")
+            .env_remove("FHIR_TEST_SUB_CHAIN_KEY_ID")
+            .env(
+                "FHIR_TEST_SUB_CHAIN_KEYS_RETIRED",
+                std::ffi::OsString::from_vec(vec![0x66, 0xff]),
+            )
+            .status()
+            .expect("spawn subprocess");
+        assert!(status.success(), "a value that is not Unicode: {status}");
     }
 }

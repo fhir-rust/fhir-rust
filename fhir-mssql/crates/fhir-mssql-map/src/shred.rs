@@ -1212,6 +1212,21 @@ mod tests {
     }
 
     #[test]
+    fn more_contained_resources_than_ordinals_are_refused() {
+        let patients = vec![json!({"resourceType": "Patient"}); 32_768];
+        let err = shred(
+            &synthetic_rm(),
+            &json!({"resourceType": "Thing", "valString": "v", "contained": patients}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("contained") && err.contains("array too long"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn shred_happy_path_adjuncts_and_without_required() {
         let rm = synthetic_rm();
         let doc = json!({

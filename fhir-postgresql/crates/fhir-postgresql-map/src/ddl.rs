@@ -563,6 +563,36 @@ fn push_data_cols(sql: &mut String, t: &Table) {
 mod tests {
     use super::*;
 
+    /// This dialect needs no adjuncts, but a map that names some must get them.
+    #[test]
+    fn adjunct_columns_named_by_a_map_are_emitted() {
+        for ty in [ColTy::Text, ColTy::Numeric, ColTy::Jsonb, ColTy::Bool] {
+            assert!(!needs_adjunct(ty), "{ty:?}");
+        }
+        let table = Table {
+            name: "t".into(),
+            kind: TableKind::Ext,
+            path: String::new(),
+            cols: Vec::new(),
+            norm_cols: Vec::new(),
+            adjunct_cols: vec![
+                crate::model::Adjuncts {
+                    source: "s".into(),
+                    bounded: Some("s_idx".into()),
+                    digest: Some("s_h".into()),
+                },
+                crate::model::Adjuncts {
+                    source: "n".into(),
+                    bounded: None,
+                    digest: None,
+                },
+            ],
+        };
+        let mut sql = String::new();
+        push_adjunct_cols(&mut sql, &table);
+        assert_eq!(sql, ",\n  \"s_idx\" text COLLATE \"C\",\n  \"s_h\" bytea");
+    }
+
     /// `L3`: the engine MUST NOT emit a SQL folding function.
     ///
     /// This port carried `fhir_postgresql_norm` — the pre-`P6.6` design — as a

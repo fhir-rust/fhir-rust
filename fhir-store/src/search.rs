@@ -903,6 +903,64 @@ mod tests {
     }
 
     #[test]
+    fn a_page_cursor_follows_only_an_id_order() {
+        let by = |code: &str, descending| SortKey {
+            code: code.into(),
+            descending,
+        };
+        assert_eq!(cursor_comparison(&[]), Ok(">"));
+        assert_eq!(cursor_comparison(&[by("_id", false)]), Ok(">"));
+        assert_eq!(cursor_comparison(&[by("_id", true)]), Ok("<"));
+        // A second key, or another first one, would repeat and skip rows (P6.3a).
+        for sort in [
+            vec![by("birthdate", false)],
+            vec![by("_lastUpdated", true)],
+            vec![by("_id", false), by("birthdate", false)],
+        ] {
+            let e = cursor_comparison(&sort).expect_err("not an id order");
+            assert!(e.contains("after_id") && e.contains("offset"), "{e}");
+        }
+    }
+
+    #[test]
+    fn escaped_separators_do_not_split_and_are_resolved_once() {
+        assert_eq!(split_or_escaped(r"a\,b,c\\"), [r"a\,b", r"c\\"]);
+        assert_eq!(split_or_escaped(""), [""]);
+        assert_eq!(split_pipes(r"http://s|a\|b", 2), ["http://s", "a|b"]);
+        assert_eq!(split_pipes(r"s\\|b|c", 2), [r"s\", "b|c"]);
+        assert_eq!(split_pipes("a|b|c", 3), ["a", "b", "c"]);
+        // A limit of 0 or 1 never splits; the value is still unescaped.
+        for limit in [0, 1] {
+            assert_eq!(split_pipes(r"a|b\|c", limit), ["a|b|c"], "{limit}");
+        }
+        // The separator may follow a character of several bytes.
+        assert_eq!(split_pipes("é|ü", 2), ["é", "ü"]);
+    }
+
+    #[test]
+    fn unescape_resolves_the_four_search_escapes_only() {
+        assert_eq!(unescape(r"a\,b\|c\$d\\e"), r"a,b|c$d\e");
+        assert_eq!(unescape(r"\d\e"), r"\d\e", "not a search escape");
+        assert_eq!(unescape(r"\\,"), r"\,", "each backslash is read once");
+        assert_eq!(unescape(r"x\"), r"x\", "a trailing backslash is literal");
+    }
+
+    #[test]
+    fn a_date_step_is_one_unit_of_the_written_precision() {
+        for (written, step) in [
+            ("2026-12-03T12:00Z", Some(60_000_000)),
+            ("2026-12-03T12:00:00Z", Some(1_000_000)),
+            ("2026-12-03T12:00:00.1Z", Some(100_000)),
+            ("2026-12-03T12:00:00.123+02:00", Some(1_000)),
+            ("2026-12-03T12:00:00.123456Z", Some(1)),
+            ("2026-12-03", None),
+            ("noon", None),
+        ] {
+            assert_eq!(date_step_micros(written), step, "{written}");
+        }
+    }
+
+    #[test]
     fn year_9999_is_searchable_not_refused() {
         let end = Some(YEAR_10000.to_string());
         for v in ["9999", "9999-12", "9999-12-31"] {

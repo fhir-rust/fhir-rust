@@ -579,6 +579,16 @@ mod lane_tests {
     }
 
     #[test]
+    fn contiguous_lane_refuses_more_rows_than_ordinals() {
+        let err = contiguous_lane(&[1; 32_768], false, "Patient.name").unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("too many ordinals in Patient.name"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn contiguous_lane_refuses_i16_min_instead_of_panicking() {
         // `i16::MIN.abs()` panics in debug and returns `i16::MIN` in release.
         let err = contiguous_lane(&[i16::MIN], true, "Patient.name").unwrap_err();
@@ -893,6 +903,19 @@ mod lane_tests {
             cols: HashMap::new(),
         });
         assert!(reconstruct(&rm, &uncons_row, None).is_err());
+
+        // More entries than an ordinal can count.
+        let mut many = to_in(&minimal);
+        many.deep = (1..=i16::MAX)
+            .map(|i| DeepRow {
+                path: "spillMany".into(),
+                ords: vec![i],
+                leaf: "a".into(),
+                val: LeafVal::Null,
+            })
+            .collect();
+        let err = reconstruct(&rm, &many, None).unwrap_err().to_string();
+        assert!(err.contains("spill ordinal overflow in spillMany"), "{err}");
 
         // 5. Unconsumed extension row.
         let mut uncons_ext = to_in(&minimal);
