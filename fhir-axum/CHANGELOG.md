@@ -9,6 +9,11 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.5.1 — 2026-12-24
+
+- More tests of start-up and database failures (**F-212**), and an error path that
+  could not occur is removed. No change in behaviour.
+
 ## 0.5.0 — 2026-12-23
 
 - **Changed:** a schema whose `upgrade` is needed or unfinished stops the start

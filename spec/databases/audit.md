@@ -8441,6 +8441,10 @@ longer counted rather than tested: the code `FhirChoice` derives is now marked
 choice type has one such line, the wording of an error that all of them share,
 and one test covers it. Counted the old way, the figure is 97.0%.
 
+The work also found that no port tested the check an upgrade makes before it drops
+old columns: that each resource reads back the same (`O10.4c`). The check worked.
+Each port now has a test that fails without it.
+
 ## F-213
 
 **Date searches on MySQL and MariaDB miss values in the year 9999.** Severity:

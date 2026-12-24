@@ -25,6 +25,14 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.2 — 2026-12-24
+
+- **Fixed:** a token search on a map without digest columns finds its rows. It was a
+  database error (**F-222**). The bundled maps all have these columns.
+- **Fixed:** the generator stops when the directory `FHIR_ORACLE_SPEC_DIR` names is not
+  there. It used other definitions instead, without saying so (**F-220**).
+- More of the store's failure paths are tested (**F-212**). No `upgrade` is needed.
+
 ## 0.7.1 — 2026-12-23
 
 - **Fixed:** an `integer` written `-0` is refused. It was stored and came back as

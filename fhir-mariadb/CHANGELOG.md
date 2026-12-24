@@ -12,6 +12,12 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.2 — 2026-12-24
+
+- **Fixed:** the generator stops when the directory `FHIR_MARIADB_SPEC_DIR` names is not
+  there. It used other definitions instead, without saying so (**F-220**).
+- More of the store's failure paths are tested (**F-212**). No `upgrade` is needed.
+
 ## 0.7.1 — 2026-12-23
 
 - **Fixed:** an `integer` written `-0` is refused. It was stored and came back as

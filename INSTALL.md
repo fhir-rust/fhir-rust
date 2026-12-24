@@ -32,6 +32,14 @@ Arm64) on the
 [release page](https://github.com/fhir-rust/fhir-rust/releases?q=fhir-cli).
 If it finds more than one package, use `winget install --id fhir-rust.fhir -e`.
 
+**`cargo install fhir-cli` needs a lot of memory:** the compiler takes up to 19 GB
+for one FHIR® release model, and several compile at once. With less, compile one at
+a time and for size, which takes about 15 GB:
+
+```sh
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
+```
+
 To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`, or
 `cargo install fhir-cli` again.
 
