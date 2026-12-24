@@ -8,7 +8,7 @@ Part of **`fhir-mysql`**, which stores FHIR® R3, R4 and R5 resources in MySQL 8
 
 ```toml
 [dependencies]
-fhir-mysql-store = "0.4.0"
+fhir-mysql-store = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
@@ -90,7 +90,7 @@ reason one cannot be.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Store** level: native store and search; 102 tests including round-trip-by-type, concurrency, redaction and upgrade+backfill, green against a live MySQL 8.4.
+**Store** level: native store and search; tests including round-trip-by-type, concurrency, redaction and upgrade+backfill, green against a live MySQL 8.4.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

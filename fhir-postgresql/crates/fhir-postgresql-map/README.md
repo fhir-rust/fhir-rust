@@ -8,7 +8,7 @@ Part of **`fhir-postgresql`**, which stores FHIR R3, R4 and R5 resources in Post
 
 ```toml
 [dependencies]
-fhir-postgresql-map = "0.4.0"
+fhir-postgresql-map = "0.7"
 serde_json = "1"
 ```
 

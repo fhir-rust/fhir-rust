@@ -4,13 +4,14 @@ The relational map, and the engine that shreds FHIR® resources into rows and re
 
 Part of **`fhir-mssql`**, which stores FHIR R3, R4 and R5 resources in SQL Server 2022 as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
-> **This port has no store.** It emits T-SQL DDL and nothing else — no driver, no transactions, no search, no way to read or write a resource.
+> This crate opens no database. The store is
+> [`fhir-mssql-store`](https://crates.io/crates/fhir-mssql-store).
 
 ## Install
 
 ```toml
 [dependencies]
-fhir-mssql-map = "0.4.0"
+fhir-mssql-map = "0.7"
 serde_json = "1"
 ```
 
@@ -100,7 +101,7 @@ the hash-chain pre-image.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Scaffold** level: a T-SQL DDL emitter only; CI provisions SQL Server 2022 and fails rather than skips without it, so **Schema** level is reachable as soon as one green run exists to cite.
+**Store** level (`C0.8`): the schema, the store and search run in tests against `azure-sql-edge`; CI runs it against SQL Server 2022. Not **Reference**: there is no `put_audited`, `conditional_create_audited` or `transact_audited`.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

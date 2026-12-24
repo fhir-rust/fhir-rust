@@ -137,7 +137,7 @@ cp "$root/bin/ci-changes" "$docs_repo/bin/ci-changes"
 cp "$root/bin/ci-local" "$docs_repo/bin/ci-local"
 cp "$root/.config/nextest.toml" "$docs_repo/.config/nextest.toml"
 chmod +x "$docs_repo/bin/ci-changes" "$docs_repo/bin/ci-local"
-for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-doc-links.sh check-site-sync.sh; do
+for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-doc-links.sh check-readme-versions.sh check-site-sync.sh; do
   printf '#!/bin/sh\nexit 0\n' >"$docs_repo/scripts/$s"
   chmod +x "$docs_repo/scripts/$s"
 done

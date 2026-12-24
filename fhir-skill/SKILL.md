@@ -23,7 +23,7 @@ default, can change), plus `client` (async REST client, pulls reqwest+tokio) and
 
 ```toml
 [dependencies]
-fhir = { version = "4", features = ["r4"] }   # check crates.io / fhir/Cargo.toml for the current version
+fhir = { version = "5", features = ["r4"] }   # check crates.io / fhir/Cargo.toml for the current version
 ```
 
 Each release is ~135k lines of generated Rust, so enable only what you use.

@@ -274,6 +274,7 @@ gate check-no-saturation "$root" "./scripts/check-no-saturation.sh"
 gate check-no-input-substitution "$root" "./scripts/check-no-input-substitution.sh"
 gate check-actions-pinned "$root" "./scripts/check-actions-pinned.sh"
 gate check-doc-links "$root" "./scripts/check-doc-links.sh"
+gate check-readme-versions "$root" "./scripts/check-readme-versions.sh"
 
 if [ "$run_site" = true ] || [ "$run_docs" = true ] || [ "$run_scripts" = true ] || [ "$mode" != "--smoke" ]; then
   if [ "$list_only" = yes ] || [ -d "$root/fhir-rust.github.io/node_modules" ] || [ ! -d "$root/fhir-rust.github.io" ]; then

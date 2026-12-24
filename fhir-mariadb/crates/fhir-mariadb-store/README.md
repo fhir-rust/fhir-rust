@@ -8,7 +8,7 @@ Part of **`fhir-mariadb`**, which stores FHIR® R3, R4 and R5 resources in Maria
 
 ```toml
 [dependencies]
-fhir-mariadb-store = "0.4.0"
+fhir-mariadb-store = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
@@ -90,7 +90,7 @@ reason one cannot be.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Store** level: native store and search; 102 tests across the same four suites, green against a live MariaDB 11.4.
+**Store** level: native store and search; tests across the same four suites, green against a live MariaDB 11.4.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

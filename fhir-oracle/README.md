@@ -6,7 +6,7 @@ The intent: store [FHIR](https://hl7.org/fhir/) resources in Oracle Database as
 **real relational tables** — typed columns, child tables, and foreign keys —
 not JSON blobs.
 
-> ## Status: Store. The schema is real and executed; the store now connects and its full surface is live-tested — with one confirmed gap.
+> ## Status: Store. The schema is real and executed; the store is tested against a real server.
 >
 > This was the last of the six ports to reach Store level, and it did so the
 > same way `fhir-mssql` did: by connecting a real store to a real server and
@@ -17,8 +17,7 @@ not JSON blobs.
 > **the DDL emitter** (since 2026-08-03), and, since 2026-08-04, **the store**:
 > `connect`/`init`/`put`/`get`/`delete`/`history`/`vread`/`verify_audit`/
 > `purge`/`log_access`/`search`, live-tested against
-> `gvenzl/oracle-free:23-slim-faststart` in `tests/oracle_store.rs` —
-> **7 of 7 tests pass, 0 ignored.**
+> `gvenzl/oracle-free:23-slim-faststart`, also in CI; no test is ignored.
 >
 > The full R5 schema installs on Oracle:
 >
@@ -49,22 +48,9 @@ not JSON blobs.
 >
 > **What is still missing:**
 >
-> - **Racing writers (`H5.4`).** The store uses `SELECT … FOR UPDATE`.
->   Verification under contention remains open.
-> - **No `redaction.rs`.** (`upgrade` and `backfill_norm` left this list
->   2026-08-09 — `tests/upgrade.rs`, 9 live tests, closing **F-15**'s last
->   port; see `M14.35`–`M14.37` for what Oracle made different about them.)
+> - `put_audited`, `conditional_create_audited` and `transact_audited`.
 > - **Transport security is undecided** (`O10.7`, `M14.22`) — the live tests
->   above connect over a plain local port with no encryption configured
->   either way.
-> - The eleven `#[ignore]`d MySQL-asserting tests in `ddl.rs` are **gone** —
->   replaced with Oracle-asserting ones under **F-08** (an earlier revision of
->   this line said they still needed replacing after they had been, F-79).
-> - **There is no live CI gate.** It provisioned **MySQL** and was removed
->   rather than repointed (**F-06**); nothing in this repository runs in CI at
->   all — see **F-49**. `scripts/db.sh` now exists for local use (`up`/`down`/
->   `status`), generating an ephemeral probe crate the same way `fhir-mssql`
->   does, but nothing invokes it automatically.
+>   connect over a plain local port with no encryption configured either way.
 >
 > **Before you install it:** the three version namespaces are three Oracle
 > **users**, and they must be **uppercase and unquoted** — `CREATE USER R5

@@ -4,19 +4,14 @@ The storage layer for `fhir-mssql` — live-verified against `azure-sql-edge`.
 
 Part of **`fhir-mssql`**, which stores FHIR® R3, R4 and R5 resources in SQL Server 2022 as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
-> **This port has a store, and it is live-verified.** `connect`/`init`/`put`/
-> `get`/`delete`/`history`/`vread`/`verify_audit`/`purge`/`log_access`/
-> `search`/`search_full`/`search_page` — 24 tests, 0 ignored, green against
-> live `azure-sql-edge` (**F-65**). `R4.5` (torn reads under concurrent
-> writers) was confirmed violated live and then fixed the same day: `SET
-> TRANSACTION ISOLATION LEVEL SNAPSHOT`, backed by `ALLOW_SNAPSHOT_ISOLATION`
-> on a dedicated database — `READ_COMMITTED_SNAPSHOT` alone was tried first
-> and found insufficient. `O10.7`'s trust/no-trust mechanism is proven
-> correct live (`tests/ssl_live.rs`), and as of 2026-08-29 the TLS library
-> underneath it is current too — see **F-67**, closed.
+> **What works,** tested against a real server: `connect`, `init`, `put`, `get`,
+> `delete`, `history`, `vread`, `search`, `verify_audit`, `purge`, `log_access`, `upgrade` and `backfill_norm`.
+> A read is one snapshot (`R4.5`), so it needs `ALLOW_SNAPSHOT_ISOLATION` and
+> therefore a database of its own, not `master`. The server's certificate is
+> checked by default (`O10.7`).
 >
-> **What is still missing:** `conditional_create_audited`, `put_audited`,
-> `transact_audited`, `upgrade`, `backfill_norm`.
+> **What is missing:** `put_audited`, `conditional_create_audited`,
+> `transact_audited`.
 
 ## What is here
 
@@ -40,10 +35,9 @@ before depending on an operation this README does not name above.
 
 ## Tests
 
-64 tests, all of them about DDL emission (`ddl.rs`, in the sibling `-map`
-crate). This crate's own live suite: 24 tests (13 `mssql_store.rs`, 2
-`concurrency.rs`, 2 `redaction.rs`, 6 `roundtrip_types.rs`, 1 `ssl_live.rs`),
-0 ignored, all against a real SQL Server.
+One live suite, `tests/main.rs`, against a real SQL Server; no test is ignored.
+It covers racing writers, reads during writes, redaction, upgrades, TLS and
+damaged data.
 
 ## Trust boundary
 
@@ -75,10 +69,7 @@ reason one cannot be.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at **Store**
-level (`C0.8`): a T-SQL DDL emitter and a store, both live-verified against
-`azure-sql-edge`. Not **Reference**: no `conditional_create_audited`,
-`put_audited`, `transact_audited`, `upgrade`, or `backfill_norm`. `O10.7` is
-diagnosed and satisfied (**F-67**, closed 2026-08-29).
+level (`C0.8`). Not **Reference**, for the operations missing above.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

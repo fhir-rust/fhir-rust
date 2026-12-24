@@ -4,13 +4,14 @@ Reads the FHIR® specification packages and emits the relational map and the DDL
 
 Part of **`fhir-oracle`**, which stores FHIR R3, R4 and R5 resources in Oracle Database as real relational tables — typed columns, and child tables tied to their resource by foreign keys — and gives them back losslessly.
 
-> **This port has no store. Its DDL is Oracle and has been executed** — the full R5 schema, 9,636 statements, installs on Oracle 26ai with 0 invalid objects (**F-08** closed, 2026-08-03). What is missing is the runtime: no driver, no store, so nothing has been written through the schema.
+> This crate opens no database. The store is
+> [`fhir-oracle-store`](https://crates.io/crates/fhir-oracle-store).
 
 ## Install
 
 ```toml
 [dependencies]
-fhir-oracle-gen = "0.4.0"
+fhir-oracle-gen = "0.7"
 ```
 
 ## What it does
@@ -47,7 +48,7 @@ nothing is typed twice.
 | Artifact | Contents |
 | --- | --- |
 | relational map | tables, columns, types, search-parameter compilation |
-| DDL | MySQL DDL — **not** Oracle's (**F-08**) |
+| DDL | Oracle DDL |
 
 Search-parameter compilation is partial by design: **92.4% of R5 parameters**
 compile to a column target (an earlier revision said 94.8% — **F-38** removed
@@ -72,7 +73,7 @@ drives, over in the `map` crate, differs.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Scaffold** level (`C0.8`): the DDL emitter is real Oracle and has been executed by hand against 26ai, but no test in this port runs it, and `C0.9` requires the level be justified by tests that run. **Schema** needs a live test — which needs an Oracle driver decision. No store.
+**Store** level (`C0.8`): the schema, the store and search run in tests against Oracle 26ai Free; CI runs it against `gvenzl/oracle-free`. Not **Reference**: there is no `put_audited`, `conditional_create_audited` or `transact_audited`, and encryption of the connection is undecided (`M14.22`).
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

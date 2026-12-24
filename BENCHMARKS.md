@@ -73,26 +73,27 @@ wrapper adds roughly `55–120 µs`. See
 
 ## Measured — line coverage
 
-**Apple Silicon development machine, live databases for the server ports.**
-`fhir-store` and `fhir-axum` measured **2026-12-20** (`cargo-llvm-cov 0.9.2`); all
-other rows measured **2026-12-03** (`cargo-llvm-cov 0.9.1`). Not produced by
-hosted CI. Reproduce with `make test-coverage WORKSPACE=all` (`bin/test-coverage`
-fails under 95 %).
+**Apple Silicon development machine, live databases for the server ports,
+2026-12-24** (`cargo-llvm-cov 0.9.2`). Not produced by hosted CI, except that
+`fhir-store` is also measured there. Reproduce with
+`make test-coverage WORKSPACE=all`; `bin/test-coverage` holds each workspace to the
+last whole percent it reached. The target is 99 % (**F-212**).
 
 | Workspace | Lines | Engine under test |
 | --- | --- | --- |
-| `fhir` | 96.31 % | none |
-| `fhir-store` | 96.40 % | none |
-| `fhir-axum` | 95.37 % | SQLite (the ignored PostgreSQL test ran separately live and passed) |
-| `fhir-sqlite` | 96.99 % | SQLite |
-| `fhir-postgresql` | 95.96 % | PostgreSQL 18 |
-| `fhir-mysql` | 95.74 % | MySQL 8.4 |
-| `fhir-mariadb` | 95.88 % | MariaDB 11.4 |
-| `fhir-mssql` | 96.61 % | Azure SQL Edge |
-| `fhir-oracle` | 96.39 % | Oracle Free 23 |
+| `fhir` | 99.29 % | none |
+| `fhir-store` | 99.52 % | none |
+| `fhir-axum` | 97.10 % | SQLite and PostgreSQL 19 |
+| `fhir-sqlite` | 98.31 % | SQLite |
+| `fhir-postgresql` | 97.83 % | PostgreSQL 19 |
+| `fhir-mysql` | 97.91 % | MySQL 8.4 |
+| `fhir-mariadb` | 98.03 % | MariaDB 11.4 |
+| `fhir-mssql` | 97.16 % | Azure SQL Edge |
+| `fhir-oracle` | 97.25 % | Oracle Free 23 |
 
-The 2026-12-03 rows were measured before the search fixes that followed on that
-date; those fixes added tests alongside the code they changed.
+In the `fhir-mssql` run one test stopped on what an earlier run had left behind; it
+was corrected and passes. What is not covered is described under
+[F-212](spec/databases/audit.md#f-212).
 
 ## Measured — `fhir-postgresql`
 

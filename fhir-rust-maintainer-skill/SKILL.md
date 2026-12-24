@@ -45,6 +45,7 @@ cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ./scripts/check-cross-port-conformance.sh
 ./scripts/check-doc-examples.sh         # doc samples compile/match
 ./scripts/check-doc-links.sh            # relative markdown links and anchors
+./scripts/check-readme-versions.sh      # documented dependency versions select this tree's crates
 ./scripts/check-tutorial-runs.sh        # tutorial 1/3/4/5 + recipes executed
 ./scripts/check-tutorial-server.sh      # tutorial 7 executed against fhir-axum
 ./scripts/check-forbid-unsafe.sh
@@ -53,7 +54,7 @@ cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ./scripts/check-site-sync.sh
 ./scripts/check-published-match.sh [--diff]   # slow; needs CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
 make ci-minimum-supported-rust-version  # MSRV (1.98) and next release, all workspaces
-make test-coverage WORKSPACE=all        # cargo-llvm-cov, 95% line floor; ports need scripts/db.sh up
+make test-coverage WORKSPACE=all        # cargo-llvm-cov, 97-99% line floors; ports need scripts/db.sh up
 ```
 
 Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/main/<stem>.rs`

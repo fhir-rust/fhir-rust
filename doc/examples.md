@@ -136,7 +136,7 @@ The stores take and return `serde_json::Value`. The [`fhir`](../fhir/) crate
 is the same resources as Rust types. They meet at JSON:
 
 ```toml
-fhir = "4"   # the R5 model by default
+fhir = "5"   # the R5 model by default
 ```
 
 ```rust

@@ -144,6 +144,11 @@ jobs:
       - name: Relative links in Markdown resolve
         run: ./scripts/check-doc-links.sh
 
+      # Published READMEs told readers to install releases without the security
+      # fixes since (F-223).
+      - name: Documented versions select the crates in this tree
+        run: ./scripts/check-readme-versions.sh
+
   doc-examples:
     name: F-60 — every documented example compiles
     runs-on: ubuntu-latest

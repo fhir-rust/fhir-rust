@@ -238,8 +238,11 @@ then ran twice from crates.io. Codeberg has no repository to push to.
       out-of-range number match nothing. Carried out under the instruction of
       2026-12-22 to fix the findings; the owner can still reverse each before the
       release.
-- [ ] Coverage target: 95% as now, or 99%
-      ([F-212](spec/databases/audit.md#f-212)).
+- [x] Coverage target: 95% as now, or 99%
+      ([F-212](spec/databases/audit.md#f-212)): 99%, decided 2026-12-24.
+- [ ] At the next release of `fhir-r2` to `fhir-r6`, correct the `fhir` version in
+      their READMEs and empty `EXEMPT` in `scripts/check-readme-versions.sh`
+      ([F-223](spec/databases/audit.md#f-223)).
 
 ## `fhir-fake` rename and review of the 5.0.0 work — 2026-12-21
 
@@ -1591,9 +1594,8 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       `git commit-tree` with tree of `git subtree split` and parents
       `github-pages/main` and the split; verified across all five paths in a
       disposable bare remote repo without direct commits to the export repo.*
-- [ ] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
-      `scripts/db.sh up`): the figures in `BENCHMARKS.md` predate the search
-      and write-safety fixes.
+- [x] **Re-measure coverage** (`make test-coverage WORKSPACE=all`, ports need
+      `scripts/db.sh up`). *Done 2026-12-24; see `BENCHMARKS.md`.*
 - [x] **Run tests, not only checks, on Rust 1.98 and 1.99**
       Verified 2026-12-20: all nine workspaces passed both `cargo check
       --workspace --all-targets --locked` and `cargo test --workspace --locked`

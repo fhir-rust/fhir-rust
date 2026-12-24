@@ -16,6 +16,7 @@
 
 - **Fixed:** the generator stops when the directory `FHIR_MARIADB_SPEC_DIR` names is not
   there. It used other definitions instead, without saying so (**F-220**).
+- **Documentation:** the crate READMEs name the current version (**F-223**).
 - More of the store's failure paths are tested (**F-212**). No `upgrade` is needed.
 
 ## 0.7.1 — 2026-12-23

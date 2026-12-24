@@ -13,6 +13,7 @@ would be guessing at dates this crate itself has no record of.
 
 ## 0.4.1 — 2026-12-24
 
+- **Documentation:** the README names the current version (**F-223**).
 - More tests of search values and re-signing refusals (**F-212**). No change in
   behaviour.
 

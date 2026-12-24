@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-fhir = "4"
+fhir = "5"
 serde_json = "1" # or any other serde data format
 ```
 

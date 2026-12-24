@@ -8,7 +8,7 @@ Part of **`fhir-postgresql`**, which stores FHIR® R3, R4 and R5 resources in Po
 
 ```toml
 [dependencies]
-fhir-postgresql-store = "0.4.0"
+fhir-postgresql-store = "0.7"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

@@ -8,7 +8,7 @@ Part of **`fhir-sqlite`**, which stores FHIR R3, R4 and R5 resources in SQLite 3
 
 ```toml
 [dependencies]
-fhir-sqlite-map = "0.4.0"
+fhir-sqlite-map = "0.7"
 serde_json = "1"
 ```
 
@@ -96,7 +96,7 @@ the hash-chain pre-image.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Store** level: native store; 112 tests including concurrency, redaction, round-trip-by-type and upgrade+backfill, none of which need a server.
+**Store** level: native store; tests including concurrency, redaction, round-trip-by-type and upgrade+backfill, none of which need a server.
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

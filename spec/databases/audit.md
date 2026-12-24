@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**.
+Still open: **F-212**, **F-221**, **F-223**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -251,6 +251,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; **open** for `fhir-r2` to `fhir-r6` until their next release |
 | [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
 | [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
 | [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
@@ -8445,6 +8446,18 @@ The work also found that no port tested the check an upgrade makes before it dro
 old columns: that each resource reads back the same (`O10.4c`). The check worked.
 Each port now has a test that fails without it.
 
+Figures of 2026-12-24 are in [`BENCHMARKS.md`](../../BENCHMARKS.md): `fhir` and
+`fhir-store` reach 99%, the other seven 97 to 98%. Most of what they leave out is of
+three kinds, for which a test would prove nothing:
+
+- refusals of what cannot happen, such as a count past the range of its type, or a
+  value this library has just written failing to serialize;
+- a database that fails in the middle of undoing a failed write;
+- the text of log messages, which the tool counts apart from the message. Tests that
+  read the server's log cover some that it reports as missed.
+
+Still open: whether 99% stays the target for those seven.
+
 ## F-213
 
 **Date searches on MySQL and MariaDB miss values in the year 9999.** Severity:
@@ -8643,6 +8656,23 @@ reference and URI searches on the same map gave the right answer.
 **Fixed 2026-12-24** in 0.7.2 of `fhir-oracle`: tokens use the same comparison as
 the others. Test, live and failing before the fix:
 `searches_do_not_depend_on_companion_columns`.
+
+## F-223
+
+**Crate READMEs name old versions, and say two ports have no store.** Severity:
+Low. Applies to: Documentation. Found 2026-12-24.
+
+The install lines in the READMEs shown on crates.io named `0.4.0` for the ports
+and `0.3.1` for `fhir-store`. Cargo takes `0.4.0` to exclude 0.5 and later, so
+who copied the line got a release without the security fixes of 0.7.0. The READMEs
+of the `map` and `gen` crates of `fhir-mssql` and `fhir-oracle` also still said that
+the port has no store, and those of `fhir-oracle` that it emits MySQL DDL.
+
+**Fixed 2026-12-24** in the ports 0.7.2 and `fhir-store` 0.4.1.
+`scripts/check-readme-versions.sh` now fails when a documented dependency does not
+select the crate in the tree. **Open:** the READMEs of `fhir-r2` to `fhir-r6` name
+`fhir` 2. They are part of the published 4.3.0 (`O10.11`), so they change with the
+next release, and the script lists them as exempt until then.
 
 ## Withheld 2026-12-22
 

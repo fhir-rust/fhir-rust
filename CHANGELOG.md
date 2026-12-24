@@ -22,6 +22,19 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-24 — ports 0.7.2, `fhir-store` 0.4.1, `fhir-axum` 0.5.1, `fhir-derive-macros` 1.6.6
+
+- **Fixed:** the ports' generator stops when the definitions directory it is given
+  is not there; it used others without a word (**F-220**).
+- **Fixed:** on Oracle, a token search on a map without digest columns (**F-222**).
+- **Documentation:** crate READMEs named old versions to depend on, without the
+  security fixes since, and denied two stores that exist (**F-223**).
+- **Tests:** coverage is 97 to 99% of lines, from 95 to 97 (**F-212**). New tests
+  cover the check an upgrade makes before it drops old columns, in all six ports,
+  and a database that goes away and comes back, in `fhir-axum`.
+- `fhir-derive-macros` marks what it derives as derived, so that coverage tools do
+  not count it. No `upgrade` is needed for any of this.
+
 ## 2026-12-24 — `fhir-cli` 0.2.2
 
 - **Changed:** `fhir fake` without `--seed` takes a random seed from the

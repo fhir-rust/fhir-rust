@@ -12,7 +12,7 @@ is the part every port needs and none of them should own privately.
 
 ```toml
 [dependencies]
-fhir-store = "0.3.1"
+fhir-store = "0.4"
 ```
 
 ## What is in here

@@ -8,6 +8,16 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-24 — maintenance release
+
+The six database ports 0.7.2, `fhir-store` 0.4.1, `fhir-axum` 0.5.1 and
+`fhir-derive-macros` 1.6.6: two small fixes, many more tests, and crate READMEs that
+name the right version. No database upgrade is needed. **If you copied a dependency
+line such as `fhir-mysql-store = "0.4.0"` from crates.io,** change it to `"0.7"`:
+the old release lacks the security fixes of 0.7.0.
+
+---
+
 ## 2026-12-23 — the six database ports, 0.7.1
 
 Faster searches by code and by `_lastUpdated` on the five server engines, and

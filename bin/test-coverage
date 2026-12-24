@@ -23,7 +23,8 @@ if [[ $# -eq 0 ]]; then set -- fhir-store; elif [[ "$1" == all ]]; then set -- "
 floor() {
   case "$1" in
     fhir | fhir-store) echo 99 ;;
-    *) echo 95 ;;
+    fhir-mariadb | fhir-sqlite) echo 98 ;;
+    *) echo 97 ;;
   esac
 }
 
