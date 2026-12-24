@@ -251,6 +251,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
 | [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
 | [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
 | [F-218](#f-218) | Medium | Values the engine cannot hold reach the database (PostgreSQL) | **fixed** 2026-12-23 |
@@ -8623,6 +8624,21 @@ correctly. `fhir-r6` has the right type.
 Not fixed yet: the change breaks callers, so it waits for the next major version
 of `fhir-r5`. `the_generators_change_only_three_known_fields_of_the_committed_model`
 names the three and fails if a fourth appears.
+
+## F-222
+
+**A token search on a map without digest columns is a database error.** Severity:
+Low. Applies to: `fhir-oracle`. **Closed**, found 2026-12-24 with a coverage test
+([F-212](#f-212)).
+
+Every bundled map has a digest column beside each code, and searches use it. A
+caller's own map need not. The search then compared the `CLOB` itself with `=`,
+which Oracle refuses (`ORA-22848`), so the caller got a database error where
+reference and URI searches on the same map gave the right answer.
+
+**Fixed 2026-12-24** in 0.7.2 of `fhir-oracle`: tokens use the same comparison as
+the others. Test, live and failing before the fix:
+`searches_do_not_depend_on_companion_columns`.
 
 ## Withheld 2026-12-22
 

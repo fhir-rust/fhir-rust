@@ -828,8 +828,8 @@ fn target_pred(
             // `code`/`system` are frequently `ColTy::Text` (a bare/enumerated
             // code has no natural bound) — see `M14.23f`, which puts these
             // through the same `CLOB` wall as free text. Equality goes
-            // through the digest adjunct; a token target with no adjunct
-            // cannot be searched on this engine at all.
+            // through the digest adjunct, or on a map without one through the
+            // same comparison that confirms a digest match.
             let code_h = adjunct_for(adjuncts, code).and_then(|a| a.digest.as_deref());
             let eq = |binds: &mut Vec<Bind>, src_col: &str, hash_col: Option<&str>, v: &str| {
                 if let Some(h) = hash_col {
@@ -850,7 +850,7 @@ fn target_pred(
                         None => "1 = 0".to_string(),
                     }
                 } else {
-                    format!("«c».{} = {}", quote_ident(src_col), bind_str(binds, v))
+                    confirm_source_eq("«c»", src_col, cols, v, binds)
                 }
             };
             let parts = split_pipes(raw, 2);

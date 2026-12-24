@@ -18,6 +18,8 @@ mod root_extension;
 mod search;
 #[path = "main/search_cursor.rs"]
 mod search_cursor;
+#[path = "main/store_failures.rs"]
+mod store_failures;
 #[path = "main/upgrade.rs"]
 mod upgrade;
 #[path = "main/upgrade_state.rs"]
