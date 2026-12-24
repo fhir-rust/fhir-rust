@@ -72,11 +72,16 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
     store.init("loco-pg-test").await.expect("install schema");
     drop(store);
 
-    // Boot the app on the postgres backend, with the sampled map.
-    let dsn = format!(
-        "host={} port={} user={} password={} dbname={}",
+    // Boot the app on the postgres backend, with the sampled map, through a line
+    // that the end of this test cuts.
+    let server = format!(
+        "{}:{}",
         std::env::var("PGHOST").unwrap_or_else(|_| "127.0.0.1".into()),
         std::env::var("PGPORT").unwrap_or_else(|_| "5432".into()),
+    );
+    let (port, connected) = relay(server).await;
+    let dsn = format!(
+        "host=127.0.0.1 port={port} user={} password={} dbname={}",
         std::env::var("PGUSER").unwrap_or_else(|_| "fhir".into()),
         std::env::var("PGPASSWORD").unwrap_or_else(|_| "fhir".into()),
         std::env::var("PGDATABASE").unwrap_or_else(|_| "fhir".into()),
@@ -215,8 +220,59 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
             .add_header("authorization", &bearer("dr-pg"))
             .await;
         assert_eq!(res.status_code(), 404);
+
+        // The database goes away and comes back. A load balancer is told
+        // (SV4.3), a client is asked to retry (SV2.4), and nothing needs a restart.
+        let admin = TestServer::new(fhir_axum::admin::router());
+        assert_eq!(admin.get("/ready").await.status_code(), 200);
+        connected.send(false).expect("relay");
+        let res = admin.get("/ready").await;
+        assert_eq!(res.status_code(), 503);
+        assert_eq!(res.text(), "FHIR store unreachable\n");
+        assert_eq!(admin.get("/health").await.status_code(), 200);
+        let res = request
+            .get("/r5/Patient/pg-2")
+            .add_header("authorization", &bearer("dr-pg"))
+            .await;
+        assert_eq!(res.status_code(), 503, "{}", res.text());
+        assert!(res.maybe_header("retry-after").is_some());
+        connected.send(true).expect("relay");
+        assert_eq!(admin.get("/ready").await.status_code(), 200);
+        let res = request
+            .get("/r5/Patient/pg-2")
+            .add_header("authorization", &bearer("dr-pg"))
+            .await;
+        assert_eq!(res.status_code(), 410);
     })
     .await;
+}
+
+/// A port that passes everything on to `server` while the switch is on. Off, it
+/// drops every connection and takes no new one.
+async fn relay(server: String) -> (u16, tokio::sync::watch::Sender<bool>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let (switch, on) = tokio::sync::watch::channel(true);
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let (server, mut on) = (server.clone(), on.clone());
+            tokio::spawn(async move {
+                if !*on.borrow() {
+                    return;
+                }
+                let mut database = tokio::net::TcpStream::connect(server)
+                    .await
+                    .expect("database");
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut client, &mut database) => {}
+                    _ = on.wait_for(|on| !on) => {}
+                }
+            });
+        }
+    });
+    (port, switch)
 }
 
 /// Boot the app as `start` does and hand the test a server over its router.
