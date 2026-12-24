@@ -1414,6 +1414,33 @@ fn parse_timeout_ms(raw: Option<&str>) -> Option<Duration> {
 mod tests {
     use super::*;
 
+    /// Every form in which the driver hands over a number or a time is read as
+    /// the text JSON needs. A form left out was a panic once (F-20).
+    #[test]
+    fn each_driver_value_has_a_text_image() {
+        use mysql_async::Value as V;
+        for (ty, value, want) in [
+            (ColTy::Bool, V::UInt(0), "false"),
+            (ColTy::Bool, V::UInt(1), "true"),
+            (ColTy::Numeric, V::UInt(u64::MAX), "18446744073709551615"),
+            (ColTy::Numeric, V::Float(0.5), "0.5"),
+            (ColTy::Numeric, V::Double(-0.25), "-0.25"),
+            (
+                ColTy::Timestamptz,
+                V::Date(2026, 1, 2, 3, 4, 5, 60),
+                "2026-01-02T03:04:05.000060",
+            ),
+            (
+                ColTy::Text,
+                V::Time(true, 1, 2, 3, 4, 5),
+                "-26:03:04.000005",
+            ),
+        ] {
+            let got = cell_text(&value, ty, "c").expect("rendered");
+            assert_eq!(got.as_deref(), Some(want), "{value:?}");
+        }
+    }
+
     /// `O10.2`: a store in a log line must not carry the DSN's password.
     #[tokio::test]
     async fn debug_shows_the_schema_and_never_the_password() {

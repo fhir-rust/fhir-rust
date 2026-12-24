@@ -24,6 +24,8 @@ mod ssl_default;
 mod ssl_live;
 #[path = "main/statement_timeout.rs"]
 mod statement_timeout;
+#[path = "main/store_failures.rs"]
+mod store_failures;
 #[path = "main/store_semantics.rs"]
 mod store_semantics;
 #[path = "main/support.rs"]
