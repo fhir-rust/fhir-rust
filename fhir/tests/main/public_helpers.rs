@@ -4,6 +4,7 @@
 
 use fhir::r5::extension_ext::HasExtension;
 use fhir::r5::types::{self, Annotation, Extension, Reference, annotation::AnnotationAuthor};
+#[cfg(any(feature = "r2", feature = "r4"))]
 use fhir::release::Release;
 use serde_json::json;
 
