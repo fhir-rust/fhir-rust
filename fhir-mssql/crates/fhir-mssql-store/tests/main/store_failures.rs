@@ -248,9 +248,13 @@ async fn damaged_install_records_are_named() {
 async fn an_impossible_upgrade_changes_nothing() {
     let schema = "fhir_mssql_f_upgrade";
     let map = sampled(schema, &["Patient", "Practitioner"]);
-    let Some(store) = installed(&map).await else {
+    if common::dsn().is_none() {
         return;
-    };
+    }
+    // Left by a run that failed, it would stop the schema being dropped.
+    let view = format!("DROP VIEW IF EXISTS [{schema}].[basic]");
+    sql(&connect(&map).await, view.clone()).await;
+    let store = installed(&map).await.expect("a server");
     let doc = json!({"resourceType": "Patient", "id": "p", "multipleBirthBoolean": true,
                      "name": [{"family": "Twin"}]});
     put(&store, &doc).await;
@@ -309,7 +313,7 @@ async fn an_impossible_upgrade_changes_nothing() {
         let got = store.get("Patient", "p").await.expect("get");
         assert_eq!(got.as_ref(), Some(&doc), "{says}");
     }
-    sql(&store, format!("DROP VIEW [{schema}].[basic]")).await;
+    sql(&store, view).await;
     store.drop_schema().await.expect("drop");
 }
 
