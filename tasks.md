@@ -32,6 +32,18 @@ a crate. 30 crates published from the clean worktree, none failed; afterwards 36
 matched, 0 mismatched; 18 signed tags on GitHub, GitLab and Codefloe. Tutorial 1
 then ran twice from crates.io. Codeberg has no repository to push to.
 
+**Release decision, 2026-12-24** (Claude, under the 2026-09-02 delegation; the owner
+asked for this release and approved skipping the publish cooldown): ports 0.7.2,
+`fhir-store` 0.4.1, `fhir-axum` 0.5.1 and `fhir-derive-macros` 1.6.6, 21 crates.
+`agents/release.md` §§1–4 pass at `7e347e3`. §1: `regen-assets --check` current in all
+six ports; doc examples 33 of 33; `cargo package --list` in a clean worktree. §2: the
+live suites of all six engines passed here, and hosted at `062388d`, which differs
+from the release in documentation and gate scripts only. One hosted job, Clippy
+with several releases, failed on an unused import in a test; no crate contains it, and it
+is fixed in `209792c`. §3: `cargo deny` ok in nine workspaces, `cargo audit` only
+allowed warnings. §4: changelogs and register current; no open High finding. Afterwards
+36 matched, 0 mismatched; 9 signed tags on the three hosts.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
