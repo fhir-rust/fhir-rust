@@ -26,6 +26,8 @@ mod ssl_live;
 mod statement_timeout;
 #[path = "main/store_contract.rs"]
 mod store_contract;
+#[path = "main/store_failures.rs"]
+mod store_failures;
 #[path = "main/support.rs"]
 mod support;
 #[path = "main/upgrade.rs"]
