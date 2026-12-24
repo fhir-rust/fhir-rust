@@ -8549,10 +8549,19 @@ Oracle ([F-219](#f-219)) showed differences; the other four showed none.
   same.
 - A number written with an exponent is stored, and returned, in its plain form.
   `M14.13` recorded that for `jsonb` only, and `M14.6` promised the written form.
+- The plain form can be far longer than what was sent, so a small write could make
+  a very large read. Measured on a live server: a 2,121-byte Observation whose
+  contained resource held 200 numbers `1e131071` was accepted, and one read of it
+  returned 26 MB. Anyone allowed to write could so slow or exhaust a server, and
+  every reader of that resource, or of a search that returns it: a denial of
+  service. Affected: `fhir-postgresql` up to 0.7.0, and `fhir-axum` with that
+  backend. This point was withheld until 0.7.1 was published, and added 2026-12-24.
 
 **Fixed 2026-12-23** in 0.7.1 of `fhir-postgresql`: `M14.33` sets
 limits, checked before any SQL runs, and records the remaining change of
-spelling. Tests, live and failing before the fix:
+spelling. A number written with an exponent may have at most 100 plain digits.
+Upgrading does not shrink what is already stored: such rows stay readable and
+large. Tests, live and failing before the fix:
 `a_value_this_engine_cannot_hold_is_refused_by_path` and
 `a_search_value_this_engine_cannot_hold_is_not_a_database_error`.
 
