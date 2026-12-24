@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212** and the eight withheld findings.
+Still open: **F-212**, **F-221**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -251,6 +251,9 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
+| [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
+| [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
 | [F-218](#f-218) | Medium | Values the engine cannot hold reach the database (PostgreSQL) | **fixed** 2026-12-23 |
 | [F-217](#f-217) | Low | An integer written `-0` comes back as `0` (All six ports) | **fixed** 2026-12-23 |
 | [F-216](#f-216) | Medium | Common searches scan whole tables (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-23 |
@@ -8427,6 +8430,21 @@ Evidence: See [the report](../../docs/audits/2026-12-22.md#coverage).
 95% threshold (not yet run on a hosted runner). The 99% target is an owner
 decision.
 
+**Decided 2026-12-24: the target is 99% for every workspace.** Work in progress.
+Each workspace has its own floor in `bin/test-coverage`, raised as it gets there.
+Two faults in the script are fixed: it kept results of earlier builds, and the
+report on `fhir` came out empty, which failed the run without saying why.
+
+`fhir` went from 96.33% to 99.29% of lines. 1,140 of the lines gained are no
+longer counted rather than tested: the code `FhirChoice` derives is now marked
+`#[automatically_derived]`, as the compiler marks `Debug` and `Clone`. Every
+choice type has one such line, the wording of an error that all of them share,
+and one test covers it. Counted the old way, the figure is 97.0%.
+
+The work also found that no port tested the check an upgrade makes before it drops
+old columns: that each resource reads back the same (`O10.4c`). The check worked.
+Each port now has a test that fails without it.
+
 ## F-213
 
 **Date searches on MySQL and MariaDB miss values in the year 9999.** Severity:
@@ -8579,6 +8597,52 @@ five ports store and return it.
 (`fhir-oracle M14.44`). Test, live and failing before the fix:
 `an_empty_string_is_refused_by_path`. Full live suites after both fixes:
 PostgreSQL 103, Oracle 94, 0 failed.
+
+## F-220
+
+**A mistyped definitions path is ignored, and other definitions are used.**
+Severity: Low. Applies to: the generator of all six ports. **Closed**, found
+2026-12-24 with a coverage test ([F-212](#f-212)).
+
+`FHIR_<PORT>_SPEC_DIR` names the FHIR® definitions to generate from. If the
+directory was not there, the setting was ignored without a word and the
+repository's own definitions were used, so `regen-assets --check` answered "ok"
+about files nobody had asked for. The packaged maps were not affected.
+
+**Fixed 2026-12-24** in 0.7.2 of the ports: the named directory is used if the
+setting is set, and its absence is an error that names it. Test, failing before
+the fix: `the_asset_check_fails_on_drift_and_writes_nothing`.
+
+## F-221
+
+**Three R5 fields accept any code where only a FHIR® type is allowed.** Severity:
+Low. Applies to: `fhir-r5`. **Open**, found 2026-12-24 with a coverage test
+([F-212](#f-212)).
+
+`DataRequirement.type`, `ParameterDefinition.type` and
+`OperationDefinition.parameter.type` have a `required` binding to `fhir-types`, so
+`model:R5.7` types them `Coded<FhirTypes>`. They are plain `Code`, and
+`validate()` accepts a type that does not exist. Values are read and written
+correctly. `fhir-r6` has the right type.
+
+Not fixed yet: the change breaks callers, so it waits for the next major version
+of `fhir-r5`. `the_generators_change_only_three_known_fields_of_the_committed_model`
+names the three and fails if a fourth appears.
+
+## F-222
+
+**A token search on a map without digest columns is a database error.** Severity:
+Low. Applies to: `fhir-oracle`. **Closed**, found 2026-12-24 with a coverage test
+([F-212](#f-212)).
+
+Every bundled map has a digest column beside each code, and searches use it. A
+caller's own map need not. The search then compared the `CLOB` itself with `=`,
+which Oracle refuses (`ORA-22848`), so the caller got a database error where
+reference and URI searches on the same map gave the right answer.
+
+**Fixed 2026-12-24** in 0.7.2 of `fhir-oracle`: tokens use the same comparison as
+the others. Test, live and failing before the fix:
+`searches_do_not_depend_on_companion_columns`.
 
 ## Withheld 2026-12-22
 
