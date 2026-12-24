@@ -13,7 +13,7 @@
 //! plan is verified.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 
 use ::convert_case::{Case, Casing};
 
@@ -75,10 +75,6 @@ pub struct ChoiceConversion {
     pub enum_name: String,
     /// Variants, in the spec's type order.
     pub variants: Vec<Variant>,
-}
-
-fn crate_root() -> PathBuf {
-    crate::workspace_root()
 }
 
 /// Snake-case a FHIR type code to match the model's field-naming convention.
@@ -364,19 +360,12 @@ pub fn apply_file(
     (joined, applied)
 }
 
-/// Apply choice conversions to a group (`types` or `resources`), writing files.
-pub fn apply_group(group: &str, skipped: &mut Vec<String>) -> usize {
+/// Apply choice conversions to a group (`types` or `resources`) of the model
+/// source `src`, writing files. Returns count.
+pub fn apply_group(src: &Path, group: &str, skipped: &mut Vec<String>) -> usize {
     let plan = plan();
-    let dir = crate_root().join("fhir-r5").join("src").join(group);
     let mut total = 0;
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read dir")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    for file in files {
+    for file in super::group_files(src, group) {
         let text = std::fs::read_to_string(&file).expect("read");
         // Which conversions target a struct defined in this file?
         let names: std::collections::HashSet<String> =
@@ -399,23 +388,6 @@ pub fn apply_group(group: &str, skipped: &mut Vec<String>) -> usize {
         }
     }
     total
-}
-
-/// Read all model source once, into one big string per group, for cross-checks.
-#[cfg(test)]
-fn all_source() -> String {
-    let mut s = String::new();
-    for group in ["types", "resources"] {
-        let dir = crate_root().join("fhir-r5").join("src").join(group);
-        for entry in std::fs::read_dir(&dir).expect("read dir").flatten() {
-            let p = entry.path();
-            if p.extension().is_some_and(|x| x == "rs") {
-                s.push_str(&std::fs::read_to_string(&p).expect("read"));
-                s.push('\n');
-            }
-        }
-    }
-    s
 }
 
 #[cfg(test)]
@@ -441,64 +413,5 @@ mod tests {
         assert_eq!(s.key, "valueString");
         assert_eq!(s.variant, "String");
         assert!(s.primitive);
-    }
-
-    /// Dry run: report the plan and flag any conversion whose expected flattened
-    /// fields are not all present in the source (a mapping mismatch to fix
-    /// before applying). Ignored.
-    #[test]
-    #[ignore = "dry-run report only"]
-    fn report() {
-        let plan = plan();
-        let src = all_source();
-        println!("choice conversions planned: {}", plan.len());
-        let mut missing = 0;
-        for c in &plan {
-            let absent: Vec<&str> = c
-                .variants
-                .iter()
-                .filter(|v| !src.contains(&format!("pub {}:", v.old_field)))
-                .map(|v| v.old_field.as_str())
-                .collect();
-            if !absent.is_empty() {
-                missing += 1;
-                println!(
-                    "  {} ({}): missing fields {:?}",
-                    c.path, c.enum_name, absent
-                );
-            }
-        }
-        println!(
-            "conversions with missing/renamed fields: {missing} of {}",
-            plan.len()
-        );
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/types/*.rs"]
-    fn apply_types() {
-        let mut skipped = Vec::new();
-        let n = apply_group("types", &mut skipped);
-        println!(
-            "types: applied {n} choice conversions; skipped {}",
-            skipped.len()
-        );
-        for s in &skipped {
-            println!("  SKIP {s}");
-        }
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/resources/*.rs"]
-    fn apply_resources() {
-        let mut skipped = Vec::new();
-        let n = apply_group("resources", &mut skipped);
-        println!(
-            "resources: applied {n} choice conversions; skipped {}",
-            skipped.len()
-        );
-        for s in &skipped {
-            println!("  SKIP {s}");
-        }
     }
 }

@@ -293,6 +293,20 @@ fn output_can_go_to_a_file() {
     assert_eq!(json["resourceType"], "Patient");
 }
 
+#[cfg(unix)]
+#[test]
+fn output_can_go_to_something_that_is_not_a_regular_file() {
+    // Renaming a finished file into place would replace the device.
+    let out = fhir(&["fake", "-q", "-s", "6", "-o", "/dev/stdout", "Patient"]);
+    let json: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(json["resourceType"], "Patient");
+
+    let full = fhir(&["fake", "-q", "-o", "/", "Patient"]);
+    assert_eq!(full.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&full.stderr);
+    assert!(error.contains("/: "), "{error}");
+}
+
 #[test]
 fn help_shows_examples() {
     let help = stdout(&fhir(&["fake", "--help"]));

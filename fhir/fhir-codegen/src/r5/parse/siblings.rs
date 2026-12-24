@@ -16,15 +16,11 @@
 //! now (their Rust fields, e.g. `deceased_boolean`, have no direct `meta` path;
 //! they are reported so a later pass can handle them).
 //!
-//! Drive it with the ignored tests below:
-//!
-//! ```sh
-//! cargo test r5::parse::siblings::tests::report_types  -- --ignored --nocapture
-//! cargo test r5::parse::siblings::tests::apply_types    -- --ignored --nocapture
-//! ```
+//! `tests/main/parse_generators.rs` runs it on a copy of the model, and has an
+//! ignored test that runs it on the model itself.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::Path;
 
 use ::convert_case::{Case, Casing};
 
@@ -73,10 +69,6 @@ pub struct Insertion {
     pub repeating: bool,
     /// 0-based index of the value field's declaration line to insert after.
     pub after_line: usize,
-}
-
-fn crate_root() -> PathBuf {
-    crate::workspace_root()
 }
 
 /// Map every backbone/root struct name to its FHIR path prefix, derived from the
@@ -150,7 +142,8 @@ fn struct_spans(lines: &[&str]) -> Vec<(String, usize, usize)> {
                 }
                 j += 1;
             }
-            spans.push((name, i, j));
+            // A tuple struct has no braces, so the search can run off the end.
+            spans.push((name, i, j.min(lines.len() - 1)));
             i = j + 1;
         } else {
             i += 1;
@@ -317,13 +310,13 @@ pub fn patch_default_tests<S: std::hash::BuildHasher>(
 /// structs omitted them (round-trip category B). Primitives (tuple structs),
 /// the empty `Base`, and any struct that already models `extension` are skipped.
 /// Returns the number of structs changed.
-pub fn apply_element_base_group() -> usize {
+pub fn apply_element_base_group(src: &Path) -> usize {
     let element_base = "\n    /// Unique id for inter-element referencing\n    \
         pub id: Option<types::String>,\n\n    \
         /// Additional content defined by implementations\n    \
         pub extension: Option<Vec<types::Extension>>,";
     let mut total = 0;
-    for file in group_files("types") {
+    for file in super::group_files(src, "types") {
         let text = std::fs::read_to_string(&file).expect("read file");
         let lines: Vec<&str> = text.lines().collect();
         // Only the first (root) braced struct of the datatype file.
@@ -359,25 +352,12 @@ pub fn apply_element_base_group() -> usize {
     total
 }
 
-/// List the source files for a group: `types` or `resources`.
-fn group_files(group: &str) -> Vec<PathBuf> {
-    let dir = crate_root().join("fhir-r5").join("src").join(group);
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read group dir")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    files
-}
-
 /// Dry-run: return the full insertion plan and the skipped fields for a group.
 #[must_use]
-pub fn plan_group(group: &str) -> (Vec<Insertion>, Vec<(String, String)>) {
+pub fn plan_group(src: &Path, group: &str) -> (Vec<Insertion>, Vec<(String, String)>) {
     let mut all = Vec::new();
     let mut skipped = Vec::new();
-    for file in group_files(group) {
+    for file in super::group_files(src, group) {
         let text = std::fs::read_to_string(&file).expect("read file");
         all.extend(plan_file(&text, &mut skipped));
     }
@@ -387,9 +367,9 @@ pub fn plan_group(group: &str) -> (Vec<Insertion>, Vec<(String, String)>) {
 /// Apply the sibling splice to every file in a group, writing changes in place.
 /// Also patches the generated `test_default` literals. Idempotent: only files
 /// whose contents actually change are rewritten.
-pub fn apply_group(group: &str) -> usize {
+pub fn apply_group(src: &Path, group: &str) -> usize {
     let mut total = 0;
-    for file in group_files(group) {
+    for file in super::group_files(src, group) {
         let text = std::fs::read_to_string(&file).expect("read file");
         let mut skipped = Vec::new();
         let insertions = plan_file(&text, &mut skipped);
@@ -435,55 +415,5 @@ mod tests {
             map.get("PatientContact").map(String::as_str),
             Some("Patient.contact")
         );
-    }
-
-    /// Dry run for datatypes; prints the plan for review. Ignored.
-    #[test]
-    #[ignore = "dry-run report only"]
-    fn report_types() {
-        let (plan, skipped) = plan_group("types");
-        println!("types: {} sibling insertions planned", plan.len());
-        for ins in &plan {
-            println!(
-                "  {} :: {} -> {} ({})",
-                ins.struct_name,
-                ins.field,
-                ins.json_key,
-                if ins.repeating { "repeating" } else { "scalar" }
-            );
-        }
-        let mut choice_like: Vec<_> = skipped
-            .iter()
-            .filter(|(_, f)| f.contains('_') && f.rsplit('_').next().is_some())
-            .collect();
-        choice_like.sort();
-        println!(
-            "skipped (no meta path; incl. choice value[x]): {}",
-            skipped.len()
-        );
-    }
-
-    /// Apply the datatype splice. Ignored (writes source files).
-    #[test]
-    #[ignore = "writes fhir-r5/src/types/*.rs"]
-    fn apply_types() {
-        let n = apply_group("types");
-        println!("types: applied {n} sibling insertions");
-    }
-
-    /// Apply the resource splice. Ignored (writes source files).
-    #[test]
-    #[ignore = "writes fhir-r5/src/resources/*.rs"]
-    fn apply_resources() {
-        let n = apply_group("resources");
-        println!("resources: applied {n} sibling insertions");
-    }
-
-    /// Add id + extension to complex datatypes. Ignored (writes source files).
-    #[test]
-    #[ignore = "writes fhir-r5/src/types/*.rs"]
-    fn apply_element_base() {
-        let n = apply_element_base_group();
-        println!("types: added Element base (id + extension) to {n} datatypes");
     }
 }

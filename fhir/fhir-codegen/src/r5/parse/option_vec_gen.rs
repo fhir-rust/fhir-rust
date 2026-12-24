@@ -7,11 +7,7 @@
 //! literals that list a converted field as `None` have that line removed (the
 //! struct's `..Default::default()` covers the now-empty `Vec`).
 
-use std::path::PathBuf;
-
-fn crate_root() -> PathBuf {
-    crate::workspace_root()
-}
+use std::path::Path;
 
 const SERDE_ATTR: &str = "    #[serde(default, skip_serializing_if = \"Vec::is_empty\")]";
 
@@ -109,18 +105,11 @@ fn retype_line(line: &str) -> String {
     result
 }
 
-/// Apply to a group (`types` or `resources`), writing files. Returns count.
-pub fn apply_group(group: &str) -> usize {
-    let dir = crate_root().join("fhir-r5").join("src").join(group);
+/// Apply to a group (`types` or `resources`) of the model source `src`, writing
+/// files. Returns count.
+pub fn apply_group(src: &Path, group: &str) -> usize {
     let mut total = 0;
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read dir")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    for file in files {
+    for file in super::group_files(src, group) {
         let text = std::fs::read_to_string(&file).expect("read");
         let (new_text, count) = apply_file(&text);
         if count > 0 {
@@ -153,24 +142,6 @@ mod tests {
         assert!(
             out.contains("pub contained: Vec<::serde_json::Value>, // « x »"),
             "{out}"
-        );
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/resources/*.rs"]
-    fn apply_resources() {
-        println!(
-            "resources: converted {} Option<Vec> fields",
-            apply_group("resources")
-        );
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/types/*.rs"]
-    fn apply_types() {
-        println!(
-            "types: converted {} Option<Vec> fields",
-            apply_group("types")
         );
     }
 }

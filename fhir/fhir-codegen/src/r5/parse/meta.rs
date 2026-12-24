@@ -6,15 +6,12 @@
 //! types, reference target profiles, summary membership). It emits two
 //! artifacts:
 //!
-//! - `tmp/out/meta.json` — the raw table, for inspection and downstream tools.
+//! - a JSON file — the raw table, for inspection and downstream tools.
 //! - `src/r5/meta/generated.rs` — the compiled lookup consumed by
 //!   [`fhir_r5::meta`].
 //!
-//! Run it via `cargo run`, or the ignored `regenerate` test below:
-//!
-//! ```sh
-//! cargo test -p fhir r5::parse::meta::tests::regenerate -- --ignored
-//! ```
+//! `tests/main/parse_generators.rs` runs it into a temporary directory, and has
+//! an ignored test that runs it on the model itself.
 //!
 //! The extraction uses its own permissive structs (no `deny_unknown_fields`) so
 //! it tolerates the whole bundle, which mixes `StructureDefinition` with
@@ -22,8 +19,8 @@
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufReader, Write};
-use std::path::PathBuf;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
 
 use ::serde::{Deserialize, Serialize};
 
@@ -109,10 +106,6 @@ pub struct TypeRefOut {
 
 fn definitions_dir() -> PathBuf {
     crate::DEFINITIONS_DIR.clone()
-}
-
-fn crate_root() -> PathBuf {
-    crate::workspace_root()
 }
 
 /// Extract every element's metadata, keyed and sorted by full FHIR path.
@@ -239,30 +232,20 @@ pub fn render_generated_rs(table: &BTreeMap<String, ElementMetaOut>) -> String {
     s
 }
 
-/// Extract the metadata and write both artifacts:
-/// `tmp/out/meta.json` and `src/r5/meta/generated.rs`.
-pub fn generate() {
-    let table = extract();
-
-    // Raw JSON table.
-    let out_dir = crate_root().join("tmp").join("out");
-    std::fs::create_dir_all(&out_dir).expect("create tmp/out");
-    let values: Vec<&ElementMetaOut> = table.values().collect();
-    let json = ::serde_json::to_string_pretty(&values).expect("serialize meta");
-    let mut json_file = File::create(out_dir.join("meta.json")).expect("create meta.json");
-    json_file
-        .write_all(json.as_bytes())
-        .expect("write meta.json");
-
-    // Compiled lookup: written by the generator `cargo run -- r5` uses, so
-    // that this entry point cannot replace the table with a different one.
-    let elements = crate::write_meta_table(
-        &crate_root().join("fhir-r5").join("src"),
-        crate::Version::R5,
-    )
-    .expect("write generated.rs");
-
-    eprintln!("meta: {elements} elements in fhir-r5/src/meta/generated.rs");
+/// Extract the metadata and write both artifacts: the raw table to `json`, and
+/// the compiled lookup to `meta/generated.rs` in the model source `src`.
+///
+/// Returns the number of elements.
+///
+/// # Errors
+///
+/// If the definitions cannot be read or either file cannot be written.
+pub fn generate(src: &Path, json: &Path) -> std::io::Result<usize> {
+    let values: Vec<ElementMetaOut> = extract().into_values().collect();
+    std::fs::write(json, ::serde_json::to_string_pretty(&values)?)?;
+    // Written by the generator `cargo run -- r5` uses, so that this entry point
+    // cannot replace the table with a different one.
+    crate::write_meta_table(src, crate::Version::R5)
 }
 
 #[cfg(test)]
@@ -275,13 +258,5 @@ mod tests {
         assert!(table.len() > 5000, "got {}", table.len());
         let gender = table.get("Patient.gender").expect("Patient.gender");
         assert_eq!(gender.binding.as_ref().unwrap().strength, "required");
-    }
-
-    /// Regenerate the committed artifacts. Ignored so it does not run in the
-    /// normal test gate (it writes into the source tree).
-    #[test]
-    #[ignore = "writes fhir-r5/src/meta/generated.rs and tmp/out/meta.json"]
-    fn regenerate() {
-        generate();
     }
 }

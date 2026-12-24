@@ -1,14 +1,188 @@
 //! The one-shot source-splicing helpers in `fhir_codegen::r5::parse`.
 //!
 //! Each rewrites model source text. They are exercised here on small synthetic
-//! sources only: their `apply_group` entry points write into `fhir-r5/src`,
-//! which a test must never do.
+//! sources and on a copy of the R5 model. Only the ignored
+//! `rewrite_the_r5_model` writes into `fhir-r5/src`.
 
 #![cfg(feature = "r5")]
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use fhir_codegen::r5::parse::{choice_gen, coded_gen, meta, option_vec_gen, siblings, vec1_gen};
+use fhir_codegen::r5::parse::{
+    choice_gen, coded_gen, meta, model_source, option_vec_gen, siblings, vec1_gen,
+};
+
+/// A model source directory of its own for one test, removed when it ends.
+struct TempModel(PathBuf);
+
+impl TempModel {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("fhir-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for group in ["types", "resources"] {
+            std::fs::create_dir_all(dir.join(group)).expect("create a group");
+        }
+        Self(dir)
+    }
+}
+
+impl Drop for TempModel {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Run every splicing generator over the model source `src`: what each changed.
+fn splice_all(src: &Path) -> Vec<(&'static str, usize)> {
+    let mut done = vec![("element base", siblings::apply_element_base_group(src))];
+    for group in ["types", "resources"] {
+        done.extend([
+            ("siblings", siblings::apply_group(src, group)),
+            (
+                "choices",
+                choice_gen::apply_group(src, group, &mut Vec::new()),
+            ),
+            ("codes", coded_gen::apply_group(src, group)),
+            ("option vec", option_vec_gen::apply_group(src, group)),
+            ("vec1", vec1_gen::apply_group(src, group)),
+        ]);
+    }
+    done
+}
+
+#[test]
+fn the_generators_change_only_three_known_fields_of_the_committed_model() {
+    let copy = TempModel::new("committed-model");
+    for group in ["types", "resources"] {
+        for file in std::fs::read_dir(model_source().join(group)).expect("read the model") {
+            let file = file.expect("read the model").path();
+            if file.is_file() {
+                let name = file.file_name().expect("a file name");
+                std::fs::copy(&file, copy.0.join(group).join(name)).expect("copy");
+            }
+        }
+    }
+    let changed: Vec<_> = splice_all(&copy.0)
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    // F-221: `type` of `DataRequirement`, `ParameterDefinition` and
+    // `OperationDefinition.parameter` is still a plain `Code`. Typing them
+    // breaks callers, so it waits for the next major version of `fhir-r5`.
+    assert_eq!(changed, [("codes", 2), ("codes", 1)]);
+}
+
+#[test]
+fn the_generators_rewrite_the_files_of_an_older_model() {
+    let model = TempModel::new("older-model");
+    let period = model.0.join("types").join("period.rs");
+    std::fs::write(
+        &period,
+        "pub struct Period {\n    pub start: Option<types::DateTime>,\n}\n",
+    )
+    .expect("write");
+    // A primitive, a struct without fields, and a file without a struct stay.
+    let untouched = [
+        ("boolean.rs", "pub struct Boolean(pub bool);\n"),
+        ("base.rs", "pub struct Base {}\n"),
+        ("notes.rs", "// Nothing here.\n"),
+    ];
+    for (name, text) in untouched {
+        std::fs::write(model.0.join("types").join(name), text).expect("write");
+    }
+    let patient = model.0.join("resources").join("patient.rs");
+    std::fs::write(
+        &patient,
+        "\
+pub struct Patient {
+    pub gender: Option<types::Code>,
+    pub deceased_boolean: Option<types::Boolean>,
+    pub deceased_date_time: Option<types::DateTime>,
+    pub name: Option<Vec<types::HumanName>>,
+}
+",
+    )
+    .expect("write");
+    let outcome = model.0.join("resources").join("operation_outcome.rs");
+    std::fs::write(
+        &outcome,
+        "pub struct OperationOutcome {\n    pub issue: Vec<OperationOutcomeIssue>,\n}\n",
+    )
+    .expect("write");
+
+    assert_eq!(
+        splice_all(&model.0),
+        [
+            ("element base", 1),
+            // types
+            ("siblings", 1),
+            ("choices", 0),
+            ("codes", 0),
+            ("option vec", 1),
+            ("vec1", 0),
+            // resources
+            ("siblings", 1),
+            ("choices", 1),
+            ("codes", 1),
+            ("option vec", 1),
+            ("vec1", 1),
+        ]
+    );
+
+    let read = |path: &Path| std::fs::read_to_string(path).expect("read");
+    let text = read(&period);
+    assert!(text.contains("pub id: Option<types::String>,"), "{text}");
+    assert!(
+        text.contains("pub extension: Vec<types::Extension>,"),
+        "{text}"
+    );
+    assert!(
+        text.contains("pub start_ext: Option<types::Element>,"),
+        "{text}"
+    );
+    let text = read(&patient);
+    assert!(text.contains("Coded<crate::r5::codes::AdministrativeGender>"));
+    assert!(text.contains("pub deceased: Option<PatientDeceased>,"));
+    assert!(text.contains("pub name: Vec<types::HumanName>,"));
+    assert!(read(&outcome).contains("pub issue: vec1::Vec1<OperationOutcomeIssue>,"));
+    for (name, text) in untouched {
+        assert_eq!(read(&model.0.join("types").join(name)), text, "{name}");
+    }
+
+    // Each generator recognizes its own output.
+    assert!(splice_all(&model.0).iter().all(|(_, n)| *n == 0));
+}
+
+#[test]
+fn the_metadata_generator_writes_the_committed_table() {
+    let model = TempModel::new("metadata");
+    let json = model.0.join("meta.json");
+    let elements = meta::generate(&model.0, &json).expect("generate");
+    let table = |src: &Path| {
+        std::fs::read_to_string(src.join("meta").join("generated.rs")).expect("read the table")
+    };
+    assert_eq!(table(&model.0), table(&model_source()));
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&json).expect("read")).expect("JSON");
+    assert!(elements > 5000, "{elements}");
+    assert!(
+        raw.as_array()
+            .expect("an array")
+            .iter()
+            .any(|e| e["path"] == "Patient.gender" && e["binding"]["strength"] == "required")
+    );
+}
+
+#[test]
+#[ignore = "writes fhir-r5/src"]
+fn rewrite_the_r5_model() {
+    let src = model_source();
+    println!("{:?}", splice_all(&src));
+    let json = std::env::temp_dir().join("fhir-r5-meta.json");
+    let elements = meta::generate(&src, &json).expect("generate");
+    println!("{elements} elements; raw table in {}", json.display());
+}
 
 #[test]
 fn siblings_are_planned_for_primitives_only_and_only_once() {
@@ -76,7 +250,7 @@ fn a_raw_identifier_field_gets_a_plain_sibling_name() {
 #[test]
 fn the_committed_r5_model_is_missing_no_primitive_sibling() {
     for group in ["types", "resources"] {
-        let (plan, _) = siblings::plan_group(group);
+        let (plan, _) = siblings::plan_group(&model_source(), group);
         assert!(plan.is_empty(), "{group}: {plan:?}");
     }
 }

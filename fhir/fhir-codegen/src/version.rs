@@ -87,21 +87,6 @@ impl Version {
         }
     }
 
-    /// The full FHIR version string, e.g. `"4.0.1"`.
-    #[must_use]
-    pub fn version_string(self) -> &'static str {
-        match self {
-            Version::R2 => "1.0.2",
-            Version::R3 => "3.0.2",
-            Version::R4 => "4.0.1",
-            Version::R4B => "4.3.0",
-            Version::R5 => "5.0.0",
-            // The ballot identifier, not a release number: it is what the
-            // specification calls itself and what CapabilityStatement must say.
-            Version::R6 => "6.0.0-ballot3",
-        }
-    }
-
     /// The published specification base URL, e.g. `https://hl7.org/fhir/R4/`.
     #[must_use]
     pub fn spec_url(self) -> &'static str {

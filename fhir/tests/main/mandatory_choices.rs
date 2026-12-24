@@ -81,3 +81,14 @@ fn a_mandatory_choice_inside_a_backbone_element_is_reported() {
         absent.validate()
     );
 }
+
+#[cfg(feature = "r5")]
+#[test]
+fn a_choice_that_is_not_an_object_is_refused_by_name() {
+    let e = serde_json::from_value::<fhir::r5::types::annotation::AnnotationAuthor>(
+        serde_json::json!(7),
+    )
+    .expect_err("a number")
+    .to_string();
+    assert!(e.contains("AnnotationAuthor choice element"), "{e}");
+}

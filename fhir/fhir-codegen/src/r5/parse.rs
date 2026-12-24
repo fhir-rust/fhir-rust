@@ -28,9 +28,7 @@ pub mod siblings;
 pub mod value_sets;
 pub mod vec1_gen;
 
-// Namespace conveniences
-
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 pub static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -40,10 +38,20 @@ pub static DIR: LazyLock<PathBuf> = LazyLock::new(|| {
         .join("parse")
 });
 
-pub static DEFINITIONS_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
-    crate::workspace_root()
-        .join("doc")
-        .join("fhir-specifications")
-        .join("r5")
-        .join("fhir-definitions-json")
-});
+/// The committed R5 model's source directory.
+#[must_use]
+pub fn model_source() -> PathBuf {
+    crate::workspace_root().join("fhir-r5").join("src")
+}
+
+/// The Rust files of a `group` (`types` or `resources`) under `src`, sorted.
+fn group_files(src: &Path, group: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(src.join(group))
+        .expect("read group dir")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        .collect();
+    files.sort();
+    files
+}

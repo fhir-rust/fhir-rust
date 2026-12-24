@@ -724,6 +724,7 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
     let slot_expecting = format!("a FHIR {name} choice element, or its absence");
 
     quote! {
+        #[automatically_derived]
         impl ::serde::Serialize for #name {
             fn serialize<S: ::serde::Serializer>(&self, serializer: S)
                 -> ::core::result::Result<S::Ok, S::Error>
@@ -734,6 +735,7 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
             }
         }
 
+        #[automatically_derived]
         impl<'de> ::serde::Deserialize<'de> for #name {
             fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D)
                 -> ::core::result::Result<Self, D::Error>
@@ -757,16 +759,19 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
         // invalid element. `Slot` is not an `Option`, so its errors
         // propagate; absence of every variant key — the one case flatten's
         // swallow existed to express — is the only `None`.
+        #[automatically_derived]
         impl<'de> ::serde::Deserialize<'de> for #version::choice::Slot<#name> {
             fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D)
                 -> ::core::result::Result<Self, D::Error>
             {
                 struct __Key<'de>(::std::borrow::Cow<'de, str>);
+                #[automatically_derived]
                 impl<'de> ::serde::Deserialize<'de> for __Key<'de> {
                     fn deserialize<D2: ::serde::Deserializer<'de>>(deserializer: D2)
                         -> ::core::result::Result<Self, D2::Error>
                     {
                         struct __KeyVisitor;
+                        #[automatically_derived]
                         impl<'de> ::serde::de::Visitor<'de> for __KeyVisitor {
                             type Value = __Key<'de>;
                             fn expecting(&self, f: &mut ::core::fmt::Formatter)
@@ -799,6 +804,7 @@ pub fn derive_fhir_choice(input: TokenStream) -> TokenStream {
                     }
                 }
                 struct #slot_visitor;
+                #[automatically_derived]
                 impl<'de> ::serde::de::Visitor<'de> for #slot_visitor {
                     type Value = #version::choice::Slot<#name>;
                     fn expecting(&self, f: &mut ::core::fmt::Formatter)

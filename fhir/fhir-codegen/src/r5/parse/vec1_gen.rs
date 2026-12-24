@@ -8,7 +8,7 @@
 //! `test_default`/serde-default tests (which call `T::default()`) are removed.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::Path;
 
 use ::convert_case::{Case, Casing};
 
@@ -19,10 +19,6 @@ use fhir_r5::meta;
 pub struct Vec1Field {
     pub struct_name: String,
     pub field: String,
-}
-
-fn crate_root() -> PathBuf {
-    crate::workspace_root()
 }
 
 fn is_keyword(s: &str) -> bool {
@@ -230,19 +226,12 @@ fn remove_test_module(lines: &mut Vec<String>) {
     lines.drain(cfg_idx..=j);
 }
 
-/// Apply to a group (`types` or `resources`), writing files. Returns count.
-pub fn apply_group(group: &str) -> usize {
+/// Apply to a group (`types` or `resources`) of the model source `src`, writing
+/// files. Returns count.
+pub fn apply_group(src: &Path, group: &str) -> usize {
     let plan = plan();
-    let dir = crate_root().join("fhir-r5").join("src").join(group);
     let mut total = 0;
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("read dir")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    for file in files {
+    for file in super::group_files(src, group) {
         let text = std::fs::read_to_string(&file).expect("read");
         let names: std::collections::HashSet<String> =
             struct_spans(&text.lines().collect::<Vec<_>>())
@@ -301,24 +290,6 @@ mod tests {
         assert!(
             plan.iter()
                 .any(|f| f.struct_name == "OperationOutcome" && f.field == "issue")
-        );
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/resources/*.rs"]
-    fn apply_resources() {
-        println!(
-            "resources: retyped {} 1..* fields to Vec1",
-            apply_group("resources")
-        );
-    }
-
-    #[test]
-    #[ignore = "writes fhir-r5/src/types/*.rs"]
-    fn apply_types() {
-        println!(
-            "types: retyped {} 1..* fields to Vec1",
-            apply_group("types")
         );
     }
 }

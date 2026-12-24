@@ -22,7 +22,7 @@ if [[ $# -eq 0 ]]; then set -- fhir-store; elif [[ "$1" == all ]]; then set -- "
 
 floor() {
   case "$1" in
-    fhir-store) echo 99 ;;
+    fhir | fhir-store) echo 99 ;;
     *) echo 95 ;;
   esac
 }
@@ -46,15 +46,16 @@ for ws in "$@"; do
         ;;
     esac
     out=target/llvm-cov
-    ex=(--remap-path-prefix --ignore-filename-regex '(^|/)(tests|benches|\.cargo)/')
+    # Not --remap-path-prefix here: with it, the report on fhir is empty.
+    ex=(--ignore-filename-regex '(^|/)(tests|benches|\.cargo)/')
     # Binaries and profiles of an earlier run would be counted as well, and
     # code that has since changed as not covered.
     cargo llvm-cov clean --workspace
-    cargo llvm-cov --locked --workspace --no-report "${ex[@]:0:1}" ${serial[@]+"${serial[@]}"}
+    cargo llvm-cov --locked --workspace --no-report --remap-path-prefix ${serial[@]+"${serial[@]}"}
     if [[ "$ws" == fhir-axum ]]; then
       # Its own test binary, and ignored by default, because it needs a server.
       eval "$(../fhir-postgresql/scripts/db.sh dsn)"
-      cargo llvm-cov --locked --no-report "${ex[@]:0:1}" --test pg_backend -- --ignored
+      cargo llvm-cov --locked --no-report --remap-path-prefix --test pg_backend -- --ignored
     fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"

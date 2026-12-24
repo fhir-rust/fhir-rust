@@ -32,6 +32,8 @@ mod parse_generators;
 mod primitive_extensions_prototype;
 #[path = "main/proptest_roundtrip.rs"]
 mod proptest_roundtrip;
+#[path = "main/public_helpers.rs"]
+mod public_helpers;
 #[path = "main/r5_drift.rs"]
 mod r5_drift;
 #[path = "main/resource_id_validation.rs"]
