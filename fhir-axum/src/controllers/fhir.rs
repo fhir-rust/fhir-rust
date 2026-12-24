@@ -1505,6 +1505,33 @@ mod page_count_tests {
         assert_eq!(instant("yesterday"), None);
     }
 
+    /// A stamp nobody can read stays in the audit trail as it is stored, and is
+    /// not given out as the resource's time.
+    #[test]
+    fn an_unreadable_history_stamp_is_kept_as_stored() {
+        let entry = |op: char, resource: Option<serde_json::Value>| {
+            history_entry(
+                "r5",
+                "Patient",
+                "p",
+                HistEntry {
+                    version_id: 3,
+                    op,
+                    last_updated: "garbled".into(),
+                    resource,
+                },
+            )
+        };
+        let update = entry('U', Some(serde_json::json!({"resourceType": "Patient"})));
+        assert_eq!(update["response"]["lastModified"], "garbled");
+        assert_eq!(update["resource"]["meta"]["versionId"], "3");
+        assert!(update["resource"]["meta"].get("lastUpdated").is_none());
+        let deletion = entry('D', None);
+        assert_eq!(deletion["response"]["lastModified"], "garbled");
+        assert_eq!(deletion["request"]["method"], "DELETE");
+        assert!(deletion.get("resource").is_none());
+    }
+
     #[test]
     fn stamp_version_store_error_and_uninitialised_version_of() {
         let mut scalar = serde_json::json!(42);

@@ -627,6 +627,89 @@ mod tests {
         ));
     }
 
+    /// How a connection fails when the server answers its first message with this
+    /// SQLSTATE, or closes it (`None`). A stand-in for a server in trouble.
+    async fn refused_by_postgres(code: Option<&'static str>) -> StoreFailure {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+        let port = listener.local_addr().expect("address").port();
+        let server = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().expect("accept");
+            let mut start_message = [0u8; 1024];
+            assert!(client.read(&mut start_message).expect("read") > 0);
+            if let Some(code) = code {
+                let fields = format!("SFATAL\0VFATAL\0C{code}\0Mrefused\0\0");
+                let length = u32::try_from(fields.len() + 4).expect("short");
+                client.write_all(b"E").expect("write");
+                client.write_all(&length.to_be_bytes()).expect("write");
+                client.write_all(fields.as_bytes()).expect("write");
+            }
+        });
+        let dsn = format!("host=127.0.0.1 port={port} user=u dbname=d");
+        let refused = tokio_postgres::connect(&dsn, tokio_postgres::NoTls).await;
+        server.join().expect("server");
+        let e = refused.err().expect("refused");
+        assert_eq!(e.code().map(|c| c.code()), code);
+        StoreFailure::from(fhir_postgresql_store::StoreError::Pg(e))
+    }
+
+    /// `SV2.4`: a server that is away, closing or full is a `503`, to be tried
+    /// again; what a retry cannot cure is not.
+    #[tokio::test]
+    async fn postgres_being_away_is_told_from_postgres_refusing() {
+        for away in [
+            None,
+            Some("08006"),
+            Some("53300"),
+            Some("57P01"),
+            Some("57P03"),
+        ] {
+            let failure = refused_by_postgres(away).await;
+            assert!(matches!(failure, StoreFailure::Unavailable(_)), "{away:?}");
+        }
+        for lasting in ["57014", "42P01", "28P01"] {
+            let failure = refused_by_postgres(Some(lasting)).await;
+            assert!(matches!(failure, StoreFailure::Other(_)), "{lasting}");
+        }
+    }
+
+    /// An unusable PostgreSQL stops the start, and the password is not repeated.
+    #[tokio::test]
+    async fn an_unusable_postgres_stops_the_start() {
+        let dir = std::env::temp_dir().join(format!("fhir-axum-pg-away-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |dsn: String| {
+            let assets_dir = dir.to_str().unwrap();
+            async move {
+                let cfg = BackendConfig::Postgres {
+                    dsn: &dsn,
+                    assets_dir,
+                };
+                let err = init(cfg).await.err().expect("refused");
+                assert!(!err.contains("s3cret"), "{err}");
+                err
+            }
+        };
+        let err = start("port=none password=s3cret".into()).await;
+        assert!(err.starts_with("FHIR_AXUM_PG_DSN: "), "{err}");
+
+        let gz = dir.join("fhir-postgresql-relmap-r5.json.gz");
+        std::fs::write(&gz, b"not-gzip-bytes").unwrap();
+        let err = start("host=127.0.0.1".into()).await;
+        assert!(err.contains("fhir-postgresql-relmap-r5.json.gz"), "{err}");
+
+        let map = fhir_postgresql_map::model::RelMap::bundled("r5").unwrap();
+        std::fs::write(&gz, map.to_gz_bytes().unwrap()).unwrap();
+        // A port nothing listens on: bound once, and closed again.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let dsn = format!("host=127.0.0.1 port={port} user=u password=s3cret dbname=d");
+        let err = start(dsn).await;
+        assert!(err.starts_with("probing r5: store unavailable"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn init_surfaces_corrupt_asset_and_unreadable_asset_errors() {
         let dir = std::env::temp_dir().join(format!("fhir-axum-store-err-{}", std::process::id()));

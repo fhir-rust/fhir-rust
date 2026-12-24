@@ -6,7 +6,8 @@
 #   bin/test-coverage fhir-sqlite     # any workspace
 #   bin/test-coverage all             # every workspace
 #
-# The five server ports measure against a live database: start it first with
+# The five server ports, and fhir-axum's PostgreSQL backend (through
+# fhir-postgresql's container), measure against a live database: start it with
 # <port>/scripts/db.sh up (and `db.sh corpus`); a missing database fails the
 # run instead of skipping. Test sources and registry crates are outside the
 # denominator. The target is 99% of lines (F-212). Each workspace fails under
@@ -50,6 +51,11 @@ for ws in "$@"; do
     # code that has since changed as not covered.
     cargo llvm-cov clean --workspace
     cargo llvm-cov --locked --workspace --no-report "${ex[@]:0:1}" ${serial[@]+"${serial[@]}"}
+    if [[ "$ws" == fhir-axum ]]; then
+      # Its own test binary, and ignored by default, because it needs a server.
+      eval "$(../fhir-postgresql/scripts/db.sh dsn)"
+      cargo llvm-cov --locked --no-report "${ex[@]:0:1}" --test pg_backend -- --ignored
+    fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
     cargo llvm-cov report "${ex[@]}" --fail-under-lines "$(floor "$ws")"

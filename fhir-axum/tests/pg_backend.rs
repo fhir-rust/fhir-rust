@@ -192,6 +192,17 @@ async fn crud_and_search_round_trip_on_the_postgres_backend() {
                 .await;
             assert_eq!(res.status_code(), want, "deleted, {tag}");
         }
+        // The unconditional delete the store offers beside those above: once.
+        let store = fhir_axum::store::versions()
+            .and_then(|v| v.get("r5"))
+            .expect("mounted");
+        let audit = fhir_postgresql_store::Audit::default();
+        let kept = serde_json::json!({"resourceType": "Patient", "id": "pg-3"});
+        store.put_audited(&kept, None, &audit).await.expect("put");
+        for deleted in [true, false] {
+            let done = store.delete_audited("Patient", "pg-3", &audit).await;
+            assert_eq!(done.expect("delete"), deleted);
+        }
         // Deleted answers 410, never-existed 404 — the distinction is the
         // store's; the second backend must preserve it too.
         let res = request

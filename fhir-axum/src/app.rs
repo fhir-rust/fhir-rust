@@ -422,3 +422,31 @@ pub async fn run(cli: Cli) -> Result<()> {
         Command::Check | Command::Health { .. } => Ok(()), // Answered above.
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `SV2.6`: every refusal has a code of the FHIR `issue-type` value set.
+    #[test]
+    fn every_refusal_has_the_issue_type_code_of_its_kind() {
+        for (status, code) in [
+            (403, "forbidden"),
+            (404, "not-found"),
+            (405, "not-supported"),
+            (408, "timeout"),
+            (413, "too-long"),
+            (415, "not-supported"),
+            (429, "throttled"),
+            (503, "transient"),
+            (504, "timeout"),
+            // The rest by class.
+            (418, "processing"),
+            (500, "exception"),
+            (502, "exception"),
+        ] {
+            let status = StatusCode::from_u16(status).expect("status");
+            assert_eq!(issue_for(status).0, code, "{status}");
+        }
+    }
+}
