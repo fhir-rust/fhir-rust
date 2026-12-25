@@ -27,15 +27,12 @@ Three crates — no server crate, no CLI binary (`C0.17`, `C0.18`):
   and the [dialect annex](../../spec/14-oracle-dialect.md)'s `M14.34` for
   what running it live actually found.
 
-There is no `fhir-oracle-server` and no `fhir-oracle` CLI binary. If an
-earlier version of this book described one — bundle processing, generated
-`CapabilityStatement`s, request ids — that described `fhir-postgresql`'s
-book text copied here with the name substituted (`F-56`); no port in this
-workspace has ever had a server or CLI crate. The actual HTTP surface, where
-one exists, is [`fhir-axum`](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum),
-a separate crate currently mounted over `fhir-sqlite`, not this port.
+The port is a library. The separate
+[`fhir-axum` service](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum)
+can mount it with `FHIR_AXUM_BACKEND=oracle`. HTTP routing, authentication
+and status codes belong to that service (`C0.17`, `C0.18`).
 
-## Why the driver is synchronous, unlike five of the six ports
+## How the asynchronous store uses a synchronous driver
 
 `oracle::Connection` calls into ODPI-C, which calls into OCI, which blocks
 the calling OS thread on network I/O — there is no async Oracle driver for

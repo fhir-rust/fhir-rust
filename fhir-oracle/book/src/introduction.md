@@ -2,31 +2,16 @@
 
 > ## ⚠ Read this first
 >
-> This book was written for `fhir-postgresql` and copied to every port. The
-> engine-specific text is now corrected throughout.
->
-> What several chapters still call `fhir-oracle serve` is really
-> **`fhir-axum`** — a separate crate (Axum, Tokio, Hyper) that mounts
-> a FHIR® REST API over a store. `fhir-oracle` itself is a **library**: no
-> binary, no `serve`, no HTTP surface
-> ([`C0.17`](../../../spec/databases/00-conformance.md),
-> [`C0.18`](../../../spec/databases/00-conformance.md); audit **F-56**, banner
-> added under **F-83**).
->
-> Read any endpoint, status code or `serve` command below as `fhir-axum`'s
-> behaviour, not this crate's. The
-> [conformance matrix](../../../spec/databases/conformance-matrix.md) is the
-> status document to trust.
+> `fhir-oracle` is a Rust library. It has no `serve` command or CLI
+> ([`C0.17` and `C0.18`](../../../spec/databases/00-conformance.md)).
+> For HTTP use the separate
+> [`fhir-axum` service](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum).
+> Its Oracle backend takes a connect string and a password for each
+> mounted FHIR version.
 
-fhir-oracle stores [FHIR](https://hl7.org/fhir/) resources in Oracle
-Database 12.2 or later as **real relational tables** — typed columns, child
-tables, primary and foreign keys — not JSON blobs.
-
-It is a **library**, not a server. There is no `fhir-oracle` binary, no
-`serve` command, and no REST API in this workspace (`C0.17`, `C0.18`). If you
-want HTTP, mount [`fhir-axum`](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum)
-— a separate crate — over a store; it currently mounts `fhir-sqlite`, not
-this one.
+`fhir-oracle` stores [FHIR®](https://hl7.org/fhir/) resources in Oracle
+Database 12.2 or later as relational tables with typed columns, child
+tables, primary keys and foreign keys.
 
 Two claims define the project, and both are enforced by tests:
 
@@ -63,13 +48,10 @@ column must use) cannot even be compared with `=` or indexed at all — see
 
 **Store level** (`C0.8`), reached 2026-08-04. The DDL emitter installs the
 full R5 schema — 9,636 statements — on Oracle 26ai with 0 invalid objects.
-The store connects and its full surface — `put`, `get`, `delete`, `history`,
-`vread`, `search`, `verify_audit`, `purge`, `log_access` — is live-tested
-against a real Oracle in `tests/oracle_store.rs`: 7 of 7 tests pass, 0
-ignored.
-
-The live suite covers snapshot reads during concurrent writes and tests
-upgrade and backfill. Racing writers and redaction remain unverified. See
+The live store suite covers reads during writes, racing updates to an
+existing resource, redaction, upgrades and backfill. Two unguarded creates
+of the same new id can still race because there is no history row to lock
+(`M14.42`). See [Operations](operations.md) and
 the [conformance matrix](https://github.com/fhir-rust/fhir-rust/blob/main/spec/databases/conformance-matrix.md).
 
 ## Trademarks

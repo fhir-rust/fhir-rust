@@ -36,7 +36,7 @@ not JSON blobs.
 > visible from reading the code — full account in `audit.md` **F-68**:
 > Oracle folds an unquoted username to uppercase for session identity, so the
 > three version namespaces must be uppercase Oracle users, not the lowercase
-> `r3`/`r4`/`r5` every other port uses; `R4.5`'s presumed mechanism
+> `r3`/`r4`/`r5` every other port uses; `db:R4.5`'s presumed mechanism
 > (`SET TRANSACTION READ ONLY`) returned `ORA-01466` immediately after DDL.
 > Two `insert_row` call sites double-qualified the schema (`ORA-00926`).
 > Timestamp/date values bound as plain strings relied
@@ -80,16 +80,23 @@ let rows = shred(map.resources.get("Patient").unwrap(), &patient)?;
 ```
 
 ```sh
-cargo test --workspace   # unit and round-trip tests; no engine needed
+cargo test --workspace --lib   # unit tests without a server
 ```
 
-Store resources in a real Oracle database — Instant Client on the host is
-required (see `scripts/db.sh`'s header comment for the download):
+Use a disposable Oracle database for the live store tests. They drop and
+recreate objects in the shared `R5` schema, so run one test at a time. On
+macOS with Instant Client in `~/lib`, run the following from `fhir-oracle/`.
 
 ```sh
-DYLD_LIBRARY_PATH=~/lib scripts/db.sh up      # prints FHIR_ORACLE_TEST_*
-DYLD_LIBRARY_PATH=~/lib cargo test -p fhir-oracle-store --test main -- oracle_store::
+DYLD_LIBRARY_PATH=~/lib scripts/db.sh up
+DYLD_LIBRARY_PATH=~/lib FHIR_ORACLE_REQUIRE_DB=1 cargo test -p fhir-oracle-store --test main -- --test-threads=1
 ```
+
+With `FHIR_ORACLE_TEST_CONNECT` unset, the store tests look for the local
+container on port 11521. For an explicit target, supply a nonblank connect
+string and both `FHIR_ORACLE_TEST_USER` and `FHIR_ORACLE_TEST_PASSWORD`.
+A required run fails if the settings are incomplete. An optional run
+reports the skip once per test binary.
 
 ```rust
 use std::sync::Arc;
@@ -123,9 +130,10 @@ The port had inherited the constant without inheriting a reason (**F-09**).
 | **`VARCHAR2` vs `CLOB`** | `VARCHAR2` maxes at 4000 bytes; longer values are `CLOB`, indexed and compared through the `U1`–`U10` bounded/digest adjunct pair — a plain `CLOB` cannot be indexed or `=`-compared at all. |
 | Namespaces | Three Oracle **users**, one per version — and they MUST be **uppercase and unquoted**. Oracle folds an unquoted `CREATE USER` to uppercase for session identity regardless of how the map's schema is spelled; a lowercase schema fails `ORA-01031` against every statement (`M14.5`). |
 | `Bool` | `NUMBER(1)` + `CHECK`, binding as `i64` 0/1 — including in search predicates, which MUST NOT bind the string `"true"`/`"false"` (`ORA-01722`, `M14.34`). |
-| `Timestamptz` / `Date` | `TIMESTAMP(6)` / `DATE`, bound through a typed `chrono` value — a plain string relies on session NLS settings and fails `ORA-01843` (`M14.34`). |
-| Idempotence | A PL/SQL block swallowing ORA-00955, which makes every statement a block. |
-| Erasure flag | `SYS_CONTEXT` with an **application context** — a heavier dependency than any other port's, needing its own database object and trusted package. |
+| `Timestamptz` / `Date` | `TIMESTAMP(6)` / `DATE` with typed Oracle binds to avoid implicit conversions under session NLS settings (`M14.34`). |
+| `ords` | `RAW(255)` holds the shared ordinal path (`M14.13`). |
+| Idempotence | `init` checks the stored checksum and search readiness. A completed, ready installation with the same checksum needs no DDL (`G2.5`). |
+| Erasure flag | The store sets and clears `CLIENT_INFO` around the history delete. Monitoring tools can also write this session field (`M14.29`). |
 | A driver | The `oracle` crate (ODPI-C/OCI), synchronous, wrapped in `spawn_blocking`. Runs on arm64: `gvenzl/oracle-free:23-slim-faststart` boots in ~13 seconds. |
 
 **Still open:**
@@ -133,22 +141,15 @@ The port had inherited the constant without inheriting a reason (**F-09**).
 | Question | Why it is not mechanical |
 | --- | --- |
 | `TextC` | Collation and `NLS_SORT`; note `CHAR` is blank-padded (`M14.10`). |
-| `ords` | `VARCHAR2` or `RAW`. Watch Oracle's `''`-is-`NULL` rule against a `NOT NULL` key column. |
-| Install atomicity at scale | `G2.5` — the live install so far has been a single hand-run script, not tested for partial failure (`M14.18`). |
+| Install atomicity at scale | Oracle commits DDL implicitly. Upgrades support resumption after partial failure (`M14.18`, `M14.35`). |
 | Transport security | Oracle Net encryption and/or TLS; undecided (`O10.7`, `M14.22`). |
 
-## What does not need porting
+## Live verification and limits
 
-Worth stating, because it is most of the system and it is already correct here:
-the relational map, shredding, reconstruction, the accent fold, canonical JSON,
-and the entire generator are **byte-identical across all six ports** and operate
-on Rust types without ever emitting SQL. A CI gate checks that they have not
-diverged.
-
-`ddl.rs` and the store are both now written and live-verified. What remains
-is narrower: racing-writer verification, redaction, and transport
-security — see "Still open" above. (Upgrade/backfill left this list
-2026-08-09.)
+The store tests check snapshot reads, racing updates, log and error redaction,
+upgrades and backfill. For two unguarded first creates of the same id, one
+can fail on the primary key because there is no history row to lock
+(`M14.42`). Concurrency conformance (`T11.6`) remains partial.
 
 ## Documentation
 
@@ -159,8 +160,7 @@ security — see "Still open" above. (Upgrade/backfill left this list
   port actually satisfies.
 - [`../doc/tutorial-06-porting.md`](../doc/tutorial-06-porting.md) — the porting
   guide, written partly from this port's mistakes.
-- **[The book](book/src/SUMMARY.md)** — inherited from the PostgreSQL original
-  and **not rewritten for this engine**; read it with that in mind.
+- [The Oracle book](book/src/SUMMARY.md) covers storage, search and operations.
 - [`plan.md`](plan.md) · [`tasks.md`](tasks.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## License
