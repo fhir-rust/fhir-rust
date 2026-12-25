@@ -22,6 +22,13 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-25 — ports 0.7.7, fhir-axum 0.6.1
+
+- More tests in all six ports and the server (**F-212**). They found no fault. Among them:
+  an `upgrade` that moves data does not drop a column that is not empty (`O10.4c`).
+- **Changed:** `fhir-mssql` makes two fewer round trips for a fetch or a search.
+- No `upgrade` is needed.
+
 ## 2026-12-25 — ports 0.7.6, fhir-axum 0.6.0, fhir 5.1.1
 
 - **Added:** `fhir-axum` serves from MySQL, MariaDB, SQL Server and Oracle too

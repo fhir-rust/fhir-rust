@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.7 — 2026-12-25
+
+- **Changed:** when stored rows do not fit the map, the error says how many rows were
+  used and how many are stored.
+- More tests, among them of a column that does not stay empty during an `upgrade` that
+  moves its data: it is not dropped (**F-212**).
+- No `upgrade` is needed.
+
 ## 0.7.6 — 2026-12-25
 
 - **Fixed:** `history_page` over all types reads them at one moment (`R4.5`, **F-228**). A

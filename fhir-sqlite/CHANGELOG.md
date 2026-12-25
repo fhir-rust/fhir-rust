@@ -12,6 +12,13 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.7 — 2026-12-25
+
+- **Changed:** when stored rows do not fit the map, the error says how many rows were
+  used and how many are stored.
+- More tests, among them of data moved out of a resource's own row and back (**F-212**).
+- No `upgrade` is needed.
+
 ## 0.7.6 — 2026-12-25
 
 - **Fixed:** `conditional_create` refuses a resource of another type than the criteria are

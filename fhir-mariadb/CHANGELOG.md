@@ -12,6 +12,15 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.7 — 2026-12-25
+
+- **Changed:** when stored rows do not fit the map, the error says how many rows were
+  used and how many are stored.
+- More tests, among them of a write that waits too long for another of the same
+  resource, and of a column that does not stay empty during an `upgrade` that moves its
+  data: it is not dropped (**F-212**).
+- No `upgrade` is needed.
+
 ## 0.7.6 — 2026-12-25
 
 - **Added:** `get_all` reads many resources from one moment, in the order asked for,

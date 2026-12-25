@@ -25,6 +25,15 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.7 — 2026-12-25
+
+- **Changed:** when stored rows do not fit the map, the error says how many rows were
+  used and how many are stored.
+- More tests, among them of two sessions that create the same id at once, and of a column
+  that does not stay empty during an `upgrade` that moves its data: it is not dropped
+  (**F-212**).
+- No `upgrade` is needed.
+
 ## 0.7.6 — 2026-12-25
 
 - **Added:** `get_all` reads many resources from one moment, in the order asked for,

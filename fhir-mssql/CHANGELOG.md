@@ -24,6 +24,16 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.7 — 2026-12-25
+
+- **Changed:** a fetch, a search and the audit checks begin and end their snapshot in two
+  statements rather than four, which saves two round trips each.
+- **Changed:** when stored rows do not fit the map, the error says how many rows were
+  used and how many are stored.
+- More tests, among them of ids that end in a space, and of a column that does not stay
+  empty during an `upgrade` that moves its data: it is not dropped (**F-212**).
+- No `upgrade` is needed.
+
 ## 0.7.6 — 2026-12-25
 
 - **Added:** `get_all` reads many resources from one moment, in the order asked for,

@@ -9,6 +9,12 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.6.1 — 2026-12-25
+
+- More tests: exports that cannot be written or read, a database that does not answer at
+  the start (its password is not shown), and all five database servers (**F-212**). No
+  change in behaviour.
+
 ## 0.6.0 — 2026-12-25
 
 - **Added:** `FHIR_AXUM_BACKEND` can be `mysql`, `mariadb`, `mssql` or `oracle`
