@@ -200,6 +200,48 @@ async fn a_status_tells_deleted_from_unknown() {
     store.drop_schema().await.expect("drop");
 }
 
+/// Another session has written the id and not yet committed, so there is no row
+/// to find or lock, and the insert waits on the primary key. The loser is told
+/// which version won, not that the database failed (`M14.42`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_create_that_loses_on_the_primary_key_is_a_version_conflict() {
+    let Some(store) = fresh().await else { return };
+    let setting = |name: &str| std::env::var(name).expect("set, or fresh() returned nothing");
+    let user = setting("FHIR_ORACLE_TEST_USER");
+    let password = setting("FHIR_ORACLE_TEST_PASSWORD");
+    let connect = common::dsn().expect("dsn");
+    let other = oracle::Connection::connect(user, password, connect).expect("second session");
+    other
+        .execute(
+            "INSERT INTO \"R5\".\"patient\" (\"id\", \"version_id\", \"last_updated\") \
+             VALUES ('raced', 1, SYSTIMESTAMP)",
+            &[],
+        )
+        .expect("insert");
+
+    let racing = store.clone();
+    let write = tokio::spawn(async move {
+        let ops = [put(patient("raced", 2), Some(0))];
+        racing.transact_audited(&ops, &Audit::cli()).await
+    });
+    // Until the other session ends, the write can neither succeed nor fail.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(!write.is_finished());
+    other.commit().expect("commit");
+    let lost = write.await.expect("join");
+    assert!(
+        matches!(
+            lost,
+            Err(StoreError::Conflict {
+                expected: 0,
+                found: 1
+            })
+        ),
+        "{lost:?}"
+    );
+    store.drop_schema().await.expect("drop");
+}
+
 /// A stored time as a client would write it in `_since`.
 fn instant(stored: &str) -> String {
     format!("{}Z", stored.replace(' ', "T"))
