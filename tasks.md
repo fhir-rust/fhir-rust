@@ -252,11 +252,10 @@ served the updated audit register.
       ([F-209](spec/databases/audit.md#f-209), Medium). Remove only the
       `#[cfg(test)]` items and scan the rest. *Test:* a self-test with a
       violation after a test module.
-- [ ] **Every workspace is below 99% line coverage, and nothing enforces the
-      threshold** ([F-212](spec/databases/audit.md#f-212), Low). Run coverage
-      in CI, starting with `fhir-store`, and raise the threshold as the gaps
-      close. The missing tests named in this audit matter more than the
-      percentage. *Test:* the hosted job fails when coverage drops.
+- [ ] **`fhir-mssql`, `fhir-oracle` and `fhir-axum` are below 99% line coverage**
+      ([F-212](spec/databases/audit.md#f-212), Low). The other six reached it by
+      2026-12-25, and `bin/test-coverage` holds each to its floor. The
+      missing tests named in this audit matter more than the percentage. *Test:* the hosted job fails when coverage drops.
 - [x] **Smaller defects** ([F-211](spec/databases/audit.md#f-211), Low). Fix
       each in place. *Test:* a search test for the last day, and a refusal
       test for a non-canonical `integer64`.

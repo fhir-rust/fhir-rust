@@ -83,19 +83,19 @@ last whole percent it reached. The target is 99 % (**F-212**).
 | --- | --- | --- | --- |
 | `fhir` | 99.29 % | 99.44 % | none |
 | `fhir-store` | 99.72 % | 99.90 % | none |
-| `fhir-axum` | 97.88 % | 98.34 % | all six |
+| `fhir-axum` | 97.97 % | 98.42 % | all six |
 | `fhir-sqlite` | 98.52 % | 99.15 % | SQLite |
 | `fhir-postgresql` | 98.67 % | 99.06 % | PostgreSQL 19 |
-| `fhir-mysql` | 98.34 % | 98.91 % | MySQL 8.4 |
-| `fhir-mariadb` | 98.44 % | 98.93 % | MariaDB 11.4 |
-| `fhir-mssql` | 97.91 % | 98.33 % | Azure SQL Edge |
-| `fhir-oracle` | 98.05 % | 98.46 % | Oracle Free 23 |
+| `fhir-mysql` | 98.46 % | 99.03 % | MySQL 8.4 |
+| `fhir-mariadb` | 98.55 % | 99.04 % | MariaDB 11.4 |
+| `fhir-mssql` | 97.96 % | 98.38 % | Azure SQL Edge |
+| `fhir-oracle` | 98.07 % | 98.48 % | Oracle Free 23 |
 
 The target and the floors use "Lines any test runs", since 2026-12-25. "Lines" is the
 summary figure of the tool. A crate is built twice,
 with and without its unit tests, and the summary misses a line that only one of the two
 builds runs. The next column counts a line once any test has run it, from the same run's
-`cobertura.xml`. The `fhir-oracle` run came before the fix of **F-235**.
+`cobertura.xml`.
 
 What is not covered is described under
 [F-212](spec/databases/audit.md#f-212).
