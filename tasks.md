@@ -53,6 +53,15 @@ and hosted on the release commit. The model's own hosted run was still going; no
 its code changed. §3: `cargo deny` ok in nine workspaces, `cargo audit` no errors. §4:
 changelogs and register current; no open High finding. 6 signed tags on the three hosts.
 
+**Release decision, 2026-12-25, second** (Claude, same delegation and request): the six
+ports 0.7.4, 18 crates, from `8718744`. `agents/release.md` §§1–4 pass there. §1: 18
+published versions matched, 0 mismatched; `regen-assets --check` current in all six
+ports; doc examples 33 of 33; tutorials run; `cargo package --list` in a clean
+worktree. §2: full live suites of the four changed ports here, and of all six hosted; every
+hosted workflow green on the release commit. §3: `cargo deny` ok in nine workspaces,
+`cargo audit` no errors. §4: changelogs, matrix and register current; no open High
+finding. 6 signed tags on the three hosts.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
