@@ -7,7 +7,7 @@
 > For HTTP use the separate
 > [`fhir-axum` service](https://github.com/fhir-rust/fhir-rust/tree/main/fhir-axum).
 > Its Oracle backend takes a connect string and a password for each
-> mounted FHIR version.
+> mounted FHIR® version.
 
 `fhir-oracle` stores [FHIR®](https://hl7.org/fhir/) resources in Oracle
 Database 12.2 or later as relational tables with typed columns, child
