@@ -1253,11 +1253,11 @@ mod paging_tests {
         let map = fhir_oracle_map::model::RelMap::bundled("r5").expect("bundled map");
         let rm = &map.resources["Patient"];
         for (count, offset) in [(-1, 0), (0, -1), (i64::MIN, 0)] {
-            match build_search_sql(&map, rm, &[], count, offset, &[], None) {
-                Err(StoreError::Unsupported(_)) => {}
-                Err(other) => panic!("refused, but as {other:?}"),
-                Ok(_) => panic!("count {count}, offset {offset} was compiled"),
-            }
+            let built = build_search_sql(&map, rm, &[], count, offset, &[], None);
+            assert!(
+                matches!(built, Err(StoreError::Unsupported(_))),
+                "{count} {offset}"
+            );
         }
         build_search_sql(&map, rm, &[], 0, 0, &[], None).expect("zero is a valid page");
         build_search_sql(&map, rm, &[], 10, 20, &[], None).expect("a positive page");

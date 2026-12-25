@@ -337,23 +337,18 @@ fn check_ords_bound(
     let Some(bound) = max_bytes else {
         return Ok(());
     };
-    match ords_byte_len(ords) {
-        Some(bytes) if bytes <= bound => Ok(()),
-        Some(bytes) => Err(ShredError::at(
-            path,
-            format!(
-                "ordinal path for {resource} is {bytes} bytes, over this schema's \
-                 {bound}-byte column capacity (M3.4a)"
-            ),
-        )),
-        None => Err(ShredError::at(
-            path,
-            format!(
-                "ordinal path for {resource} exceeds this schema's \
-                 {bound}-byte column capacity (M3.4a)"
-            ),
-        )),
+    // A length too big to count is over any bound.
+    let bytes = ords_byte_len(ords).unwrap_or(usize::MAX);
+    if bytes <= bound {
+        return Ok(());
     }
+    Err(ShredError::at(
+        path,
+        format!(
+            "ordinal path for {resource} is {bytes} bytes, over this schema's \
+             {bound}-byte column capacity (M3.4a)"
+        ),
+    ))
 }
 
 impl<'a> Sh<'a> {
@@ -1070,7 +1065,7 @@ mod tests {
             norm_cols: vec![],
             adjunct_cols: vec![],
         };
-        let mut req_choice = Elem {
+        let req_choice = Elem {
             json: "val".into(),
             path: String::new(),
             repeats: false,
@@ -1083,9 +1078,6 @@ mod tests {
                 prim_elem("valBoolean", "val_b", Prim::Bool, None),
             ]),
         };
-        if let ElemKind::Choice(vs) = &mut req_choice.kind {
-            vs[0].required = false;
-        }
         let rep_prim = Elem {
             json: "tags".into(),
             path: String::new(),

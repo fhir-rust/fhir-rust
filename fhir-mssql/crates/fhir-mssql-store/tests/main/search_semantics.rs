@@ -1039,6 +1039,22 @@ async fn an_id_ending_in_a_space_names_nothing() {
         Err(StoreError::Unsupported(_))
     ));
     assert_eq!(store.get("Patient", "p1 ").await.expect("get"), None);
+    // SQL Server compares "p1 " equal to "p1": neither may answer for the other.
+    let delete = fhir_mssql_store::TxOp::Delete {
+        rtype: "Patient".into(),
+        id: "p1 ".into(),
+    };
+    let done = store.transact(&[delete]).await.expect("transaction");
+    assert!(matches!(
+        done[..],
+        [fhir_mssql_store::TxOutcome::Delete(false)]
+    ));
+    for (id, want) in [
+        ("p1 ", fhir_mssql_store::ResourceStatus::Unknown),
+        ("p1", fhir_mssql_store::ResourceStatus::Active(1)),
+    ] {
+        assert_eq!(store.status("Patient", id).await.expect("status"), want);
+    }
     assert!(
         store
             .history("Patient", "p1 ")

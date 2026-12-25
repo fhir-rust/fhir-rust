@@ -4350,6 +4350,24 @@ mod utc_micros_tests {
 mod stored_column_tests {
     use super::*;
 
+    /// A code this port never writes is damage, not a guess at the state.
+    #[test]
+    fn a_state_is_read_only_from_a_known_history_code() {
+        use crate::ResourceStatus::{Active, Deleted};
+        for (op, want) in [
+            ('C', Active(3)),
+            ('U', Active(3)),
+            ('D', Deleted(3)),
+            ('X', Deleted(3)),
+        ] {
+            assert_eq!(status_after(op, 3).expect("known"), want, "{op}");
+        }
+        for op in ['?', 'c', 'P'] {
+            let err = status_after(op, 3).expect_err("unknown").to_string();
+            assert!(err.contains("bad history op"), "{err}");
+        }
+    }
+
     #[test]
     fn a_leaf_whose_kind_column_is_null_is_corrupt_not_empty() {
         assert!(leaf_from_cols("s", None, None, None).is_err());
