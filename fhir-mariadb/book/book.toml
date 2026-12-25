@@ -1,5 +1,5 @@
 [book]
-title = "fhir-mariadb — FHIR in PostgreSQL, relationally"
+title = "fhir-mariadb — FHIR® in MariaDB 11.4, relationally"
 authors = ["Joel Parker Henderson"]
 language = "en"
 src = "src"
