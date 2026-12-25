@@ -11,6 +11,11 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.4.2 — 2026-12-25
+
+- One more test, of the values a date search binds at the end of the year 9999
+  (**F-212**). No change in behaviour.
+
 ## 0.4.1 — 2026-12-24
 
 - **Documentation:** the README names the current version (**F-223**).

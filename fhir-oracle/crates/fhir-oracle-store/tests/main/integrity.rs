@@ -206,8 +206,8 @@ async fn an_unknown_account_cannot_connect() {
     // A user that does not exist, so no real account accrues failed logins.
     let result = OracleStore::connect(
         "NO_SUCH_FHIR_USER",
-        &password,
-        &connect_string,
+        password,
+        connect_string,
         std::sync::Arc::new(sampled(&["Patient"])),
     )
     .await;

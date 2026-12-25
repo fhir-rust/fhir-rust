@@ -2,28 +2,11 @@
 //! collation or a driver could change, dates at the edges of a date column,
 //! and decimals as written.
 
-use std::sync::Arc;
-
-use fhir_oracle_map::model::RelMap;
 use fhir_oracle_store::{Audit, oracle::OracleStore as Store};
 use serde_json::{Value, json};
 
-use crate::common;
-
 async fn store() -> Option<Store> {
-    let connect = common::dsn()?.to_string();
-    let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-    let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-    let mut map = RelMap::bundled("r5").expect("map");
-    map.resources
-        .retain(|k, _| matches!(k.as_str(), "Patient" | "Observation"));
-    map.schema = "R5".to_string();
-    let store = Store::connect(&user, &password, &connect, Arc::new(map))
-        .await
-        .expect("connect");
-    store.drop_schema().await.ok();
-    store.init("awkward").await.expect("init");
-    Some(store)
+    crate::live::installed(&["Patient", "Observation"]).await
 }
 
 async fn get(store: &Store, rtype: &str, id: &str) -> Option<Value> {

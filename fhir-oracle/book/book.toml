@@ -1,5 +1,5 @@
 [book]
-title = "fhir-oracle — FHIR in PostgreSQL, relationally"
+title = "fhir-oracle — FHIR® in Oracle Database, relationally"
 authors = ["Joel Parker Henderson"]
 language = "en"
 src = "src"

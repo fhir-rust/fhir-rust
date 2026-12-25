@@ -1007,9 +1007,28 @@ mod tests {
             Some("(e IS NULL AND s IS NOT NULL)")
         );
         assert_eq!(period("sa").as_deref(), Some("1 = 0"));
-        // These never bind the range's end, so they are the caller's own.
+        // These compare with the start only, so they are the caller's own.
         for p in ["lt", "ge", "eb"] {
-            assert_eq!(endless_range_pred(p, "s", None, || panic!("bound")), None);
+            assert_eq!(point(p), None);
+            assert_eq!(period(p), None);
+        }
+    }
+
+    /// An unused bind shifts every later placeholder on the same query (P6.2e).
+    #[test]
+    fn an_endless_range_binds_only_the_values_in_its_sql() {
+        for end in [None, Some("e")] {
+            for prefix in ["eq", "ne", "lt", "ge", "eb", "le", "gt", "sa"] {
+                let mut values = Vec::new();
+                let sql = endless_range_pred(prefix, "s", end, || {
+                    values.push("9999-01-01");
+                    "s >= ?".into()
+                })
+                .unwrap_or_default();
+                let expected = usize::from(matches!(prefix, "eq" | "ne"));
+                assert_eq!(values.len(), expected, "{prefix} {end:?}");
+                assert_eq!(sql.matches('?').count(), values.len(), "{sql}");
+            }
         }
     }
 

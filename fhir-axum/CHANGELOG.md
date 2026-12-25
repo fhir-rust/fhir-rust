@@ -11,9 +11,12 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.6.1 — 2026-12-25
 
+- **Fixed:** clinical requests now receive `Retry-After: 2` on a `503` when the store
+  has yet to initialise or cannot record a disclosure. The server still
+  withholds the content on a failed disclosure by default (`SV2.4`, `SV3.12`,
+  **F-234**).
 - More tests: exports that cannot be written or read, a database that does not answer at
-  the start (its password is not shown), and all five database servers (**F-212**). No
-  change in behaviour.
+  the start (its password is not shown), and all five database servers (**F-212**).
 
 ## 0.6.0 — 2026-12-25
 

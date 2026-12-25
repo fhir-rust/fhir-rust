@@ -57,10 +57,10 @@ RFC 2119 keywords.
 >   `upgrade`/`backfill_norm` followed on 2026-08-09 (**F-15**'s last port,
 >   **F-47** step 1): `tests/upgrade.rs`, 9 more live tests, and three new
 >   requirements, `M14.35`–`M14.37` below. The live suite covers serializable snapshot
->   reads (`M14.19`). Racing writers (`H5.4`) and redaction remain
->   unverified.
-> - **There are no map tests** — `crates/fhir-oracle-map/tests/` does not exist.
->   The unit tests in `ddl.rs` are what exists.
+>   reads (`M14.19`), concurrent updates of existing ids (`H5.4`) and redaction.
+>   Two unguarded first creates can still race (`M14.42`).
+> - The map tests in `crates/fhir-oracle-map/tests/main/` include live schema
+>   installation (`oracle_ddl.rs`) and constraint checks (`oracle_constraints.rs`).
 >
 > Conformance level: **Store** (`C0.8`), not Reference — see the [conformance
 > matrix](../../spec/databases/conformance-matrix.md) for the row-by-row claim.
@@ -250,18 +250,12 @@ RFC 2119 keywords.
 
 ## Idempotence and triggers — to decide
 
-- **M14.15** Oracle has **no `IF NOT EXISTS`** on anything. Idempotence MUST be
-  a PL/SQL wrapper swallowing ORA-00955 (`name is already used`):
-
-  ```sql
-  BEGIN EXECUTE IMMEDIATE '…';
-  EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;
-  ```
-
-  which makes **every** DDL statement a PL/SQL block. That has a consequence
-  worth stating: `G2.5`'s "effectively atomic" install cannot lean on
-  statement-level idempotence the way the other ports do, and how it is achieved
-  here is undecided (`M14.18`).
+- **M14.15** The Oracle 12.2 floor rules out `IF NOT EXISTS`. Schema-wide
+  objects and the metadata table MUST use the PL/SQL wrapper in `M14.31`.
+  For a completed installation, `init` compares the installed checksum and
+  checks search readiness before returning without applying DDL. A different
+  checksum requires an upgrade. Atomicity of a partial installation at scale
+  remains open (`M14.18`).
 
 - **M14.16** Append-only triggers (`M3.17`) MUST raise
   `RAISE_APPLICATION_ERROR(-20001, …)` naming `M3.17`.
@@ -277,12 +271,10 @@ RFC 2119 keywords.
   `history_refuses_truncate_and_merge_even_for_the_owner`,
   `upgrade_adds_the_truncate_guard_and_drop_schema_removes_it`.
 
-- **M14.17** The erasure escape (`M3.18`) has **no session-variable
-  equivalent**. PostgreSQL uses `SET LOCAL`, SQL Server uses `SESSION_CONTEXT`,
-  MySQL uses a session variable; Oracle's analogue is `SYS_CONTEXT` with an
-  **application context**, which must be created up front as its own database
-  object with its own trusted package. That is a heavier dependency than any
-  other port's and MUST be specified, not improvised.
+- **M14.17** Oracle has no session variable for the erasure declaration
+  (`M3.18`). The store MUST follow `M14.29` to set and clear `CLIENT_INFO`, a field
+  shared with monitoring tools. It also records why the port ruled out an
+  application context.
 
 ## Store requirements
 
@@ -304,14 +296,13 @@ RFC 2119 keywords.
   machine Oracle's client can stop opening a pool after 3 seconds and report success;
   every later request then fails with `ORA-24416`. Such a pool is replaced, for at
   most 20 seconds, and then the connection fails. It MUST NOT be freed, because the
-  client may still use its memory (**F-233**).
+  client may still use its memory (**F-235**).
 - **M14.20** Write serialization for `version_id` and the chain append
   (`H5.4`). **Implemented, 2026-08-04: `SELECT … FOR UPDATE`** on the base
   row (and first on the newest history row, `M14.42`), held until commit/rollback, mirroring the pattern in `put`/`delete`
-  (`oracle.rs`). This is exercised by every live test in
-  `tests/oracle_store.rs` in the sense that each test's single-writer
-  sequence passes, and `guarded_writes.rs` races writers of one id (added
-  2026-12-25).
+  (`oracle.rs`). The live tests in `tests/main/oracle_store.rs` check consecutive
+  versions and the audit chain for racing updates. `guarded_writes.rs` checks
+  that only one writer succeeds for a given expected version.
 - **M14.21** Paging. `OFFSET … FETCH` exists from 12c, so it is available at the
   `M14.2` floor. Placeholders are `:1`, `:2`, …. Implemented in
   `oracle.rs::search_page`; cursor paging is exercised by
@@ -576,10 +567,9 @@ RFC 2119 keywords.
   the job failed on `error: no test target named mysql_ddl`, and no Oracle was
   involved anywhere (**F-06**).
 
-  Its live-database gate has now been **removed** rather than repointed. There
-  is nothing to point it at: no Oracle DDL, no driver, no store, and no map
-  tests. A pipeline that starts *some* database for a port that cannot talk to
-  one is theatre, and a removed gate is at least honestly absent.
+  The substitute gate was removed. The live job in
+  `.github/workflows/fhir-oracle-ci.yml` now runs the map and store suites
+  against Oracle Free with `FHIR_ORACLE_REQUIRE_DB=1`.
 
 - **M14.26** **`U10` record: which columns get adjuncts, and what the bound
   is.** Every column a `string` search parameter targets, and only those, via
@@ -696,9 +686,10 @@ RFC 2119 keywords.
      keyword` — Oracle does not reject a doubly-qualified identifier the way
      a syntax error would suggest; it reads as a malformed statement instead,
      which is a slower error to trace back to its cause.
-  2. `Timestamptz` and `Date` values MUST bind through a typed
-     (`chrono::NaiveDateTime`/`NaiveDate`) parameter, never a plain string
-     left to Oracle's implicit conversion. Implicit conversion reads the
+  2. `Timestamptz` and `Date` values MUST bind through typed parameters.
+     The Oracle store constructs `oracle::sql_type::Timestamp` from `jiff`
+     civil values. It MUST NOT pass plain strings for implicit conversion.
+     Implicit conversion reads the
      session's `NLS_TIMESTAMP_FORMAT`, not ISO 8601, and rejects an
      ISO 8601 string with `ORA-01843: An invalid month was specified` unless
      the session happens to be configured to expect it — which a generated

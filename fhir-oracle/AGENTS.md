@@ -32,9 +32,9 @@ resources, 9,636 statements — now installs on Oracle 26ai with 0 invalid
 objects and 0 unindexable search targets. `crates/fhir-oracle-store/src/`
 connected to a live `gvenzl/oracle-free:23-slim-faststart` for the first
 time 2026-08-04 (**F-68**, superseding **F-66**'s "compiles but never
-connected"): `tests/oracle_store.rs` runs `init`/`put`/`get`/`delete`/
+connected"): `tests/main/oracle_store.rs` runs `init`/`put`/`get`/`delete`/
 `history`/`vread`/`verify_audit`/`purge`/`log_access`/`search` against it —
-**7 of 7 tests pass, 0 ignored**. Getting there found and fixed five real
+all seven original tests passed. Getting there found and fixed five real
 defects — see **F-68** in full, or the short version: Oracle folds an
 unquoted username to uppercase for session identity, so the three version
 namespaces must be **uppercase** Oracle users (`M14.5`, the opposite
@@ -45,9 +45,11 @@ schema-qualification bug (`ORA-00926`), a timestamp-binding bug
 `M14.34`).
 
 Conformance level is **Store**. The reader/writer test in
-`tests/oracle_store.rs` verifies the serializable snapshot in `get` on
-Oracle 26ai Free (`M14.19`). Racing writers (`H5.4`) and redaction remain
-unverified. Live upgrade and backfill tests cover resumable DDL (`M14.35`),
+`tests/main/oracle_store.rs` verifies the serializable snapshot in `get` on
+Oracle 26ai Free (`M14.19`). Concurrent updates to an existing id (`H5.4`)
+and the redaction checks passed live on 2026-12-25. Two unguarded first
+creates can still race (`M14.42`, `T11.6`). Live upgrade and backfill tests cover
+resumable DDL (`M14.35`),
 chunked meta (`M14.36`), and ROWID-keyset backfill (`M14.37`), closing
 **F-15** on Oracle. Run the live suite with `--test-threads=1` since the
 store tests share the uppercase `R5` schema (`M14.5`). The eleven

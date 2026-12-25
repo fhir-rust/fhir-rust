@@ -26,7 +26,9 @@ use fhir_oracle_map::model::{RelMap, TargetKind};
 use fhir_oracle_store::oracle::OracleStore;
 use serde_json::json;
 
-use crate::live::connect;
+use crate::live::{connect, sampled};
+
+const INDEX_TEST: &str = "upgrade::an_upgrade_from_the_same_map_brings_the_indexes_up_to_date";
 
 /// A filtered upgrade run must enforce T11.12 even when no other test has
 /// initialized the connection settings. Each child starts with a fresh OnceLock.
@@ -34,11 +36,7 @@ use crate::live::connect;
 fn a_required_upgrade_run_fails_without_either_credential() {
     for missing in ["FHIR_ORACLE_TEST_USER", "FHIR_ORACLE_TEST_PASSWORD"] {
         let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
-            .args([
-                "--exact",
-                "upgrade::an_upgrade_from_the_same_map_brings_the_indexes_up_to_date",
-                "--nocapture",
-            ])
+            .args(["--exact", INDEX_TEST, "--nocapture"])
             .env("FHIR_ORACLE_REQUIRE_DB", "1")
             .env("FHIR_ORACLE_TEST_CONNECT", "127.0.0.1:1/FHIR")
             .env("FHIR_ORACLE_TEST_USER", "test")
@@ -55,17 +53,25 @@ fn a_required_upgrade_run_fails_without_either_credential() {
     }
 }
 
-/// Only the resource types a test needs, in the uppercase schema this engine
-/// requires (`M14.5`).
-fn sampled(want: &[&str]) -> Option<RelMap> {
-    let mut m = RelMap::bundled("r5").ok()?;
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert!(
-        !m.resources.is_empty(),
-        "none of {want:?} are in the r5 map"
-    );
-    m.schema = "R5".to_string();
-    Some(m)
+/// A successful optional run must still say that it skipped the database.
+/// Keep libtest's normal output capture enabled in the child (T11.12).
+#[test]
+fn an_optional_run_reports_one_visible_skip() {
+    let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            INDEX_TEST,
+            "root_extension::a_root_level_extension_round_trips_on_a_fresh_install",
+        ])
+        .env("FHIR_ORACLE_REQUIRE_DB", "0")
+        .env("FHIR_ORACLE_TEST_CONNECT", "127.0.0.1:1/FHIR")
+        .env_remove("FHIR_ORACLE_TEST_USER")
+        .env_remove("FHIR_ORACLE_TEST_PASSWORD")
+        .output()
+        .expect("run two live tests without credentials");
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{error}");
+    assert_eq!(error.matches("live tests SKIPPED").count(), 1, "{error}");
 }
 
 /// The map as it would have been before folding existed: `Patient`'s `_norm`
@@ -93,7 +99,7 @@ fn pre_folding(m: &RelMap) -> RelMap {
 /// An existing deployment: the reduced schema installed, with one patient in
 /// it whose name needs folding to be found.
 async fn seeded() -> Option<(RelMap, OracleStore)> {
-    let full = sampled(&["Patient", "Basic"])?;
+    let full = sampled(&["Patient", "Basic"]);
     let mut old = pre_folding(&full);
     // `Basic` absent from the old map too, so the upgrade must create its
     // tables from nothing, not just add columns to them.
@@ -119,7 +125,6 @@ async fn seeded() -> Option<(RelMap, OracleStore)> {
 #[tokio::test]
 async fn upgrade_applies_the_additive_diff_and_keeps_existing_data() {
     let Some((_, store)) = seeded().await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     let report = store.upgrade("new-sum", false).await.expect("upgrade");
@@ -148,7 +153,6 @@ async fn upgrade_applies_the_additive_diff_and_keeps_existing_data() {
 #[tokio::test]
 async fn rows_written_before_the_folded_column_are_backfilled() {
     let Some((_, store)) = seeded().await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     let report = store.upgrade("new-sum", false).await.expect("upgrade");
@@ -177,7 +181,6 @@ async fn rows_written_before_the_folded_column_are_backfilled() {
 #[tokio::test]
 async fn a_second_upgrade_is_a_no_op() {
     let Some((_, store)) = seeded().await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.upgrade("new-sum", false).await.expect("first");
@@ -193,14 +196,9 @@ async fn a_second_upgrade_is_a_no_op() {
 /// gets this release's indexes and loses the ones they replace.
 #[tokio::test]
 async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
-    let Some(map) = sampled(&["Patient"]) else {
+    let Some(store) = crate::live::installed(&["Patient"]).await else {
         return;
     };
-    let Some(store) = connect(map).await else {
-        return;
-    };
-    store.drop_schema().await.expect("drop");
-    store.init("sum").await.expect("init");
     let indexes = || {
         crate::live::scalar(
             "SELECT LISTAGG(index_name || ':' || column_name, ',') \
@@ -243,7 +241,6 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
 #[tokio::test]
 async fn the_backfill_is_resumable() {
     let Some((_, store)) = seeded().await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     let first = store
@@ -262,12 +259,8 @@ async fn the_backfill_is_resumable() {
 /// Dropping tables and columns needs saying so explicitly.
 #[tokio::test]
 async fn destructive_changes_are_refused_without_the_flag() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -291,12 +284,8 @@ async fn destructive_changes_are_refused_without_the_flag() {
 /// than the flag being accepted and ignored.
 #[tokio::test]
 async fn destructive_changes_succeed_with_the_flag() {
-    let Some(full) = sampled(&["Patient", "Basic"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient", "Basic"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -326,12 +315,8 @@ async fn destructive_changes_succeed_with_the_flag() {
 /// A column whose type changed is a migration to design, not a diff to apply.
 #[tokio::test]
 async fn a_column_type_change_refuses() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -365,7 +350,6 @@ async fn a_column_type_change_refuses() {
 #[tokio::test]
 async fn an_install_without_a_stored_map_asset_says_so() {
     let Some((_, store)) = seeded().await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     // Simulate the older install: schema present, asset absent. `exec_raw` is
@@ -388,12 +372,8 @@ async fn an_install_without_a_stored_map_asset_says_so() {
 /// Upgrading something never installed is a different error again.
 #[tokio::test]
 async fn upgrading_an_uninstalled_schema_says_it_is_not_installed() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -421,12 +401,8 @@ fn pre_bound(m: &RelMap) -> RelMap {
 /// legacy schema refused outright (**F-85**, `ORA-01400`), now stores.
 #[tokio::test]
 async fn a_pre_u12a_install_gets_its_path_columns_converted() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(pre_bound(&full)).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -488,12 +464,8 @@ async fn a_pre_u12a_install_gets_its_path_columns_converted() {
 /// annex promises, exercised across a real partial failure.
 #[tokio::test]
 async fn stored_paths_past_the_bound_refuse_the_conversion() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(pre_bound(&full)).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -550,12 +522,8 @@ async fn stored_paths_past_the_bound_refuse_the_conversion() {
 /// manual migration, refused before any DDL runs.
 #[tokio::test]
 async fn narrowing_a_bounded_path_refuses() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_* to run");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -636,12 +604,8 @@ pub fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
 /// a relocation (`O10.4b`).
 #[tokio::test]
 async fn a_data_bearing_moved_column_refuses_despite_the_flag() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -677,12 +641,8 @@ async fn a_data_bearing_moved_column_refuses_despite_the_flag() {
 /// The same move over an empty source proceeds: that drop abandons nothing.
 #[tokio::test]
 async fn a_moved_column_with_no_data_proceeds() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -719,12 +679,8 @@ async fn a_moved_column_with_no_data_proceeds() {
 /// resource to match.
 #[tokio::test]
 async fn reshred_carries_data_across_a_moved_column() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -792,12 +748,8 @@ async fn reshred_carries_data_across_a_moved_column() {
 /// found by their owner, for the resource's own row.
 #[tokio::test]
 async fn reshred_carries_data_back_out_of_a_child_table() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(with_multiple_birth_moved(&full)).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -838,13 +790,9 @@ async fn reshred_carries_data_back_out_of_a_child_table() {
 /// The column is then not dropped, and once the cause is gone a rerun finishes.
 #[tokio::test]
 async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let moved = with_multiple_birth_moved(&full);
     let Some(store) = connect(full).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -891,12 +839,8 @@ async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
 /// the map already matches.
 #[tokio::test]
 async fn a_second_reshred_upgrade_carries_nothing() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -943,12 +887,8 @@ async fn a_second_reshred_upgrade_carries_nothing() {
 /// the earlier ones, changes it, holds the lock, then commits.
 #[tokio::test]
 async fn a_reshred_reads_a_resource_only_after_locking_it() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -1027,12 +967,8 @@ async fn a_reshred_reads_a_resource_only_after_locking_it() {
 /// O10.4e: only a resource holding data in a moved column is rewritten.
 #[tokio::test]
 async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -1074,12 +1010,8 @@ async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
 /// the relocated element (F-145).
 #[tokio::test]
 async fn a_write_during_a_reshred_is_not_undone() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");
@@ -1139,12 +1071,8 @@ async fn a_write_during_a_reshred_is_not_undone() {
 /// the upgrade rather than reading like a disappeared resource.
 #[tokio::test]
 async fn a_failed_reshred_lock_stops_the_upgrade() {
-    let Some(full) = sampled(&["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled(&["Patient"]);
     let Some(store) = connect(full.clone()).await else {
-        eprintln!("skipping: no oracle credentials");
         return;
     };
     store.drop_schema().await.expect("drop");

@@ -158,12 +158,7 @@ pub(crate) fn stamp_version(body: &mut serde_json::Value, version_id: i64, last_
 #[allow(clippy::result_large_err)]
 pub(crate) fn version_of(v: &str) -> Result<&'static store::AnyStore, AxumResponse> {
     let Some(versions) = store::versions() else {
-        return Err(outcome(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "fatal",
-            "transient",
-            "the store is not initialised",
-        ));
+        return Err(store_unavailable("fatal", "the store is not initialised"));
     };
     versions.get(v).ok_or_else(|| {
         outcome(
@@ -572,6 +567,22 @@ fn store_error(e: store::StoreFailure) -> AxumResponse {
 /// (`Retry-After`, seconds, SV2.4).
 const STORE_RETRY_AFTER_SECS: &str = "2";
 
+/// All clinical store refusals share the same retry delay, including a
+/// disclosure that could not be recorded (SV2.4, SV3.12).
+fn store_unavailable(severity: &str, diagnostics: &str) -> AxumResponse {
+    let mut res = outcome(
+        StatusCode::SERVICE_UNAVAILABLE,
+        severity,
+        "transient",
+        diagnostics,
+    );
+    res.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from_static(STORE_RETRY_AFTER_SECS),
+    );
+    res
+}
+
 /// A write refused because of what is stored. The `412` says that something is
 /// there, and for a version conflict which version, so it is recorded first
 /// like any other disclosure (SV3.12). Other failures pass straight through.
@@ -681,17 +692,7 @@ fn store_error_for(rtype: Option<&str>, e: store::StoreFailure) -> AxumResponse 
         // SV2.4: unreachable backing store is retryable (503), not a 500 fault.
         E::Unavailable(msg) => {
             tracing::error!(error = %msg, "store unavailable");
-            let mut res = outcome(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "fatal",
-                "transient",
-                "the store is temporarily unavailable",
-            );
-            res.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from_static(STORE_RETRY_AFTER_SECS),
-            );
-            res
+            store_unavailable("fatal", "the store is temporarily unavailable")
         }
         other => {
             tracing::error!(error = %other, "store failure");
@@ -823,10 +824,8 @@ pub(crate) async fn disclose(
     if let Err(e) = store.log_access(&rec).await {
         tracing::error!(error = %e, interaction, "failed to record a disclosure");
         if !disclosure_fails_open() {
-            return Err(self::outcome(
-                StatusCode::SERVICE_UNAVAILABLE,
+            return Err(store_unavailable(
                 "error",
-                "transient",
                 "the disclosure could not be recorded, so nothing is returned (PR12.5)",
             ));
         }
@@ -1570,22 +1569,18 @@ mod page_count_tests {
             invalid_issue_code("choice element also present as \"valueString\""),
             "invariant"
         );
-        assert_eq!(
-            store_error(store::StoreFailure::Unavailable("down".into())).status(),
-            StatusCode::SERVICE_UNAVAILABLE
-        );
+        let unavailable = store_error(store::StoreFailure::Unavailable("down".into()));
+        assert_eq!(unavailable.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(unavailable.headers()[header::RETRY_AFTER], "2");
         assert_eq!(
             store_error(store::StoreFailure::Other("boom".into())).status(),
             StatusCode::INTERNAL_SERVER_ERROR
         );
 
         // `version_of` before `store::init` returns 503.
-        if store::versions().is_none() {
-            assert_eq!(
-                version_of("r5").err().expect("503").status(),
-                StatusCode::SERVICE_UNAVAILABLE
-            );
-        }
+        let uninitialised = version_of("r5").err().expect("503");
+        assert_eq!(uninitialised.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(uninitialised.headers()[header::RETRY_AFTER], "2");
     }
 }
 

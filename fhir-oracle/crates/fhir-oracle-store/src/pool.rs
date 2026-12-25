@@ -59,10 +59,8 @@ pub fn connect_pool(
     let pool_err = |e: oracle::Error| crate::StoreError::Pool(e.to_string());
     drop(oracle::Connection::connect(username, password, connect_string).map_err(pool_err)?);
     let mut builder = PoolBuilder::new(username, password, connect_string);
-    // Small and fixed rather than tuned: this is unverified code with no
-    // engine to tune against, and a wrong guess here is a performance
-    // question, not a correctness one — unlike the query and DDL text, which
-    // is why those get the annex's full attention and this does not.
+    // Each mounted release has its own pool. Start with one session and let
+    // the driver open the others on demand.
     builder.min_connections(1).max_connections(10);
     // M14.19a: the driver's default, `NoWait`, fails a request the moment no
     // session is idle, so a burst larger than the pool errored.

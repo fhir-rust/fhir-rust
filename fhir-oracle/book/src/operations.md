@@ -17,31 +17,33 @@ Instant Client's session pooling, not a hand-rolled one). Every method on
 into ODPI-C, which calls into OCI, which blocks the OS thread on network
 I/O — so every method wraps its body in `tokio::task::spawn_blocking`.
 
-## Schema install
+## Installation and upgrades
 
-`store.init(checksum)` runs the generated DDL — 9,636 statements for the
-full R5 schema — and records the checksum it installed from;
-`installed_checksum()` reads it back. Re-running `init` with the same
-checksum is a no-op in the sense that the DDL itself is idempotent (every
-statement is a PL/SQL block swallowing `ORA-00955`, since Oracle has no
-`CREATE TABLE IF NOT EXISTS`), not in the sense that it diffs anything — see
-below.
-
-**There is no `init --upgrade` and no `backfill_norm`.** Both exist on
-other ports (PostgreSQL, SQLite, MySQL, MariaDB); this port has neither.
-Installing a new schema version currently means a fresh install, not a
+Use `store.init(checksum)` for a fresh schema. Read the installed checksum
+with `store.installed_checksum()`. Repeating `init` does not compute a
 migration.
 
-## Reads, writes, and the two open concurrency questions
+For an existing installation, connect with the new map and call
+`store.upgrade(checksum, false)`. The store compares the installed map
+asset with the new one. It refuses destructive changes with this setting
+and reports a missing map asset or column type change for manual review.
 
-`put`/`delete` take a row lock (`SELECT … FOR UPDATE` on the base row) before
-computing the next `version_id` and appending to history, which is Oracle's
-native equivalent of the `WITH (UPDLOCK, ROWLOCK)` hint SQL Server needs for
-the same guarantee (`H5.4`, `M14.20`). This is implemented and exercised by
-every test in `tests/oracle_store.rs`, but **no test races concurrent
-writers against it** — unlike `fhir-mssql`'s and `fhir-mysql`'s
-`concurrency.rs`, which do. Treat it as "present and plausible", not
-"contention-verified".
+Oracle commits each DDL statement implicitly. A failed upgrade can leave
+some changes applied. Correct the cause and rerun the upgrade to resume
+(`M14.35`). The upgrade also backfills folded search columns. The separate
+`store.backfill_norm()` operation resumes that work using pages ordered
+by ROWID (`M14.37`).
+
+## Concurrent reads and writes
+
+For an existing id, `put`, `delete` and `purge` lock the latest history row
+before the current row. The live store tests check that successful racing
+updates produce consecutive versions and a verifiable audit chain. Guarded
+writers racing on the same version have one winner.
+
+Two first creates have no history row to lock. One unguarded create can
+fail on the primary key. A guarded create reports the version conflict
+(`M14.42`).
 
 `get` uses one serializable transaction for the root and child table queries
 (`db:R4.5`). The live reader/writer test verified whole resource versions on
@@ -56,7 +58,8 @@ would otherwise refuse any `DELETE`/`UPDATE` on history is bypassed for the
 duration of the call via `DBMS_APPLICATION_INFO.SET_CLIENT_INFO` — Oracle's
 nearest equivalent to a session variable — set immediately before the
 delete and cleared immediately after, on the same connection, never assumed
-to reset itself between pool checkouts (`M14.29`).
+to reset itself between pool checkouts (`M14.29`). Monitoring tools can
+also write this shared field.
 
 ## Audit
 

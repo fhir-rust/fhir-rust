@@ -1207,14 +1207,19 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
 
         block(true);
 
-        let assert_503 = |label: &str, status: axum::http::StatusCode, text: &str| {
-            assert_eq!(status, 503, "{label}: {text}");
+        let assert_503 = |label: &str, res: &axum_test::TestResponse| {
+            let text = res.text();
+            assert_eq!(res.status_code(), 503, "{label}: {text}");
+            assert!(
+                res.maybe_header("retry-after").is_some_and(|v| v == "2"),
+                "{label}: expected the store retry delay (SV2.4)"
+            );
             assert!(
                 !text.contains("Unrecorded"),
                 "{label}: leaked content without disclosure log: {text}"
             );
             assert!(text.contains("PR12.5"), "{label}: missing PR12.5: {text}");
-            let oo = body_of(text);
+            let oo = body_of(&text);
             assert_eq!(oo["resourceType"], "OperationOutcome", "{label}: {text}");
             assert_eq!(oo["issue"][0]["code"], "transient", "{label}: {text}");
         };
@@ -1244,7 +1249,7 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
                 req = req.add_header(k, v);
             }
             let res = req.await;
-            assert_503(label, res.status_code(), &res.text());
+            assert_503(label, &res);
         }
 
         let cond_create = request
@@ -1254,11 +1259,7 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
             .text(r#"{"resourceType":"Patient","name":[{"family":"Other"}]}"#)
             .content_type(FHIR_JSON)
             .await;
-        assert_503(
-            "conditional-create existing",
-            cond_create.status_code(),
-            &cond_create.text(),
-        );
+        assert_503("conditional-create existing", &cond_create);
 
         // A `412` says that something is stored, so it is a disclosure too.
         let stale = "W/\"99\"";
@@ -1292,7 +1293,7 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
         ];
         for (label, req) in refused {
             let res = req.add_header("authorization", &auth).await;
-            assert_503(label, res.status_code(), &res.text());
+            assert_503(label, &res);
         }
 
         // Opt-out (`FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`) serves despite the
@@ -1315,11 +1316,7 @@ async fn a_read_whose_disclosure_cannot_be_recorded_is_refused() {
             .get("/r5/Patient/undisclosed-1")
             .add_header("authorization", &auth)
             .await;
-        assert_503(
-            "closed again",
-            closed_again.status_code(),
-            &closed_again.text(),
-        );
+        assert_503("closed again", &closed_again);
 
         block(false);
 

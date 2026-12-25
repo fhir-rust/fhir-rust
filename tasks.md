@@ -285,7 +285,7 @@ publication 36 published versions matched, 0 mismatched. 8 signed tags on the th
       within the runner's memory. Try a lower optimisation level.
 - [x] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60. Oracle's client can open a pool without a session
-      ([F-233](spec/databases/audit.md#f-233)); fixed 2026-12-25.
+      ([F-235](spec/databases/audit.md#f-235)); fixed 2026-12-25.
 
 ### Owner decisions
 

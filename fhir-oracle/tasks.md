@@ -31,36 +31,34 @@ not because this port did them.
 - [x] **Search-parameter compilation.** Shared, including the `U1`–`U13`
   adjunct channel this port needs because it cannot index its unbounded text
   type (`TEXT_ADJUNCTS = true`).
-- [x] **DDL emitter.** Oracle, and **executed**: the full R5 schema — 158 resources, 9,636 statements — installed on Oracle 26ai with 0 invalid objects and 0 unindexable search targets (**F-08**). Verified by hand at first; since **F-68** it is also what every `tests/oracle_store.rs::init_installs_tables_and_triggers` run installs live; and since **F-51** closed (2026-08-29) `crates/fhir-oracle-map/tests/oracle_ddl.rs` is a live *test* of a sampled install, on every push — the port's Schema-level claim (`C0.8`, `C0.9`) is no longer justified by a transcript alone.
+- [x] **DDL emitter.** The full R5 install on Oracle 26ai produced zero
+  invalid objects (**F-08**). Live tests cover a sampled install in
+  `crates/fhir-oracle-map/tests/main/oracle_ddl.rs` (**F-51**) and a
+  Patient and Observation schema in `tests/main/oracle_store.rs`.
 - [x] **A store.** `crates/fhir-oracle-store/src/` implements `connect`,
   `init`, `put`, `get`, `delete`, `history`, `vread`, `verify_audit`, `purge`,
   `log_access`, `search`/`search_full`/`search_page` — connected to a live
   `gvenzl/oracle-free:23-slim-faststart` for the first time 2026-08-04
-  (**F-68**). `tests/oracle_store.rs`: 7 of 7 tests pass, 0 ignored.
+  (**F-68**). The first seven tests passed.
 - [x] **A database driver.** The `oracle` crate (ODPI-C/OCI), synchronous,
   wrapped in `spawn_blocking`. Needs Oracle Instant Client on the host at
   connection time (not build time) — a direct, no-login download for macOS
   arm64; see `scripts/db.sh`'s header comment.
 - [x] **Write through the schema by this port**, live: `put`/`delete`
-  exercised in every `tests/oracle_store.rs` run against a real database, not
+  exercised in every `tests/main/oracle_store.rs` run against a real database, not
   by hand.
 
 - [x] **Snapshot reads** (db:R4.5, M14.19). Oracle 26ai Free 23.26.2.0.0
   passed the live post-install and reader/writer regression on 2026-11-19.
   Removing serializable isolation produced a torn read.
 
-## What does not exist
-
-Not "planned and unstarted" — **absent**.
-
-- [~] **A racing-writer test.** `H5.4` (serialized `version_id`) is implemented
-  via `SELECT … FOR UPDATE`; `racing_writers_get_distinct_versions_and_a_verifiable_chain`
-  was added in `tests/main/oracle_store.rs` (2026-12-08) and awaits live Oracle
-  26ai Free execution.
-- [~] **A redaction test**, or benchmarks: `tests/main/redaction.rs` was
-  added on 2026-12-08 (offline shred/search redaction passes unconditionally;
-  live driver-trace capture awaits live Oracle 26ai Free execution); `bench.rs`
-  remains unbuilt.
+- [x] **Concurrent updates** (`H5.4`). On 2026-12-25 the live Oracle Free run
+  verified consecutive versions and an intact audit chain for successful
+  writers in `tests/main/oracle_store.rs`. Guarded updates produced one
+  winner. The first-create limit in `M14.42` keeps `T11.6` partial.
+- [x] **Redaction** (`T11.7`). On 2026-12-25 all three cases in
+  `tests/main/redaction.rs` passed, including the live checks of captured
+  traces and rejected writes.
 - [x] **`path` to `VARCHAR2(path_bound CHAR)`** (`M14.38`, `U12a`) —
   *done 2026-08-10* (**F-47** steps 3 and 5). Fresh installs bounded by
   `create_table`; existing installs converted by `upgrade`
@@ -69,14 +67,14 @@ Not "planned and unstarted" — **absent**.
   narrowing refused). Doing it surfaced and fixed **F-85** — root-level
   extensions were uninsertable (`ORA-01400`); bounded `"path"` is now
   nullable, NULL = the empty path (`M14.39`). Live-verified: 84/84 serial
-  incl. `tests/root_extension.rs` and a real partial-failure rerun;
+  incl. `tests/main/root_extension.rs` and a real partial-failure rerun;
   mutation-checked. `U12` holds for `path` here; matrix flipped,
   **F-47 closed**.
 - [x] **`upgrade` / `backfill_norm`** — *done 2026-08-09* (**F-15**'s last
   port, **F-47** step 1). Diffs the stored map asset, applies resumable DDL
   (`M14.35`), chunks the meta asset past `ORA-01461` (`M14.36`), backfills
   by ROWID keyset because a `CLOB` source cannot be value-compared
-  (`M14.37`). Live-verified: `tests/upgrade.rs`, 9 tests, mutation-checked
+  (`M14.37`). Verified live in `tests/main/upgrade.rs` and mutation-checked
   (skipping the backfill fails the seeded-patient search).
 - [ ] **A transport-security decision** (`O10.7`, `M14.22`) — the live tests
   connect over a plain local port with no encryption configured either way.
@@ -85,23 +83,13 @@ Not "planned and unstarted" — **absent**.
   `FHIR_ORACLE_REQUIRE_DB=1` (green on hosted CI at `e924fff`, `O10.12`), and
   `scripts/db.sh` provides the local gate.
 
-## Not decided, not merely undone
+## Remaining work
 
-The REST server and CLI milestones in the old file were `[x]`. They are removed
-rather than unticked, because unticking would assert they are *planned for this
-port*, and that has never been decided — `C0.17`/`C0.18` say no port has such a
-crate, while §10 and §12 still specify a service (**F-05**). Whether these
-libraries grow a server is the owner's call and is tracked in **F-27**, not
-here.
+- Verify recovery from a partial installation at full scale (`M14.18`).
+- Add store benchmarks.
 
-## Next, in order
-
-1. A concurrency test racing writers against `put`/`delete` to verify `H5.4`
-   under contention, not just in sequence.
-2. `redaction.rs`.
-3. The transport-security decision (`O10.7`, `M14.22`).
-   (`upgrade`/`backfill_norm` was this list's item 4 until 2026-08-09 —
-   done, see above.)
+The [HTTP service](../fhir-axum/README.md) mounts the Oracle store. The
+port remains a library (`C0.17`, `C0.18`).
 
 The [conformance matrix](../spec/databases/conformance-matrix.md) is the status
 document to trust. This file is a plan; it is not evidence (`C0.9`).

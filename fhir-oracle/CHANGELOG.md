@@ -27,8 +27,11 @@
 
 ## 0.7.7 — 2026-12-25
 
+- **Fixed:** a timeout opening a pooled session (`ORA-24459`) now returns
+  `StoreError::Pool`, just like a timeout waiting for an idle one (`ORA-24457`).
+  The store keeps the 20-second wait limit and does not replay writes (**F-233**).
 - **Fixed:** on a busy machine `connect` could return a store that failed every request
-  with `ORA-24416` (`M14.19b`, **F-233**). It now opens the session pool again, for at
+  with `ORA-24416` (`M14.19b`, **F-235**). It now opens the session pool again, for at
   most 20 seconds, and then fails.
 - **Changed:** when stored rows do not fit the map, the error says how many rows were
   used and how many are stored.

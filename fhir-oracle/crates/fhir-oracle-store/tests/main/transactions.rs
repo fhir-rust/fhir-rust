@@ -3,36 +3,18 @@
 
 use std::sync::Arc;
 
-use fhir_oracle_map::model::RelMap;
 use fhir_oracle_store::{
     Audit, HistEntry, ResourceStatus, StoreError, TxOp, TxOutcome, oracle::OracleStore as Store,
 };
 use serde_json::{Value, json};
 
-use crate::common;
+use crate::live::{creds, installed};
 
 const RACERS: i64 = 6;
 const ROUNDS: i64 = 12;
 
-fn map() -> RelMap {
-    let mut map = RelMap::bundled("r5").expect("map");
-    map.resources
-        .retain(|k, _| k == "Patient" || k == "Organization");
-    map.schema = "R5".to_string();
-    map
-}
-
 async fn fresh() -> Option<Arc<Store>> {
-    let connect = common::dsn()?.to_string();
-    let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-    let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-    let map = map();
-    let store = Store::connect(&user, &password, &connect, Arc::new(map))
-        .await
-        .expect("connect");
-    store.drop_schema().await.ok();
-    store.init("transact").await.expect("init");
-    Some(Arc::new(store))
+    installed(&["Patient", "Organization"]).await.map(Arc::new)
 }
 
 fn patient(id: &str, n: i64) -> Value {
@@ -206,10 +188,7 @@ async fn a_status_tells_deleted_from_unknown() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_create_that_loses_on_the_primary_key_is_a_version_conflict() {
     let Some(store) = fresh().await else { return };
-    let setting = |name: &str| std::env::var(name).expect("set, or fresh() returned nothing");
-    let user = setting("FHIR_ORACLE_TEST_USER");
-    let password = setting("FHIR_ORACLE_TEST_PASSWORD");
-    let connect = common::dsn().expect("dsn");
+    let (user, password, connect) = creds().expect("set, or fresh() returned nothing");
     let other = oracle::Connection::connect(user, password, connect).expect("second session");
     other
         .execute(

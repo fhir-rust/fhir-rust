@@ -3,32 +3,15 @@
 
 use std::sync::Arc;
 
-use fhir_oracle_map::model::RelMap;
 use fhir_oracle_store::{Audit, StoreError, oracle::OracleStore as Store};
 use serde_json::{Value, json};
 
-use crate::common;
+use crate::live::installed;
 
 const WRITERS: i64 = 6;
 
-fn map() -> RelMap {
-    let mut map = RelMap::bundled("r5").expect("map");
-    map.resources.retain(|k, _| k == "Patient");
-    map.schema = "R5".to_string();
-    map
-}
-
 async fn fresh() -> Option<Arc<Store>> {
-    let connect = common::dsn()?.to_string();
-    let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-    let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-    let map = map();
-    let store = Store::connect(&user, &password, &connect, Arc::new(map))
-        .await
-        .expect("connect");
-    store.drop_schema().await.ok();
-    store.init("guarded").await.expect("init");
-    Some(Arc::new(store))
+    installed(&["Patient"]).await.map(Arc::new)
 }
 
 fn patient(id: &str, n: i64) -> Value {

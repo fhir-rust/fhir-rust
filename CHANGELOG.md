@@ -22,12 +22,13 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
-## 2026-12-25 — ports 0.7.7, fhir-axum 0.6.1
+## 2026-12-25 — ports 0.7.7, fhir-axum 0.6.1, fhir-store 0.4.2
 
 - **Fixed:** on a busy machine `fhir-oracle` could open a store that failed every request
-  (**F-233**).
-- More tests in all six ports and the server (**F-212**). They found no other fault. Among them:
-  an `upgrade` that moves data does not drop a column that is not empty (`O10.4c`).
+  (**F-235**), and reported a timeout opening a session as a lasting fault (**F-233**).
+- **Fixed:** two `503` answers of `fhir-axum` did not say when to try again (**F-234**).
+- More tests in all six ports, `fhir-store` and the server (**F-212**). Among them: an
+  `upgrade` that moves data does not drop a column that is not empty (`O10.4c`).
 - **Changed:** `fhir-mssql` makes two fewer round trips for a fetch or a search.
 - No `upgrade` is needed.
 

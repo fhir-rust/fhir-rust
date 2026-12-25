@@ -95,7 +95,7 @@ last whole percent it reached. The target is 99 % (**F-212**).
 "Lines" is the summary figure of the tool, which the floors use. A crate is built twice,
 with and without its unit tests, and the summary misses a line that only one of the two
 builds runs. The next column counts a line once any test has run it, from the same
-run's `cobertura.xml`. The `fhir-oracle` run came before the fix of **F-233**.
+run's `cobertura.xml`. The `fhir-oracle` run came before the fix of **F-235**.
 
 What is not covered is described under
 [F-212](spec/databases/audit.md#f-212).

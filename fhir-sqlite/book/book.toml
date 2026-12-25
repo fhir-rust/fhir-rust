@@ -1,5 +1,5 @@
 [book]
-title = "fhir-sqlite — FHIR in PostgreSQL, relationally"
+title = "fhir-sqlite — FHIR® in SQLite, relationally"
 authors = ["Joel Parker Henderson"]
 language = "en"
 src = "src"

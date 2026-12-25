@@ -1,5 +1,5 @@
 [book]
-title = "fhir-mssql — FHIR in PostgreSQL, relationally"
+title = "fhir-mssql — FHIR® in SQL Server, relationally"
 authors = ["Joel Parker Henderson"]
 language = "en"
 src = "src"

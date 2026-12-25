@@ -27,7 +27,7 @@ Contributor guidance: [`../../AGENTS.md`](../../AGENTS.md).
 >
 > **Every `M14.x` id from the old file is withdrawn, not reused** (`C0.5`).
 
-> ## The store now runs live, with a confirmed gap
+> ## Live verification and limits
 >
 > **The DDL emitter was MySQL, is now Oracle, and has been executed** (**F-08**,
 > closed 2026-08-03). The full R5 schema — 9,636 statements — installs on 26ai
@@ -38,25 +38,23 @@ Contributor guidance: [`../../AGENTS.md`](../../AGENTS.md).
 > superseding **F-66**'s "compiles but never connected"). Oracle Instant
 > Client for macOS arm64 is a direct, no-login download; installed, `crates/
 > fhir-oracle-store` connected to a live `gvenzl/oracle-free:23-slim-faststart`
-> and `tests/oracle_store.rs` runs `init`/`put`/`get`/`delete`/`history`/
-> `vread`/`verify_audit`/`purge`/`log_access`/`search` against it — **7 of 7
-> tests pass, 0 ignored.** Doing so found and fixed five real defects (see
+> and ran seven initial store tests (**F-68**). That run found five defects (see
 > `14-oracle-dialect.md` `M14.5`, `M14.19`, `M14.34`, and `audit.md` **F-68**
 > for the full account): Oracle's username case-folding requiring an uppercase
-> schema, `R4.5`'s presumed mechanism failing outright, a double
+> schema, `db:R4.5`'s presumed mechanism failing outright, a double
 > schema-qualification bug, a timestamp-binding bug, and a boolean bound as
 > text in token search.
 >
 > `get` uses a serializable snapshot verified on Oracle 26ai Free
-> (`M14.19`). Racing writers (`H5.4`) and redaction remain unverified.
-> (`upgrade`/`backfill_norm` left this list 2026-08-09 — `tests/upgrade.rs`,
-> 9 live tests, `M14.35`–`M14.37`, closing **F-15**'s last port.)
-> Conformance level is **Store**, not Reference — see the
+> (`M14.19`). The live suite also covers racing updates to existing ids,
+> redaction, upgrade and backfill (`M14.35`–`M14.37`). The first-create
+> limitation in `M14.42` keeps `T11.6` partial. The port is at **Store** level.
+> See the
 > [conformance matrix](../../spec/databases/conformance-matrix.md).
 
 ## What is decided, and what is not
 
-The annex answers one item and opens the rest deliberately.
+The [dialect annex](14-oracle-dialect.md) records the decisions and remaining questions.
 
 | `X15.6` item | State |
 | --- | --- |
@@ -66,14 +64,14 @@ The annex answers one item and opens the rest deliberately.
 | `Numeric` (`M3.6a`) | Decided: a character type. `NUMBER` normalizes `1.50` to `1.5` (`M14.7`) |
 | **`Text` / `CLOB`** | **Decided** (`M14.9`) — see below |
 | `TextC` (`M3.6b`) | Open — collation and `NLS_SORT`; note `CHAR` is blank-padded (`M14.10`) |
-| `Timestamptz` / `Date` | `TIMESTAMP(6)`/`DATE` (`M14.11`); binding MUST use a typed `chrono` value, not a plain string left to implicit conversion (`M14.34`) |
+| `Timestamptz` / `Date` | `TIMESTAMP(6)` and `DATE` with typed Oracle binds (`M14.11`, `M14.34`) |
 | `Jsonb` (`M3.6c`) | Decided: `CLOB`, never the `JSON` type (`M14.12`) |
-| `ords` (`M3.4a`) | Open between `VARCHAR2` and `RAW`; watch Oracle's `''`-is-`NULL` rule (`M14.13`–`M14.14`) |
-| Idempotence (`G2.5`) | Decided in shape: a PL/SQL block swallowing ORA-00955, which makes every statement a block (`M14.15`) |
+| `ords` (`M3.4a`) | `RAW(255)` holds the ordinal path (`M14.13`–`M14.14`) |
+| Idempotence (`G2.5`) | `init` checks the stored checksum. `M14.31` specifies the PL/SQL wrappers for schema-wide objects and metadata. |
 | Append-only (`M3.17`) | `RAISE_APPLICATION_ERROR(-20001, …)` (`M14.16`) |
-| Erasure (`M3.18`) | `SYS_CONTEXT` + an application context — a heavier dependency than any other port's (`M14.17`) |
+| Erasure (`M3.18`) | The store sets and clears the shared session field `CLIENT_INFO` around the history delete (`M14.29`) |
 | Snapshot reads (`db:R4.5`) | `get` uses one serializable transaction, live-verified after schema install and during concurrent writes (`M14.19`) |
-| Write serialization (`H5.4`) | Decided and implemented: `SELECT … FOR UPDATE` (`M14.20`); not yet verified under concurrent writers |
+| Write serialization (`H5.4`) | Live-tested with concurrent writers on existing ids (`M14.20`). See `M14.42` for first creates. |
 | Driver | Decided and live-verified: the `oracle` crate (ODPI-C), synchronous, wrapped in `spawn_blocking` (`M14.23`) |
 | Transport security (`O10.7`) | Open (`M14.22`) |
 

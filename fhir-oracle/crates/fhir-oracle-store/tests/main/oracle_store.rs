@@ -1,9 +1,7 @@
 //! The Oracle store, exercised against a real server (`T11.2`).
 //!
 //! Needs `FHIR_ORACLE_TEST_USER`/`_PASSWORD`/`_CONNECT`; `scripts/db.sh up`
-//! prints them, alongside `FHIR_ORACLE_TEST_DSN` (kept as the "is live
-//! testing configured" signal every port's tests check the same way).
-//! Skips silently without them.
+//! prints them. Missing settings fail a required live run (T11.12).
 //!
 //! Also needs Oracle Instant Client on the host — see `scripts/db.sh`'s
 //! header comment. Without it every test here fails with `DPI-1047`, not a
@@ -24,44 +22,9 @@
 
 use std::sync::Arc;
 
-use fhir_oracle_map::model::RelMap;
 use fhir_oracle_store::oracle::OracleStore;
 
-use crate::common;
-
-fn creds() -> Option<(String, String, String)> {
-    let connect = common::dsn()?.to_string();
-    let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-    let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-    Some((user, password, connect))
-}
-
-/// A map trimmed to the resource types a test actually uses, and to the
-/// uppercase schema this engine requires (`M14.5`; found live — Oracle folds
-/// unquoted usernames to uppercase for authentication regardless of how
-/// `CREATE USER` quoted them, so the schema every generated identifier
-/// qualifies with must be uppercase too, or every table lookup fails
-/// `ORA-01031`).
-fn sampled(want: &[&str]) -> Option<Arc<RelMap>> {
-    let mut m = RelMap::bundled("r5").ok()?;
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert!(
-        !m.resources.is_empty(),
-        "none of {want:?} are in the r5 map"
-    );
-    m.schema = "R5".to_string();
-    Some(Arc::new(m))
-}
-
-async fn fresh(want: &[&str]) -> Option<OracleStore> {
-    let (user, password, connect) = creds()?;
-    let map = sampled(want)?;
-    let store = OracleStore::connect(&user, &password, &connect, map)
-        .await
-        .expect("connect");
-    store.drop_schema().await.ok();
-    Some(store)
-}
+use crate::live::{creds, fresh, sampled};
 
 /// Parsed from text, not built with `serde_json::json!`: the macro turns
 /// `9.60` into an `f64` literal at compile time, so the trailing zero would
@@ -88,7 +51,6 @@ fn observation(id: &str, status: &str) -> serde_json::Value {
 #[tokio::test]
 async fn init_installs_tables_and_triggers() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     let n = store.init("test-checksum").await.expect("init");
@@ -105,7 +67,6 @@ async fn init_installs_tables_and_triggers() {
 #[tokio::test]
 async fn put_then_get_round_trips_a_resource() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("rt").await.expect("init");
@@ -135,15 +96,10 @@ async fn put_then_get_round_trips_a_resource() {
 #[tokio::test]
 async fn reads_never_tear_under_concurrent_writes() {
     let Some((user, password, connect)) = creds() else {
-        assert!(
-            !common::require_db(),
-            "Oracle test credentials are required"
-        );
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
-    let map = sampled(&["Observation"]).expect("bundled R5 Observation map");
-    let reader = OracleStore::connect(&user, &password, &connect, map.clone())
+    let map = Arc::new(sampled(&["Observation"]));
+    let reader = OracleStore::connect(user, password, connect, map.clone())
         .await
         .expect("reader connects");
     reader.drop_schema().await.expect("drop");
@@ -159,7 +115,7 @@ async fn reads_never_tear_under_concurrent_writes() {
         None
     );
 
-    let writer = OracleStore::connect(&user, &password, &connect, map)
+    let writer = OracleStore::connect(user, password, connect, map)
         .await
         .expect("writer connects");
     let audit = fhir_oracle_store::Audit::default();
@@ -194,16 +150,11 @@ async fn reads_never_tear_under_concurrent_writes() {
 #[tokio::test]
 async fn racing_writers_get_distinct_versions_and_a_verifiable_chain() {
     let Some((user, password, connect)) = creds() else {
-        assert!(
-            !common::require_db(),
-            "Oracle test credentials are required"
-        );
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
-    let map = sampled(&["Observation"]).expect("bundled R5 Observation map");
+    let map = Arc::new(sampled(&["Observation"]));
     let store = Arc::new(
-        OracleStore::connect(&user, &password, &connect, map)
+        OracleStore::connect(user, password, connect, map)
             .await
             .expect("connect"),
     );
@@ -284,7 +235,6 @@ async fn racing_writers_get_distinct_versions_and_a_verifiable_chain() {
 #[tokio::test]
 async fn rewrite_replaces_children_and_bumps_the_version() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("rw").await.expect("init");
@@ -319,7 +269,6 @@ async fn rewrite_replaces_children_and_bumps_the_version() {
 #[tokio::test]
 async fn history_vread_delete_and_verify_audit() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("hist").await.expect("init");
@@ -384,7 +333,6 @@ async fn history_vread_delete_and_verify_audit() {
 #[tokio::test]
 async fn purge_erases_history_and_leaves_a_verifiable_hole() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("purge").await.expect("init");
@@ -456,7 +404,6 @@ async fn purge_erases_history_and_leaves_a_verifiable_hole() {
 #[tokio::test]
 async fn search_by_token_and_family_name() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("search").await.expect("init");
@@ -503,7 +450,6 @@ async fn search_by_token_and_family_name() {
 #[tokio::test]
 async fn disclosures_are_recorded() {
     let Some(store) = fresh(&["Observation", "Patient"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     store.init("log").await.expect("init");
@@ -535,7 +481,6 @@ async fn disclosures_are_recorded() {
 #[tokio::test]
 async fn a_failed_read_is_an_error_not_an_absence() {
     let Some(store) = fresh(&["Observation"]).await else {
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
     assert_eq!(
