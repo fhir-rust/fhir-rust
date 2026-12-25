@@ -16,22 +16,12 @@ use fhir_oracle_store::oracle::OracleStore;
 use fhir_oracle_store::oracle_search::build_search_sql;
 use serde_json::json;
 
-use crate::common;
-
 /// A distinctive value planted in synthetic resources. If it appears in a log
 /// line or error diagnostic, something is leaking submitted content.
 const MARKER: &str = "Zzyzxbergenstein";
 
-fn relmap() -> Arc<RelMap> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-oracle-map/assets/fhir-oracle-relmap-r5.json.gz");
-    let bytes = std::fs::read(path).expect("r5 relmap asset");
-    Arc::new(RelMap::from_gz_bytes(&bytes).expect("decode r5 relmap"))
-}
-
 fn sampled(schema: &str) -> Arc<RelMap> {
-    let mut m = (*relmap()).clone();
-    m.resources.retain(|k, _| k == "Patient");
+    let mut m = crate::live::sampled(&["Patient"]);
     // Oracle folds an unquoted username to uppercase, and the schema is the
     // user (M14.5): `FHIR_ORACLE_TEST_USER=r5` names schema `R5`.
     m.schema = schema.to_ascii_uppercase();
@@ -60,7 +50,7 @@ impl Captured {
 
 #[test]
 fn offline_rejected_shreds_and_search_errors_never_echo_or_log_phi() {
-    let map = relmap();
+    let map = &*crate::live::R5;
     let rm = map.resources.get("Patient").expect("Patient in RelMap");
 
     let sink = Captured::default();
@@ -109,7 +99,7 @@ fn offline_rejected_shreds_and_search_errors_never_echo_or_log_phi() {
         ("family:bogus", MARKER),
     ] {
         let err = build_search_sql(
-            &map,
+            map,
             rm,
             &[(name.to_string(), val.to_string())],
             10,
@@ -162,15 +152,10 @@ pub(crate) fn capture_log(
 #[tokio::test]
 async fn phi_reaches_neither_the_log_nor_the_error() {
     let Some((user, password, connect)) = crate::live::creds() else {
-        assert!(
-            !common::require_db(),
-            "Oracle test credentials are required"
-        );
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
-    let map = sampled(&user);
-    let store = OracleStore::connect(&user, &password, &connect, map)
+    let map = sampled(user);
+    let store = OracleStore::connect(user, password, connect, map)
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");
@@ -226,15 +211,10 @@ async fn phi_reaches_neither_the_log_nor_the_error() {
 #[tokio::test]
 async fn a_rejected_write_names_the_path_without_echoing_the_value() {
     let Some((user, password, connect)) = crate::live::creds() else {
-        assert!(
-            !common::require_db(),
-            "Oracle test credentials are required"
-        );
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
         return;
     };
-    let map = sampled(&user);
-    let store = OracleStore::connect(&user, &password, &connect, map)
+    let map = sampled(user);
+    let store = OracleStore::connect(user, password, connect, map)
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");

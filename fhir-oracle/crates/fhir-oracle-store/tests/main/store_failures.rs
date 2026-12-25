@@ -282,15 +282,14 @@ async fn a_reshred_that_reads_back_differently_is_undone() {
 /// M14.32: a search target with no index is enumerable, and R5 has none.
 #[test]
 fn every_r5_search_target_has_an_index() {
-    let mut map = RelMap::bundled("r5").expect("bundled r5 map");
-    for (name, rm) in &map.resources {
+    for (name, rm) in &crate::live::R5.resources {
         assert_eq!(search_index_gaps(rm), Vec::<String>::new(), "{name}");
     }
     // Without its companion columns, a text column cannot be indexed.
-    let patient = map.resources.get_mut("Patient").expect("Patient");
+    let mut patient = crate::live::R5.resources["Patient"].clone();
     for table in &mut patient.tables {
         table.adjunct_cols.clear();
     }
-    let gaps = search_index_gaps(patient);
+    let gaps = search_index_gaps(&patient);
     assert!(gaps.iter().any(|g| g == "patient:gender"), "{gaps:?}");
 }

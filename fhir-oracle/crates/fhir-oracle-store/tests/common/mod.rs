@@ -33,80 +33,109 @@ use std::sync::OnceLock;
 const HOST: &str = "127.0.0.1";
 const PORT: &str = "11521";
 
-/// The DSN for the live suite, or `None` when there is no server.
-pub fn dsn() -> Option<&'static str> {
-    static RESOLVED: OnceLock<Option<String>> = OnceLock::new();
+type Credentials = (String, String, String);
+
+/// Cache the entire connection setting together. A test thread must never
+/// publish the container defaults by mutating the process environment.
+pub fn creds() -> Option<&'static Credentials> {
+    static RESOLVED: OnceLock<Option<Credentials>> = OnceLock::new();
     RESOLVED
         .get_or_init(|| {
-            let connect = resolve()?;
-            let set = |key| std::env::var(key).is_ok_and(|v| !v.is_empty());
-            let user = set("FHIR_ORACLE_TEST_USER");
-            let password = set("FHIR_ORACLE_TEST_PASSWORD");
-            usable(connect, user, password, require_db())
+            let connect = setting(std::env::var("FHIR_ORACLE_TEST_CONNECT"));
+            let user = setting(std::env::var("FHIR_ORACLE_TEST_USER"));
+            let password = setting(std::env::var("FHIR_ORACLE_TEST_PASSWORD"));
+            let required = setting(std::env::var("FHIR_ORACLE_REQUIRE_DB"))
+                .is_some_and(|v| v != "0" && !v.is_empty());
+            match resolve(connect, user, password, listening) {
+                Ok(creds) => Some(creds),
+                Err(reason) => {
+                    assert!(!required, "FHIR_ORACLE_REQUIRE_DB is set, but {reason}");
+                    // libtest captures eprintln! on a passing test. Show one skip per binary.
+                    use std::io::Write;
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "fhir-oracle live tests SKIPPED: {reason}"
+                    );
+                    None
+                }
+            }
         })
-        .as_deref()
+        .as_ref()
 }
 
-/// True when this run was promised a database, so a skip is a failure
-/// (`T11.12`, `T11.13`).
-pub fn require_db() -> bool {
-    std::env::var("FHIR_ORACLE_REQUIRE_DB").is_ok_and(|v| v != "0" && !v.is_empty())
-}
-
-/// A server without a user and password cannot be tested. Every module took a
-/// missing one for "skip", without a word, also where a database was promised
-/// (**F-232**), so it is decided here, once.
-fn usable(connect: String, user: bool, password: bool, required: bool) -> Option<String> {
-    if user && password {
-        return Some(connect);
+fn setting(value: Result<String, std::env::VarError>) -> Option<String> {
+    match value {
+        Ok(v) => Some(v),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => panic!("Oracle test setting is not UTF-8"),
     }
-    let missing =
-        "FHIR_ORACLE_TEST_CONNECT needs FHIR_ORACLE_TEST_USER and FHIR_ORACLE_TEST_PASSWORD";
-    assert!(!required, "FHIR_ORACLE_REQUIRE_DB is set, but {missing}");
-    eprintln!("\n==> fhir-oracle live tests SKIPPED: {missing}\n");
-    None
+}
+
+fn resolve(
+    connect: Option<String>,
+    user: Option<String>,
+    password: Option<String>,
+    listening: impl FnOnce() -> bool,
+) -> Result<Credentials, &'static str> {
+    let (connect, user, password) = match connect {
+        Some(d) if d.trim().is_empty() => return Err("FHIR_ORACLE_TEST_CONNECT is empty"),
+        Some(d) => (d, user, password),
+        None if listening() => (
+            format!("{HOST}:{PORT}/FHIR"),
+            user.or_else(|| Some("r5".into())),
+            password.or_else(|| Some("Fhir-Oracle-Local-2026".into())),
+        ),
+        None => {
+            return Err(
+                "start the test server with scripts/db.sh up or set FHIR_ORACLE_TEST_CONNECT",
+            );
+        }
+    };
+    match (user, password) {
+        (Some(u), Some(p)) if !u.is_empty() && !p.is_empty() => Ok((u, p, connect)),
+        _ => Err(
+            "FHIR_ORACLE_TEST_CONNECT needs FHIR_ORACLE_TEST_USER and FHIR_ORACLE_TEST_PASSWORD",
+        ),
+    }
 }
 
 #[test]
-fn a_missing_user_or_password_fails_a_run_that_needs_a_database() {
-    let ask = |user, password, required| {
-        std::panic::catch_unwind(|| usable("db".to_string(), user, password, required))
-    };
-    for required in [false, true] {
-        let ready = ask(true, true, required).expect("ready");
-        assert_eq!(ready.as_deref(), Some("db"));
-    }
-    for (user, password) in [(false, true), (true, false), (false, false)] {
-        assert_eq!(ask(user, password, false).expect("skip"), None);
-        assert!(ask(user, password, true).is_err(), "{user} {password}");
+fn an_explicit_server_needs_both_credentials() {
+    for (user, password) in [
+        (None, Some("p")),
+        (Some("u"), None),
+        (None, None),
+        (Some(""), Some("p")),
+        (Some("u"), Some("")),
+    ] {
+        let resolved = resolve(
+            Some("db".into()),
+            user.map(String::from),
+            password.map(String::from),
+            || true,
+        );
+        assert!(resolved.is_err());
     }
 }
 
-fn resolve() -> Option<String> {
-    if let Ok(d) = std::env::var("FHIR_ORACLE_TEST_CONNECT")
-        && !d.trim().is_empty()
-    {
-        return Some(d);
-    }
-    if !listening() {
-        assert!(
-            !require_db(),
-            "FHIR_ORACLE_REQUIRE_DB is set, but no server is reachable at \
-             {HOST}:{PORT} and FHIR_ORACLE_TEST_CONNECT is unset. Refusing to skip: \
-             this run was supposed to be live."
-        );
-        eprintln!(
-            "\n\
-             ==> fhir-oracle live tests SKIPPED: nothing is listening on {HOST}:{PORT}\n\
-             ==>   start one:  cd fhir-oracle && ./scripts/db.sh up\n\
-             ==>   or point at your own:  export FHIR_ORACLE_TEST_CONNECT=<dsn>\n"
-        );
-        return None;
-    }
-    set_if_unset("FHIR_ORACLE_TEST_USER", "r5");
-    set_if_unset("FHIR_ORACLE_TEST_PASSWORD", "Fhir-Oracle-Local-2026");
-    eprintln!("==> fhir-oracle live tests using the db.sh container at {HOST}:{PORT}");
-    Some(format!("{HOST}:{PORT}/FHIR"))
+#[test]
+fn only_an_unconfigured_target_uses_container_defaults() {
+    let local = resolve(None, None, None, || true).expect("local");
+    assert_eq!(local.0, "r5");
+    assert!(!local.1.is_empty());
+    assert_eq!(local.2, format!("{HOST}:{PORT}/FHIR"));
+    let custom = resolve(None, Some("u".into()), Some("p".into()), || true).expect("local");
+    assert_eq!((custom.0, custom.1), ("u".into(), "p".into()));
+    let remote = resolve(
+        Some("db".into()),
+        Some("u".into()),
+        Some("p".into()),
+        || panic!("an explicit target never probes the local server"),
+    )
+    .expect("explicit");
+    assert_eq!(remote, ("u".into(), "p".into(), "db".into()));
+    assert!(resolve(Some(" ".into()), None, None, || true).is_err());
+    assert!(resolve(None, None, None, || false).is_err());
 }
 
 fn listening() -> bool {
@@ -115,16 +144,4 @@ fn listening() -> bool {
         return false;
     };
     addrs.any(|a| TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok())
-}
-
-fn set_if_unset(key: &str, value: &str) {
-    if std::env::var_os(key).is_some() {
-        return;
-    }
-    // SAFETY: reached only from `dsn`'s `OnceLock` initializer, so exactly one
-    // thread in this process ever runs it, and only for variables that were
-    // unset. Not a soundness proof — `set_var` is unsafe in a threaded process
-    // — but one writer instead of one per test, and none at all when the
-    // environment is already configured.
-    unsafe { std::env::set_var(key, value) };
 }

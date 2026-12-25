@@ -1,52 +1,65 @@
 //! Shared helpers for the live modules below. Every live test shares the one
 //! `R5` schema (`M14.5`), so the suite runs with `--test-threads=1`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use fhir_oracle_map::model::RelMap;
 use fhir_oracle_store::oracle::OracleStore;
 use serde_json::Value;
 
-use crate::common;
+pub use crate::common::creds;
 
-pub fn creds() -> Option<(String, String, String)> {
-    let found = common::dsn().and_then(|connect| {
-        let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-        let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-        Some((user, password, connect.to_string()))
-    });
-    if found.is_none() {
-        assert!(
-            !common::require_db(),
-            "Oracle test credentials are required"
-        );
-        eprintln!("skipping: set FHIR_ORACLE_TEST_USER/_PASSWORD/_CONNECT to run");
-    }
-    found
-}
+/// Decode the map once per test binary. Each test owns the resource maps
+/// it needs so a schema change in one test cannot affect the next.
+pub static R5: LazyLock<RelMap> = LazyLock::new(|| RelMap::bundled("r5").expect("bundled r5 map"));
 
-/// The bundled R5 map cut down to `want`, in the uppercase schema (`M14.5`).
 pub fn sampled(want: &[&str]) -> RelMap {
-    let mut m = RelMap::bundled("r5").expect("bundled r5 map");
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert_eq!(m.resources.len(), want.len(), "{want:?} not all mapped");
-    m.schema = "R5".to_string();
-    m
+    let resources = want
+        .iter()
+        .map(|&name| {
+            let resource = R5
+                .resources
+                .get(name)
+                .unwrap_or_else(|| panic!("unknown R5 resource {name}"));
+            (name.to_owned(), resource.clone())
+        })
+        .collect();
+    let map = RelMap {
+        fhir_version: R5.fhir_version.clone(),
+        schema: "R5".to_string(),
+        resources,
+    };
+    assert_eq!(
+        map.resources.len(),
+        want.len(),
+        "duplicate resource in {want:?}"
+    );
+    map
 }
 
 pub async fn connect(map: RelMap) -> Option<OracleStore> {
+    open(|| map).await
+}
+
+// Check credentials before decoding R5, even for a filtered run.
+async fn open(map: impl FnOnce() -> RelMap) -> Option<OracleStore> {
     let (user, password, connect) = creds()?;
     Some(
-        OracleStore::connect(&user, &password, &connect, Arc::new(map))
+        OracleStore::connect(user, password, connect, Arc::new(map()))
             .await
             .expect("connect"),
     )
 }
 
+pub async fn fresh(want: &[&str]) -> Option<OracleStore> {
+    let store = open(|| sampled(want)).await?;
+    store.drop_schema().await.expect("drop");
+    Some(store)
+}
+
 /// An empty, freshly installed schema holding `want`.
 pub async fn installed(want: &[&str]) -> Option<OracleStore> {
-    let store = connect(sampled(want)).await?;
-    store.drop_schema().await.expect("drop");
+    let store = fresh(want).await?;
     store.init("sum").await.expect("init");
     Some(store)
 }
