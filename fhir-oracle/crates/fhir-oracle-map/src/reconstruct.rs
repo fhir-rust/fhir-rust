@@ -153,18 +153,10 @@ pub fn reconstruct(
     }
 
     if rc.rows_used != rc.rows_total {
-        return Err(ShredError::integrity(
-            match rc.rows_total.checked_sub(rc.rows_used) {
-                Some(unconsumed) => format!(
-                    "{unconsumed} of {} stored rows unconsumed — ordinal gap or map mismatch",
-                    rc.rows_total
-                ),
-                None => format!(
-                    "{} rows consumed but only {} stored — map mismatch",
-                    rc.rows_used, rc.rows_total
-                ),
-            },
-        ));
+        return Err(ShredError::integrity(format!(
+            "{} of {} stored rows consumed — ordinal gap or map mismatch",
+            rc.rows_used, rc.rows_total
+        )));
     }
     if let Some((p, o)) = rc.ext.keys().next() {
         return Err(ShredError::integrity(format!(

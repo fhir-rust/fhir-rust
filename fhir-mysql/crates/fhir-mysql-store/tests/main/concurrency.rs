@@ -313,3 +313,43 @@ async fn a_total_agrees_with_its_page_under_concurrent_writes() {
         torn.first()
     );
 }
+
+/// A write waits only so long for another one of the same resource, and then says
+/// so. An upgrade does the same when another is under way.
+#[tokio::test]
+async fn a_writer_that_waits_too_long_says_what_it_waited_for() {
+    use mysql_async::prelude::Queryable;
+    let Some(store) = fresh("fhir_mysql_conc_busy").await else {
+        return;
+    };
+    let audit = fhir_mysql_store::Audit::default();
+    store.put(&patient("p", 0), &audit).await.expect("seed");
+    let opts = mysql_async::Opts::from_url(&dsn().expect("dsn")).expect("opts");
+    let mut other = mysql_async::Conn::new(opts).await.expect("raw");
+    other.query_drop("BEGIN").await.expect("begin");
+    other
+        .query_drop("SELECT 1 FROM `fhir_mysql_conc_busy`.`patient` WHERE `id` = 'p' FOR UPDATE")
+        .await
+        .expect("lock the row");
+
+    // The first writer holds the resource's named lock and waits for the row.
+    let first = store.clone();
+    let first = tokio::spawn(async move {
+        first
+            .put(&patient("p", 1), &fhir_mysql_store::Audit::default())
+            .await
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let late = store.put(&patient("p", 2), &audit).await;
+    let late = late.expect_err("the lock is taken").to_string();
+    assert!(
+        late.contains("timed out waiting for another write of the same resource"),
+        "{late}"
+    );
+    other.query_drop("ROLLBACK").await.expect("rollback");
+    let first = first.await.expect("join").expect("the first write");
+    assert_eq!(first.version_id, 2);
+    let kept = store.get("Patient", "p").await.expect("get").expect("kept");
+    assert_eq!(kept, patient("p", 1));
+    store.drop_schema().await.expect("drop");
+}

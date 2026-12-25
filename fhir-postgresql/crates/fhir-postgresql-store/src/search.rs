@@ -879,6 +879,49 @@ mod escape_tests {
 mod paging_tests {
     use super::*;
 
+    /// Without the column that holds a date's text, or a quantity's code, dates
+    /// compare by their stored start, and a code matches nothing (P6.2f).
+    #[test]
+    fn a_search_compiles_without_the_companion_columns() {
+        use fhir_postgresql_map::model::{RelMap, TargetKind};
+        let full = RelMap::bundled("r5").expect("bundled map");
+        let mut plain = full.clone();
+        for rm in plain.resources.values_mut() {
+            for target in rm.search.iter_mut().flat_map(|p| &mut p.targets) {
+                if let TargetKind::Quantity { code, .. } = &mut target.kind {
+                    *code = None;
+                }
+            }
+            for node in &mut rm.nodes {
+                node.elems.clear();
+            }
+        }
+        let compile = |map: &RelMap, rtype: &str, name: &str, value: &str| {
+            let params = [(name.to_string(), value.to_string())];
+            build_search_sql(map, &map.resources[rtype], &params, 10, 0, &[], None)
+                .unwrap_or_else(|e| panic!("{name}={value}: {e}"))
+        };
+        for (map, impossible) in [(&full, false), (&plain, true)] {
+            let q = compile(map, "Observation", "value-quantity", "5||mg");
+            assert_eq!(q.sql.contains("1 = 0"), impossible, "{}", q.sql);
+            for (rtype, name) in [("Patient", "birthdate"), ("Observation", "date")] {
+                for prefix in ["", "ne", "lt", "le", "gt", "ge", "sa", "eb"] {
+                    for date in ["2020-02", "9999"] {
+                        let value = format!("{prefix}{date}");
+                        let q = compile(map, rtype, name, &value);
+                        for n in 1..=q.binds.len() {
+                            assert!(
+                                q.sql.contains(&format!("{}{n}", "$")),
+                                "{name}={value}: {}",
+                                q.sql
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// P6.3c (F-171): a negative count or offset is refused, not compiled.
     #[test]
     fn a_negative_count_or_offset_is_refused() {
