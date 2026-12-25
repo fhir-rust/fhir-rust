@@ -152,6 +152,13 @@ async fn upgrade_backfills_folded_columns() {
                     "name": [{"family": "Müller"}]}))
         .await
         .expect("seed");
+    // More values than one batch of the backfill holds.
+    let names: Vec<_> = (0..=1000)
+        .map(|i| json!({"family": format!("Ünal{i}")}))
+        .collect();
+    old.put(&json!({"resourceType": "Patient", "id": "many", "name": names}))
+        .await
+        .expect("seed many");
     // On the old schema this still worked, via ILIKE — case-insensitive only.
     let hits = old
         .search(
@@ -168,7 +175,10 @@ async fn upgrade_backfills_folded_columns() {
     let new = Store::connect(cfg, Arc::new(full)).await.expect("connect");
     let report = new.upgrade("post-fold", false).await.expect("upgrade");
     assert!(report.additive > 0, "expected the new columns");
-    assert!(report.folded > 0, "expected values to be folded");
+    assert!(report.folded > 1001, "{} values folded", report.folded);
+    let last = [("family".to_string(), "unal1000".to_string())];
+    let hits = new.search("Patient", &last, 10, 0).await.expect("search");
+    assert_eq!(hits, ["many"]);
 
     // The seeded patient, written before the column existed, is now findable
     // by an unaccented spelling.

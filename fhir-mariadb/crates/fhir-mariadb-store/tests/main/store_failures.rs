@@ -47,14 +47,17 @@ async fn a_schema_that_is_not_installed_is_named_and_logged() {
         .finish();
     let guard = crate::redaction::capture_log(subscriber);
     store.emit_checkpoint("full-check").await;
+    store.emit_witness("after-start").await;
     drop(guard);
     let text = String::from_utf8(log.0.lock().expect("log").clone()).expect("utf-8");
-    assert!(
-        text.lines().any(|l| l.contains("ERROR audit_checkpoint")
-            && l.contains("chain checkpoint failed")
-            && l.contains("full-check")),
-        "{text}"
-    );
+    for reason in ["full-check", "after-start"] {
+        assert!(
+            text.lines().any(|l| l.contains("ERROR audit_checkpoint")
+                && l.contains("chain checkpoint failed")
+                && l.contains(reason)),
+            "{text}"
+        );
+    }
 }
 
 /// A new map without the resource whose column moved: there is nowhere to carry

@@ -8478,7 +8478,9 @@ it. New tests cover, among others, the refusal to drop a moved column that is no
 exports that cannot be written. They found one fault in passing, **F-235**. What is left
 is nearly all of the three kinds above.
 
-Still open: which of the two figures the target applies to.
+**Decided 2026-12-25: a line counts once any test has run it**, and the target of 99%
+applies to that figure. `bin/test-coverage` measures it. `fhir-postgresql` and
+`fhir-sqlite` reach it. Still open: the server and the other four ports.
 
 ## F-213
 

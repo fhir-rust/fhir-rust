@@ -185,7 +185,13 @@ impl MySqlStore {
         map: Arc<RelMap>,
         ssl: crate::ssl::SslMode,
     ) -> Result<Self, StoreError> {
-        Self::connect_with_timeout(url, map, ssl, Some(statement_timeout_from_env()?)).await
+        Self::connect_with_timeout(
+            url,
+            map,
+            ssl,
+            Some(statement_timeout(std::env::var_os(STATEMENT_TIMEOUT_MS))?),
+        )
+        .await
     }
 
     /// Connect with an explicit TLS mode and statement time limit (`M14.39`).
@@ -1452,14 +1458,18 @@ fn statement_limit_sql(limit: Duration) -> Result<String, StoreError> {
     }
 }
 
-/// The limit from `FHIR_MYSQL_STATEMENT_TIMEOUT_MS`, or the default when it is
+const STATEMENT_TIMEOUT_MS: &str = "FHIR_MYSQL_STATEMENT_TIMEOUT_MS";
+
+/// The limit from the value of [`STATEMENT_TIMEOUT_MS`], or the default when it is
 /// unset or empty. An unusable value is an error (`O10.8a`).
-fn statement_timeout_from_env() -> Result<Duration, StoreError> {
-    const NAME: &str = "FHIR_MYSQL_STATEMENT_TIMEOUT_MS";
-    match std::env::var_os(NAME).filter(|v| !v.is_empty()) {
+fn statement_timeout(raw: Option<std::ffi::OsString>) -> Result<Duration, StoreError> {
+    match raw.filter(|v| !v.is_empty()) {
         None => Ok(DEFAULT_STATEMENT_TIMEOUT),
-        Some(raw) => parse_timeout_ms(raw.to_str())
-            .ok_or_else(|| StoreError::Other(format!("{NAME} must be a whole number from 1"))),
+        Some(raw) => parse_timeout_ms(raw.to_str()).ok_or_else(|| {
+            StoreError::Other(format!(
+                "{STATEMENT_TIMEOUT_MS} must be a whole number from 1"
+            ))
+        }),
     }
 }
 
@@ -1524,6 +1534,11 @@ mod tests {
         for bad in [Some("30s"), Some("0"), Some("-1"), Some("4294967296"), None] {
             assert_eq!(parse_timeout_ms(bad), None, "{bad:?}");
         }
+        let limit = |raw: Option<&str>| statement_timeout(raw.map(Into::into));
+        assert_eq!(limit(None).expect("unset"), DEFAULT_STATEMENT_TIMEOUT);
+        assert_eq!(limit(Some("")).expect("empty"), DEFAULT_STATEMENT_TIMEOUT);
+        let e = limit(Some("30s")).expect_err("not a number").to_string();
+        assert!(e.contains(STATEMENT_TIMEOUT_MS), "{e}");
         assert!(statement_limit_sql(Duration::ZERO).is_err());
         assert!(statement_limit_sql(Duration::from_micros(999)).is_err());
         assert!(statement_limit_sql(Duration::MAX).is_err());

@@ -9,9 +9,11 @@
 # The five server ports measure against a live database, and fhir-axum against
 # all five: start them with <port>/scripts/db.sh up (and `db.sh corpus`); a
 # missing database fails the run instead of skipping. Test sources and registry crates are outside the
-# denominator. The target is 99% of lines (F-212). Each workspace fails under
-# its floor below: 99 once reached, until then the last whole percent it
-# reached. Raise a floor, never lower it. Reports: <workspace>/target/llvm-cov/.
+# denominator. The target is 99% of lines, counting a line once any test has run
+# it (F-212). The summary of llvm-cov is lower: a crate is built with and without
+# its unit tests, and the summary misses a line that only one build runs. Each
+# workspace fails under its floor below: 99 once reached, until then the last
+# whole percent it reached. Raise a floor, never lower it. Reports: <workspace>/target/llvm-cov/.
 # A figure is a measurement: name the date and machine when quoting it (W16.10).
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,10 +23,29 @@ if [[ $# -eq 0 ]]; then set -- fhir-store; elif [[ "$1" == all ]]; then set -- "
 
 floor() {
   case "$1" in
-    fhir | fhir-store) echo 99 ;;
-    fhir-mariadb | fhir-mysql | fhir-oracle | fhir-postgresql | fhir-sqlite) echo 98 ;;
-    *) echo 97 ;;
+    fhir | fhir-store | fhir-postgresql | fhir-sqlite) echo 99 ;;
+    *) echo 98 ;;
   esac
+}
+
+# hold <floor> <cobertura.xml>: fails under the floor, and on an empty report.
+hold() {
+  python3 -I - "$1" "$2" <<'PY'
+import collections, sys
+import xml.etree.ElementTree as ET
+
+floor, report = int(sys.argv[1]), sys.argv[2]
+ran = collections.defaultdict(bool)
+for cls in ET.parse(report).iter("class"):
+    for line in cls.iter("line"):
+        ran[cls.get("filename"), line.get("number")] |= int(line.get("hits")) > 0
+total, hit = len(ran), sum(ran.values())
+if not total:
+    sys.exit(f"error: {report} has no lines")
+print(f"lines run by any test: {hit} of {total}, {100 * hit / total:.2f}% (floor {floor}%)")
+if 100 * hit < floor * total:
+    sys.exit("error: coverage is below the floor")
+PY
 }
 
 for ws in "$@"; do
@@ -64,6 +85,7 @@ for ws in "$@"; do
     fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
-    cargo llvm-cov report "${ex[@]}" --fail-under-lines "$(floor "$ws")"
+    cargo llvm-cov report "${ex[@]}"
+    hold "$(floor "$ws")" "$out/cobertura.xml"
   )
 done

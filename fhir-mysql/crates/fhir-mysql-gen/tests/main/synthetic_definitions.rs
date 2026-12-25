@@ -150,6 +150,12 @@ fn scratch(name: &str) -> PathBuf {
 fn unusable_definitions_are_refused_by_name() {
     let twice = |t: &str| element("T.x", &[t], "*");
     let wide = strings("T", 1501);
+    // Each holds the other, once: a resource without an end, and no table for its rows.
+    let holds = |path: &str, target: &str| {
+        let mut e = content_ref(path, target);
+        e["max"] = json!("1");
+        e
+    };
     for (name, elements, says) in [
         (
             "two-types",
@@ -190,6 +196,16 @@ fn unusable_definitions_are_refused_by_name() {
                 content_ref("T.item.c", "#T.item"),
             ],
             "T.item.c: more than two cyclic referrers for T.item",
+        ),
+        (
+            "each-holds-the-other",
+            vec![
+                element("T.a", &["BackboneElement"], "1"),
+                holds("T.a.b", "#T.b"),
+                element("T.b", &["BackboneElement"], "1"),
+                holds("T.b.a", "#T.a"),
+            ],
+            "T.b.a: cyclic contentReference to a flattened element T.a",
         ),
         ("too-wide", wide, "table t has 1501 columns"),
     ] {

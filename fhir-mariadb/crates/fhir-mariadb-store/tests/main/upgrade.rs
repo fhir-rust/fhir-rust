@@ -109,6 +109,31 @@ async fn seeded(schema: &str) -> Option<(RelMap, MariaDbStore)> {
     Some((full, new_store))
 }
 
+/// More values than one batch holds: the backfill goes on until none is left.
+#[tokio::test]
+async fn a_backfill_of_more_than_one_batch_folds_every_value() {
+    let Some((full, store)) = seeded("fhir_mariadb_up_batches").await else {
+        return;
+    };
+    let dsn = dsn().expect("dsn");
+    let old = MariaDbStore::connect(&dsn, Arc::new(pre_folding(&full)));
+    let names: Vec<_> = (0..=1000)
+        .map(|i| json!({"family": format!("Ünal{i}")}))
+        .collect();
+    let doc = json!({"resourceType": "Patient", "id": "many", "name": names});
+    let audit = fhir_mariadb_store::Audit::default();
+    let old = old.await.expect("connect old");
+    old.put(&doc, &audit).await.expect("seed");
+
+    let report = store.upgrade("new-sum", false).await.expect("upgrade");
+    assert!(report.folded > 1000, "{}", report.folded);
+    assert_eq!(store.backfill_norm().await.expect("again"), 0, "left over");
+    let last = [("family".to_string(), "unal1000".to_string())];
+    let got = store.search("Patient", &last, 10, 0).await.expect("search");
+    assert_eq!(got, ["many"]);
+    store.drop_schema().await.expect("drop");
+}
+
 /// New tables and columns arrive, and the data already there survives.
 #[tokio::test]
 async fn upgrade_applies_the_additive_diff_and_keeps_existing_data() {

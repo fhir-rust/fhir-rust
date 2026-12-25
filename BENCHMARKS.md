@@ -74,16 +74,15 @@ wrapper adds roughly `55–120 µs`. See
 ## Measured — line coverage
 
 **Apple Silicon development machine, live databases for the server ports,
-2026-12-25** (`cargo-llvm-cov 0.9.2`; `fhir` and `fhir-store` 2026-12-24). Not
-produced by hosted CI, except that
+2026-12-25** (`cargo-llvm-cov 0.9.2`). Not produced by hosted CI, except that
 `fhir-store` is also measured there. Reproduce with
 `make test-coverage WORKSPACE=all`; `bin/test-coverage` holds each workspace to the
 last whole percent it reached. The target is 99 % (**F-212**).
 
 | Workspace | Lines | Lines any test runs | Engine under test |
 | --- | --- | --- | --- |
-| `fhir` | 99.29 % | not recorded | none |
-| `fhir-store` | 99.52 % | not recorded | none |
+| `fhir` | 99.29 % | 99.44 % | none |
+| `fhir-store` | 99.72 % | 99.90 % | none |
 | `fhir-axum` | 97.88 % | 98.34 % | all six |
 | `fhir-sqlite` | 98.52 % | 99.15 % | SQLite |
 | `fhir-postgresql` | 98.67 % | 99.06 % | PostgreSQL 19 |
@@ -92,10 +91,11 @@ last whole percent it reached. The target is 99 % (**F-212**).
 | `fhir-mssql` | 97.91 % | 98.33 % | Azure SQL Edge |
 | `fhir-oracle` | 98.05 % | 98.46 % | Oracle Free 23 |
 
-"Lines" is the summary figure of the tool, which the floors use. A crate is built twice,
+The target and the floors use "Lines any test runs", since 2026-12-25. "Lines" is the
+summary figure of the tool. A crate is built twice,
 with and without its unit tests, and the summary misses a line that only one of the two
-builds runs. The next column counts a line once any test has run it, from the same
-run's `cobertura.xml`. The `fhir-oracle` run came before the fix of **F-235**.
+builds runs. The next column counts a line once any test has run it, from the same run's
+`cobertura.xml`. The `fhir-oracle` run came before the fix of **F-235**.
 
 What is not covered is described under
 [F-212](spec/databases/audit.md#f-212).
