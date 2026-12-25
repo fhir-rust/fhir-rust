@@ -13,6 +13,8 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 - A test that the server's log never holds what a client stored or searched for, at any
   level (`T11.7`, `O10.2`). Only the database ports had one. It found nothing.
+- A test that an export leaves out what is deleted while it runs, and that a cancelled
+  one gives up its place under the limit (`SV2.15`, `SV2.15c`).
 
 ## 0.6.1 — 2026-12-25
 
