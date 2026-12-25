@@ -628,6 +628,16 @@ pub fn search_indexes(schema: &str, rm: &ResourceMap) -> Vec<String> {
         "CREATE INDEX \"{schema}\".\"{}\" ON \"{schema}\".\"{base}\" (\"last_updated\")",
         index_name(base, &["last_updated"])
     ));
+    // A history page is chosen from this index before any version is read.
+    if let Some((_, hist)) = rm.find_table(TableKind::History) {
+        let cols = ["last_updated", "version_id", "id"];
+        out.push(format!(
+            "CREATE INDEX \"{schema}\".\"{}\" ON \"{schema}\".\"{}\" (\"{}\")",
+            index_name(&hist.name, &cols),
+            hist.name,
+            cols.join("\", \"")
+        ));
+    }
     out
 }
 
@@ -1411,6 +1421,10 @@ mod search_index_tests {
             for rm in map.resources.values() {
                 let all = search_indexes("S", rm).join("\n");
                 let want = format!("ON \"S\".\"{}\" (\"last_updated\")", rm.base_table().name);
+                assert!(all.contains(&want), "{want}");
+                let hist = &rm.find_table(TableKind::History).expect("history").1.name;
+                let want =
+                    format!("ON \"S\".\"{hist}\" (\"last_updated\", \"version_id\", \"id\")");
                 assert!(all.contains(&want), "{want}");
                 for drop in drop_superseded_indexes("S", rm) {
                     let create = drop.replace("DROP INDEX", "CREATE INDEX") + " ";

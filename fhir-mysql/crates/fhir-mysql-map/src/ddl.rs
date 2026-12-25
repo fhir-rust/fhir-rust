@@ -428,6 +428,10 @@ fn index_sets(rm: &ResourceMap) -> Vec<(&Table, Vec<&str>)> {
         }
     }
     out.push((rm.base_table(), vec!["last_updated"]));
+    // A history page is chosen from this index before any version is read.
+    if let Some((_, hist)) = rm.find_table(TableKind::History) {
+        out.push((hist, vec!["last_updated", "version_id", "id"]));
+    }
     out
 }
 
@@ -920,6 +924,9 @@ mod search_index_tests {
                 let all = search_indexes("s", rm).join("\n");
                 let base = &rm.base_table().name;
                 let timed = format!("ON `s`.`{base}` (`last_updated`)");
+                assert!(all.contains(&timed), "{timed}");
+                let hist = &rm.find_table(TableKind::History).expect("history").1.name;
+                let timed = format!("ON `s`.`{hist}` (`last_updated`, `version_id`, `id`)");
                 assert!(all.contains(&timed), "{timed}");
                 for (_, old) in superseded_indexes(rm) {
                     let old = format!("CREATE INDEX `{old}` ");

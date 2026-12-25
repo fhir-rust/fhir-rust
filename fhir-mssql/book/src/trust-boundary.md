@@ -24,10 +24,10 @@ this workspace.
 | Diagnostics do not leak stored content | `StoreError::Unsupported` (client-safe, names only what the caller sent) is a separate variant from `StoreError::Other`/`Db` (operator diagnostics); `redaction.rs` asserts a rejected write never echoes the value | A7.11, T11.7 |
 | Nothing is silently dropped on write | the shredder rejects elements the map does not define, naming the path, rather than dropping them | R4.7 |
 
-A row a reader of the PostgreSQL original would expect and will not find here:
-there is **no conditional create/delete** in this crate. `put` and `delete`
-always replace or remove the current version; `put_audited` and
-`delete_expected_audited` do so only at the version the caller expects.
+`put` and `delete` always replace or remove the current version; `put_audited` and
+`delete_expected_audited` do so only at the version the caller expects. Of several
+`conditional_create` calls with the same criteria, one creates (`T11.6`), and the
+writes of one `transact_audited` call happen as a whole or not at all.
 
 ### `R4.5`, in more detail: the fix took two tries
 

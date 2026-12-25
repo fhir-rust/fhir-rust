@@ -8,6 +8,15 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — the six database ports, 0.7.5
+
+All six databases can now store several records as a whole or not at all, and create a
+record only if no matching one exists, even when two programs try at once. Until now
+only PostgreSQL and SQLite could. **If you use one of the other four:** run the
+store's `upgrade` once; it adds indexes for reading history.
+
+---
+
 ## 2026-12-25 — the six database ports, 0.7.4
 
 All six databases can now refuse an update made from an out-of-date copy, so two

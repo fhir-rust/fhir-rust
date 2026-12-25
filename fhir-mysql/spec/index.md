@@ -45,7 +45,7 @@ engines' spellings of the same NO PAD binary property `M3.6b` requires.
 | `Jsonb` (`M3.6c`) | `LONGTEXT`, not `JSON`: a `JSON` column re-normalizes, so the bytes read back would not be the bytes signed |
 | `ords` binding (`M3.4a`) | `TEXT` holding the shared array literal |
 | Index limits (`P6.4a`) | InnoDB key-length cap; see the annex's index section |
-| Unmet core requirements | `M3.16c`/`M3.16d`, `transact_audited`, conditional operations — `O10.4a` is now met (`upgrade` + `backfill_norm`, live-verified by `tests/upgrade.rs`) |
+| Unmet core requirements | See the annex's list. `M3.16c` and `M3.16d` are met since 2026-12-16, conditional operations and `transact_audited` since 2026-12-25, `O10.4a` (`upgrade` + `backfill_norm`, live-verified by `tests/upgrade.rs`) |
 
 ## Open findings against this port
 

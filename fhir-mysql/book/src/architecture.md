@@ -37,10 +37,7 @@ Three crates. There is no server crate and no CLI binary in this workspace
   without an extra dependency line.
 
 A write or delete can name the version it expects (`put_audited`,
-`delete_expected_audited`). No `transact_audited` and no conditional create or
-delete exist in this crate — see the [conformance matrix](../../../spec/databases/conformance-matrix.md)
-before assuming otherwise. `upgrade` and `backfill_norm` do exist, closing this
-port's share of **F-15**; see [Operations](operations.md).
+`delete_expected_audited`). Conditional create and delete, and several writes in one transaction (`transact_audited`), exist since 0.7.5. For `upgrade` and `backfill_norm` see [Operations](operations.md); for what each port has, the [conformance matrix](../../../spec/databases/conformance-matrix.md).
 
 The decisive design choice, shared by every port, is **metadata over
 codegen**: rather than generating Rust for 3 versions × ~150 resource types,

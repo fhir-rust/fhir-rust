@@ -36,6 +36,8 @@ mod store_contract;
 mod store_failures;
 #[path = "main/support.rs"]
 mod support;
+#[path = "main/transactions.rs"]
+mod transactions;
 #[path = "main/upgrade.rs"]
 mod upgrade;
 #[path = "main/upgrade_resume.rs"]

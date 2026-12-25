@@ -57,9 +57,7 @@ store, search, history, and the audit chain all work, and a live MariaDB 11.4
 gate runs them in CI — 102 tests, green (measured 2026-08-03; see the
 [conformance matrix](../../../spec/databases/conformance-matrix.md)).
 
-This port does **not** have `transact_audited` or conditional create and
-delete. `upgrade` and `backfill_norm`
-do exist, closing this port's share of **F-15**.
+Conditional create and delete, and `transact_audited`, exist since 0.7.5. So do `upgrade` and `backfill_norm`, since earlier (**F-15**).
 
 `doc/benchmarks.md` states plainly what is and is not measured for this
 engine specifically: schema scale (7,355 tables for R5) and search-parameter

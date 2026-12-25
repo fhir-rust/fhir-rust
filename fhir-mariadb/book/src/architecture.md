@@ -42,8 +42,7 @@ mounted over a store.
   (`M14.12`); `init`/`upgrade`/`backfill_norm` for schema management; and
   `search`/`search_full`/`search_page` for query execution. A write
   or delete can name the version it expects (`put_audited`,
-  `delete_expected_audited`). There is no `transact_audited` and no conditional
-  create or delete. It depends on
+  `delete_expected_audited`). Conditional create and delete, and several writes in one transaction (`transact_audited`), exist since 0.7.5. It depends on
   [`fhir-store`](../../../fhir-store/) for the engine-agnostic half: `Audit`,
   `AccessRecord`, and the hash-chain machinery in `chain.rs`, shared rather
   than duplicated across all six ports (closing **F-45**).

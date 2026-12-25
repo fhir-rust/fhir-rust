@@ -351,8 +351,13 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
     gap lock to several transactions. The base row is still locked as well,
     because the re-shred takes only that. Named locks are global to the server
     and at most 64 characters, so the name is a digest that includes the schema.
-  - The time of a version MUST be taken once these locks are held, and MUST NOT
+    - The time of a version MUST be taken once these locks are held, and MUST NOT
     be earlier than the previous version's (**F-197**).
+- **M14.24a** *(added 2026-12-25, `H5.4b`, `T11.6`)* A conditional write MUST take
+  a named lock on its criteria, whatever their order, before the one on the id, and
+  MUST run its search again as the first statement of the transaction, so that the
+  snapshot is no older than the locks. `transact` MUST take the locks of all its ids
+  before the transaction, in one order for all callers, on one connection.
 - **M14.25** `SET LOCAL fhir_mysql.erasure = 'on'` MUST become a MySQL user
   session variable (`SET @erasure = 'on'`), which is a close analogue. `SET
   LOCAL search_path` MUST be dropped in favour of qualified names, and
@@ -537,7 +542,8 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
   the code: `(code, system)`. MySQL 8.4 did not skip over a leading system: on
   300,000 rows a bare code took 37 ms, and 0.4 ms with the code first. A search for a
   system alone then scans the child table. Each base table MUST have an index on
-  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  `last_updated`, and each history table one on `(last_updated, version_id, id)`, the
+  order a history page is read in (*added 2026-12-25*). `upgrade` MUST compare indexes with the catalogue, not with the
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
 
@@ -597,9 +603,7 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
     `M14.4`, **F-54**).
 12. **Unmet core requirements (`C0.12`):** `G2.5` atomic DDL rollback on
     mid-install failure (`M14.22`), `M3.4a` depths above 255 bytes (`M14.11`,
-    **F-177**), and store methods outside this engine's Store-level surface
-    (`conditional_*`, `transact_audited`, documented in conformance matrix; `emit_checkpoint`,
-    `chain_witness`, and `resign_history` are implemented as of 2026-12-16).
+    **F-177**).
 
 ---
 

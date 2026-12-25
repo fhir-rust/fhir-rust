@@ -101,7 +101,7 @@ the hash-chain pre-image.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Store** level (`C0.8`): the schema, the store and search run in tests against `azure-sql-edge`; CI runs it against SQL Server 2022. Not **Reference**: there is no `conditional_create_audited` or `transact_audited`.
+**Store** level (`C0.8`): the schema, the store and search run in tests against `azure-sql-edge`; CI runs it against SQL Server 2022. Not **Reference**: the full example corpus has not been shown to round-trip through the store (`T11.1`).
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

@@ -28,7 +28,7 @@ Independent from `fhir-mariadb` despite the shared ancestry
 (`M14.0a`–`M14.0c`): neither must read the other's schema, and neither should
 hold back syntax the other lacks. `TextC` binds to `utf8mb4_0900_bin` here.
 `upgrade` and `backfill_norm` exist (**F-15** closed here, verified against
-live MySQL 8.4); no `transact_audited` or conditional operations yet. When
+live MySQL 8.4); conditional operations, `transact_audited` and `history_page` since 0.7.5. When
 touching the upgrade path, read `M14.34`–`M14.36` first: the meta column is
 `LONGTEXT` because a `TEXT` one silently truncates the map asset, DDL is not
 transactional so a failed upgrade is reported rather than rolled back, and the

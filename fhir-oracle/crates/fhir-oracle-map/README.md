@@ -101,7 +101,7 @@ the hash-chain pre-image.
 
 A conformance level is a claim about what has been **verified for this port**,
 not about what its code contains. This crate is part of a port at
-**Store** level (`C0.8`): the schema, the store and search run in tests against Oracle 26ai Free; CI runs it against `gvenzl/oracle-free`. Not **Reference**: there is no `conditional_create_audited` or `transact_audited`, and encryption of the connection is undecided (`M14.22`).
+**Store** level (`C0.8`): the schema, the store and search run in tests against Oracle 26ai Free; CI runs it against `gvenzl/oracle-free`. Not **Reference**: the full example corpus has not been shown to round-trip through the store (`T11.1`), and encryption of the connection is undecided (`M14.22`).
 
 The conformance matrix is the document to trust — a README, a book chapter, and
 a `tasks.md` checkbox have all been wrong in this repository before.

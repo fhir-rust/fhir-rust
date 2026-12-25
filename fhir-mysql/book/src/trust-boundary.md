@@ -21,16 +21,13 @@ rather than merely flagged (audit **F-56**).
 | History has a tamper-evident chain | SHA-256 **and** SHA3-256 per row, `verify_audit()` recomputes both and reports the first mismatch | M3.16 |
 | Erasure leaves a verifiable hole | `purge` deletes a resource and its history and leaves a tombstone naming who, when, why, and the chain's last hash | M3.18 |
 | PHI is encrypted in transit to the database | `FHIR_MYSQL_SSL_MODE` defaults to `VERIFY_IDENTITY`; `PREFERRED` is refused rather than silently downgraded | O10.7 |
+| Of several conditional creates with the same criteria, one creates | `conditional_create` holds a lock on the criteria and searches again in the writing transaction (since 0.7.5) | H5.4b, T11.6 |
+| Several writes happen as a whole or not at all | `transact_audited` (since 0.7.5) | H5.4 |
 
 **Not guaranteed, and not present in this crate at all** — check the
 [conformance matrix](../../../spec/databases/conformance-matrix.md) before
-assuming otherwise: conditional create or delete,
-multi-operation transactions (`transact_audited`), `_include`/`_revinclude`
-search expansion, an external chain witness or checkpoint (`M3.16c` is `—` for
-this port — unlike `fhir-postgresql`, which has one, and `fhir-sqlite`, which
-emits one but has no witness to compare it against), and `resign_history`
-(`M3.16d` is likewise `—` here). None of these are HTTP concerns this book can
-wave at a future `fhir-axum` chapter — they are gaps in the library itself.
+assuming otherwise: `_include`/`_revinclude` search expansion. That is a gap in
+the library itself, not an HTTP concern.
 
 ## What the deployment must provide
 

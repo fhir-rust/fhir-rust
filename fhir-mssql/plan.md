@@ -73,7 +73,7 @@ Work breakdown: [`tasks.md`](tasks.md).
   integrity report replaces constraints (M3.10).
 - **D11 — ETag optimistic concurrency.** `W/"{version_id}"`, If-Match on
   PUT/DELETE, 412 on mismatch: `put_audited` and `delete_expected_audited`,
-  since 0.7.4. There are no conditional operations yet (`tasks.md`). Racing
+  since 0.7.4. Conditional operations since 0.7.5. Racing
   writers are tested in `concurrency.rs` and `guarded_writes.rs`.
 - **D12 — Reject unknown elements.** Silent data loss is disqualifying in a
   clinical system; anything the map doesn't know is a 422/load error naming

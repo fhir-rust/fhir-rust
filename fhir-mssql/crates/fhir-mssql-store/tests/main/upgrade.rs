@@ -1109,6 +1109,9 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
         ),
         format!("DROP INDEX [patient_last_updated_ix] ON [{schema}].[patient]"),
         format!(
+            "DROP INDEX [patient_history_last_updated_version_id_id_ix] ON [{schema}].[patient_history]"
+        ),
+        format!(
             "CREATE INDEX [patient_identifier_system_value_ix] \
              ON [{schema}].[patient_identifier] ([{}], [{}])",
             old[0], old[1]
@@ -1142,6 +1145,12 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
     );
     holds(&store, &by_code).await;
     holds(&store, &by_time).await;
+    let page = leads_with(
+        "patient_history_last_updated_version_id_id_ix",
+        "patient_history",
+        "last_updated",
+    );
+    holds(&store, &page).await;
     holds(&store, &format!("NOT {by_system}")).await;
     store.upgrade("sum", false).await.expect("again");
     store.drop_schema().await.expect("drop");

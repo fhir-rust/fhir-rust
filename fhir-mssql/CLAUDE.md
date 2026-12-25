@@ -19,8 +19,8 @@ Four things to know before editing anything here:
    a database (`;database=fhir_mssql`, `scripts/db.sh up` prints it) — `master`
    refuses `ALLOW_SNAPSHOT_ISOLATION`, so a DSN without one silently loses the
    fix.
-3. No `conditional_create_audited` or `transact_audited`; version-guarded
-   writes (`put_audited`, `delete_expected_audited`) exist since 0.7.4. `upgrade`
+3. Version-guarded writes (`put_audited`, `delete_expected_audited`) exist since
+   0.7.4, conditional operations and `transact_audited` since 0.7.5. `upgrade`
    and `backfill_norm` **do** exist now (closes this port's share of `F-15`),
    live-verified by `tests/upgrade.rs` (16 tests, 0 `#[ignore]`d). Unlike
    `fhir-mysql`/`fhir-mariadb`, `upgrade` is one transaction — T-SQL DDL is

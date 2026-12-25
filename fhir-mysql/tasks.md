@@ -257,23 +257,17 @@ guarantees, P2 items are reach.
   directions by `tests/ssl_live.rs`, and the conformance matrix records
   `O10.7` as met (`•`).
 
-- [ ] **T33 Atomic conditional interactions (A7.10).** Not started in this
-  port: no `conditional_create` or `conditional_delete` exists here at all
-  (the conformance matrix says `—`), and the earlier text claiming them
-  *done* under `pg_advisory_xact_lock` described the PostgreSQL store
-  (**F-27** class 3). When built, match and write must share one transaction
-  serialized by this engine's own locking — `GET_LOCK` on a hash of the
-  criteria (session-scoped, so it must be released on every path including
-  errors) or `FOR UPDATE` — not pg advisory locks.
-- [ ] **T34 Audit envelope on history (M3.15, PR12.1–PR12.4).** Half real,
-  and the earlier *Done* overstated the other half. Real: `put` and `delete`
+- [x] **T33 Atomic conditional interactions (A7.10).** *Done 2026-12-25 (0.7.5):*
+  `conditional_create` and `conditional_delete`, each with an `_audited` form, lock
+  the criteria and the id with `GET_LOCK` and search again in the writing
+  transaction (`M14.24a`). Tests: `main/conditional_writes.rs`. An earlier *Done*
+  here described the PostgreSQL store (**F-27** class 3).
+- [x] **T34 Audit envelope on history (M3.15, PR12.1–PR12.4).** `put` and `delete`
   take a caller-supplied `Audit` and record actor, actor source, client,
   request id and reason on every history row, bound into the chain preimage
   (`mysql.rs`; `put(&self, resource, audit)`), and `upgrade` reconciles the
   audit columns against `information_schema.columns` (M14.36). A plain write
-  is attributed, not anonymous. Missing, which is why the box is open: the
-  `transact_audited`/`conditional_*_audited` variants do not exist in this port
-  (`put_audited` and `delete_expected_audited` do, since 0.7.4). `PrincipalPolicy`, `--trust-proxy` and `--require-principal`
+  is attributed, not anonymous. The version-guarded variants came in 0.7.4, `transact_audited` and `conditional_*_audited` in 0.7.5. `PrincipalPolicy`, `--trust-proxy` and `--require-principal`
   were server machinery and belong to [`fhir-axum`](../fhir-axum/) (F-27).
 ### T35. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
@@ -393,8 +387,7 @@ guarantees, P2 items are reach.
 - [x] **T48 Concurrency, redaction, and audit test suites (T11.6–T11.8).**
   The adversarial tests that keep T31–T42 honest. *Done here:*
   `tests/concurrency.rs` covers torn reads and racing writers getting
-  distinct versions with a verifiable chain (T11.6 — version-guarded writes race in `guarded_writes.rs`; conditional creates do not
-  exist in this port);
+  distinct versions with a verifiable chain (T11.6 — version-guarded writes race in `guarded_writes.rs`, conditional ones in `conditional_writes.rs`, transactions in `transactions.rs`);
   `tests/redaction.rs` covers T11.7. The audit assertions — the envelope, the
   disclosure record, chain verification, tamper detection — live in
   `tests/mysql_store.rs` (T11.8). There is no `audit.rs` or `audit_async.rs`
@@ -655,17 +648,10 @@ implementation, not new ground.
 Native MySQL store, no PostgreSQL dependencies. Behind fhir-sqlite by the
 following surface, all of which fhir-sqlite already has:
 
-- [ ] **Conditional create/delete** (`If-None-Exist`). Note the race: two callers
-  submitting the same criteria at once both search, both find nothing, both
-  create. SQLite solves it with a write gate taken before the search; MySQL is
-  genuinely multi-writer, so this needs `GET_LOCK` on the criteria — and MySQL's
-  named locks are *session*-scoped, not transaction-scoped, so they must be
-  released on every path including errors.
-- [ ] **`status`, `get_versioned`, `get_all`, `access_log_for`** — the surface an
-  HTTP layer needs. (`put_audited` and `delete_audited` landed in 0.7.4.)
-- [ ] **`transact_audited`, `resign_history`.** (`upgrade` is no longer on
-  this list — it landed, with `backfill_norm`, at `mysql.rs:298`/`:565`,
-  live-verified by `tests/upgrade.rs`; **F-15** closed here. See T90a.)
+- [x] **Conditional create/delete, `transact_audited`, `history_page`, `status`** —
+  *done 2026-12-25* (0.7.5).
+- [ ] **`get_versioned`, `get_all`, `refs_of`, `access_log_for`** — what an HTTP
+  layer still needs.
 - [ ] **Decimal sort columns**, as for SQLite; `CAST(… AS DECIMAL(65,30))` is
   correct but unindexed.
 

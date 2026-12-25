@@ -199,11 +199,13 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
              FROM user_ind_columns \
              WHERE index_name IN ('patient_identifier_value_system_ix', \
                                   'patient_identifier_system_value_ix', \
-                                  'patient_last_updated_ix')",
+                                  'patient_last_updated_ix', \
+                                  'patient_history_last_updated_version_id_id_ix')",
         )
     };
     let fresh = indexes();
     assert!(fresh.contains("patient_last_updated_ix"), "{fresh}");
+    assert!(fresh.contains("patient_history_last_updated"), "{fresh}");
     let columns: Vec<&str> = fresh
         .split(',')
         .filter_map(|c| c.strip_prefix("patient_identifier_value_system_ix:"))
@@ -214,6 +216,7 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
     assert!(value.starts_with("value"), "{fresh}");
     for sql in [
         "DROP INDEX \"R5\".\"patient_last_updated_ix\"".to_string(),
+        "DROP INDEX \"R5\".\"patient_history_last_updated_version_id_id_ix\"".to_string(),
         "DROP INDEX \"R5\".\"patient_identifier_value_system_ix\"".to_string(),
         format!(
             "CREATE INDEX \"R5\".\"patient_identifier_system_value_ix\" \

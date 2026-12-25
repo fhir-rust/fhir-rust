@@ -251,6 +251,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-227](#f-227) | Medium | A search can fail while others store their first resources (Oracle) | **fixed** 2026-12-25 |
 | [F-226](#f-226) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (SQL Server, Oracle) | **fixed** 2026-12-25 |
 | [F-225](#f-225) | Low | A valid date at the edge of the calendar is refused (SQL Server, Oracle, MariaDB) | **fixed** 2026-12-25 |
 | [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
@@ -8729,6 +8730,23 @@ and is never earlier than the previous version's. `H5.4f` now requires it of eve
 port. Tests, live and failing before the fix:
 `times_do_not_follow_a_clock_that_was_set_back` on both engines, and
 `times_rise_with_versions_when_writers_wait` on Oracle.
+
+## F-227
+
+**A search on Oracle can fail because someone else is storing a resource.** Severity:
+Medium. Applies to: `fhir-oracle`. **Closed**, found 2026-12-25 by the race test for
+conditional creates.
+
+A search counts and reads in one serializable snapshot (`M14.19`). While the first
+rows of a table are being written, Oracle can answer such a read with `ORA-08177` or
+`ORA-08176`, though it changes nothing. `get` tried again after `ORA-08177`;
+`search_page` did not, so the caller got a database error. No wrong result was
+returned.
+
+**Fixed 2026-12-25** in 0.7.5: `get`, `search_page`, `history_page` and the chain
+reads try again after either error, a limited number of times (`M14.47`). Test, live:
+`a_search_during_the_first_writes_does_not_fail`. It depends on timing: without the
+fix it failed in 2 of 4 runs, with it in none of 4.
 
 ## Withheld 2026-12-22
 

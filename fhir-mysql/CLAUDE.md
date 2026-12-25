@@ -9,8 +9,7 @@ Three things to know before editing anything here:
 
 1. The pure-Rust core in `map/src` and `gen/src` is byte-identical across all
    six ports. Change it in all six or not at all (`X15.1`, `W16.7`).
-2. No `transact_audited` or conditional operations. Version-guarded writes
-   (`put_audited`, `delete_expected_audited`) exist since 0.7.4. `upgrade` and
+2. Version-guarded writes (`put_audited`, `delete_expected_audited`) exist since 0.7.4, conditional operations and `transact_audited` since 0.7.5. Each takes its named locks before the transaction, criteria first, then ids in order (`M14.24a`). `upgrade` and
    `backfill_norm` **do** exist now (**F-15** closed here) — note `M14.36`:
    MySQL has no idempotent `CREATE INDEX` as emitted, so the reconcile step
    filters against `information_schema`, and both filters run *after* the adds.

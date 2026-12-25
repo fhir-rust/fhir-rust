@@ -338,7 +338,8 @@ schema per FHIR® version.
   rows a bare code took 13 ms, and with the code first less than the 12 ms its
   clock resolves. A search for a
   system alone then scans the child table. Each base table MUST have an index on
-  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  `last_updated`, and each history table one on `(last_updated, version_id, id)`, the
+  order a history page is read in (*added 2026-12-25*). `upgrade` MUST compare indexes with the catalogue, not with the
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
 
@@ -591,6 +592,12 @@ schema per FHIR® version.
   the erasure of a deleted resource. A negative return is an error. The re-shred
   takes only the row lock: it rewrites current rows. A writer from a release
   before this requirement does not take the lock, so stop old writers first.
+
+- **M14.26b** *(added 2026-12-25, `H5.4b`, `T11.6`)* A conditional write MUST take
+  such a lock on its criteria, whatever their order, before the one on the id. It
+  MUST then run its search again under `SNAPSHOT` and change to `READ COMMITTED` for
+  the write: the search then holds no row lock, so it cannot deadlock with a writer.
+  `transact` MUST lock all its ids first, in one order for all callers.
 
 ## Post-quantum key exchange
 

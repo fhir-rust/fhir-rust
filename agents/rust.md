@@ -87,9 +87,9 @@ column that should hold a number, and silently breaks round-trip fidelity.
   be PHI, and an error is the one place it escapes into a log, a response, and a
   ticket at once.
 - Unsupported operations return an explicit `Unsupported` with what is missing —
-  never a silent no-op, never a stub returning success. `fhir-sqlite`'s
-  `transact_audited` is the model: it refuses, and the refusal is the correct
-  answer.
+  never a silent no-op, never a stub returning success. A search parameter that a
+  port cannot serve is the model: it refuses by name, rather than ignore the filter
+  and return too much.
 
 ## Async
 

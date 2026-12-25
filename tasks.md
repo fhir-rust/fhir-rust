@@ -2064,20 +2064,14 @@ out of scope, restated here so nobody re-proposes them without reading why).
 ### Tier 2 — high value, blocked on store-layer work first
 
 - **Bring `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle` to
-  audited-write parity with `fhir-postgresql`/`fhir-sqlite`.** *Partly done 2026-12-25:* `put_audited`, `delete_audited` and
-  `delete_expected_audited` exist on all six. The conformance matrix shows
-  `conditional_create`, `conditional_delete` and `history_page` (type/system)
-  still `—` on those four ports — meaning `fhir-loco`'s conditional-create
-  endpoint (`SV2.14`) and type/system history endpoints (`SV2.17`) can only
-  ever be meaningfully exercised against two of the six backends it could
-  mount. This is the single largest lever for making the other four ports'
-  **Store → Reference** gap concrete rather than descriptive: it is exactly
-  what separates the two levels per `CLAUDE.md`'s own framing, restated for
-  each port as its `M14.x` dialect work once someone picks it up.
+  audited-write parity with `fhir-postgresql`/`fhir-sqlite`.** *Done 2026-12-25* for
+  writes (0.7.4, 0.7.5): version-guarded and conditional writes, `transact_audited`,
+  `history_page` and `status` exist on all six. Left before `fhir-axum` can mount the
+  other four: `get_versioned`, `get_all`, `refs_of` and `access_log_for`.
 - **Transaction Bundles.** `SV2.18` refuses these with `501` too, but for a
   named, harder reason: atomicity needs the store's `put`/`delete` to run
-  inside one caller-held transaction, and `transact_audited` is `•` on
-  `fhir-postgresql` alone (`~` on `fhir-sqlite`, `—` on the other four).
+  inside one caller-held transaction, and `transact_audited` is `•` on all six since 2026-12-25, so what is left is in
+  `fhir-axum`.
   This is the capability most FHIR clients assume exists (`Bundle` of type
   `transaction` is core to the spec, not an extra); it is also genuinely
   hard here, since compensation-based atomicity was already investigated

@@ -1282,3 +1282,52 @@ async fn a_birth_date_at_the_end_of_9999_is_after_2020() {
     )
     .await;
 }
+
+/// A search reads one snapshot, and the engine can refuse one while others write
+/// (`ORA-08177`, `ORA-08176`, F-227), above all while the first rows give the
+/// tables their storage. That is a reason to read again, not an answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_search_during_the_first_writes_does_not_fail() {
+    for round in 0..5 {
+        let Some(store) = installed(&["Patient"]).await else {
+            return;
+        };
+        let store = std::sync::Arc::new(store);
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    for n in 0..8 {
+                        let body = json!({"resourceType": "Patient", "id": format!("w{w}-{n}"),
+                                          "active": true, "name": [{"family": "F"}]});
+                        put(&store, &body).await;
+                    }
+                })
+            })
+            .collect();
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let store = store.clone();
+                tokio::spawn(async move {
+                    let criteria = params(&[("family", "F")]);
+                    for _ in 0..20 {
+                        let found = store.search("Patient", &criteria, 5, 0);
+                        found
+                            .await
+                            .unwrap_or_else(|e| panic!("search, round {round}: {e}"));
+                        let page = store.history_page(Some("Patient"), 5, None);
+                        page.await
+                            .unwrap_or_else(|e| panic!("history, round {round}: {e}"));
+                        let got = store.get("Patient", "w0-0");
+                        got.await
+                            .unwrap_or_else(|e| panic!("get, round {round}: {e}"));
+                    }
+                })
+            })
+            .collect();
+        for task in writers.into_iter().chain(readers) {
+            task.await.expect("task");
+        }
+        store.drop_schema().await.expect("drop");
+    }
+}

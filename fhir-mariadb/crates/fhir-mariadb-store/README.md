@@ -40,7 +40,7 @@ let hits = store.search("Patient", &[("name".into(), "aero".into())], 50, 0).awa
 
 all core reads and writes, search with cursor paging, erasure, audit verification.
 
-`transact_audited`, `conditional_create` and `conditional_delete` are absent — see the [conformance matrix](https://github.com/fhir-rust/fhir-rust/blob/main/spec/databases/conformance-matrix.md) for the operation-by-operation table.
+Conditional create and delete, `transact_audited`, `history_page` and `status` exist since 0.7.5. `refs_of`, for `_include`, does not — see the [conformance matrix](https://github.com/fhir-rust/fhir-rust/blob/main/spec/databases/conformance-matrix.md) for the operation-by-operation table.
 
 ## Operations
 

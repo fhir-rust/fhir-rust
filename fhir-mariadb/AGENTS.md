@@ -28,7 +28,7 @@ Independent from `fhir-mysql` despite the shared ancestry
 (`M14.0a`–`M14.0c`). `TextC` binds to `utf8mb4_nopad_bin` — MariaDB's
 spelling of the NO PAD binary property `M3.6b` requires. `upgrade` and
 `backfill_norm` exist (**F-15** closed here, verified against live MariaDB
-11.4); no `transact_audited` or conditional operations yet. When touching the
+11.4); conditional operations, `transact_audited` and `history_page` since 0.7.5. When touching the
 upgrade path, read `M14.34`–`M14.36` first: the meta column is `LONGTEXT`
 because a `TEXT` one silently truncates the map asset, DDL is not transactional
 so a failed upgrade is reported rather than rolled back, and the reconcile

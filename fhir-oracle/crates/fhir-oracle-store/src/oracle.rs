@@ -49,7 +49,7 @@
 //! `backfill_norm` exist too (2026-08-09, closing this port's share of
 //! **F-15**), exercised by `tests/upgrade.rs` — see their doc comments for
 //! the three engine-specific rules (`M14.35`–`M14.37`). **Not written**,
-//! matching those ports: `transact_audited`, `history_page`.
+//! matching those ports: `get_versioned`, `get_all`, `refs_of`, `access_log_for`.
 //!
 //! # Architecture, and why it differs from every other port but SQLite
 //!
@@ -510,17 +510,16 @@ impl Criteria {
     }
 }
 
-/// Wait for conditional writes with the same criteria to end (`M14.46`).
+/// Wait for other transactions that lock `what` to end, then hold it until this
+/// one does (`M14.46`). It serves what no row can stand for: search criteria, and
+/// the ids of a transaction, which may not exist yet.
 ///
 /// Oracle's named locks need a grant this port does not ask for. A second insert
 /// of a key waits until the transaction of the first ends, and that one has
 /// deleted the row by then, so nothing stays behind.
-fn take_turn(conn: &Connection, map: &RelMap, criteria: &Criteria) -> Result<(), StoreError> {
+fn take_turn(conn: &Connection, map: &RelMap, what: &str) -> Result<(), StoreError> {
     let meta = qualified(&map.schema, "fhir_oracle_meta");
-    let key = format!(
-        "lock:{}",
-        hex_encode(&fhir_oracle_map::fold::digest(&criteria.lock))
-    );
+    let key = format!("lock:{}", hex_encode(&fhir_oracle_map::fold::digest(what)));
     conn.execute(
         &format!("INSERT INTO {meta} (\"key\", \"value\") VALUES (:1, '-')"),
         &[&key],
@@ -542,6 +541,42 @@ fn settle(conn: &Connection, criteria: &Criteria) -> Result<(), StoreError> {
         found.push(col(&row.map_err(db_err)?, 0, "id")?);
     }
     criteria.settle(found)
+}
+
+/// Whether a serializable read failed only because of what others did meanwhile:
+/// `ORA-08177` (cannot serialize) or `ORA-08176` (no rollback data). Both occur
+/// above all when the first row of a table gives the table its storage.
+fn read_again(error: &str) -> bool {
+    error.contains("ORA-08177") || error.contains("ORA-08176")
+}
+
+/// Read in one serializable transaction (`R4.5`, `M14.19`), which is rolled back.
+///
+/// Not `READ ONLY`: that can fail with `ORA-01466` right after a schema change.
+/// The engine can fail this one too, though it only reads, while others write
+/// ([`read_again`]). Nothing was changed, so it is read again.
+fn snapshot<T>(
+    conn: &Connection,
+    read: impl Fn() -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    const ATTEMPTS: u32 = 8;
+    let mut attempt = 1;
+    loop {
+        conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
+            .map_err(db_err)?;
+        let result = read();
+        if let Err(err) = conn.rollback() {
+            let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
+            return Err(db_err(err));
+        }
+        match result {
+            Err(e) if attempt < ATTEMPTS && read_again(&e.to_string()) => {
+                std::thread::sleep(std::time::Duration::from_millis(1 << attempt));
+                attempt += 1;
+            }
+            other => return other,
+        }
+    }
 }
 
 /// Lock one resource id against every other writer until the transaction ends
@@ -1564,24 +1599,11 @@ impl OracleStore {
             let s = quote_ident(&map.schema);
 
             let settled = criteria.map_or(Ok(()), |c| {
-                take_turn(&conn, &map, &c)?;
+                take_turn(&conn, &map, &c.lock)?;
                 settle(&conn, &c)
             });
-            let outcome = settled.and_then(|()| {
-                put_in_tx(
-                    &conn,
-                    &keys,
-                    &s,
-                    &prep.base,
-                    &prep.hist,
-                    prep.rm,
-                    &prep.out,
-                    &prep.id,
-                    &prep.canon,
-                    expected_version,
-                    &audit,
-                )
-            });
+            let outcome =
+                settled.and_then(|()| put_in_tx(&conn, &keys, &s, &prep, expected_version, &audit));
             let Err(e) = outcome else {
                 conn.commit().map_err(db_err)?;
                 return outcome;
@@ -1602,20 +1624,22 @@ impl OracleStore {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn put_in_tx(
     conn: &Connection,
     keys: &crate::chain::KeyRing,
     s: &str,
-    base: &str,
-    hist: &str,
-    rm: &fhir_oracle_map::model::ResourceMap,
-    out: &fhir_oracle_map::shred::ShredOut,
-    id: &str,
-    canon: &str,
+    write: &PreparedPut<'_>,
     expected: Option<i64>,
     audit: &crate::Audit,
 ) -> Result<crate::PutOutcome, StoreError> {
+    let PreparedPut {
+        rm,
+        out,
+        id,
+        canon,
+        base,
+        hist,
+    } = write;
     let Locked {
         version_id,
         last_updated,
@@ -1628,7 +1652,7 @@ fn put_in_tx(
 
     let existed = live.is_some();
     if existed {
-        conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
+        conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[id])
             .map_err(db_err)?;
     }
 
@@ -1712,25 +1736,7 @@ impl OracleStore {
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
 
-            // M14.19: READ ONLY can return ORA-01466 immediately after
-            // schema DDL. A serializable transaction supplies the snapshot;
-            // retry transiently on ORA-08177 serialization conflicts.
-            for attempt in 0..4u8 {
-                conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
-                    .map_err(db_err)?;
-                let result = recon_with_map(&conn, &s, rm, &id);
-                if let Err(err) = conn.rollback() {
-                    let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
-                    return Err(db_err(err));
-                }
-                match result {
-                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
-                        continue;
-                    }
-                    other => return other,
-                }
-            }
-            unreachable!("loop always returns on attempt == 3")
+            snapshot(&conn, || recon_with_map(&conn, &s, rm, &id))
         })
         .await
         .map_err(join_err)?
@@ -1898,7 +1904,7 @@ impl OracleStore {
                     .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
             );
             let settled = criteria.map_or(Ok(()), |c| {
-                take_turn(&conn, &map, &c)?;
+                take_turn(&conn, &map, &c.lock)?;
                 // Locked before the search, so what matches then still does when
                 // it is deleted.
                 lock_id(&conn, &s, &base, &hist, &id)?;
@@ -2082,7 +2088,7 @@ impl OracleStore {
                     return Err(db_err(err));
                 }
                 match work {
-                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
+                    Err(StoreError::Db(ref msg)) if attempt < 3 && read_again(msg) => {
                         continue;
                     }
                     Err(e) => return Err(e),
@@ -2218,14 +2224,14 @@ impl OracleStore {
                     Ok(n) => {
                         if let Err(err) = conn.commit() {
                             let _ = conn.rollback();
-                            if attempt < 3 && err.to_string().contains("ORA-08177") {
+                            if attempt < 3 && read_again(&err.to_string()) {
                                 continue;
                             }
                             return Err(db_err(err));
                         }
                         return Ok(n);
                     }
-                    Err(StoreError::Db(ref msg)) if attempt < 3 && msg.contains("ORA-08177") => {
+                    Err(StoreError::Db(ref msg)) if attempt < 3 && read_again(msg) => {
                         let _ = conn.rollback();
                         continue;
                     }
@@ -2792,10 +2798,8 @@ impl OracleStore {
             search_session(&conn)?;
 
             // R4.5a: one snapshot for the count and the page, as in `get`
-            // (`M14.19`). Read-only, so it cannot fail to serialize.
-            conn.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", &[])
-                .map_err(db_err)?;
-            let result = (|| -> Result<crate::SearchOutcome, StoreError> {
+            // (`M14.19`).
+            snapshot(&conn, || {
                 let total = if want_total {
                     let binds: Vec<crate::oracle_search::Bind> =
                         q.binds.iter().take(q.count_binds).cloned().collect();
@@ -2821,12 +2825,7 @@ impl OracleStore {
                     ids.push(col(&row, 0, "id")?);
                 }
                 Ok(crate::SearchOutcome { ids, total })
-            })();
-            if let Err(err) = conn.rollback() {
-                let _ = conn.close_with_mode(oracle::conn::CloseMode::Drop);
-                return Err(db_err(err));
-            }
-            result
+            })
         })
         .await
         .map_err(join_err)?
@@ -4082,6 +4081,310 @@ mod failed_read_tests {
     }
 }
 
+// ------------------------------------------- transactions, status, type history
+
+/// The most entries one history page holds (`P6.3`).
+const MAX_HISTORY_PAGE: i64 = 1000;
+
+/// A `_since` instant in the form versions carry their time in. A fraction finer
+/// than a microsecond rounds up, so that nothing from before it is included.
+///
+/// An instant without an offset is refused: whose noon it means is a guess
+/// (`P6.2h`).
+fn since_cutoff(v: &str) -> Result<String, StoreError> {
+    use fhir_store::search::{UtcFormat, date_range_utc};
+    let b = v.as_bytes();
+    let whole = b.len() >= 20 && matches!(b[10], b'T' | b't') && b[16] == b':';
+    let time = v.get(19..).unwrap_or_default();
+    let fraction = time.strip_prefix('.').unwrap_or_default();
+    let finer = fraction.bytes().take_while(u8::is_ascii_digit).skip(6);
+    let finer = finer.into_iter().any(|d| d != b'0');
+    (whole && time.contains(['Z', 'z', '+', '-']))
+        .then(|| date_range_utc(&v.to_ascii_uppercase(), UtcFormat::IsoNoZ))
+        .flatten()
+        .and_then(|(from, next)| if finer { next } else { Some(from) })
+        .ok_or_else(|| {
+            StoreError::Unsupported(
+                "history since must be an RFC 3339 instant with an offset".to_string(),
+            )
+        })
+}
+
+/// How many of the newest `count` versions each table holds, given the time and
+/// version of the newest in each (`(last_updated, version_id, table)`).
+fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
+    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
+    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut shares = vec![0; tables];
+    for (_, _, table) in newest {
+        shares[table] += 1;
+    }
+    shares
+}
+
+impl OracleStore {
+    /// Run several writes as one transaction, without saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::transact_audited`].
+    pub async fn transact(&self, ops: &[crate::TxOp]) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        self.transact_audited(ops, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Run several writes as one transaction: all of them happen, or none does.
+    /// The outcomes are in the order of `ops`, and every version names the same
+    /// `audit`.
+    ///
+    /// Every id is locked before the first write, in one order for all callers, so
+    /// that two transactions over the same ids do not wait for each other.
+    ///
+    /// # Errors
+    /// As [`Self::put_audited`] and [`Self::delete_audited`], for the first
+    /// write that fails.
+    pub async fn transact_audited(
+        &self,
+        ops: &[crate::TxOp],
+        audit: &crate::Audit,
+    ) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        let ops: Vec<OwnedOp> = ops
+            .iter()
+            .map(|op| match op {
+                crate::TxOp::Put { resource, expected } => {
+                    OwnedOp::Put(resource.clone(), *expected)
+                }
+                crate::TxOp::Delete { rtype, id } => OwnedOp::Delete(rtype.clone(), id.clone()),
+            })
+            .collect();
+        let map = self.map.clone();
+        let pool = self.pool.clone();
+        let keys = self.keys.clone();
+        let audit = audit.clone();
+        tokio::task::spawn_blocking(move || transact(&map, &pool, &keys, &ops, &audit))
+            .await
+            .map_err(join_err)?
+    }
+
+    /// Whether a resource is live, deleted or unknown, and at which version.
+    ///
+    /// Read from the newest history row, so it is one statement and sees one
+    /// moment. Deleted is not unknown: a caller that once held the record is owed
+    /// the difference (`410` and `404` over HTTP).
+    ///
+    /// # Errors
+    /// If the resource type is unknown, or on a database failure.
+    pub async fn status(&self, rtype: &str, id: &str) -> Result<crate::ResourceStatus, StoreError> {
+        let (s, hist) = self.hist_target(rtype)?;
+        let pool = self.pool.clone();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            let newest = found(conn.query_row(
+                &format!(
+                    "SELECT \"version_id\", \"op\" FROM {s}.{hist} WHERE \"id\" = :1 \
+                     ORDER BY \"version_id\" DESC FETCH FIRST 1 ROWS ONLY"
+                ),
+                &[&id],
+            ))?;
+            let Some(row) = newest else {
+                return Ok(crate::ResourceStatus::Unknown);
+            };
+            let version = col(&row, 0, "version_id")?;
+            Ok(match op_char(&col::<String>(&row, 1, "op")?)? {
+                'D' => crate::ResourceStatus::Deleted(version),
+                _ => crate::ResourceStatus::Active(version),
+            })
+        })
+        .await
+        .map_err(join_err)?
+    }
+
+    /// The newest versions of one type, or of every type (`rtype` `None`), newest
+    /// first: the store half of FHIR's type and system `_history`.
+    ///
+    /// Returns at most `count` `(rtype, id, entry)` rows, 1 to 1000 (`P6.3`), all
+    /// from one snapshot. `since` keeps versions written at or after that instant,
+    /// which must have an offset. There is no cursor.
+    ///
+    /// # Errors
+    /// If the type is unknown, the count or the instant is refused, a stored
+    /// resource fails to parse, or on a database failure.
+    pub async fn history_page(
+        &self,
+        rtype: Option<&str>,
+        count: i64,
+        since: Option<&str>,
+    ) -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
+        let targets: Vec<(String, String)> = match rtype {
+            Some(t) => vec![(t.to_string(), self.hist_target(t)?.1)],
+            None => {
+                let types = self.map.resources.keys();
+                types
+                    .map(|t| Ok((t.clone(), self.hist_target(t)?.1)))
+                    .collect::<Result<_, StoreError>>()?
+            }
+        };
+        if !(1..=MAX_HISTORY_PAGE).contains(&count) {
+            return Err(StoreError::Unsupported(format!(
+                "history count must be between 1 and {MAX_HISTORY_PAGE}"
+            )));
+        }
+        let since = since.map(since_cutoff).transpose()?;
+        let s = quote_ident(&self.map.schema);
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            snapshot(&conn, || {
+                history_rows(&conn, &s, &targets, count, since.as_deref())
+            })
+        })
+        .await
+        .map_err(join_err)?
+    }
+}
+
+/// A [`crate::TxOp`] that can move to the blocking thread.
+enum OwnedOp {
+    Put(serde_json::Value, Option<i64>),
+    Delete(String, String),
+}
+
+fn transact(
+    map: &RelMap,
+    pool: &OraclePool,
+    keys: &crate::chain::KeyRing,
+    ops: &[OwnedOp],
+    audit: &crate::Audit,
+) -> Result<Vec<crate::TxOutcome>, StoreError> {
+    enum Write<'a> {
+        Put(Box<PreparedPut<'a>>, Option<i64>),
+        Delete(String, String, &'a str),
+    }
+    let mut writes = Vec::with_capacity(ops.len());
+    let mut ids = std::collections::BTreeSet::new();
+    for op in ops {
+        let (write, base, hist, id) = match op {
+            OwnedOp::Put(resource, expected) => {
+                let write = prepare_put(map, resource)?;
+                let names = (write.base.clone(), write.hist.clone(), write.id.clone());
+                (
+                    Write::Put(Box::new(write), *expected),
+                    names.0,
+                    names.1,
+                    names.2,
+                )
+            }
+            OwnedOp::Delete(rtype, id) => {
+                let rm = map
+                    .resources
+                    .get(rtype)
+                    .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+                let base = quote_ident(&rm.base_table().name);
+                let hist = rm
+                    .find_table(fhir_oracle_map::model::TableKind::History)
+                    .map(|(_, t)| qualified(&map.schema, &t.name))
+                    .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?;
+                let write = Write::Delete(base.clone(), hist.clone(), id);
+                (write, base, hist, id.clone())
+            }
+        };
+        ids.insert((base, hist, id));
+        writes.push(write);
+    }
+    let s = quote_ident(&map.schema);
+    let conn = pool.get().map_err(db_err)?;
+    let done = (|| {
+        for (base, hist, id) in &ids {
+            take_turn(&conn, map, &format!("{base}/{id}"))?;
+            lock_id(&conn, &s, base, hist, id)?;
+        }
+        let mut outcomes = Vec::with_capacity(writes.len());
+        for write in &writes {
+            outcomes.push(match write {
+                Write::Put(write, expected) => {
+                    crate::TxOutcome::Put(put_in_tx(&conn, keys, &s, write, *expected, audit)?)
+                }
+                Write::Delete(base, hist, id) => {
+                    let gone = delete_in_tx(&conn, keys, &s, base, hist, id, None, audit)?;
+                    crate::TxOutcome::Delete(gone.is_some())
+                }
+            });
+        }
+        Ok(outcomes)
+    })();
+    let Err(e) = done else {
+        conn.commit().map_err(db_err)?;
+        return done;
+    };
+    let _ = conn.rollback();
+    // A single write of a new id takes no turn, so this may still have met one on
+    // the primary key: a conflict, if the caller named a version (M14.42).
+    if e.to_string().contains("ORA-00001") {
+        for write in &writes {
+            let Write::Put(write, Some(expected)) = write else {
+                continue;
+            };
+            let winner = lock_id(&conn, &s, &write.base, &write.hist, &write.id);
+            let _ = conn.rollback();
+            let winner = winner?;
+            check_expected(winner.live, winner.version_id - 1, Some(*expected))?;
+        }
+    }
+    Err(e)
+}
+
+/// The rows of a history page, inside the caller's snapshot.
+fn history_rows(
+    conn: &Connection,
+    s: &str,
+    targets: &[(String, String)],
+    count: i64,
+    since: Option<&str>,
+) -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
+    let filter = since.map_or("", |_| "WHERE \"last_updated\" >= :1");
+    let page = |hist: &str, bodies: &str, limit: i64| {
+        format!(
+            "SELECT \"version_id\", \"last_updated\"{bodies} FROM {s}.{hist} {filter} \
+             ORDER BY \"last_updated\" DESC, \"version_id\" DESC, \"id\" DESC \
+             FETCH FIRST {limit} ROWS ONLY"
+        )
+    };
+    let since = since.map(|v| Bound::Timestamp(parse_ts(v)));
+    let binds: Vec<&dyn ToSql> = since.iter().map(|b| b as &dyn ToSql).collect();
+    // With several tables, their indexes say first how many versions each has on
+    // the page: the bodies of the others need not be read.
+    let mut wanted = vec![count; targets.len()];
+    if targets.len() > 1 {
+        let mut newest = Vec::new();
+        for (table, (_, hist)) in targets.iter().enumerate() {
+            for row in conn.query(&page(hist, "", count), &binds).map_err(db_err)? {
+                let row = row.map_err(db_err)?;
+                let at: oracle::sql_type::Timestamp = col(&row, 1, "last_updated")?;
+                newest.push((fmt_ora_micros(&at), col(&row, 0, "version_id")?, table));
+            }
+        }
+        wanted = shares(newest, targets.len(), count);
+    }
+    let mut out = Vec::new();
+    for ((rtype, hist), limit) in targets.iter().zip(wanted) {
+        if limit == 0 {
+            continue;
+        }
+        let sql = page(hist, ", \"op\", \"resource\", \"id\"", limit);
+        for row in conn.query(&sql, &binds).map_err(db_err)? {
+            let row = row.map_err(db_err)?;
+            let id: String = col(&row, 4, "id")?;
+            let entry =
+                hist_entry(&row).map_err(|e| StoreError::Other(format!("{rtype}/{id}: {e}")))?;
+            out.push((rtype.clone(), id, entry));
+        }
+    }
+    out.sort_by(|a, b| {
+        (&b.2.last_updated, b.2.version_id).cmp(&(&a.2.last_updated, a.2.version_id))
+    });
+    Ok(out)
+}
+
 // ------------------------------------------------------- conditional writes
 
 impl OracleStore {
@@ -4179,5 +4482,67 @@ impl OracleStore {
                 Err(e) => one.instead(e)?,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod since_tests {
+    use super::{read_again, shares, since_cutoff};
+
+    #[test]
+    fn only_errors_that_others_caused_are_read_again() {
+        for passing in [
+            "ORA-08177: can't serialize",
+            "ORA-00604: …\nORA-08176: consistent",
+        ] {
+            assert!(read_again(passing), "{passing}");
+        }
+        for lasting in [
+            "ORA-00942: table or view",
+            "ORA-01555: snapshot too old",
+            "",
+        ] {
+            assert!(!read_again(lasting), "{lasting}");
+        }
+    }
+
+    #[test]
+    fn a_since_instant_becomes_the_stored_form() {
+        for (since, want) in [
+            ("2026-12-25T07:00:00Z", "2026-12-25T07:00:00.000000"),
+            ("2026-12-25T07:00:00.5+02:00", "2026-12-25T05:00:00.500000"),
+            (
+                "2026-12-25t00:30:00.123456-01:00",
+                "2026-12-25T01:30:00.123456",
+            ),
+            // Rounded up: a version from before the instant must not appear.
+            ("2026-12-31T23:59:59.9999991Z", "2027-01-01T00:00:00.000000"),
+            ("2026-12-25T07:00:00.1234560Z", "2026-12-25T07:00:00.123456"),
+        ] {
+            assert_eq!(since_cutoff(since).expect(since), want);
+        }
+        for bad in [
+            "",
+            "2026",
+            "2026-12-25",
+            "2026-12-25T07:00Z",
+            "2026-12-25T07:00:00",
+            "2026-12-25 07:00:00.000000",
+            "2026-02-30T07:00:00Z",
+            "9999-12-31T23:59:59.9999999Z",
+            "yesterday at ten o'clock",
+        ] {
+            assert!(since_cutoff(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_newest_versions_decide_what_each_table_adds() {
+        let at = |t: &str, version, table| (t.to_string(), version, table);
+        let newest = vec![at("1", 1, 0), at("3", 1, 0), at("2", 2, 1), at("2", 1, 2)];
+        assert_eq!(shares(newest.clone(), 3, 1), [1, 0, 0]);
+        assert_eq!(shares(newest.clone(), 3, 2), [1, 1, 0]);
+        assert_eq!(shares(newest, 3, 9), [2, 1, 1]);
+        assert_eq!(shares(Vec::new(), 2, 5), [0, 0]);
     }
 }

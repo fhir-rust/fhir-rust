@@ -28,5 +28,7 @@ mod ssl_live;
 mod store_failures;
 #[path = "main/store_paths.rs"]
 mod store_paths;
+#[path = "main/transactions.rs"]
+mod transactions;
 #[path = "main/upgrade.rs"]
 mod upgrade;

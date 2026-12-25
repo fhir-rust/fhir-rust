@@ -1608,6 +1608,17 @@ mod tests {
 
 // ---------------------------------------------------------------- write & read
 
+/// A write that is ready but for its version.
+struct PreparedPut<'a> {
+    rm: &'a fhir_mysql_map::model::ResourceMap,
+    rtype: String,
+    id: String,
+    out: fhir_mysql_map::shred::ShredOut,
+    canon: String,
+    base: String,
+    hist: String,
+}
+
 /// What a `put` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PutKind {
@@ -1801,6 +1812,8 @@ impl Criteria {
     }
 }
 
+const ID_BUSY: &str = "timed out waiting for another write of the same resource (H5.4b)";
+
 /// A connection holding named locks. The pool resets it on return, so work
 /// abandoned part-way gives the lock up too (`M14.24`).
 struct NamedLock {
@@ -1931,9 +1944,8 @@ impl MySqlStore {
     ) -> Result<NamedLock, TxError> {
         let conn = self.pool.get_conn().await.map_err(tx_db_err)?;
         let parts = [self.map.schema.as_str(), rtype, id];
-        let busy = "timed out waiting for another write of the same resource (H5.4b)";
         let Some(criteria) = criteria else {
-            return NamedLock::acquire(conn, &parts, busy).await;
+            return NamedLock::acquire(conn, &parts, ID_BUSY).await;
         };
         NamedLock::acquire(
             conn,
@@ -1941,7 +1953,7 @@ impl MySqlStore {
             "timed out waiting for a conditional write with the same criteria (H5.4b)",
         )
         .await?
-        .and(&parts, busy)
+        .and(&parts, ID_BUSY)
         .await
     }
 
@@ -1992,13 +2004,8 @@ impl MySqlStore {
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
-        let (put, last_updated) = self.put_if(resource, expected_version, None, audit).await?;
-        Ok(crate::PutOutcome {
-            id: put.id,
-            version_id: put.version_id,
-            last_updated,
-            created: put.kind == PutKind::Created,
-        })
+        let put = self.put_if(resource, expected_version, None, audit);
+        put.await.map(outcome)
     }
 
     /// [`Self::put`] under a version precondition and search criteria, with the
@@ -2010,8 +2017,29 @@ impl MySqlStore {
         criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<(Put, String), StoreError> {
-        use mysql_async::Value as V;
+        let write = self.prepare_put(resource)?;
+        retry_deadlock(|| async {
+            let mut held = self.lock_id(&write.rtype, &write.id, criteria).await?;
+            let done: Result<(Put, String), TxError> = async {
+                let mut tx = held
+                    .conn
+                    .start_transaction(repeatable_read())
+                    .await
+                    .map_err(tx_db_err)?;
+                Self::settle(&mut tx, criteria).await?;
+                let out = self.put_in(&mut tx, &write, expected, audit).await?;
+                tx.commit().await.map_err(tx_db_err)?;
+                Ok(out)
+            }
+            .await;
+            held.release().await;
+            done
+        })
+        .await
+    }
 
+    /// Everything a write needs that does not depend on the database.
+    fn prepare_put(&self, resource: &serde_json::Value) -> Result<PreparedPut<'_>, StoreError> {
         let rtype = resource
             .get("resourceType")
             .and_then(serde_json::Value::as_str)
@@ -2036,129 +2064,141 @@ impl MySqlStore {
         // database (M14.19/M14.20): no two engines render JSON alike, so a chain
         // written by one could never be verified by another.
         let canon = fhir_mysql_map::canon::canonicalize(resource);
-        let s = quote_ident(&self.map.schema);
         let base = quote_ident(&rm.base_table().name);
         let hist = quote_ident(
             &rm.find_table(fhir_mysql_map::model::TableKind::History)
                 .map(|(_, t)| t.name.clone())
                 .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
         );
-
-        retry_deadlock(|| async {
-            let mut held = self.lock_id(&rtype, &id, criteria).await?;
-            let done: Result<(Put, String), TxError> = async {
-                let mut tx = held
-                    .conn
-                    .start_transaction(repeatable_read())
-                    .await
-                    .map_err(tx_db_err)?;
-                Self::settle(&mut tx, criteria).await?;
-
-                // H5.4: serialise writers for this resource id before reading the chain
-                // tip.
-                //
-                // Under REPEATABLE READ the tip read below is a *consistent* read: it
-                // takes no lock, so N concurrent writers all see the same tip, all
-                // compute the same next version, and all try to insert it. Correctness
-                // survives — the history primary key rejects the duplicates — but only
-                // one writer makes progress and the other N-1 get a raw
-                // `Duplicate entry … for key 'patient_history.PRIMARY'`, which a caller
-                // cannot tell from a genuine conflict or a bug. Measured before this
-                // lock existed: **1 of 8 concurrent writers succeeded** (audit F-24).
-                //
-                // `FOR UPDATE` on the base row makes them queue instead, which is what
-                // the PostgreSQL store does and what H5.4 requires. The named lock taken
-                // above covers an id with no base row (H5.4b); this one also excludes
-                // the re-shred, which takes only the row.
-                let live: Option<i64> = tx
-                    .exec_first(
-                        format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
-                        (&id,),
-                    )
-                    .await
-                    .map_err(tx_db_err)?;
-
-                let NextVersion {
-                    version_id,
-                    last_updated: ts,
-                    prev_256,
-                    prev_3,
-                } = next_version(chain_tip(&mut tx, &s, &hist, &id).await?)?;
-
-                check_expected(live, version_id - 1, expected)?;
-
-                let existed = live.is_some();
-                if existed {
-                    tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (&id,))
-                        .await
-                        .map_err(tx_db_err)?;
-                }
-
-                write_shredded(&mut tx, &s, &base, rm, &id, version_id, &ts, &out).await?;
-                // 'C' and 'U' are distinct in the op column, and the op is part of the
-                // hashed preimage, so it cannot be corrected later.
-                let op = if existed { "U" } else { "C" };
-                let pre =
-                    crate::chain::preimage(&id, version_id, &ts, op, Some(&canon), &audit.actor);
-                let (row_hash, row_sha3) =
-                    crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
-                let row_mac = self
-                    .keys
-                    .signing()
-                    .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
-
-                tx.exec_drop(
-                    format!(
-                        "INSERT INTO {s}.{hist} \
-                       (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
-                        `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
-                        `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
-                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
-                    ),
-                    // Positional rather than a tuple: `Params: From<(..)>` stops at
-                    // twelve elements and this row has fifteen.
-                    mysql_async::Params::Positional(vec![
-                        V::Bytes(id.clone().into()),
-                        V::Int(version_id),
-                        V::Bytes(ts.clone().into()),
-                        V::Bytes(op.into()),
-                        // The canonical bytes are stored, so what is read back is
-                        // exactly what was signed.
-                        V::Bytes(canon.clone().into()),
-                        V::Bytes(audit.actor.clone().into()),
-                        opt_text(audit.actor_source.as_deref()),
-                        opt_text(audit.client.as_deref()),
-                        opt_text(audit.request_id.as_deref()),
-                        opt_text(audit.reason.as_deref()),
-                        prev_256.clone().map_or(V::NULL, V::Bytes),
-                        V::Bytes(row_hash.clone()),
-                        prev_3.clone().map_or(V::NULL, V::Bytes),
-                        V::Bytes(row_sha3.clone()),
-                        row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
-                    ]),
-                )
-                .await
-                .map_err(tx_db_err)?;
-
-                tx.commit().await.map_err(tx_db_err)?;
-                let put = Put {
-                    id: id.clone(),
-                    version_id,
-                    kind: if existed {
-                        PutKind::Updated
-                    } else {
-                        PutKind::Created
-                    },
-                };
-                Ok((put, ts))
-            }
-            .await;
-            held.release().await;
-            done
+        Ok(PreparedPut {
+            rm,
+            rtype,
+            id,
+            out,
+            canon,
+            base,
+            hist,
         })
-        .await
     }
 
+    /// One write inside the caller's transaction, with its id locked.
+    async fn put_in(
+        &self,
+        tx: &mut mysql_async::Transaction<'_>,
+        write: &PreparedPut<'_>,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<(Put, String), TxError> {
+        use mysql_async::Value as V;
+        let PreparedPut {
+            rm,
+            id,
+            out,
+            canon,
+            base,
+            hist,
+            ..
+        } = write;
+        let s = quote_ident(&self.map.schema);
+
+        // H5.4: serialise writers for this resource id before reading the chain
+        // tip.
+        //
+        // Under REPEATABLE READ the tip read below is a *consistent* read: it
+        // takes no lock, so N concurrent writers all see the same tip, all
+        // compute the same next version, and all try to insert it. Correctness
+        // survives — the history primary key rejects the duplicates — but only
+        // one writer makes progress and the other N-1 get a raw
+        // `Duplicate entry … for key 'patient_history.PRIMARY'`, which a caller
+        // cannot tell from a genuine conflict or a bug. Measured before this
+        // lock existed: **1 of 8 concurrent writers succeeded** (audit F-24).
+        //
+        // `FOR UPDATE` on the base row makes them queue instead, which is what
+        // the PostgreSQL store does and what H5.4 requires. The named lock taken
+        // above covers an id with no base row (H5.4b); this one also excludes
+        // the re-shred, which takes only the row.
+        let live: Option<i64> = tx
+            .exec_first(
+                format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                (id,),
+            )
+            .await
+            .map_err(tx_db_err)?;
+
+        let NextVersion {
+            version_id,
+            last_updated: ts,
+            prev_256,
+            prev_3,
+        } = next_version(chain_tip(tx, &s, hist, id).await?)?;
+
+        check_expected(live, version_id - 1, expected)?;
+
+        let existed = live.is_some();
+        if existed {
+            tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+                .await
+                .map_err(tx_db_err)?;
+        }
+
+        write_shredded(tx, &s, base, rm, id, version_id, &ts, out).await?;
+        // 'C' and 'U' are distinct in the op column, and the op is part of the
+        // hashed preimage, so it cannot be corrected later.
+        let op = if existed { "U" } else { "C" };
+        let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), &audit.actor);
+        let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
+        let row_mac = self
+            .keys
+            .signing()
+            .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+
+        tx.exec_drop(
+            format!(
+                "INSERT INTO {s}.{hist} \
+               (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
+                `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
+                `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            ),
+            // Positional rather than a tuple: `Params: From<(..)>` stops at
+            // twelve elements and this row has fifteen.
+            mysql_async::Params::Positional(vec![
+                V::Bytes(id.clone().into()),
+                V::Int(version_id),
+                V::Bytes(ts.clone().into()),
+                V::Bytes(op.into()),
+                // The canonical bytes are stored, so what is read back is
+                // exactly what was signed.
+                V::Bytes(canon.clone().into()),
+                V::Bytes(audit.actor.clone().into()),
+                opt_text(audit.actor_source.as_deref()),
+                opt_text(audit.client.as_deref()),
+                opt_text(audit.request_id.as_deref()),
+                opt_text(audit.reason.as_deref()),
+                prev_256.clone().map_or(V::NULL, V::Bytes),
+                V::Bytes(row_hash.clone()),
+                prev_3.clone().map_or(V::NULL, V::Bytes),
+                V::Bytes(row_sha3.clone()),
+                row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
+            ]),
+        )
+        .await
+        .map_err(tx_db_err)?;
+
+        let put = Put {
+            id: id.clone(),
+            version_id,
+            kind: if existed {
+                PutKind::Updated
+            } else {
+                PutKind::Created
+            },
+        };
+        Ok((put, ts))
+    }
+}
+
+impl MySqlStore {
     /// Read a resource back, reconstructed from its rows.
     pub async fn get(
         &self,
@@ -2327,25 +2367,7 @@ impl MySqlStore {
             )
             .await
             .map_err(db_err)?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let version_id: i64 = col(&r, 0, "version_id")?;
-            let raw: Option<String> = col(&r, 3, "resource")?;
-            let resource = match raw {
-                Some(t) => Some(
-                    serde_json::from_str(&t)
-                        .map_err(|e| StoreError::Other(format!("history {version_id}: {e}")))?,
-                ),
-                None => None,
-            };
-            out.push(crate::HistEntry {
-                version_id,
-                last_updated: col(&r, 1, "last_updated")?,
-                op: op_char(&col::<String>(&r, 2, "op")?)?,
-                resource,
-            });
-        }
-        Ok(out)
+        rows.iter().map(|r| hist_entry(r, "history")).collect()
     }
 
     /// One specific version, as it was stored.
@@ -2371,21 +2393,7 @@ impl MySqlStore {
             )
             .await
             .map_err(db_err)?;
-        let Some(r) = row else { return Ok(None) };
-        let raw: Option<String> = col(&r, 3, "resource")?;
-        let resource = match raw {
-            Some(t) => Some(
-                serde_json::from_str(&t)
-                    .map_err(|e| StoreError::Other(format!("version {version_id}: {e}")))?,
-            ),
-            None => None,
-        };
-        Ok(Some(crate::HistEntry {
-            version_id: col(&r, 0, "version_id")?,
-            last_updated: col(&r, 1, "last_updated")?,
-            op: op_char(&col::<String>(&r, 2, "op")?)?,
-            resource,
-        }))
+        row.as_ref().map(|r| hist_entry(r, "version")).transpose()
     }
 
     /// Delete a resource, leaving a tombstone in history.
@@ -2447,15 +2455,8 @@ impl MySqlStore {
         criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
-        use mysql_async::Value as V;
-        let rm = self
-            .map
-            .resources
-            .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
-        let base = quote_ident(&rm.base_table().name);
-        let (s, hist) = self.hist_target(rtype)?;
-
+        // Refuse an unknown type before taking a lock.
+        self.hist_target(rtype)?;
         retry_deadlock(|| async {
             let mut held = self.lock_id(rtype, id, criteria).await?;
             let done: Result<Option<i64>, TxError> = async {
@@ -2465,75 +2466,95 @@ impl MySqlStore {
                     .await
                     .map_err(tx_db_err)?;
                 Self::settle(&mut tx, criteria).await?;
-
-                let live: Option<i64> = tx
-                    .exec_first(
-                        format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
-                        (id,),
-                    )
-                    .await
-                    .map_err(tx_db_err)?;
-                if live.is_none() && expected.is_none_or(|v| v == 0) {
-                    return Ok(None);
-                }
-
-                let NextVersion {
-                    version_id,
-                    last_updated: ts,
-                    prev_256,
-                    prev_3,
-                } = next_version(chain_tip(&mut tx, &s, &hist, id).await?)?;
-                check_expected(live, version_id - 1, expected)?;
-
-                tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
-                    .await
-                    .map_err(tx_db_err)?;
-
-                // No resource in the preimage: there is no content to commit to, but a
-                // tombstone still extends the chain.
-                let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
-                let (row_hash, row_sha3) =
-                    crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
-                let row_mac = self
-                    .keys
-                    .signing()
-                    .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
-
-                tx.exec_drop(
-                    format!(
-                        "INSERT INTO {s}.{hist} \
-                       (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
-                        `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
-                        `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
-                     VALUES (?,?,?,'D',NULL,?,?,?,?,?,?,?,?,?,?)"
-                    ),
-                    mysql_async::Params::Positional(vec![
-                        V::Bytes(id.to_string().into()),
-                        V::Int(version_id),
-                        V::Bytes(ts.clone().into()),
-                        V::Bytes(audit.actor.clone().into()),
-                        opt_text(audit.actor_source.as_deref()),
-                        opt_text(audit.client.as_deref()),
-                        opt_text(audit.request_id.as_deref()),
-                        opt_text(audit.reason.as_deref()),
-                        prev_256.map_or(V::NULL, V::Bytes),
-                        V::Bytes(row_hash),
-                        prev_3.map_or(V::NULL, V::Bytes),
-                        V::Bytes(row_sha3),
-                        row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
-                    ]),
-                )
-                .await
-                .map_err(tx_db_err)?;
-
+                let out = self.delete_in(&mut tx, rtype, id, expected, audit).await?;
                 tx.commit().await.map_err(tx_db_err)?;
-                Ok(Some(version_id))
+                Ok(out)
             }
             .await;
             held.release().await;
             done
         })
         .await
+    }
+
+    /// One delete inside the caller's transaction, with its id locked.
+    async fn delete_in(
+        &self,
+        tx: &mut mysql_async::Transaction<'_>,
+        rtype: &str,
+        id: &str,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<Option<i64>, TxError> {
+        use mysql_async::Value as V;
+        let rm = self
+            .map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        let base = quote_ident(&rm.base_table().name);
+        let (s, hist) = self.hist_target(rtype)?;
+
+        let live: Option<i64> = tx
+            .exec_first(
+                format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                (id,),
+            )
+            .await
+            .map_err(tx_db_err)?;
+        if live.is_none() && expected.is_none_or(|v| v == 0) {
+            return Ok(None);
+        }
+
+        let NextVersion {
+            version_id,
+            last_updated: ts,
+            prev_256,
+            prev_3,
+        } = next_version(chain_tip(tx, &s, &hist, id).await?)?;
+        check_expected(live, version_id - 1, expected)?;
+
+        tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
+            .await
+            .map_err(tx_db_err)?;
+
+        // No resource in the preimage: there is no content to commit to, but a
+        // tombstone still extends the chain.
+        let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+        let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
+        let row_mac = self
+            .keys
+            .signing()
+            .map(|k| crate::chain::mac(k, prev_256.as_deref(), &pre));
+
+        tx.exec_drop(
+            format!(
+                "INSERT INTO {s}.{hist} \
+               (`id`, `version_id`, `last_updated`, `op`, `resource`, `actor`, \
+                `actor_source`, `client`, `request_id`, `reason`, `prev_hash`, \
+                `row_hash`, `prev_hash_sha3`, `row_hash_sha3`, `row_mac`) \
+             VALUES (?,?,?,'D',NULL,?,?,?,?,?,?,?,?,?,?)"
+            ),
+            mysql_async::Params::Positional(vec![
+                V::Bytes(id.to_string().into()),
+                V::Int(version_id),
+                V::Bytes(ts.clone().into()),
+                V::Bytes(audit.actor.clone().into()),
+                opt_text(audit.actor_source.as_deref()),
+                opt_text(audit.client.as_deref()),
+                opt_text(audit.request_id.as_deref()),
+                opt_text(audit.reason.as_deref()),
+                prev_256.map_or(V::NULL, V::Bytes),
+                V::Bytes(row_hash),
+                prev_3.map_or(V::NULL, V::Bytes),
+                V::Bytes(row_sha3),
+                row_mac.map_or(V::NULL, |m| V::Bytes(m.into())),
+            ]),
+        )
+        .await
+        .map_err(tx_db_err)?;
+
+        Ok(Some(version_id))
     }
 
     /// Recompute every history chain and report what does not match.
@@ -3010,6 +3031,268 @@ impl MySqlStore {
     }
 }
 
+/// The outcome of one write, as every port reports it.
+fn outcome((put, last_updated): (Put, String)) -> crate::PutOutcome {
+    crate::PutOutcome {
+        id: put.id,
+        version_id: put.version_id,
+        last_updated,
+        created: put.kind == PutKind::Created,
+    }
+}
+
+// ------------------------------------------- transactions, status, type history
+
+/// The most entries one history page holds (`P6.3`).
+const MAX_HISTORY_PAGE: i64 = 1000;
+
+/// A `_since` instant in the form versions carry their time in. A fraction finer
+/// than a microsecond rounds up, so that nothing from before it is included.
+///
+/// An instant without an offset is refused: whose noon it means is a guess
+/// (`P6.2h`).
+fn since_cutoff(v: &str) -> Result<String, StoreError> {
+    use fhir_store::search::{UtcFormat, date_range_utc};
+    let b = v.as_bytes();
+    let whole = b.len() >= 20 && matches!(b[10], b'T' | b't') && b[16] == b':';
+    let time = v.get(19..).unwrap_or_default();
+    let fraction = time.strip_prefix('.').unwrap_or_default();
+    let finer = fraction.bytes().take_while(u8::is_ascii_digit).skip(6);
+    let finer = finer.into_iter().any(|d| d != b'0');
+    (whole && time.contains(['Z', 'z', '+', '-']))
+        .then(|| date_range_utc(&v.to_ascii_uppercase(), UtcFormat::Space))
+        .flatten()
+        .and_then(|(from, next)| if finer { next } else { Some(from) })
+        .ok_or_else(|| {
+            StoreError::Unsupported(
+                "history since must be an RFC 3339 instant with an offset".to_string(),
+            )
+        })
+}
+
+/// How many of the newest `count` versions each table holds, given the time and
+/// version of the newest in each (`(last_updated, version_id, table)`).
+fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
+    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
+    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut shares = vec![0; tables];
+    for (_, _, table) in newest {
+        shares[table] += 1;
+    }
+    shares
+}
+
+impl MySqlStore {
+    /// Run several writes as one transaction, without saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::transact_audited`].
+    pub async fn transact(&self, ops: &[crate::TxOp]) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        self.transact_audited(ops, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Run several writes as one transaction: all of them happen, or none does.
+    /// The outcomes are in the order of `ops`, and every version names the same
+    /// `audit`.
+    ///
+    /// Every id is locked before the first write, in one order for all callers, so
+    /// that two transactions over the same ids do not wait for each other.
+    ///
+    /// # Errors
+    /// As [`Self::put_audited`] and [`Self::delete_audited`], for the first
+    /// write that fails.
+    pub async fn transact_audited(
+        &self,
+        ops: &[crate::TxOp],
+        audit: &crate::Audit,
+    ) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        enum Write<'a> {
+            Put(Box<PreparedPut<'a>>, Option<i64>),
+            Delete(&'a str, &'a str),
+        }
+        let mut writes = Vec::with_capacity(ops.len());
+        let mut ids = std::collections::BTreeSet::new();
+        for op in ops {
+            writes.push(match op {
+                crate::TxOp::Put { resource, expected } => {
+                    let write = self.prepare_put(resource)?;
+                    ids.insert((write.rtype.clone(), write.id.clone()));
+                    Write::Put(Box::new(write), *expected)
+                }
+                crate::TxOp::Delete { rtype, id } => {
+                    self.hist_target(rtype)?;
+                    ids.insert((rtype.clone(), id.clone()));
+                    Write::Delete(rtype, id)
+                }
+            });
+        }
+        retry_deadlock(|| async {
+            let mut held = NamedLock {
+                conn: self.pool.get_conn().await.map_err(tx_db_err)?,
+                names: Vec::new(),
+            };
+            for (rtype, id) in &ids {
+                held = held.and(&[&self.map.schema, rtype, id], ID_BUSY).await?;
+            }
+            let done: Result<Vec<crate::TxOutcome>, TxError> = async {
+                let mut tx = held
+                    .conn
+                    .start_transaction(repeatable_read())
+                    .await
+                    .map_err(tx_db_err)?;
+                let mut outcomes = Vec::with_capacity(writes.len());
+                for write in &writes {
+                    outcomes.push(match write {
+                        Write::Put(write, expected) => {
+                            let put = self.put_in(&mut tx, write, *expected, audit).await?;
+                            crate::TxOutcome::Put(outcome(put))
+                        }
+                        Write::Delete(rtype, id) => {
+                            let gone = self.delete_in(&mut tx, rtype, id, None, audit).await?;
+                            crate::TxOutcome::Delete(gone.is_some())
+                        }
+                    });
+                }
+                tx.commit().await.map_err(tx_db_err)?;
+                Ok(outcomes)
+            }
+            .await;
+            held.release().await;
+            done
+        })
+        .await
+    }
+
+    /// Whether a resource is live, deleted or unknown, and at which version.
+    ///
+    /// Read from the newest history row, so it is one statement and sees one
+    /// moment. Deleted is not unknown: a caller that once held the record is owed
+    /// the difference (`410` and `404` over HTTP).
+    ///
+    /// # Errors
+    /// If the resource type is unknown, or on a database failure.
+    pub async fn status(&self, rtype: &str, id: &str) -> Result<crate::ResourceStatus, StoreError> {
+        let (s, hist) = self.hist_target(rtype)?;
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let newest: Option<(i64, String)> = conn
+            .exec_first(
+                format!(
+                    "SELECT `version_id`, `op` FROM {s}.{hist} \
+                     WHERE `id` = ? ORDER BY `version_id` DESC LIMIT 1"
+                ),
+                (id,),
+            )
+            .await
+            .map_err(db_err)?;
+        Ok(match newest {
+            None => crate::ResourceStatus::Unknown,
+            Some((version, op)) if op == "D" => crate::ResourceStatus::Deleted(version),
+            Some((version, _)) => crate::ResourceStatus::Active(version),
+        })
+    }
+
+    /// The newest versions of one type, or of every type (`rtype` `None`), newest
+    /// first: the store half of FHIR's type and system `_history`.
+    ///
+    /// Returns at most `count` `(rtype, id, entry)` rows, 1 to 1000 (`P6.3`), all
+    /// from one snapshot. `since` keeps versions written at or after that instant,
+    /// which must have an offset. There is no cursor.
+    ///
+    /// # Errors
+    /// If the type is unknown, the count or the instant is refused, a stored
+    /// resource fails to parse, or on a database failure.
+    pub async fn history_page(
+        &self,
+        rtype: Option<&str>,
+        count: i64,
+        since: Option<&str>,
+    ) -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
+        let targets: Vec<(&str, String)> = match rtype {
+            Some(t) => vec![(t, self.hist_target(t)?.1)],
+            None => {
+                let types = self.map.resources.keys();
+                types
+                    .map(|t| Ok((t.as_str(), self.hist_target(t)?.1)))
+                    .collect::<Result<_, StoreError>>()?
+            }
+        };
+        if !(1..=MAX_HISTORY_PAGE).contains(&count) {
+            return Err(StoreError::Unsupported(format!(
+                "history count must be between 1 and {MAX_HISTORY_PAGE}"
+            )));
+        }
+        let since = since.map(since_cutoff).transpose()?;
+        let s = quote_ident(&self.map.schema);
+        let page = |hist: &str, bodies: &str, limit: i64| {
+            let filter = since.as_ref().map_or("", |_| "WHERE `last_updated` >= ?");
+            format!(
+                "SELECT `version_id`, DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'){bodies} \
+                 FROM {s}.{hist} {filter} \
+                 ORDER BY `last_updated` DESC, `version_id` DESC, `id` DESC LIMIT {limit}"
+            )
+        };
+        let binds = || mysql_async::Params::from(since.iter().collect::<Vec<_>>());
+
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(db_err)?;
+        // With several tables, their indexes say first how many versions each
+        // has on the page: the bodies of the others need not be read.
+        let mut wanted = vec![count; targets.len()];
+        if targets.len() > 1 {
+            let mut newest = Vec::new();
+            for (table, (_, hist)) in targets.iter().enumerate() {
+                let rows: Vec<(i64, String)> = tx
+                    .exec(page(hist, "", count), binds())
+                    .await
+                    .map_err(db_err)?;
+                newest.extend(rows.into_iter().map(|(version, at)| (at, version, table)));
+            }
+            wanted = shares(newest, targets.len(), count);
+        }
+        let mut out = Vec::new();
+        for ((rtype, hist), limit) in targets.iter().zip(wanted) {
+            if limit == 0 {
+                continue;
+            }
+            let rows: Vec<mysql_async::Row> = tx
+                .exec(page(hist, ", `op`, `resource`, `id`", limit), binds())
+                .await
+                .map_err(db_err)?;
+            for r in rows {
+                let id: String = col(&r, 4, "id")?;
+                let entry = hist_entry(&r, "history")
+                    .map_err(|e| StoreError::Other(format!("{rtype}/{id}: {e}")))?;
+                out.push(((*rtype).to_string(), id, entry));
+            }
+        }
+        tx.rollback().await.map_err(db_err)?;
+        out.sort_by(|a, b| {
+            (&b.2.last_updated, b.2.version_id).cmp(&(&a.2.last_updated, a.2.version_id))
+        });
+        Ok(out)
+    }
+}
+
+/// One history row: version, time, operation and resource, in that order.
+fn hist_entry(r: &mysql_async::Row, what: &str) -> Result<crate::HistEntry, StoreError> {
+    let version_id: i64 = col(r, 0, "version_id")?;
+    let raw: Option<String> = col(r, 3, "resource")?;
+    let resource = raw
+        .map(|t| serde_json::from_str(&t))
+        .transpose()
+        .map_err(|e| StoreError::Other(format!("{what} {version_id}: {e}")))?;
+    Ok(crate::HistEntry {
+        version_id,
+        last_updated: col(r, 1, "last_updated")?,
+        op: op_char(&col::<String>(r, 2, "op")?)?,
+        resource,
+    })
+}
+
 // ------------------------------------------------------- conditional writes
 
 impl MySqlStore {
@@ -3050,14 +3333,7 @@ impl MySqlStore {
         if ids.is_empty() {
             let none = Criteria::new(&self.map, rtype, criteria, Vec::new())?;
             match self.put_if(resource, Some(0), Some(&none), audit).await {
-                Ok((put, last_updated)) => {
-                    return Ok(crate::CondCreate::Created(crate::PutOutcome {
-                        id: put.id,
-                        version_id: put.version_id,
-                        last_updated,
-                        created: put.kind == PutKind::Created,
-                    }));
-                }
+                Ok(put) => return Ok(crate::CondCreate::Created(outcome(put))),
                 Err(e) => ids = none.instead(e)?,
             }
         }
@@ -3852,5 +4128,50 @@ mod stored_column_tests {
         .unwrap_err();
         assert_eq!(u32::try_from(exhausted).unwrap(), MAX_DEADLOCK_RETRIES + 1);
         assert!(err.to_string().contains("still"));
+    }
+}
+
+#[cfg(test)]
+mod since_tests {
+    use super::{shares, since_cutoff};
+
+    #[test]
+    fn a_since_instant_becomes_the_stored_form() {
+        for (since, want) in [
+            ("2026-12-25T07:00:00Z", "2026-12-25 07:00:00.000000"),
+            ("2026-12-25T07:00:00.5+02:00", "2026-12-25 05:00:00.500000"),
+            (
+                "2026-12-25t00:30:00.123456-01:00",
+                "2026-12-25 01:30:00.123456",
+            ),
+            // Rounded up: a version from before the instant must not appear.
+            ("2026-12-31T23:59:59.9999991Z", "2027-01-01 00:00:00.000000"),
+            ("2026-12-25T07:00:00.1234560Z", "2026-12-25 07:00:00.123456"),
+        ] {
+            assert_eq!(since_cutoff(since).expect(since), want);
+        }
+        for bad in [
+            "",
+            "2026",
+            "2026-12-25",
+            "2026-12-25T07:00Z",
+            "2026-12-25T07:00:00",
+            "2026-12-25 07:00:00.000000",
+            "2026-02-30T07:00:00Z",
+            "9999-12-31T23:59:59.9999999Z",
+            "yesterday at ten o'clock",
+        ] {
+            assert!(since_cutoff(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_newest_versions_decide_what_each_table_adds() {
+        let at = |t: &str, version, table| (t.to_string(), version, table);
+        let newest = vec![at("1", 1, 0), at("3", 1, 0), at("2", 2, 1), at("2", 1, 2)];
+        assert_eq!(shares(newest.clone(), 3, 1), [1, 0, 0]);
+        assert_eq!(shares(newest.clone(), 3, 2), [1, 1, 0]);
+        assert_eq!(shares(newest, 3, 9), [2, 1, 1]);
+        assert_eq!(shares(Vec::new(), 2, 5), [0, 0]);
     }
 }

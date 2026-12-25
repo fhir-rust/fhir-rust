@@ -37,8 +37,7 @@ the annex before touching `get`'s transaction handling or `db.sh`'s database
 setup. `upgrade` is one transaction, unlike `fhir-mysql`/`fhir-mariadb` — a
 failed one rolls back rather than half-applying (`M14.35`) — and its
 destructive table drops MUST go children-before-base or SQL Server refuses
-with error 3726 (`M14.36`, found live). No `conditional_create_audited` or
-`transact_audited`. `O10.7`'s trust mechanism is confirmed
+with error 3726 (`M14.36`, found live). Conditional operations, `transact_audited` and `history_page` exist since 0.7.5. `O10.7`'s trust mechanism is confirmed
 working live (`tests/ssl_live.rs`) and now claimed — the driver's TLS chain
 carried four unpatched advisories reaching this shipping crate, resolved
 2026-08-29 by switching from `tiberius` (0.12.3, its last release) to

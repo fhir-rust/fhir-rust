@@ -26,6 +26,8 @@ mod search;
 mod search_cursor;
 #[path = "main/store_failures.rs"]
 mod store_failures;
+#[path = "main/transactions.rs"]
+mod transactions;
 #[path = "main/upgrade.rs"]
 mod upgrade;
 #[path = "main/upgrade_state.rs"]

@@ -545,6 +545,7 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
     for sql in [
         format!("DROP INDEX patient_identifier_value_system_ix ON {s}.patient_identifier"),
         format!("DROP INDEX patient_last_updated_ix ON {s}.patient"),
+        format!("DROP INDEX patient_history_last_updated_version_id_id_ix ON {s}.patient_history"),
         format!(
             "CREATE INDEX patient_identifier_system_value_ix \
              ON {s}.patient_identifier (`system`(255), `value`(255))"
@@ -555,7 +556,7 @@ async fn an_upgrade_from_the_same_map_brings_the_indexes_up_to_date() {
     assert_ne!(shape(s).await, fresh);
 
     let report = store.upgrade("sum", false).await.expect("upgrade");
-    assert_eq!(report.additive, 2, "the two missing indexes");
+    assert_eq!(report.additive, 3, "the three missing indexes");
     assert_eq!(shape(s).await, fresh);
     let again = store.upgrade("sum", false).await.expect("again");
     assert_eq!(again.additive, 0);

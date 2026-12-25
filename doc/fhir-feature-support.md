@@ -142,17 +142,18 @@ above are served *with*; the per-port detail belongs to the matrix.
 | Capability | pg | sqlite | mysql | mariadb | mssql | oracle |
 | --- | :-: | :-: | :-: | :-: | :-: | :-: |
 | `put` / `get` / `delete` / `history` / `vread` / `search` | • | • | • | • | • | • |
-| `conditional_create`, `conditional_delete` (store) | • | • | — | — | — | — |
-| `put_audited`, `delete_audited` | • | • | — | — | — | — |
-| `history_page` (type / system) | • | • | — | — | — | — |
-| `transact_audited` | • | • | — | — | — | — |
+| `conditional_create`, `conditional_delete` (store) | • | • | • | • | • | • |
+| `put_audited`, `delete_audited` | • | • | • | • | • | • |
+| `history_page` (type / system) | • | • | • | • | • | • |
+| `transact_audited` | • | • | • | • | • | • |
+| `get_all`, `refs_of` (for `_include`) | • | • | — | — | — | — |
 | `verify_audit`, `purge`, `log_access` | • | • | • | • | • | • |
 | `export` store operation | — | — | — | — | — | — |
 
 **Consequence:** the conditional, audited and type/system-history endpoints
 above can be exercised only against the two backends `fhir-axum` mounts
-(`fhir-postgresql`, `fhir-sqlite`). The other four ports have no HTTP surface
-and lack the store operations those endpoints need. Conformance level per
+(`fhir-postgresql`, `fhir-sqlite`). The other four have the store operations since 0.7.5, but no HTTP surface:
+what is still missing for one is in the row for `_include` above. Conformance level per
 port (Reference / Store) is in the matrix and is not repeated here; it is a
 claim about what has been verified, not about what the code contains (`C0.8`).
 

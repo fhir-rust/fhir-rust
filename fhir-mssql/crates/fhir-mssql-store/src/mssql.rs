@@ -18,7 +18,7 @@
 //! utilities `with_chain_keys`, `log_access_batch`, `table_count`,
 //! `trigger_count`, `exec_raw`.
 //!
-//! **Not implemented:** `transact_audited`, `history_page`.
+//! **Not implemented:** `get_versioned`, `get_all`, `refs_of`, `access_log_for`.
 //! A method absent here is a method this store does not have — there is no
 //! stub that panics or returns `Unsupported` standing in for it, because a
 //! stub is exactly the kind of thing that gets mistaken for coverage
@@ -492,6 +492,33 @@ async fn begin_write(
         return Err(db_err(e));
     }
     Ok(())
+}
+
+/// End the transaction: commit what succeeded, roll back what failed.
+async fn finish<T>(
+    conn: &mut pool::Connection,
+    done: Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    if done.is_ok() {
+        conn.simple_query("COMMIT TRANSACTION")
+            .await
+            .map_err(db_err)?;
+    } else {
+        // On a broken connection this fails too, and the first error is the one
+        // worth returning.
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+    }
+    done
+}
+
+/// A write that is ready but for its version.
+struct PreparedPut<'a> {
+    rm: &'a fhir_mssql_map::model::ResourceMap,
+    out: fhir_mssql_map::shred::ShredOut,
+    id: String,
+    canon: String,
+    base: String,
+    hist: String,
 }
 
 /// [`lock_id`], then the current row's version and the chain tip. The row lock is
@@ -1802,6 +1829,18 @@ impl MsSqlStore {
         criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
+        let write = self.prepare_put(resource)?;
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        begin_write(&mut conn, &s, &write.base, &write.id, criteria).await?;
+        let done = self
+            .put_in_tx(&mut conn, &s, &write, expected_version, audit)
+            .await;
+        finish(&mut conn, done).await
+    }
+
+    /// Everything a write needs that does not depend on the database.
+    fn prepare_put(&self, resource: &serde_json::Value) -> Result<PreparedPut<'_>, StoreError> {
         let rtype = resource
             .get("resourceType")
             .and_then(serde_json::Value::as_str)
@@ -1825,63 +1864,38 @@ impl MsSqlStore {
         // two engines render JSON alike, so a chain written by one could never
         // be verified by another unless the pre-image is engine-independent.
         let canon = fhir_mssql_map::canon::canonicalize(resource);
-        let s = quote_ident(&self.map.schema);
         let base = quote_ident(&rm.base_table().name);
         let hist = quote_ident(
             &rm.find_table(fhir_mssql_map::model::TableKind::History)
                 .map(|(_, t)| t.name.clone())
                 .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
         );
-
-        let mut conn = self.pool.get().await.map_err(pool_err)?;
-        begin_write(&mut conn, &s, &base, &id, criteria).await?;
-
-        let result = self
-            .put_in_tx(
-                &mut conn,
-                &s,
-                &base,
-                &hist,
-                rm,
-                &out,
-                &id,
-                &canon,
-                expected_version,
-                audit,
-            )
-            .await;
-
-        match result {
-            Ok(outcome) => {
-                conn.simple_query("COMMIT TRANSACTION")
-                    .await
-                    .map_err(db_err)?;
-                Ok(outcome)
-            }
-            Err(e) => {
-                // Best-effort: if the connection is already broken the
-                // rollback fails too, and the original error is the one worth
-                // returning.
-                let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-                Err(e)
-            }
-        }
+        Ok(PreparedPut {
+            rm,
+            out,
+            id,
+            canon,
+            base,
+            hist,
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn put_in_tx(
         &self,
         conn: &mut pool::Connection,
         s: &str,
-        base: &str,
-        hist: &str,
-        rm: &fhir_mssql_map::model::ResourceMap,
-        out: &fhir_mssql_map::shred::ShredOut,
-        id: &str,
-        canon: &str,
+        write: &PreparedPut<'_>,
         expected: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
+        let PreparedPut {
+            rm,
+            out,
+            id,
+            canon,
+            base,
+            hist,
+        } = write;
         // H5.4: serialise writers for this resource id before reading the
         // chain tip, held until commit.
         let Locked {
@@ -1896,7 +1910,7 @@ impl MsSqlStore {
 
         let existed = live.is_some();
         if existed {
-            conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[&id])
+            conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[id])
                 .await
                 .map_err(db_err)?;
         }
@@ -2360,21 +2374,10 @@ impl MsSqlStore {
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         begin_write(&mut conn, &s, &base, id, criteria).await?;
 
-        let result = self
+        let done = self
             .delete_in_tx(&mut conn, &s, &base, &hist, id, expected, audit)
             .await;
-        match result {
-            Ok(v) => {
-                conn.simple_query("COMMIT TRANSACTION")
-                    .await
-                    .map_err(db_err)?;
-                Ok(v)
-            }
-            Err(e) => {
-                let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-                Err(e)
-            }
-        }
+        finish(&mut conn, done).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4102,6 +4105,279 @@ mod stored_column_tests {
     }
 }
 
+// ------------------------------------------- transactions, status, type history
+
+/// The most entries one history page holds (`P6.3`).
+const MAX_HISTORY_PAGE: i64 = 1000;
+
+/// A `_since` instant in the form versions carry their time in. A fraction finer
+/// than a microsecond rounds up, so that nothing from before it is included.
+///
+/// An instant without an offset is refused: whose noon it means is a guess
+/// (`P6.2h`).
+fn since_cutoff(v: &str) -> Result<String, StoreError> {
+    use fhir_store::search::{UtcFormat, date_range_utc};
+    let b = v.as_bytes();
+    let whole = b.len() >= 20 && matches!(b[10], b'T' | b't') && b[16] == b':';
+    let time = v.get(19..).unwrap_or_default();
+    let fraction = time.strip_prefix('.').unwrap_or_default();
+    let finer = fraction.bytes().take_while(u8::is_ascii_digit).skip(6);
+    let finer = finer.into_iter().any(|d| d != b'0');
+    (whole && time.contains(['Z', 'z', '+', '-']))
+        .then(|| date_range_utc(&v.to_ascii_uppercase(), UtcFormat::IsoNoZ))
+        .flatten()
+        .and_then(|(from, next)| if finer { next } else { Some(from) })
+        .ok_or_else(|| {
+            StoreError::Unsupported(
+                "history since must be an RFC 3339 instant with an offset".to_string(),
+            )
+        })
+}
+
+/// How many of the newest `count` versions each table holds, given the time and
+/// version of the newest in each (`(last_updated, version_id, table)`).
+fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
+    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
+    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut shares = vec![0; tables];
+    for (_, _, table) in newest {
+        shares[table] += 1;
+    }
+    shares
+}
+
+impl MsSqlStore {
+    /// Run several writes as one transaction, without saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::transact_audited`].
+    pub async fn transact(&self, ops: &[crate::TxOp]) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        self.transact_audited(ops, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Run several writes as one transaction: all of them happen, or none does.
+    /// The outcomes are in the order of `ops`, and every version names the same
+    /// `audit`.
+    ///
+    /// Every id is locked before the first write, in one order for all callers, so
+    /// that two transactions over the same ids do not wait for each other.
+    ///
+    /// # Errors
+    /// As [`Self::put_audited`] and [`Self::delete_audited`], for the first
+    /// write that fails.
+    pub async fn transact_audited(
+        &self,
+        ops: &[crate::TxOp],
+        audit: &crate::Audit,
+    ) -> Result<Vec<crate::TxOutcome>, StoreError> {
+        enum Write<'a> {
+            Put(Box<PreparedPut<'a>>, Option<i64>),
+            Delete {
+                base: String,
+                hist: String,
+                id: &'a str,
+            },
+        }
+        let mut writes = Vec::with_capacity(ops.len());
+        let mut ids = std::collections::BTreeSet::new();
+        for op in ops {
+            writes.push(match op {
+                crate::TxOp::Put { resource, expected } => {
+                    let write = self.prepare_put(resource)?;
+                    ids.insert((write.base.clone(), write.id.clone()));
+                    Write::Put(Box::new(write), *expected)
+                }
+                crate::TxOp::Delete { rtype, id } => {
+                    let (_, hist) = self.hist_target(rtype)?;
+                    let base = quote_ident(&self.map.resources[rtype].base_table().name);
+                    if !names_nothing(id) {
+                        ids.insert((base.clone(), id.clone()));
+                    }
+                    Write::Delete { base, hist, id }
+                }
+            });
+        }
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        conn.simple_query("BEGIN TRANSACTION")
+            .await
+            .map_err(db_err)?;
+        let done = async {
+            for (base, id) in &ids {
+                lock_id(&mut conn, &s, base, id).await?;
+            }
+            let mut outcomes = Vec::with_capacity(writes.len());
+            for write in &writes {
+                outcomes.push(match write {
+                    Write::Put(write, expected) => crate::TxOutcome::Put(
+                        self.put_in_tx(&mut conn, &s, write, *expected, audit)
+                            .await?,
+                    ),
+                    Write::Delete { id, .. } if names_nothing(id) => {
+                        crate::TxOutcome::Delete(false)
+                    }
+                    Write::Delete { base, hist, id } => {
+                        let gone = self
+                            .delete_in_tx(&mut conn, &s, base, hist, id, None, audit)
+                            .await?;
+                        crate::TxOutcome::Delete(gone.is_some())
+                    }
+                });
+            }
+            Ok(outcomes)
+        }
+        .await;
+        finish(&mut conn, done).await
+    }
+
+    /// Whether a resource is live, deleted or unknown, and at which version.
+    ///
+    /// Read from the newest history row, so it is one statement and sees one
+    /// moment. Deleted is not unknown: a caller that once held the record is owed
+    /// the difference (`410` and `404` over HTTP).
+    ///
+    /// # Errors
+    /// If the resource type is unknown, or on a database failure.
+    pub async fn status(&self, rtype: &str, id: &str) -> Result<crate::ResourceStatus, StoreError> {
+        let (s, hist) = self.hist_target(rtype)?;
+        if names_nothing(id) {
+            return Ok(crate::ResourceStatus::Unknown);
+        }
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let newest = conn
+            .query(
+                format!(
+                    "SELECT TOP (1) [version_id], [op] FROM {s}.{hist} \
+                     WHERE [id] = @P1 ORDER BY [version_id] DESC"
+                ),
+                &[&id],
+            )
+            .await
+            .map_err(db_err)?
+            .into_row()
+            .await
+            .map_err(db_err)?;
+        let Some(row) = newest else {
+            return Ok(crate::ResourceStatus::Unknown);
+        };
+        let version = col(&row, 0, "version_id")?;
+        Ok(match op_char(col(&row, 1, "op")?)? {
+            'D' => crate::ResourceStatus::Deleted(version),
+            _ => crate::ResourceStatus::Active(version),
+        })
+    }
+
+    /// The newest versions of one type, or of every type (`rtype` `None`), newest
+    /// first: the store half of FHIR's type and system `_history`.
+    ///
+    /// Returns at most `count` `(rtype, id, entry)` rows, 1 to 1000 (`P6.3`), all
+    /// from one snapshot. `since` keeps versions written at or after that instant,
+    /// which must have an offset. There is no cursor.
+    ///
+    /// # Errors
+    /// If the type is unknown, the count or the instant is refused, a stored
+    /// resource fails to parse, or on a database failure.
+    pub async fn history_page(
+        &self,
+        rtype: Option<&str>,
+        count: i64,
+        since: Option<&str>,
+    ) -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
+        let targets: Vec<(&str, String)> = match rtype {
+            Some(t) => vec![(t, self.hist_target(t)?.1)],
+            None => {
+                let types = self.map.resources.keys();
+                types
+                    .map(|t| Ok((t.as_str(), self.hist_target(t)?.1)))
+                    .collect::<Result<_, StoreError>>()?
+            }
+        };
+        if !(1..=MAX_HISTORY_PAGE).contains(&count) {
+            return Err(StoreError::Unsupported(format!(
+                "history count must be between 1 and {MAX_HISTORY_PAGE}"
+            )));
+        }
+        let since = since.map(since_cutoff).transpose()?;
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT; BEGIN TRANSACTION")
+            .await
+            .map_err(db_err)?;
+        let page = history_rows(&mut conn, &s, &targets, count, since.as_deref()).await;
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+        // The level belongs to the session, which is pooled.
+        let _ = conn
+            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await;
+        page
+    }
+}
+
+/// The rows of a history page, inside the caller's snapshot.
+async fn history_rows(
+    conn: &mut pool::Connection,
+    s: &str,
+    targets: &[(&str, String)],
+    count: i64,
+    since: Option<&str>,
+) -> Result<Vec<(String, String, crate::HistEntry)>, StoreError> {
+    let filter = since.map_or("", |_| "WHERE [last_updated] >= CAST(@P1 AS DATETIME2(6))");
+    let page = |hist: &str, bodies: &str, limit: i64| {
+        format!(
+            "SELECT TOP ({limit}) [version_id], [last_updated]{bodies} FROM {s}.{hist} {filter} \
+             ORDER BY [last_updated] DESC, [version_id] DESC, [id] DESC"
+        )
+    };
+    let since: Vec<&dyn mssql_driver::ToSql> = since
+        .iter()
+        .map(|v| v as &dyn mssql_driver::ToSql)
+        .collect();
+    // With several tables, their indexes say first how many versions each has on
+    // the page: the bodies of the others need not be read.
+    let mut wanted = vec![count; targets.len()];
+    if targets.len() > 1 {
+        let mut newest = Vec::new();
+        for (table, (_, hist)) in targets.iter().enumerate() {
+            let rows = conn
+                .query(page(hist, "", count), &since)
+                .await
+                .map_err(db_err)?
+                .into_first_result()
+                .await
+                .map_err(db_err)?;
+            for r in &rows {
+                let at = fmt_micros(&col::<jiff::civil::DateTime>(r, 1, "last_updated")?);
+                newest.push((at, col(r, 0, "version_id")?, table));
+            }
+        }
+        wanted = shares(newest, targets.len(), count);
+    }
+    let mut out = Vec::new();
+    for ((rtype, hist), limit) in targets.iter().zip(wanted) {
+        if limit == 0 {
+            continue;
+        }
+        let rows = conn
+            .query(page(hist, ", [op], [resource], [id]", limit), &since)
+            .await
+            .map_err(db_err)?
+            .into_first_result()
+            .await
+            .map_err(db_err)?;
+        for r in &rows {
+            let id: &str = col(r, 4, "id")?;
+            let entry =
+                hist_entry(r).map_err(|e| StoreError::Other(format!("{rtype}/{id}: {e}")))?;
+            out.push(((*rtype).to_string(), id.to_string(), entry));
+        }
+    }
+    out.sort_by(|a, b| {
+        (&b.2.last_updated, b.2.version_id).cmp(&(&a.2.last_updated, a.2.version_id))
+    });
+    Ok(out)
+}
+
 // ------------------------------------------------------- conditional writes
 
 impl MsSqlStore {
@@ -4193,5 +4469,50 @@ impl MsSqlStore {
                 Err(e) => one.instead(e)?,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod since_tests {
+    use super::{shares, since_cutoff};
+
+    #[test]
+    fn a_since_instant_becomes_the_stored_form() {
+        for (since, want) in [
+            ("2026-12-25T07:00:00Z", "2026-12-25T07:00:00.000000"),
+            ("2026-12-25T07:00:00.5+02:00", "2026-12-25T05:00:00.500000"),
+            (
+                "2026-12-25t00:30:00.123456-01:00",
+                "2026-12-25T01:30:00.123456",
+            ),
+            // Rounded up: a version from before the instant must not appear.
+            ("2026-12-31T23:59:59.9999991Z", "2027-01-01T00:00:00.000000"),
+            ("2026-12-25T07:00:00.1234560Z", "2026-12-25T07:00:00.123456"),
+        ] {
+            assert_eq!(since_cutoff(since).expect(since), want);
+        }
+        for bad in [
+            "",
+            "2026",
+            "2026-12-25",
+            "2026-12-25T07:00Z",
+            "2026-12-25T07:00:00",
+            "2026-12-25 07:00:00.000000",
+            "2026-02-30T07:00:00Z",
+            "9999-12-31T23:59:59.9999999Z",
+            "yesterday at ten o'clock",
+        ] {
+            assert!(since_cutoff(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_newest_versions_decide_what_each_table_adds() {
+        let at = |t: &str, version, table| (t.to_string(), version, table);
+        let newest = vec![at("1", 1, 0), at("3", 1, 0), at("2", 2, 1), at("2", 1, 2)];
+        assert_eq!(shares(newest.clone(), 3, 1), [1, 0, 0]);
+        assert_eq!(shares(newest.clone(), 3, 2), [1, 1, 0]);
+        assert_eq!(shares(newest, 3, 9), [2, 1, 1]);
+        assert_eq!(shares(Vec::new(), 2, 5), [0, 0]);
     }
 }

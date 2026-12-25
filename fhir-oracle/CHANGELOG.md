@@ -25,6 +25,21 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.5 — 2026-12-25
+
+- **Added:** `conditional_create` and `conditional_delete`, each with an `_audited`
+  form (`H5.4b`, `H5.4d`, `H5.4e`). Of several creates with the same criteria, one
+  creates and the others find its resource.
+- **Added:** `transact` and `transact_audited` do several writes as a whole or not
+  at all.
+- **Added:** `history_page`, the newest versions of one type or of all, and `status`,
+  whether an id is live, deleted or unknown.
+- **Fixed:** a search could fail with `ORA-08177` or `ORA-08176` while others stored
+  their first resources. It now tries again (`M14.47`, **F-227**).
+- **Run `upgrade` once on an existing schema.** It adds one index to each history
+  table, for `history_page`. Everything works without it, but a history page then
+  reads whole tables.
+
 ## 0.7.4 — 2026-12-25
 
 - **Added:** `put_audited` and `delete_expected_audited` write or delete only at

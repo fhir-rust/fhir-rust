@@ -876,7 +876,8 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   there are few: with 2,000 systems on 300,000 rows it read the whole table, 6 ms
   a search against 0.1 ms with the code first. A search for a
   system alone then scans the child table. Each base table MUST have an index on
-  `last_updated`. `upgrade` MUST compare indexes with the catalogue, not with the
+  `last_updated`, and each history table one on `(last_updated, version_id, id)`, the
+  order a history page is read in (*added 2026-12-25*). `upgrade` MUST compare indexes with the catalogue, not with the
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
 
@@ -889,6 +890,19 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   1582 MUST be bound as 15 October 1582, 00:00. Oracle's calendar changes there from
   Julian to Gregorian and has no such days (`ORA-01847`), but FHIR® dates do. The
   date is stored as written.
+
+- **M14.46** *(added 2026-12-25, `H5.4b`, `T11.6`)* A conditional write MUST lock
+  its criteria, whatever their order, before the id, and then search again.
+  `DBMS_LOCK` needs a grant this port does not ask for, so the lock is a key in
+  `fhir_oracle_meta`, inserted and deleted in the same transaction: a second insert
+  of it waits until that transaction ends, and no other session ever sees the row.
+  `transact` MUST lock each of its ids in this way before their rows (`M14.42`), in
+  one order for all callers, because an id may not have a row yet.
+
+- **M14.47** *(added 2026-12-25, audit **F-227**)* A read in a serializable snapshot
+  (`M14.19`) MUST be tried again after `ORA-08177` or `ORA-08176`. Oracle reports
+  them to a transaction that only reads, above all while the first row of a table
+  gives the table its storage.
 
 ## Trademarks
 
