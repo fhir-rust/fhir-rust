@@ -147,8 +147,11 @@ fn db_err(e: oracle::Error) -> StoreError {
 /// became free in time: the same request can succeed later.
 fn is_away(oci: Option<i32>, dpi: Option<i32>) -> bool {
     match oci {
-        // No session became free, starting or stopping, stopping now, connection lost.
-        Some(24457 | 1033 | 1034 | 1089 | 1090 | 1092 | 3113 | 3114 | 3135 | 25408) => true,
+        // A pool can time out waiting for an idle session or opening a new one
+        // under load. Both are temporary failures (M14.19a).
+        Some(24457 | 24459) => true,
+        // Starting or stopping, stopping now, connection lost.
+        Some(1033 | 1034 | 1089 | 1090 | 1092 | 3113 | 3114 | 3135 | 25408) => true,
         // TNS: the listener or the network is not there.
         Some(12170 | 12514 | 12516..=12520 | 12528 | 12537 | 12541 | 12543 | 12545 | 12547) => true,
         Some(_) => false,
@@ -741,7 +744,8 @@ impl OracleStore {
     /// Connect using Oracle's three-part credential (`pool.rs`).
     ///
     /// # Errors
-    /// If the pool cannot be built — on this host, always: no Instant Client.
+    /// If Oracle Instant Client cannot load, the initial connection fails, or
+    /// the session pool cannot be built.
     pub async fn connect(
         username: &str,
         password: &str,
@@ -4850,11 +4854,11 @@ mod since_tests {
 
     #[test]
     fn only_a_server_that_is_away_is_worth_asking_again() {
-        for code in [24457, 1033, 3113, 12541, 12547] {
+        for code in [24457, 24459, 1033, 3113, 12541, 12547] {
             assert!(is_away(Some(code), None), "{code}");
         }
-        // A wrong password, a missing table, a full table space.
-        for code in [1017, 942, 1653] {
+        // A wrong password, a missing table, a full table space or an invalid pool.
+        for code in [1017, 942, 1653, 24416] {
             assert!(!is_away(Some(code), None), "{code}");
         }
         assert!(is_away(None, Some(1080)));

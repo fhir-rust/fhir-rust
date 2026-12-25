@@ -25,6 +25,12 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## Unreleased
+
+- A timeout opening a pooled session (`ORA-24459`) now returns
+  `StoreError::Pool`, just like a timeout waiting for an idle one (`ORA-24457`).
+  The store keeps the 20-second wait limit and does not replay writes.
+
 ## 0.7.6 — 2026-12-25
 
 - **Added:** `get_all` reads many resources from one moment, in the order asked for,

@@ -253,6 +253,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
 | [F-231](#f-231) | Low | A history page can hold a version from just before the requested instant (PostgreSQL) | **fixed** 2026-12-25 |
 | [F-230](#f-230) | Medium | A conditional create can search one type and create another (all six ports) | **fixed** 2026-12-25 |
@@ -8832,6 +8833,24 @@ included, against `SV2.17`. The other five ports round up.
   variable that nothing sets.
 - `ci-changes` did not select `fhir-axum` for a change in the four ports it now
   mounts, and selected everything for an audit report.
+
+## F-233
+
+**A timeout opening a pooled Oracle session appears permanent.** Medium.
+Applies to `fhir-oracle-store` 0.7.6. Found and fixed in source on 2026-12-25.
+
+Two concurrent write tests on Oracle Free returned `StoreError::Db` for
+[`ORA-24459`](https://docs.oracle.com/en/error-help/db/ora-24459/). The pool
+timed out opening a session. The store recognized only the timeout waiting
+for an idle session (`ORA-24457`). The HTTP adapter maps `Db` to 500, so a
+client would miss the 503 and `Retry-After` required by `SV2.4`.
+
+Both timeouts now return `StoreError::Pool`. An invalid pool name
+(`ORA-24416`) remains a separate error. The 20-second limit (`M14.19a`)
+and the number of write attempts are unchanged. The classifier test
+`only_a_server_that_is_away_is_worth_asking_again` failed on 24459 before
+the fix. The two live tests passed in separate processes. The failure
+under load was observed at the store boundary, not reproduced over HTTP.
 
 ## Withheld 2026-12-22
 
