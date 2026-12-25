@@ -86,6 +86,29 @@ through the SQL Server driver without using it, both as in `fhir`. §4: changelo
 and register current; the High finding **F-228** is fixed in this release. After
 publication 36 published versions matched, 0 mismatched. 8 signed tags on the three hosts.
 
+**Release decision, 2026-12-25, fifth** (Codex, under the 2026-09-02
+delegation and the owner's request). Published 20 crates from
+[`35dca75f`](https://github.com/fhir-rust/fhir-rust/commit/35dca75f73c049a124f7222a6ef568b3bd81becc)
+including `fhir-store` 0.4.2, the six database ports 0.7.7 and `fhir-axum` 0.6.1.
+The released workspaces passed `agents/release.md` §§1–4.
+
+- §1. All 16 previously published versions at their current numbers matched.
+  Package lists passed in a clean worktree. All six generators reproduced
+  the R3, R4 and R5 maps. The hosted example and tutorial checks passed.
+- §2. Build, lint and test jobs passed for each released workspace, including
+  the six live store suites and HTTP over the five networked engines.
+- §3. The advisory and license checks passed. Cargo audit reported the
+  allowed maintenance warnings for `paste` and `chrono`.
+- §4. The changelogs and conformance matrix retain the existing levels.
+  No High finding was open for this release. It includes **F-233** through
+  **F-235**. All eight signed tags were verified on GitHub, GitLab and
+  Codefloe. Each has a [GitHub Release](https://github.com/fhir-rust/fhir-rust/releases).
+
+After publication, all 36 registry versions matched the source (`O10.11`).
+The only skip was the unpublished `fhir-codegen`. The
+[Pages deployment](https://github.com/fhir-rust/fhir-rust.github.io/actions/runs/51831512788)
+served the updated audit register.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
