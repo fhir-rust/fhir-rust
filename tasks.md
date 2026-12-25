@@ -74,6 +74,18 @@ ports. §4: changelogs, matrix and register current; no open High finding. After
 publication 36 published versions matched, 0 mismatched. 6 signed tags on the three
 hosts.
 
+**Release decision, 2026-12-25, fourth** (Claude, same delegation and request): the six
+ports 0.7.6 (18 crates), `fhir-axum` 0.6.0 and `fhir` 5.1.1, from `f1c8682`.
+`agents/release.md` §§1–4 pass there. §1: nothing claims a published number it does not
+match; assets, doc examples and tutorials checked by the hosted jobs; `cargo package
+--list` in a clean worktree. §2: full live suites of all six engines here and hosted, and
+the server over each of the five networked engines; every hosted workflow green on the
+release commit. §3: `cargo deny` and `cargo audit` ok (hosted security run). `fhir-axum`
+ignores one advisory, unmaintained `paste` through the Oracle driver, and links `ring`
+through the SQL Server driver without using it, both as in `fhir`. §4: changelogs, matrix
+and register current; the High finding **F-228** is fixed in this release. After
+publication 36 published versions matched, 0 mismatched. 8 signed tags on the three hosts.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
