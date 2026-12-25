@@ -8818,6 +8818,11 @@ included, against `SV2.17`. The other five ports round up.
 
 - Tests of `fhir-oracle` passed without a database when the user or the password was
   not set, also with `FHIR_ORACLE_REQUIRE_DB` (`T11.12`). The hosted job sets both.
+  The first fix checked credentials in the shared resolver. The upgrade suite
+  still returned early before calling it. It now uses `live::connect` too.
+  On 2026-12-25, `a_required_upgrade_run_fails_without_either_credential`
+  reproduced the false pass before the change and verified that a filtered
+  upgrade run fails for each missing credential afterward.
 - Tests of `fhir-mysql` and `fhir-mariadb` shared a schema that each of them drops, so
   running them at the same time, as `scripts/db.sh test` does, could fail (`T11.15`).
   Each test has its own now.

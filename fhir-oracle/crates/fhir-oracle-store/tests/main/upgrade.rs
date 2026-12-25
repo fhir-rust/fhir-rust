@@ -22,19 +22,37 @@
 //! port's live suite: `M14.5` binds the schema to the connecting Oracle
 //! user, so every test shares the one `R5` schema and installs and drops it.
 
-use std::sync::Arc;
-
 use fhir_oracle_map::model::{RelMap, TargetKind};
 use fhir_oracle_store::oracle::OracleStore;
 use serde_json::json;
 
-use crate::common;
+use crate::live::connect;
 
-fn creds() -> Option<(String, String, String)> {
-    let user = std::env::var("FHIR_ORACLE_TEST_USER").ok()?;
-    let password = std::env::var("FHIR_ORACLE_TEST_PASSWORD").ok()?;
-    let connect = common::dsn()?.to_string();
-    Some((user, password, connect))
+/// A filtered upgrade run must enforce T11.12 even when no other test has
+/// initialized the connection settings. Each child starts with a fresh OnceLock.
+#[test]
+fn a_required_upgrade_run_fails_without_either_credential() {
+    for missing in ["FHIR_ORACLE_TEST_USER", "FHIR_ORACLE_TEST_PASSWORD"] {
+        let result = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "upgrade::an_upgrade_from_the_same_map_brings_the_indexes_up_to_date",
+                "--nocapture",
+            ])
+            .env("FHIR_ORACLE_REQUIRE_DB", "1")
+            .env("FHIR_ORACLE_TEST_CONNECT", "127.0.0.1:1/FHIR")
+            .env("FHIR_ORACLE_TEST_USER", "test")
+            .env("FHIR_ORACLE_TEST_PASSWORD", "test")
+            .env_remove(missing)
+            .output()
+            .expect("run just the upgrade test");
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success(), "upgrade passed without {missing}");
+        assert!(
+            error.contains("FHIR_ORACLE_REQUIRE_DB") && error.contains(missing),
+            "{error}"
+        );
+    }
 }
 
 /// Only the resource types a test needs, in the uppercase schema this engine
@@ -48,15 +66,6 @@ fn sampled(want: &[&str]) -> Option<RelMap> {
     );
     m.schema = "R5".to_string();
     Some(m)
-}
-
-async fn connect(map: RelMap) -> Option<OracleStore> {
-    let (user, password, connect) = creds()?;
-    Some(
-        OracleStore::connect(&user, &password, &connect, Arc::new(map))
-            .await
-            .expect("connect"),
-    )
 }
 
 /// The map as it would have been before folding existed: `Patient`'s `_norm`
