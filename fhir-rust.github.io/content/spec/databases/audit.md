@@ -8481,7 +8481,7 @@ is nearly all of the three kinds above.
 **Decided 2026-12-25: a line counts once any test has run it**, and the target of 99%
 applies to that figure. `bin/test-coverage` measures it. `fhir-sqlite`,
 `fhir-postgresql`, `fhir-mysql` and `fhir-mariadb` reach it. Still open: `fhir-mssql`
-(98.38%), `fhir-axum` (98.42%) and `fhir-oracle` (98.48%), where 50 to 60 more lines
+(98.38%), `fhir-axum` (98.42%) and `fhir-oracle` (98.48%), where 30 to 60 more lines
 each would have to be run and nearly all that is left is of the three kinds above.
 
 ## F-213
