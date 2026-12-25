@@ -30,6 +30,16 @@ pub(crate) fn outcome(status: StatusCode, severity: &str, code: &str, text: &str
     outcome_at(status, severity, code, text, None)
 }
 
+/// A `500`: the fault is this service's, and the cause goes to the log.
+pub(crate) fn server_error(severity: &str, text: &str) -> AxumResponse {
+    outcome(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        severity,
+        "exception",
+        text,
+    )
+}
+
 /// [`outcome`] with an optional FHIRPath `expression` (`V9.3`, `SV2.6`).
 pub(crate) fn outcome_at(
     status: StatusCode,
@@ -685,12 +695,7 @@ fn store_error_for(rtype: Option<&str>, e: store::StoreFailure) -> AxumResponse 
         }
         other => {
             tracing::error!(error = %other, "store failure");
-            outcome(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "fatal",
-                "exception",
-                "internal error",
-            )
+            server_error("fatal", "internal error")
         }
     }
 }
@@ -952,12 +957,7 @@ async fn conditional_create(
                     }
                     fhir_json(StatusCode::OK, &body, v)
                 }
-                Ok(None) => outcome(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "error",
-                    "exception",
-                    "the matched resource could not be read back",
-                ),
+                Ok(None) => server_error("error", "the matched resource could not be read back"),
                 Err(e) => store_error_for(Some(rtype), e),
             }
         }
@@ -1920,12 +1920,7 @@ async fn search(
     // without `_total` (SV2.12a). `count` is at most `MAX_COUNT`, so there is
     // always room for it.
     let Some(one_past_the_page) = parsed.count.checked_add(1) else {
-        return outcome(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "fatal",
-            "exception",
-            "page size out of range",
-        );
+        return server_error("fatal", "page size out of range");
     };
     let mut page = match store
         .search_full(
@@ -1949,12 +1944,7 @@ async fn search(
         Ok(l) => l,
         Err(e) => {
             tracing::error!(error = %e, "failed to encode search links");
-            return outcome(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "fatal",
-                "exception",
-                "internal serialization error",
-            );
+            return server_error("fatal", "internal serialization error");
         }
     };
     let included = match resolve_includes(

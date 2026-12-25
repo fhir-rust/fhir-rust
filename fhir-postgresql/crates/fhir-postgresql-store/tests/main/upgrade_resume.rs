@@ -115,6 +115,16 @@ async fn an_upgrade_stopped_in_each_phase_finishes_when_rerun() {
     stops(&new, "stopped here").await;
     repair(&new).await;
 
+    // A table the stopped run made, short of a column it should have.
+    let basic = &full.resources["Basic"].tables[0];
+    let last = &basic.cols.last().expect("a column").name;
+    new.execute_raw_for_test(&format!(
+        "ALTER TABLE \"{}\" DROP COLUMN \"{last}\"",
+        basic.name
+    ))
+    .await
+    .expect("half made");
+
     // At the first drop, with the other resource carried.
     new.execute_raw_for_test("CREATE VIEW in_use AS SELECT multiple_birth_integer FROM patient")
         .await

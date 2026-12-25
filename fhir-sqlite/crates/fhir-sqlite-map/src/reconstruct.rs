@@ -1002,6 +1002,19 @@ mod lane_tests {
         });
         assert!(reconstruct(&rm, &neg_prim, None).is_err());
 
+        // The same, with an extension on the same negative ordinal.
+        neg_prim.ext.push(ExtRow {
+            path: "tags".into(),
+            ords: vec![-1],
+            modifier: false,
+            ext_ord: 0,
+            url: None,
+            leaf: "id".into(),
+            val: LeafVal::Str("x".into()),
+        });
+        let err = reconstruct(&rm, &neg_prim, None).unwrap_err().to_string();
+        assert!(err.contains("negative ordinal in tags"), "{err}");
+
         // Split Group row present with empty columns produces no empty object.
         let mut empty_split = to_in(&minimal);
         empty_split.tables[3].push(InRow {

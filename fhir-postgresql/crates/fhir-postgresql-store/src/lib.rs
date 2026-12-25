@@ -3375,15 +3375,7 @@ async fn insert_shredded(
                                 // input form and `::bytea` decodes it. The
                                 // stored value is 32 binary bytes either way;
                                 // only the wire representation is text.
-                                SqlVal::Bytes(b) => {
-                                    let mut s = String::with_capacity(2 + b.len() * 2);
-                                    s.push_str("\\x");
-                                    for byte in b {
-                                        use std::fmt::Write as _;
-                                        let _ = write!(s, "{byte:02x}");
-                                    }
-                                    s
-                                }
+                                SqlVal::Bytes(b) => format!("\\x{}", hex_encode(b)),
                             };
                             params.push(Box::new(image));
                             // ($n::text)::<type> keeps the wire type text.
@@ -3581,6 +3573,16 @@ mod tls_tests {
                 (want.to_string(), finer),
                 "{since}"
             );
+        }
+    }
+
+    #[test]
+    fn an_ordinal_image_is_read_exactly_or_refused() {
+        assert_eq!(super::parse_ords("{}").expect("root"), [0_i16; 0]);
+        assert_eq!(super::parse_ords("{1,-2}").expect("path"), [1, -2]);
+        for bad in ["{1,x}", "{1,,2}", "{40000}"] {
+            let err = super::parse_ords(bad).expect_err(bad).to_string();
+            assert!(err.contains("bad ords image"), "{err}");
         }
     }
 

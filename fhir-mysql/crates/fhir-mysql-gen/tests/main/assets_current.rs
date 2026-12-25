@@ -38,6 +38,29 @@ fn committed_assets_match_this_generator() {
     );
 }
 
+/// The command an operator runs says the same: every asset is current.
+#[test]
+fn the_asset_check_passes_on_the_committed_assets() {
+    if assets::definitions_root().is_none() {
+        eprintln!(
+            "SKIPPING the_asset_check_passes_on_the_committed_assets: no FHIR \
+             definitions. Set {} to run it.",
+            assets::ENV_SPEC_DIR
+        );
+        return;
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_regen-assets"))
+        .arg("--check")
+        .output()
+        .expect("run regen-assets");
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).expect("utf-8");
+    assert!(out.status.success(), "{text}");
+    assert!(
+        !text.contains("DRIFTED") && !text.contains("wrote"),
+        "{text}"
+    );
+}
+
 /// The determinism G2.2 actually asserts. Two runs over the same input must
 /// agree byte for byte — which holds only because the gzip container carries
 /// MTIME = 0.

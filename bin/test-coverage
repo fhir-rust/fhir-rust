@@ -6,10 +6,9 @@
 #   bin/test-coverage fhir-sqlite     # any workspace
 #   bin/test-coverage all             # every workspace
 #
-# The five server ports, and fhir-axum's PostgreSQL backend (through
-# fhir-postgresql's container), measure against a live database: start it with
-# <port>/scripts/db.sh up (and `db.sh corpus`); a missing database fails the
-# run instead of skipping. Test sources and registry crates are outside the
+# The five server ports measure against a live database, and fhir-axum against
+# all five: start them with <port>/scripts/db.sh up (and `db.sh corpus`); a
+# missing database fails the run instead of skipping. Test sources and registry crates are outside the
 # denominator. The target is 99% of lines (F-212). Each workspace fails under
 # its floor below: 99 once reached, until then the last whole percent it
 # reached. Raise a floor, never lower it. Reports: <workspace>/target/llvm-cov/.
@@ -55,8 +54,13 @@ for ws in "$@"; do
     cargo llvm-cov --locked --workspace --no-report --remap-path-prefix ${serial[@]+"${serial[@]}"}
     if [[ "$ws" == fhir-axum ]]; then
       # Its own test binary, and ignored by default, because it needs a server.
-      eval "$(../fhir-postgresql/scripts/db.sh dsn)"
-      cargo llvm-cov --locked --no-report --remap-path-prefix --test live_backend -- --ignored
+      for engine in postgresql mysql mariadb mssql oracle; do
+        (
+          eval "$("../fhir-$engine/scripts/db.sh" dsn)"
+          FHIR_AXUM_TEST_BACKEND="$engine" cargo llvm-cov --locked --no-report \
+            --remap-path-prefix --test live_backend -- --ignored
+        )
+      done
     fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"

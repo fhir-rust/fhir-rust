@@ -153,6 +153,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_first_character_is_uppercased() {
+        assert_eq!(ucfirst("dateTime"), "DateTime");
+        assert_eq!(ucfirst(""), "");
+    }
+
+    #[test]
     fn snake_cases() {
         assert_eq!(snake("birthDate"), "birth_date");
         assert_eq!(snake("CodeableConcept"), "codeable_concept");

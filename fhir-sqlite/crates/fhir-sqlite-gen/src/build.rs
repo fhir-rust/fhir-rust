@@ -1300,5 +1300,35 @@ mod charge_tests {
             binding: None,
         }]);
         assert!(build_map(&empty_choice, "r5").is_err());
+
+        // A `required` binding on a choice goes to the variant that is a code.
+        let mut bound_choice = mk_spec(vec![crate::spec::SpecElem {
+            path: "Synth.val[x]".into(),
+            name: "val".into(),
+            choice: true,
+            repeats: false,
+            omitted: false,
+            required: false,
+            types: vec!["code".into(), "string".into()],
+            content_ref: None,
+            binding: Some("http://ex/vs".into()),
+        }]);
+        bound_choice
+            .primitives
+            .extend(["code".into(), "string".into()]);
+        bound_choice.bound.insert(
+            "http://ex/vs".into(),
+            [("http://ex/cs".to_string(), vec!["a".to_string()])].into(),
+        );
+        let map = build_map(&bound_choice, "r5").expect("bound choice");
+        let synth = &map.resources["Synth"];
+        let root = usize::try_from(synth.root).expect("root");
+        let ElemKind::Choice(variants) = &synth.nodes[root].elems[0].kind else {
+            panic!("not a choice")
+        };
+        let bindings: Vec<_> = variants.iter().map(|v| v.binding).collect();
+        let on = Bound::Code;
+        assert_eq!(bindings, [Some(Binding { set: 0, on }), None]);
+        assert_eq!(synth.value_sets[0].url, "http://ex/vs");
     }
 }

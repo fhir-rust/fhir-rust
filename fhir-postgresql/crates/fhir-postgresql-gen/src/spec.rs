@@ -431,6 +431,12 @@ mod tests {
             }]
         });
         assert_eq!(type_code(&with_ext).as_deref(), Some("code"));
+        // Another extension says nothing about the type.
+        let other_ext = json!({
+            "code": "http://hl7.org/fhirpath/System.String",
+            "extension": [{"url": "http://example.org/other", "valueUri": "code"}]
+        });
+        assert_eq!(type_code(&other_ext).as_deref(), Some("string"));
 
         assert!(parse_def("Bad", &json!({})).is_err());
         assert!(

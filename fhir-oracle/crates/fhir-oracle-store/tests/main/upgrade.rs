@@ -779,6 +779,52 @@ async fn reshred_carries_data_across_a_moved_column() {
     );
 }
 
+/// The same move the other way: the value leaves a child table, whose rows are
+/// found by their owner, for the resource's own row.
+#[tokio::test]
+async fn reshred_carries_data_back_out_of_a_child_table() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let Some(store) = connect(with_multiple_birth_moved(&full)).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("moved-sum").await.expect("init");
+    let twin = json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true});
+    let single = json!({"resourceType": "Patient", "id": "none", "active": true});
+    for doc in [&twin, &single] {
+        let audit = fhir_oracle_store::Audit::default();
+        store.put(doc, &audit).await.expect("seed");
+    }
+    drop(store);
+
+    let store = connect(full).await.expect("credentials vanished mid-test");
+    let err = store
+        .upgrade("full-sum", true)
+        .await
+        .expect_err("the move holds data; the plain upgrade must refuse");
+    assert!(err.to_string().contains("moved column"), "got: {err}");
+    let opts = fhir_oracle_store::UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let report = store.upgrade_with("full-sum", opts).await.expect("upgrade");
+    assert_eq!(report.reshredded, 1, "only the resource that holds a value");
+    for doc in [&twin, &single] {
+        let id = doc["id"].as_str().expect("id");
+        let got = store.get("Patient", id).await.expect("get").expect("kept");
+        assert_eq!(&got, doc);
+        assert_eq!(
+            store.history("Patient", id).await.expect("history").len(),
+            1
+        );
+    }
+    store.drop_schema().await.expect("drop");
+}
+
 /// Rerunning a completed re-shred carries nothing: the sources are empty and
 /// the map already matches.
 #[tokio::test]

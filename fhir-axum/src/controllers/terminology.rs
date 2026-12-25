@@ -21,7 +21,7 @@ use snomed::fhir::{
     SNOMED_CT_SYSTEM,
 };
 
-use super::fhir::{fhir_json, outcome, version_of};
+use super::fhir::{fhir_json, outcome, server_error, version_of};
 use crate::terminology::{self, Terminology};
 
 /// What a handler step fails with: the whole response, for the reason
@@ -192,12 +192,7 @@ fn fhir_error(e: &FhirError) -> Refusal {
         FhirError::InvalidPaging(_) => bad_request("the `offset` is past the end of the expansion"),
         other => {
             tracing::error!(error = %other, "unexpected snomed-fhir error");
-            outcome(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "error",
-                "exception",
-                "the terminology operation failed",
-            )
+            server_error("error", "the terminology operation failed")
         }
     }
 }
@@ -311,10 +306,8 @@ fn property_value(p: &LookupProperty) -> Result<(&'static str, Value), Refusal> 
         }
         other => {
             tracing::error!(property = ?other, "unrepresentable $lookup property");
-            return Err(outcome(
-                StatusCode::INTERNAL_SERVER_ERROR,
+            return Err(server_error(
                 "error",
-                "exception",
                 "a $lookup property could not be represented",
             ));
         }
@@ -383,12 +376,7 @@ async fn expand(
         Ok(r) => r,
         Err(e) => {
             tracing::error!(error = %e, "$expand task failed");
-            outcome(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "error",
-                "exception",
-                "the terminology operation failed",
-            )
+            server_error("error", "the terminology operation failed")
         }
     }
 }

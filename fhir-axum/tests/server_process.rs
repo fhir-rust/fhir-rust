@@ -150,6 +150,57 @@ async fn a_started_server_answers_on_both_listeners_and_stops_when_told() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Each networked database, not answering: the start fails and names it, and
+/// what is said does not hold the password.
+#[test]
+fn a_database_that_does_not_answer_stops_the_start_without_showing_the_password() {
+    const PASSWORD: &str = "zzpasswordzz";
+    let dir = scratch("unreachable");
+    let port = free_port();
+    let by_url = format!("mysql://fhir:{PASSWORD}@127.0.0.1:{port}/");
+    let mut map = RelMap::bundled("r5").expect("bundled r5 map");
+    map.resources.retain(|name, _| name == "Patient");
+    let map = map.to_gz_bytes().expect("encode");
+    for (engine, dsn_name, dsn) in [
+        (
+            "postgresql",
+            "FHIR_AXUM_PG_DSN",
+            format!("host=127.0.0.1 port={port} user=fhir password={PASSWORD} dbname=fhir"),
+        ),
+        ("mysql", "FHIR_AXUM_MYSQL_DSN", by_url.clone()),
+        ("mariadb", "FHIR_AXUM_MARIADB_DSN", by_url.clone()),
+        (
+            "mssql",
+            "FHIR_AXUM_MSSQL_DSN",
+            format!("server=tcp:127.0.0.1,{port};user=sa;password={PASSWORD}"),
+        ),
+        (
+            "oracle",
+            "FHIR_AXUM_ORACLE_CONNECT",
+            format!("127.0.0.1:{port}/FREEPDB1"),
+        ),
+    ] {
+        let asset = format!("assets/fhir-{engine}-relmap-r5.json.gz");
+        std::fs::write(dir.join(asset), &map).expect("asset");
+        let out = start(&dir)
+            .args(["--port", &free_port().to_string()])
+            .env("FHIR_AXUM_BACKEND", engine)
+            .env(dsn_name, dsn)
+            .env("FHIR_AXUM_ORACLE_R5_PASSWORD", PASSWORD)
+            .output()
+            .expect("start");
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(!out.status.success(), "{engine}");
+        assert!(
+            said.contains("connecting") || said.contains("probing r5"),
+            "{engine}: {said}"
+        );
+        assert!(!said.contains(PASSWORD), "{engine}: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `SV4.1`: what cannot be used stops the start, and is named.
 #[test]
 fn a_setting_that_cannot_be_used_stops_the_start_by_name() {
@@ -173,6 +224,7 @@ fn a_setting_that_cannot_be_used_stops_the_start_by_name() {
             "oracle",
             "needs FHIR_AXUM_ORACLE_CONNECT",
         ),
+        ("FHIR_AXUM_ADMIN_BIND", "here", "is not a socket address"),
         (fhir_axum::terminology::ENV_RF2, missing, "SNOMED"),
         (
             "FHIR_AXUM_ADMIN_BIND",

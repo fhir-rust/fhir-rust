@@ -446,29 +446,66 @@ async fn upgrading_an_uninstalled_schema_says_it_is_not_installed() {
 /// `O10.4b` (**F-90**): a relocated column reaches the diff as ADD + DROP,
 /// and the guard must tell it apart from a genuine removal. The map surgery
 /// mirrors what `G2.6a`'s force-split does to a shape: one column leaves the
-/// base table for a child table of its own, same element path. The map is
-/// deliberately not shred-consistent afterwards — `upgrade` only reads
-/// table shapes, and no resource is written through it.
+/// base table for a child table of its own, same element path.
 fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
     use fhir_sqlite_map::model::{Table, TableKind};
     let mut m = full.clone();
     let rm = m.resources.get_mut("Patient").expect("Patient is mapped");
     let base = &mut rm.tables[0];
-    let idx = base
-        .cols
-        .iter()
-        .position(|c| c.name == "multiple_birth_boolean")
-        .expect("multiple_birth_boolean in the base table");
-    let col = base.cols.remove(idx);
+    let (cols, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut base.cols)
+        .into_iter()
+        .partition(|c| c.name.starts_with("multiple_birth"));
+    base.cols = rest;
+    assert!(cols.iter().any(|c| c.name == "multiple_birth_boolean"));
+    let moved_to = u32::try_from(rm.tables.len()).expect("table index fits");
+    let mut elems = rm.nodes.iter_mut().flat_map(|n| &mut n.elems);
+    let choice = elems.find(|e| e.json == "multipleBirth");
+    choice.expect("the choice element").table = Some(moved_to);
     rm.tables.push(Table {
         norm_cols: Vec::new(),
         adjunct_cols: Vec::new(),
         name: "patient_multiple_birth_moved".into(),
         kind: TableKind::Elem,
-        path: "Patient.multipleBirth".into(),
-        cols: vec![col],
+        path: "Patient.multipleBirth[x]".into(),
+        cols,
     });
     m
+}
+
+/// A value carried out of the resource's own row into a child table, and back.
+#[tokio::test]
+async fn reshred_carries_data_out_of_the_base_table_and_back() {
+    let mut full = RelMap::bundled("r5").expect("bundled r5");
+    full.resources.retain(|t, _| t == "Patient");
+    let moved = with_multiple_birth_moved(&full);
+    let db = scratch("reshred-back").join("fhir.sqlite");
+    let store = SqliteStore::open(&db, Arc::new(full.clone())).await;
+    let store = store.expect("open");
+    store.init("full-0").await.expect("init");
+    let twin = json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true});
+    let single = json!({"resourceType": "Patient", "id": "none", "active": true});
+    for doc in [&twin, &single] {
+        store.put(doc, &Audit::cli()).await.expect("seed");
+    }
+    drop(store);
+    for (sum, map) in [("moved-1", moved), ("full-2", full)] {
+        let store = SqliteStore::open(&db, Arc::new(map)).await.expect(sum);
+        let err = store.upgrade(sum, true).await.expect_err("holds data");
+        assert!(err.to_string().contains("moved column"), "{sum}: {err}");
+        let opts = fhir_sqlite_store::UpgradeOpts {
+            allow_destructive: true,
+            reshred_moved: true,
+        };
+        let report = store.upgrade_with(sum, opts).await.expect(sum);
+        assert_eq!(report.reshredded, 1, "{sum}");
+        for doc in [&twin, &single] {
+            let id = doc["id"].as_str().expect("id");
+            let got = store.get("Patient", id).await.expect("get").expect("kept");
+            assert_eq!(&got, doc, "{sum}");
+            let versions = store.history("Patient", id).await.expect("history");
+            assert_eq!(versions.len(), 1, "{sum}");
+        }
+    }
 }
 
 /// A moved column whose source holds data refuses by name — with the

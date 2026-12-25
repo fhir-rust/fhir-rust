@@ -27,7 +27,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use tokio_util::io::ReaderStream;
 
-use super::fhir::{disclose, outcome, stamp_version, version_of};
+use super::fhir::{disclose, outcome, server_error, stamp_version, version_of};
 
 const NDJSON: &str = "application/fhir+ndjson";
 
@@ -109,12 +109,7 @@ fn ttl() -> Result<std::time::Duration, String> {
 /// the response (`SV2.7`).
 fn misconfigured(why: &str) -> AxumResponse {
     tracing::error!(error = %why, "export is misconfigured");
-    outcome(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "error",
-        "exception",
-        "internal error",
-    )
+    server_error("error", "internal error")
 }
 
 fn lock_jobs() -> std::sync::MutexGuard<'static, HashMap<String, Job>> {
@@ -342,12 +337,7 @@ async fn kickoff(
 
     if let Err(message) = sweep_expired().await {
         tracing::error!(error = %message, "export configuration is invalid");
-        return outcome(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "error",
-            "exception",
-            "the export service is misconfigured",
-        );
+        return server_error("error", "the export service is misconfigured");
     }
 
     let limit = match crate::config::export_max_jobs() {
@@ -372,12 +362,7 @@ async fn kickoff(
     let dir = export_root().join(&id);
     if let Err(e) = create_private_dir(&dir) {
         tracing::error!(error = %e, "export directory could not be created");
-        return outcome(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "error",
-            "exception",
-            "the export directory could not be created",
-        );
+        return server_error("error", "the export directory could not be created");
     }
 
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -575,12 +560,7 @@ async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
             }
             (StatusCode::ACCEPTED, h).into_response()
         }
-        JobStatus::Failed(message) => outcome(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "error",
-            "exception",
-            message,
-        ),
+        JobStatus::Failed(message) => server_error("error", message),
         JobStatus::Complete => {
             let body = serde_json::json!({
                 "transactionTime": job.transaction_time,

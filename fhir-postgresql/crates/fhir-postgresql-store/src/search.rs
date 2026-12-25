@@ -806,6 +806,22 @@ mod tests {
         }
         assert!(periods > 0, "no Period target checked");
     }
+
+    /// Without the text as written the precision is unknown, so the search is
+    /// an error and not a wrong bound.
+    #[test]
+    fn a_sort_column_without_its_lexical_column_is_an_error() {
+        let map = RelMap::bundled("r5").expect("bundled map");
+        let mut table = map.resources["Patient"].tables[0].clone();
+        let at = table.cols.iter().position(|c| c.name == "birth_date_sort");
+        let at = at.expect("Patient.birthDate");
+        point_end(&table, "birth_date_sort", true).expect("lexical column");
+        table.cols.swap(0, at);
+        for date_column in [true, false] {
+            let err = point_end(&table, "birth_date_sort", date_column).expect_err("no text");
+            assert!(err.to_string().contains("no lexical column"), "{err}");
+        }
+    }
 }
 
 #[cfg(test)]

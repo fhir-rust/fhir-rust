@@ -1451,6 +1451,80 @@ mod tests {
         }
     }
 
+    /// `U2b`: a column gets the adjuncts its map names, not a fixed pair.
+    #[test]
+    fn an_adjunct_is_filled_only_where_the_map_has_it() {
+        for (bounded, digest) in [(true, false), (false, true)] {
+            let mut rm = without_required(&synthetic_rm());
+            rm.tables[0].adjunct_cols = vec![Adjuncts {
+                source: "s".into(),
+                bounded: bounded.then(|| "s_idx".into()),
+                digest: digest.then(|| "s_sha".into()),
+            }];
+            let out = shred(&rm, &json!({"resourceType": "Thing", "s": "x"})).expect("shred");
+            let has = |name: &str| out.rows[0].cols.iter().any(|(c, _)| c == name);
+            assert_eq!((has("s_idx"), has("s_sha")), (bounded, digest));
+        }
+    }
+
+    #[test]
+    fn a_reference_may_carry_an_extension_and_no_value() {
+        let rm = without_required(&synthetic_rm());
+        let doc = json!({"resourceType": "Thing", "_ref": {"id": "why-absent"}});
+        let out = shred(&rm, &doc).expect("shred");
+        assert_eq!(out.ext.len(), 1);
+        assert_eq!(out.ext[0].path, "ref");
+        assert!(
+            out.rows
+                .iter()
+                .flat_map(|r| &r.cols)
+                .all(|(c, _)| !c.starts_with("ref_"))
+        );
+    }
+
+    #[test]
+    fn more_extensions_than_ordinals_are_refused() {
+        let many = vec![json!({"url": "http://ex/1", "valueBoolean": true}); 32_768];
+        let rm = without_required(&synthetic_rm());
+        let doc = json!({"resourceType": "Thing", "extension": many});
+        let (_, msg) = refused_at(shred(&rm, &doc));
+        assert_eq!(msg, "extension array too long");
+    }
+
+    /// `V9.4` on a `Coding`: refused on write without echoing the code, and
+    /// carried when it is already stored.
+    #[test]
+    fn a_coding_outside_its_set_is_refused_on_write_only() {
+        let bound_to = |set| {
+            let mut rm = without_required(&synthetic_rm());
+            rm.value_sets = vec![BoundSet {
+                url: "http://ex/vs".into(),
+                codes: [("http://ex/cs".to_string(), vec!["a".to_string()])].into(),
+            }];
+            let elems = &mut rm.nodes[0].elems;
+            let group = elems.iter_mut().find(|e| e.json == "inlineGrp");
+            group.expect("inlineGrp").binding = Some(Binding {
+                set,
+                on: Bound::Coding,
+            });
+            rm
+        };
+        let doc = |code: &str| json!({"resourceType": "Thing", "inlineGrp": {"code": code}});
+
+        let rm = bound_to(0);
+        shred(&rm, &doc("a")).expect("a code in the set");
+        let (path, msg) = refused_at(shred(&rm, &doc("zzmarkzz")));
+        assert_eq!(path, "inlineGrp");
+        assert!(
+            msg.contains("http://ex/vs") && !msg.contains("zzmarkzz"),
+            "{msg}"
+        );
+        shred_stored(&rm, &doc("zzmarkzz")).expect("a stored row is carried");
+
+        // A map that names a set it does not have is no reason to panic.
+        shred(&bound_to(9), &doc("zzmarkzz")).expect("no such set");
+    }
+
     #[test]
     fn resource_type_mismatch_does_not_echo_submitted_value() {
         let mut rm = synthetic_rm();

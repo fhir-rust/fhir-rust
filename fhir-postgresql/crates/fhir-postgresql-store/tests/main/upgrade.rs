@@ -427,6 +427,57 @@ async fn reshred_carries_data_across_a_moved_column() {
     );
 }
 
+/// The same move the other way: the value leaves a child table, whose rows are
+/// found by their owner, for the resource's own row.
+#[tokio::test]
+async fn reshred_carries_data_back_out_of_a_child_table() {
+    let Some(_db) = common::test_db() else {
+        return;
+    };
+    let Some(defs) = spec_defs() else {
+        eprintln!("skipping: no spec dir");
+        return;
+    };
+    let full = fhir_postgresql_gen::generate(&defs, "reshredback").expect("generate");
+    let connect = |map| {
+        let cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+        Store::connect(cfg, Arc::new(map))
+    };
+    let store = connect(with_multiple_birth_moved(&full))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("moved-sum").await.expect("init");
+    let twin = json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true});
+    let single = json!({"resourceType": "Patient", "id": "none", "active": true});
+    for doc in [&twin, &single] {
+        store.put(doc).await.expect("seed");
+    }
+
+    let store = connect(full).await.expect("connect full");
+    let err = store
+        .upgrade("full-sum", true)
+        .await
+        .expect_err("the move holds data; the plain upgrade must refuse");
+    assert!(err.to_string().contains("moved column"), "got: {err}");
+    let opts = fhir_postgresql_store::UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let report = store.upgrade_with("full-sum", opts).await.expect("upgrade");
+    assert_eq!(report.reshredded, 1, "only the resource that holds a value");
+    for doc in [&twin, &single] {
+        let id = doc["id"].as_str().expect("id");
+        let got = store.get("Patient", id).await.expect("get").expect("kept");
+        assert_eq!((&got.resource, got.version_id), (doc, 1));
+        assert_eq!(
+            store.history("Patient", id).await.expect("history").len(),
+            1
+        );
+    }
+    store.drop_schema().await.expect("drop");
+}
+
 /// Rerunning a completed re-shred carries nothing: the sources are empty and
 /// the map already matches, so `reshredded` is zero and the upgrade is the
 /// no-op every other upgrade path promises to be.
