@@ -12,6 +12,13 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.3 — 2026-12-25
+
+- **Changed:** a dateTime whose offset puts it outside the years 1 to 9999 sorts at
+  the edge of that range, as in the other ports (`M3.6d`, **F-225**).
+- **Tests:** text, dates, decimals and attachments that a database could change
+  are stored and read back. No `upgrade` is needed.
+
 ## 0.7.2 — 2026-12-24
 
 - **Fixed:** the generator stops when the directory `FHIR_SQLITE_SPEC_DIR` names is not

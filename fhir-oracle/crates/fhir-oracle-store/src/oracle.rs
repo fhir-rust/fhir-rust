@@ -2659,6 +2659,13 @@ fn parse_date(s: &str) -> Option<oracle::sql_type::Timestamp> {
 }
 
 fn to_ora_ts(d: jiff::civil::DateTime) -> Option<oracle::sql_type::Timestamp> {
+    // Oracle's calendar goes from 4 to 15 October 1582, and it refuses the days
+    // between. They sort with the 15th (M14.45).
+    let (gap, after) = (
+        jiff::civil::date(1582, 10, 5).at(0, 0, 0, 0),
+        jiff::civil::date(1582, 10, 15).at(0, 0, 0, 0),
+    );
+    let d = if (gap..after).contains(&d) { after } else { d };
     oracle::sql_type::Timestamp::new(
         i32::from(d.year()),
         u32::try_from(d.month()).ok()?,

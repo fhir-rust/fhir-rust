@@ -4,6 +4,8 @@
 #[allow(dead_code)]
 mod common;
 
+#[path = "main/awkward_values.rs"]
+mod awkward_values;
 #[path = "main/integrity.rs"]
 mod integrity;
 #[path = "main/live.rs"]

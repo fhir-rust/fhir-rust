@@ -885,6 +885,11 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   `NULL`, so an element holding one would be missing when read back (`R4.2`).
   FHIR® allows no empty string, so no valid resource is refused.
 
+- **M14.45** *(added 2026-12-25, audit **F-225**)* A sort value from 5 to 14 October
+  1582 MUST be bound as 15 October 1582, 00:00. Oracle's calendar changes there from
+  Julian to Gregorian and has no such days (`ORA-01847`), but FHIR® dates do. The
+  date is stored as written.
+
 ## Trademarks
 
 HL7®, and FHIR® are the registered trademarks of Health Level Seven

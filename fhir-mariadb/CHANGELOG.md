@@ -12,6 +12,17 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.3 — 2026-12-25
+
+- **Fixed:** a text over 64 KB is stored. It was refused, and with it most
+  attachments (`M14.41`, **F-224**). **An existing schema needs one `upgrade`** for
+  this, which rebuilds its tables: 1 to 2 minutes for an empty schema of all R5
+  types, longer with data. Until then it works as before, with the old limit.
+- **Fixed:** a dateTime whose offset puts it after the year 9999 is stored; it was refused
+  (`M3.6d`, **F-225**).
+- **Tests:** text, dates, decimals and attachments that a database could change
+  are stored and read back.
+
 ## 0.7.2 — 2026-12-24
 
 - **Fixed:** the generator stops when the directory `FHIR_MARIADB_SPEC_DIR` names is not

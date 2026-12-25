@@ -116,6 +116,13 @@ is engine-independent by construction.
   order or number spelling would make the bytes read back differ from the bytes
   signed, and every chain would fail verification. Bind it to a text type.
 
+- **M3.6d** *(added 2026-12-25, audit **F-225**)* A derived sort value MUST be in
+  the years 0001 to 9999. An offset or a leap second can put a valid dateTime
+  outside them (`9999-12-31T23:59:59-12:00` is in the year 10000 in UTC), and
+  some engines hold no such instant. It MUST then sort as the first or the last
+  microsecond of that range, and MUST NOT be refused. The text is stored as
+  written (`M3.6`), so only order and search are affected.
+
 - **M3.7** Required-Strength coded elements (`code`, `Coding`, `CodeableConcept`
   against bundled FHIR® value set expansions, with `V9.4b`'s explicit scope
   excluding unbundled external code systems such as SNOMED CT®, LOINC, BCP-47,

@@ -8,6 +8,15 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — the six database ports, 0.7.3
+
+`fhir-mysql` and `fhir-mariadb` now store attachments and other texts over 64 KB,
+which they refused before. **If you use either:** back up, upgrade, and run the store's
+`upgrade` once; it rebuilds the tables, so allow time on a large database. The other
+ports get a small fix for dates at the edges of the calendar and need no upgrade.
+
+---
+
 ## 2026-12-24 — maintenance release
 
 The six database ports 0.7.2, `fhir-store` 0.4.1, `fhir-axum` 0.5.1 and

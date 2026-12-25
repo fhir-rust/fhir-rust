@@ -93,8 +93,10 @@ pub fn col_sql(ty: ColTy) -> &'static str {
         // preserve a per-value lexical form. Range search is served by a
         // separate derived sort column (M14.15), not by this one.
         ColTy::Numeric => "TEXT",
-        ColTy::Text => "TEXT",
-        ColTy::TextC => "TEXT COLLATE utf8mb4_nopad_bin",
+        // Not `TEXT`, which ends at 65,535 bytes: an attachment is often larger
+        // (M14.41). `upgrade` widens the columns of an older schema.
+        ColTy::Text => "LONGTEXT",
+        ColTy::TextC => "LONGTEXT COLLATE utf8mb4_nopad_bin",
         // U9: this port does not materialize adjuncts — `TEXT_ADJUNCTS` is
         // false, so a map generated here never carries these columns. The arms
         // exist because `col_sql` must be total; the types are what would be
@@ -505,10 +507,10 @@ pub fn create_table(schema: &str, rm: &ResourceMap, t: &Table) -> String {
                  \x20 `ords` VARBINARY(255) NOT NULL,\n\
                  \x20 `modifier` TINYINT(1) NOT NULL,\n\
                  \x20 `ext_ord` SMALLINT NOT NULL,\n\
-                 \x20 `url` TEXT,\n\
+                 \x20 `url` LONGTEXT,\n\
                  \x20 `leaf` TEXT NOT NULL,\n\
                  \x20 `v_kind` CHAR(1) NOT NULL,\n\
-                 \x20 `v_text` TEXT,\n\
+                 \x20 `v_text` LONGTEXT,\n\
                  \x20 `v_num` TEXT,\n\
                  \x20 `v_bool` TINYINT(1)",
             );
@@ -530,7 +532,7 @@ pub fn create_table(schema: &str, rm: &ResourceMap, t: &Table) -> String {
                  \x20 `ords` VARBINARY(255) NOT NULL,\n\
                  \x20 `leaf` TEXT NOT NULL,\n\
                  \x20 `v_kind` CHAR(1) NOT NULL,\n\
-                 \x20 `v_text` TEXT,\n\
+                 \x20 `v_text` LONGTEXT,\n\
                  \x20 `v_num` TEXT,\n\
                  \x20 `v_bool` TINYINT(1)",
             );

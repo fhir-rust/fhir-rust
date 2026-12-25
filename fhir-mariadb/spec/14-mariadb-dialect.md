@@ -213,8 +213,8 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   | `Int` | `integer` | `INT` |
   | `BigInt` | `bigint` | `BIGINT` |
   | `Numeric` | `numeric` | `TEXT` (verbatim `M3.6`; range/order via `CAST(… AS DECIMAL(38,12))` per `M3.6a`) |
-  | `Text` | `text` | `TEXT` (`utf8mb4`) |
-  | `TextC` | `text COLLATE "C"` | `TEXT COLLATE utf8mb4_nopad_bin` — see M14.0f, M14.7 |
+  | `Text` | `text` | `LONGTEXT` (`utf8mb4`) |
+  | `TextC` | `text COLLATE "C"` | `LONGTEXT COLLATE utf8mb4_nopad_bin` — see M14.0f, M14.7 |
   | `Date` | `date` | `DATE` |
   | `Timestamptz` | `timestamptz` | `DATETIME(6)`, UTC — see M14.16 |
   | `Jsonb` | `jsonb` | `LONGTEXT` — see M14.19/M14.20 |
@@ -555,6 +555,20 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   installed map, because they can change while the map does not, and MUST drop a
   replaced index only after its replacement exists.
 
+- **M14.41** *(added 2026-12-25, audit **F-224**)* A column that holds a FHIR®
+  string of any length MUST be `LONGTEXT`: every `Text` and `TextC` column, and
+  `url` and `v_text` of the extension and deep tables. `TEXT` ends at 65,535
+  bytes, and an attachment is often larger. `Numeric` stays `TEXT`. `upgrade`
+  MUST compare the live columns with the catalogue and widen those an older
+  version made, because the map does not record the difference. A `TEXT` column
+  that an interrupted upgrade of an older version left (`M14.38`) MUST be taken as
+  the column meant, and widened. MariaDB rebuilds each
+  table to do so.
+
+  What bounds a resource now is the server's `max_allowed_packet` (by default
+  16 MiB on MariaDB 11.4), which each statement has to fit in, the history copy of the whole
+  resource included. A larger resource is refused, not cut.
+
 ## X15.6 dialect checklist
 
 1. **Engine floor (`S1.4`):** MariaDB 10.6+ (CI tests 11.4). Set by `CREATE OR
@@ -566,7 +580,7 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
 3. **`ColTy` binding (`M3.6`):** Full table in `M14.14`. `Numeric` binds `TEXT`
    to satisfy `M3.6`, with numeric range/order search via query-time
    `CAST(… AS DECIMAL(38, 12))` per `M3.6a` (**F-175** closed); `TextC` binds
-   `TEXT COLLATE utf8mb4_nopad_bin` (`M3.6b`, NO PAD binary); `Jsonb` binds
+   `LONGTEXT COLLATE utf8mb4_nopad_bin` (`M3.6b`, NO PAD binary); `Jsonb` binds
    `LONGTEXT` verbatim (`M3.6c`, not `JSON`, so neither keys nor numbers
    re-normalize — `M14.19`).
 4. **`ords` binding (`M3.4a`):** `VARBINARY(255)` storing `{d1,d2,…}` (`M14.8`–

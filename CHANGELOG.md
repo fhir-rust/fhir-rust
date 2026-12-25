@@ -22,6 +22,17 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-25 — ports 0.7.3
+
+- **Fixed:** `fhir-mysql` and `fhir-mariadb` store texts over 64 KB, such as most
+  attachments; they refused them (**F-224**). **An existing schema needs one
+  `upgrade`,** which rebuilds its tables, so allow time on a large database.
+- **Fixed:** valid dates at the edges of the calendar are stored on SQL Server,
+  Oracle and MariaDB (**F-225**).
+- **Tests:** all six ports store and read back values a database could change.
+- `fhir-ci` takes 25 minutes instead of 94: tests and fuzz targets are no longer
+  compiled with full optimisation.
+
 ## 2026-12-24 — ports 0.7.2, `fhir-store` 0.4.1, `fhir-axum` 0.5.1, `fhir-derive-macros` 1.6.6
 
 - **Fixed:** the ports' generator stops when the definitions directory it is given

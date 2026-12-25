@@ -25,6 +25,14 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.3 — 2026-12-25
+
+- **Fixed:** a dateTime whose offset puts it before the year 1, and a date from 5 to 14
+  October 1582, are stored; they were refused
+  (`M3.6d`, `M14.45`, **F-225**).
+- **Tests:** text, dates, decimals and attachments that a database could change
+  are stored and read back. No `upgrade` is needed.
+
 ## 0.7.2 — 2026-12-24
 
 - **Fixed:** a token search on a map without digest columns finds its rows. It was a

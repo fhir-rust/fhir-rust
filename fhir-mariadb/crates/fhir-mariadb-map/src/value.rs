@@ -252,11 +252,31 @@ pub fn datetime_sort(s: &str) -> Option<String> {
     }
     date_sort(date)?;
     let has_offset = valid_time_tail(time)?;
-    if has_offset {
-        Some(s.to_string())
-    } else {
-        Some(format!("{s}Z"))
-    }
+    Some(match (date, minutes_from_midnight_utc(time)?) {
+        // The years 0001 to 9999 are all the engines hold, and an offset or a
+        // leap second can leave them. Such an instant sorts at the edge (M3.6d).
+        ("0001-01-01", ..0) => "0001-01-01T00:00:00Z".into(),
+        ("9999-12-31", 1440..) => "9999-12-31T23:59:59.999999Z".into(),
+        _ if has_offset => s.to_string(),
+        _ => format!("{s}Z"),
+    })
+}
+
+/// The minute, counted from midnight of the written date, that a valid time
+/// falls in once its offset is applied. A leap second is in the next minute.
+fn minutes_from_midnight_utc(time: &str) -> Option<i32> {
+    let b = time.as_bytes();
+    let minutes = |at: usize| {
+        let hm = parse_u32(b, at, 2)? * 60 + parse_u32(b, at + 3, 2)?;
+        i32::try_from(hm).ok()
+    };
+    let leap = i32::from(b.get(6..8) == Some(b"60"));
+    let offset = match b.iter().rposition(|c| matches!(c, b'+' | b'-')) {
+        Some(at) if b[at] == b'+' => minutes(at + 1)?,
+        Some(at) => -minutes(at + 1)?,
+        None => 0,
+    };
+    Some(minutes(0)? + leap - offset)
 }
 
 fn parse_u32(b: &[u8], start: usize, len: usize) -> Option<u32> {
@@ -393,6 +413,28 @@ mod tests {
             datetime_sort("2026-07-23T10:00:00+02:00").as_deref(),
             Some("2026-07-23T10:00:00+02:00")
         );
+    }
+
+    /// M3.6d: no sort image is outside the years 0001 to 9999.
+    #[test]
+    fn an_instant_outside_the_years_an_engine_holds_sorts_at_the_edge() {
+        const FIRST: &str = "0001-01-01T00:00:00Z";
+        const LAST: &str = "9999-12-31T23:59:59.999999Z";
+        for (written, sort) in [
+            ("0001-01-01T00:00:00+00:01", FIRST),
+            ("0001-01-01T13:59:59.9+14:00", FIRST),
+            ("0001-01-01T14:00:00+14:00", "0001-01-01T14:00:00+14:00"),
+            ("0001-01-01T00:00:00-14:00", "0001-01-01T00:00:00-14:00"),
+            ("9999-12-31T23:59:00-00:01", LAST),
+            ("9999-12-31T12:00:00-12:00", LAST),
+            ("9999-12-31T23:59:60Z", LAST),
+            ("9999-12-31T23:59:60", LAST),
+            ("9999-12-31T11:59:59-12:00", "9999-12-31T11:59:59-12:00"),
+            ("9999-12-31T23:59:59+14:00", "9999-12-31T23:59:59+14:00"),
+            ("9998-12-31T23:59:59-12:00", "9998-12-31T23:59:59-12:00"),
+        ] {
+            assert_eq!(datetime_sort(written).as_deref(), Some(sort), "{written}");
+        }
     }
 
     #[test]

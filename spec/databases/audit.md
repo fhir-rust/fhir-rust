@@ -251,6 +251,8 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-225](#f-225) | Low | A valid date at the edge of the calendar is refused (SQL Server, Oracle, MariaDB) | **fixed** 2026-12-25 |
+| [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
 | [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; **open** for `fhir-r2` to `fhir-r6` until their next release |
 | [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
 | [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
@@ -8673,6 +8675,41 @@ the port has no store, and those of `fhir-oracle` that it emits MySQL DDL.
 select the crate in the tree. **Open:** the READMEs of `fhir-r2` to `fhir-r6` name
 `fhir` 2. They are part of the published 4.3.0 (`O10.11`), so they change with the
 next release, and the script lists them as exempt until then.
+
+## F-224
+
+**A text over 64 KB is refused, so most attachments cannot be stored.** Severity:
+Medium. Applies to: `fhir-mysql`, `fhir-mariadb`. **Closed**, found 2026-12-25 by
+storing awkward values in all six engines.
+
+Strings were `TEXT` columns, which end at 65,535 bytes. FHIR® puts no such limit
+on `base64Binary` or `markdown`, and a scanned page or a photo in
+`Attachment.data` is larger. The write failed with the server's error 1406 and
+stored nothing, so no data was cut or lost. No document named the limit. The other
+four ports store 5 MB.
+
+**Fixed 2026-12-25** in 0.7.3 of both ports (`M14.41`): the columns are
+`LONGTEXT`. An existing schema keeps the limit until `upgrade` is run once, which
+rebuilds its tables: an empty schema of all R5 types took 1 minute on MariaDB and 2
+on MySQL. Tests, live and failing before the fix:
+`awkward_values_come_back_as_they_were_stored`, `an_upgrade_widens_the_text_columns`
+and `an_upgrade_an_older_version_began_can_be_finished`.
+
+## F-225
+
+**A valid date at the edge of the calendar is refused.** Severity: Low. Applies to:
+`fhir-mssql`, `fhir-oracle`, `fhir-mariadb`. **Closed**, found 2026-12-25 with
+[F-224](#f-224).
+
+Beside each date the stores keep a sort value in UTC. An offset can put it before the
+year 1 (`0001-01-01T00:00:00+14:00`: refused by SQL Server and Oracle) or after
+9999 (`9999-12-31T23:59:59-12:00`: refused by MariaDB). Oracle also has no 5 to 14
+October 1582. The whole resource was refused with a database error.
+
+**Fixed 2026-12-25** in 0.7.3 of the ports: such a value sorts at the edge (`M3.6d`,
+in the shared core of all six; `M14.45` for Oracle). Tests, failing before the fix:
+`awkward_values_come_back_as_they_were_stored`, and on Oracle
+`a_day_oracle_does_not_have_can_be_stored_and_searched_for`.
 
 ## Withheld 2026-12-22
 

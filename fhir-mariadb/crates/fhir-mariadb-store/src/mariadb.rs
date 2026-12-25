@@ -645,6 +645,11 @@ impl MariaDbStore {
             .filter(|stmt| !after_adds.has_index_of(stmt))
             .collect();
         for rm in self.map.resources.values() {
+            // Like the indexes, the types can change while the map does not.
+            reconcile.extend(rm.tables.iter().filter_map(|t| {
+                let create = fhir_mariadb_map::ddl::create_table(raw, rm, t);
+                after_adds.widening(raw, &t.name, &create)
+            }));
             if let Some((_, hist)) = rm.find_table(fhir_mariadb_map::model::TableKind::History) {
                 reconcile.extend(
                     fhir_mariadb_map::ddl::history_audit_columns(raw, &hist.name)
@@ -1271,7 +1276,8 @@ struct LiveColumn {
 }
 
 impl LiveColumn {
-    /// Is this the column that the definition `def` would create?
+    /// Is this the column that the definition `def` would create, or the one an
+    /// older version would have, which `Catalogue::widening` turns into it?
     fn is(&self, def: &str) -> bool {
         let word = |s: &str| -> String {
             s.chars()
@@ -1279,7 +1285,9 @@ impl LiveColumn {
                 .collect()
         };
         let collation = def.split_once(" COLLATE ").map(|(_, rest)| word(rest));
-        self.data_type.eq_ignore_ascii_case(&word(def))
+        let wanted = word(def);
+        let narrow = wanted == "LONGTEXT" && self.data_type.eq_ignore_ascii_case("text");
+        (narrow || self.data_type.eq_ignore_ascii_case(&wanted))
             && collation.is_none_or(|c| self.collation.as_deref() == Some(c.as_str()))
     }
 }
@@ -1332,6 +1340,23 @@ impl Catalogue {
         created_columns(create)
             .iter()
             .all(|(name, def)| self.column(table, name).is_some_and(|c| c.is(def)))
+    }
+
+    /// The statement that gives `table` the text columns `create` would, where
+    /// an older schema has `TEXT`, which ends at 65,535 bytes (`M14.41`).
+    fn widening(&self, schema: &str, table: &str, create: &str) -> Option<String> {
+        let columns: Vec<String> = created_columns(create)
+            .into_iter()
+            .filter(|(name, def)| {
+                def.starts_with("LONGTEXT")
+                    && self
+                        .column(table, name)
+                        .is_some_and(|c| c.data_type.eq_ignore_ascii_case("text"))
+            })
+            .map(|(name, def)| format!("MODIFY `{name}` {}", def.trim_end_matches(',')))
+            .collect();
+        (!columns.is_empty())
+            .then(|| format!("ALTER TABLE `{schema}`.`{table}` {}", columns.join(", ")))
     }
 
     /// Does the index that `stmt` creates exist (**F-28**)? A statement of any
@@ -1509,7 +1534,10 @@ mod tests {
         let (_, bin) = exact.split_once(" COLLATE ").expect("a collation");
         assert!(live("text", Some(bin)).is(exact));
         assert!(!live("text", Some("utf8mb4_general_ci")).is(exact));
-        assert!(!live("longtext", Some(bin)).is(exact));
+        assert!(live("longtext", Some(bin)).is(exact));
+        assert!(!live("varchar", Some(bin)).is(exact));
+        let number = fhir_mariadb_map::ddl::col_sql(ColTy::Numeric);
+        assert!(!live("longtext", None).is(number));
         let boolean = fhir_mariadb_map::ddl::col_sql(ColTy::Bool);
         assert!(live("tinyint", None).is(boolean));
         assert!(!live("int", None).is(boolean));

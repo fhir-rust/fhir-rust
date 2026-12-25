@@ -1,6 +1,8 @@
 //! Single integration-test binary: every file under `tests/main/` is a module here.
 //! Run one with `cargo test --test main <module>::`.
 
+#[path = "main/awkward_values.rs"]
+mod awkward_values;
 #[path = "main/bench.rs"]
 mod bench;
 #[path = "main/concurrency.rs"]

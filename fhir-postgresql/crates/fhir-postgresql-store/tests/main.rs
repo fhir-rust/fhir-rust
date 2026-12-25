@@ -6,6 +6,8 @@ mod common;
 
 #[path = "main/audit.rs"]
 mod audit;
+#[path = "main/awkward_values.rs"]
+mod awkward_values;
 #[path = "main/bench.rs"]
 mod bench;
 #[path = "main/chain_portability.rs"]
