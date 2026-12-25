@@ -547,36 +547,34 @@ tree — that flag is what kept this defect invisible.
 
 ## Order of publication
 
-**Since `fhir` 5.1.0 the facade publishes after the database families.** Its
-companion features (`R12.19`) are optional dependencies on the port crates,
-`fhir-fake` and `fhir-axum`, and an optional dependency must be on the registry
-too. The order is: `fhir-store`, `fhir-core`, `fhir-derive-macros`, the release
-crates, the port crates, `fhir-fake`, `fhir-axum`, `fhir`, `fhir-cli`. The list
-below predates this and places `fhir` with the model.
+Dependencies first. The order below was derived from the manifests on
+2026-12-25, versioned dev-dependencies included, since `cargo publish` resolves
+those from the registry too. Crates within one step do not depend on each
+other, except where an order is given.
 
-Dependencies first. The split and the rewiring (**F-45**) added a step and made
-one crate a hard prerequisite for eighteen others.
-
-1. **`fhir-store`** — the persistence core. Nothing in the database family can
-   publish until it is on the registry: all eighteen port crates now depend on
-   it by version, so this is no longer convenient ordering but a gate.
-2. **Model** — `fhir-core` and `fhir-derive-macros`, then `fhir-r2` … `-6`
-   (each depends on both), then `fhir` (depends on all). The five reserved
-   `0.0.0` crates need nothing. Independent of step 1.
+1. **`fhir-store`** — the persistence core. Every `fhir-<engine>-store` crate
+   depends on it by version (**F-45**).
+2. **Model** — `fhir-core` and `fhir-derive-macros`, then `fhir-r2` … `fhir-r6`
+   and `fhir-r4b`, which depend on both. The reservations `fhir-r1` and
+   `fhir-r7` … `fhir-r10` need nothing. Independent of step 1.
 3. **Databases**, per port and independently of the others (`W16.11`) —
-   `fhir-<engine>-map`, then `fhir-<engine>-gen` (depends on map), then
-   `fhir-<engine>-store` (depends on map and on `fhir-store`, and dev-depends on
-   gen, which must therefore already be on the registry for the verification
-   build).
-4. **`fhir-loco`** — last. It depends on `fhir-sqlite-map` and
-   `fhir-sqlite-store`, so it follows the whole of step 3 for that port.
+   `fhir-<engine>-map`, then `fhir-<engine>-gen`, then `fhir-<engine>-store`,
+   which dev-depends on `-gen`.
+4. **`fhir-fake`**, which needs step 2, and **`fhir-axum`**, which needs the
+   SQLite and PostgreSQL ports.
+5. **`fhir`** — the facade. Its companion features (`R12.19`) are optional
+   dependencies on the port crates, `fhir-fake` and `fhir-axum`, and an
+   optional dependency must be on the registry too.
+6. **`fhir-cli`** — the `fhir` command. Then its binaries, Homebrew and apt:
+   [`INSTALL.md`](../INSTALL.md) lists the channels, and
+   `scripts/release-brew.py` and `scripts/release-apt.py` describe their steps.
 
 All six ports are in step 3 — **P-1** is overtaken (both former scaffolds are
 Store level now), and each port's honesty rests on `description` and README
 staying current with the matrix (**F-76** is what happens when they do not).
 
 **A consequence of step 1 worth naming.** A change to the engine-agnostic half
-now needs a `fhir-store` release before any port can take it. That version
+needs a `fhir-store` release before any port can take it. That version
 coupling is what bought the removal of six copies, and it is the reason the
 previous design preferred duplication plus a gate. The trade is recorded in
 **F-45**.
