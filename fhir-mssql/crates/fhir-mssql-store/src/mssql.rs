@@ -527,6 +527,26 @@ async fn begin_write(
     Ok(())
 }
 
+/// Begin a transaction whose reads all see the same moment (`R4.5`). End it with
+/// [`end_snapshot`], whatever the reads answer.
+async fn begin_snapshot(conn: &mut pool::Connection) -> Result<(), StoreError> {
+    conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT; BEGIN TRANSACTION")
+        .await
+        .map(drop)
+        .map_err(db_err)
+}
+
+/// Roll back what is still open, and put back the isolation level. That belongs to
+/// the session, which is pooled: the next borrower must inherit neither.
+async fn end_snapshot(conn: &mut pool::Connection) {
+    let _ = conn
+        .simple_query(
+            "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION; \
+             SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        )
+        .await;
+}
+
 /// End the transaction: commit what succeeded, roll back what failed.
 async fn finish<T>(
     conn: &mut pool::Connection,
@@ -2104,20 +2124,12 @@ impl MsSqlStore {
         // database this port can alter at all, which is why the DSN now
         // names one (`database=fhir_mssql`) rather than landing in `master`,
         // where the option cannot be set.
-        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
-            .await
-            .map_err(db_err)?;
-        conn.simple_query("BEGIN TRANSACTION")
-            .await
-            .map_err(db_err)?;
+        begin_snapshot(&mut conn).await?;
         // Whatever the reads answer, the transaction ends and the isolation level,
         // which belongs to the session, is put back: the connection is pooled, and
         // the next borrower must inherit neither.
         let found = read_wanted(&mut conn, &s, wanted).await;
-        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-        let _ = conn
-            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .await;
+        end_snapshot(&mut conn).await;
         let found = found?;
         // Copied, not moved: one resource may be asked for twice.
         Ok(items
@@ -2883,20 +2895,7 @@ impl MsSqlStore {
 
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
-            .await
-            .map_err(db_err)?;
-        let begin_res = conn
-            .simple_query("BEGIN TRANSACTION")
-            .await
-            .map(|_| ())
-            .map_err(db_err);
-        if let Err(e) = begin_res {
-            let _ = conn
-                .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                .await;
-            return Err(e);
-        }
+        begin_snapshot(&mut conn).await?;
 
         let work: Result<(u64, [u8; 32]), StoreError> = async {
             let mut acc = Sha256::new();
@@ -2948,10 +2947,7 @@ impl MsSqlStore {
         }
         .await;
 
-        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-        let _ = conn
-            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .await;
+        end_snapshot(&mut conn).await;
 
         let (chains, digest) = work?;
         let body = format!("{chains}:{}", hex_encode(&digest));
@@ -2988,20 +2984,7 @@ impl MsSqlStore {
         let s = quote_ident(&self.map.schema);
         let cs_table = qualified(&self.map.schema, "fhir_mssql_countersign");
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
-            .await
-            .map_err(db_err)?;
-        let begin_res = conn
-            .simple_query("BEGIN TRANSACTION")
-            .await
-            .map(|_| ())
-            .map_err(db_err);
-        if let Err(e) = begin_res {
-            let _ = conn
-                .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                .await;
-            return Err(e);
-        }
+        begin_snapshot(&mut conn).await?;
 
         let work: Result<u64, StoreError> = async {
             let (breaks, counts) =
@@ -3087,33 +3070,9 @@ impl MsSqlStore {
         }
         .await;
 
-        let total = match work {
-            Ok(n) => {
-                let commit_res = conn
-                    .simple_query("COMMIT TRANSACTION")
-                    .await
-                    .map(|_| ())
-                    .map_err(db_err);
-                if let Err(e) = commit_res {
-                    let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-                    let _ = conn
-                        .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                        .await;
-                    return Err(e);
-                }
-                n
-            }
-            Err(e) => {
-                let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-                let _ = conn
-                    .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                    .await;
-                return Err(e);
-            }
-        };
-        let _ = conn
-            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .await;
+        let done = finish(&mut conn, work).await;
+        end_snapshot(&mut conn).await;
+        let total = done?;
 
         tracing::warn!(
             key_id = signing_key.id(),
@@ -3656,12 +3615,7 @@ impl MsSqlStore {
         let mut conn = self.pool.get().await.map_err(pool_err)?;
 
         // R4.5a: one snapshot for the count and the page, as in `get`.
-        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
-            .await
-            .map_err(db_err)?;
-        conn.simple_query("BEGIN TRANSACTION")
-            .await
-            .map_err(db_err)?;
+        begin_snapshot(&mut conn).await?;
         // Wrapped, so that a failure still reaches the rollback and the reset:
         // the connection is pooled.
         let result: Result<crate::SearchOutcome, StoreError> = async {
@@ -3707,10 +3661,7 @@ impl MsSqlStore {
             Ok(crate::SearchOutcome { ids, total })
         }
         .await;
-        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-        let _ = conn
-            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .await;
+        end_snapshot(&mut conn).await;
         result
     }
 }
@@ -4662,15 +4613,9 @@ impl MsSqlStore {
         let since = since.map(since_cutoff).transpose()?;
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT; BEGIN TRANSACTION")
-            .await
-            .map_err(db_err)?;
+        begin_snapshot(&mut conn).await?;
         let page = history_rows(&mut conn, &s, &targets, count, since.as_deref()).await;
-        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-        // The level belongs to the session, which is pooled.
-        let _ = conn
-            .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            .await;
+        end_snapshot(&mut conn).await;
         page
     }
 }
