@@ -9,6 +9,13 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## Unreleased
+
+- Clinical requests now receive `Retry-After: 2` on a `503` when the store
+  has yet to initialise or cannot record a disclosure. The server still
+  withholds the content on a failed disclosure by default (`SV2.4`, `SV3.12`,
+  **F-234**).
+
 ## 0.6.0 — 2026-12-25
 
 - **Added:** `FHIR_AXUM_BACKEND` can be `mysql`, `mariadb`, `mssql` or `oracle`

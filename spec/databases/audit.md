@@ -253,6 +253,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
 | [F-231](#f-231) | Low | A history page can hold a version from just before the requested instant (PostgreSQL) | **fixed** 2026-12-25 |
@@ -8851,6 +8852,22 @@ and the number of write attempts are unchanged. The classifier test
 `only_a_server_that_is_away_is_worth_asking_again` failed on 24459 before
 the fix. The two live tests passed in separate processes. The failure
 under load was observed at the store boundary, not reproduced over HTTP.
+
+## F-234
+
+**Two clinical 503 responses omit the retry delay.** Medium.
+Applies to `fhir-axum` 0.6.0. Found and fixed in source on 2026-12-25.
+
+Before store initialisation and when the store refused a disclosure record,
+the server returned a transient `OperationOutcome` without the `Retry-After`
+header required by `SV2.4`. Both paths now use the same two-second delay as
+other store outages. The default disclosure policy still withholds stored
+content (`SV3.12`).
+
+The controller test reproduced the missing header before initialisation.
+The request test `a_read_whose_disclosure_cannot_be_recorded_is_refused`
+reproduced it by blocking access-log inserts in SQLite. It checks the delay
+on reads, history, search, export downloads and conditional requests.
 
 ## Withheld 2026-12-22
 
