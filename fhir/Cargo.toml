@@ -1,6 +1,6 @@
 [package]
 name = "fhir"
-version = "5.1.0"
+version = "5.1.1"
 edition = "2024"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fast Healthcare Interoperability Resources (FHIR®) data model for Rust: the complete FHIR R2-R6 resources, datatypes, and code systems as serde-serializable types, plus cross-release conversion and a spec-driven code generator. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -116,7 +116,7 @@ mysql = ["dep:fhir-mysql-store", "dep:fhir-mysql-map"]
 mariadb = ["dep:fhir-mariadb-store", "dep:fhir-mariadb-map"]
 mssql = ["dep:fhir-mssql-store", "dep:fhir-mssql-map"]
 oracle = ["dep:fhir-oracle-store", "dep:fhir-oracle-map"]
-# The REST server; it mounts the SQLite and PostgreSQL stores.
+# The REST server. It mounts any of the six stores (its own dependencies).
 server = ["dep:fhir-axum", "sqlite", "postgresql"]
 # Deprecated, and now a no-op: `serde_json/arbitrary_precision` is always on,
 # because decimal precision is clinical data rather than an opt-in (R2.2).
@@ -279,7 +279,7 @@ fhir-r5 = { path = "fhir-r5", version = "4.3.0", optional = true } # The FHIR R5
 fhir-r6 = { path = "fhir-r6", version = "4.3.0", optional = true } # The FHIR R6 draft model (feature `r6`), off by default.
 fhir-derive-macros = { path = "fhir-derive-macros", version = "1.2.0" } # Procedural macros for this crate (e.g. #[derive(Validate)]).
 fhir-fake = { path = "fhir-fake", version = "0.2.0", optional = true, default-features = false } # Fake data (feature `fake`).
-fhir-axum = { path = "../fhir-axum", version = "0.5.0", optional = true } # The REST server (feature `server`).
+fhir-axum = { path = "../fhir-axum", version = "0.6.0", optional = true } # The REST server (feature `server`).
 fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.0", optional = true, default-features = false }
 fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.0", optional = true, default-features = false }
 fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.7.0", optional = true, default-features = false }

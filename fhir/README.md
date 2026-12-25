@@ -87,7 +87,7 @@ dependency reaches all of them. None of these is on by default.
 | `mariadb` | `fhir::mariadb`: the MariaDB store | R3, R4, R5 |
 | `mssql` | `fhir::mssql`: the Microsoft SQL Server store | R3, R4, R5 |
 | `oracle` | `fhir::oracle`: the Oracle store | R3, R4, R5 |
-| `server` | `fhir::server`: the REST server (with `sqlite` and `postgresql`) | R3, R4, R5 |
+| `server` | `fhir::server`: the REST server, over any of the six databases (with `sqlite` and `postgresql`) | R3, R4, R5 |
 
 ```toml
 [dependencies]

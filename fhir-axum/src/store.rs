@@ -7,18 +7,19 @@
 //!
 //! Backends are selected by configuration rather than by feature flag, so a
 //! deployment can change engine without a rebuild: `FHIR_AXUM_BACKEND` is
-//! `sqlite` (the default) or `postgresql`. One backend per process — the
-//! stores are opened once at boot and never replaced.
+//! `sqlite` (the default), `postgresql`, `mysql`, `mariadb`, `mssql` or
+//! `oracle`. One backend per process — the stores are opened once at boot and
+//! never replaced.
 //!
-//! [`AnyStore`] is an enum, not a trait object: the two stores' surfaces are
+//! [`AnyStore`] is an enum, not a trait object: the stores' surfaces are
 //! call-compatible but not identical types, the set of backends is closed and
 //! small, and an enum keeps every forwarded call monomorphic and every
 //! signature honest. The value types the wrapper returns (`HistEntry`,
-//! `SearchOutcome`, `PutOutcome`, …) are `fhir-store`'s, which both ports
-//! re-export — one struct, two paths — so nothing is converted on the way
+//! `SearchOutcome`, `PutOutcome`, …) are `fhir-store`'s, which every port
+//! re-exports — one struct, six paths — so nothing is converted on the way
 //! through. The one genuinely shared piece of *map* data is handled at mount
 //! time: the relational map's model is token-identical across ports
-//! (`X15.1`), so the postgres map's bytes parse as `fhir_sqlite_map`'s
+//! (`X15.1`), so any port's map bytes parse as `fhir_sqlite_map`'s
 //! `RelMap` too, and [`AnyStore::map`] serves that copy for the controllers
 //! that introspect search parameters.
 
@@ -44,7 +45,7 @@ use serde_json::Value;
 static STORES: OnceLock<Versions> = OnceLock::new();
 
 /// What a store call failed with, in the only distinctions the HTTP layer
-/// acts on. Both ports' `StoreError` types map into this — `Unsupported` and
+/// acts on. Every port's `StoreError` maps into this — `Unsupported` and
 /// `Conflict` keep their meaning, everything else is `Other` and stays out of
 /// response bodies.
 #[derive(Debug)]
@@ -110,6 +111,62 @@ impl From<fhir_postgresql_store::StoreError> for StoreFailure {
     }
 }
 
+impl From<fhir_mysql_store::StoreError> for StoreFailure {
+    fn from(e: fhir_mysql_store::StoreError) -> Self {
+        use fhir_mysql_store::StoreError as E;
+        match e {
+            E::Unsupported(m) => Self::Unsupported(m),
+            E::Conflict { expected, found } => Self::Conflict { expected, found },
+            E::Shred(fhir_mysql_map::ShredError::At { path, msg }) => Self::Invalid { path, msg },
+            // The store says so when its server is away, closing or full (SV2.4).
+            E::Pool(m) => Self::Unavailable(m),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<fhir_mariadb_store::StoreError> for StoreFailure {
+    fn from(e: fhir_mariadb_store::StoreError) -> Self {
+        use fhir_mariadb_store::StoreError as E;
+        match e {
+            E::Unsupported(m) => Self::Unsupported(m),
+            E::Conflict { expected, found } => Self::Conflict { expected, found },
+            E::Shred(fhir_mariadb_map::ShredError::At { path, msg }) => Self::Invalid { path, msg },
+            // The store says so when its server is away, closing or full (SV2.4).
+            E::Pool(m) => Self::Unavailable(m),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<fhir_mssql_store::StoreError> for StoreFailure {
+    fn from(e: fhir_mssql_store::StoreError) -> Self {
+        use fhir_mssql_store::StoreError as E;
+        match e {
+            E::Unsupported(m) => Self::Unsupported(m),
+            E::Conflict { expected, found } => Self::Conflict { expected, found },
+            E::Shred(fhir_mssql_map::ShredError::At { path, msg }) => Self::Invalid { path, msg },
+            // The store says so when its server is away, closing or full (SV2.4).
+            E::Pool(m) => Self::Unavailable(m),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<fhir_oracle_store::StoreError> for StoreFailure {
+    fn from(e: fhir_oracle_store::StoreError) -> Self {
+        use fhir_oracle_store::StoreError as E;
+        match e {
+            E::Unsupported(m) => Self::Unsupported(m),
+            E::Conflict { expected, found } => Self::Conflict { expected, found },
+            E::Shred(fhir_oracle_map::ShredError::At { path, msg }) => Self::Invalid { path, msg },
+            // The store says so when its server is away, closing or full (SV2.4).
+            E::Pool(m) => Self::Unavailable(m),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
 /// How long a request waits for another process's write to end: less than the
 /// request timeout (SV4.2), so that the answer is `503` and not `408`.
 const SQLITE_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -127,13 +184,18 @@ fn postgres_is_away(e: &tokio_postgres::Error) -> bool {
 }
 
 /// One mounted store, whatever engine backs it.
+///
+/// All but SQLite's carry the map re-parsed as `fhir_sqlite_map`'s `RelMap`
+/// (same bytes, token-identical model), so [`Self::map`] has one return type.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum AnyStore {
     Sqlite(Arc<SqliteStore>),
-    /// The postgres store plus the map re-parsed as `fhir_sqlite_map`'s
-    /// `RelMap` (same bytes, token-identical model), so [`Self::map`] has one
-    /// return type.
     Postgres(Arc<fhir_postgresql_store::Store>, Arc<RelMap>),
+    MySql(Arc<fhir_mysql_store::mysql::MySqlStore>, Arc<RelMap>),
+    MariaDb(Arc<fhir_mariadb_store::mariadb::MariaDbStore>, Arc<RelMap>),
+    MsSql(Arc<fhir_mssql_store::mssql::MsSqlStore>, Arc<RelMap>),
+    Oracle(Arc<fhir_oracle_store::oracle::OracleStore>, Arc<RelMap>),
 }
 
 macro_rules! forward {
@@ -141,18 +203,26 @@ macro_rules! forward {
         match $self {
             AnyStore::Sqlite(s) => s.$($call)+.await.map_err(StoreFailure::from),
             AnyStore::Postgres(s, _) => s.$($call)+.await.map_err(StoreFailure::from),
+            AnyStore::MySql(s, _) => s.$($call)+.await.map_err(StoreFailure::from),
+            AnyStore::MariaDb(s, _) => s.$($call)+.await.map_err(StoreFailure::from),
+            AnyStore::MsSql(s, _) => s.$($call)+.await.map_err(StoreFailure::from),
+            AnyStore::Oracle(s, _) => s.$($call)+.await.map_err(StoreFailure::from),
         }
     };
 }
 
 impl AnyStore {
     /// The relational map: the sqlite store's own, or the mount-time copy for
-    /// postgres.
+    /// the others.
     #[must_use]
     pub fn map(&self) -> &RelMap {
         match self {
             Self::Sqlite(s) => s.map(),
-            Self::Postgres(_, m) => m,
+            Self::Postgres(_, m)
+            | Self::MySql(_, m)
+            | Self::MariaDb(_, m)
+            | Self::MsSql(_, m)
+            | Self::Oracle(_, m) => m,
         }
     }
 
@@ -165,11 +235,15 @@ impl AnyStore {
     /// separately, which a concurrent update between the two would make
     /// disagree (an older body under a newer ETag).
     ///
-    /// Both backends read the two in one snapshot.
+    /// Every backend reads the two in one snapshot.
     pub async fn get_versioned(&self, rtype: &str, id: &str) -> Result<Option<Got>, StoreFailure> {
         match self {
             Self::Sqlite(s) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
             Self::Postgres(s, _) => s.get(rtype, id).await.map_err(StoreFailure::from),
+            Self::MySql(s, _) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
+            Self::MariaDb(s, _) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
+            Self::MsSql(s, _) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
+            Self::Oracle(s, _) => s.get_versioned(rtype, id).await.map_err(StoreFailure::from),
         }
     }
 
@@ -194,6 +268,10 @@ impl AnyStore {
         match self {
             Self::Sqlite(s) => s.chain_key_id(),
             Self::Postgres(s, _) => s.chain_key_id().map(str::to_string),
+            Self::MySql(s, _) => s.chain_key_id(),
+            Self::MariaDb(s, _) => s.chain_key_id(),
+            Self::MsSql(s, _) => s.chain_key_id(),
+            Self::Oracle(s, _) => s.chain_key_id(),
         }
     }
 
@@ -203,6 +281,10 @@ impl AnyStore {
         match self {
             Self::Sqlite(s) => s.emit_witness(reason).await,
             Self::Postgres(s, _) => s.emit_checkpoint(reason).await,
+            Self::MySql(s, _) => s.emit_witness(reason).await,
+            Self::MariaDb(s, _) => s.emit_witness(reason).await,
+            Self::MsSql(s, _) => s.emit_witness(reason).await,
+            Self::Oracle(s, _) => s.emit_witness(reason).await,
         }
     }
 
@@ -341,20 +423,25 @@ impl AnyStore {
         forward!(self, installed_checksum())
     }
 
-    /// The map the installed schema records, as JSON so that either backend's
+    /// The map the installed schema records, as JSON so that any backend's
     /// type compares with the mounted one.
     async fn installed_map(&self) -> Result<Option<serde_json::Value>, String> {
+        macro_rules! recorded {
+            ($store:expr) => {
+                $store
+                    .installed_map()
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .map(|m| serde_json::to_value(&m))
+            };
+        }
         let value = match self {
-            AnyStore::Sqlite(s) => s
-                .installed_map()
-                .await
-                .map_err(|e| e.to_string())?
-                .map(|m| serde_json::to_value(&m)),
-            AnyStore::Postgres(s, _) => s
-                .installed_map()
-                .await
-                .map_err(|e| e.to_string())?
-                .map(|m| serde_json::to_value(&m)),
+            Self::Sqlite(s) => recorded!(s),
+            Self::Postgres(s, _) => recorded!(s),
+            Self::MySql(s, _) => recorded!(s),
+            Self::MariaDb(s, _) => recorded!(s),
+            Self::MsSql(s, _) => recorded!(s),
+            Self::Oracle(s, _) => recorded!(s),
         };
         value.transpose().map_err(|e| e.to_string())
     }
@@ -364,7 +451,7 @@ impl AnyStore {
         forward!(self, ping())
     }
 
-    /// Disclosure-log length — test observability, both backends.
+    /// Disclosure-log length — test observability, every backend.
     pub async fn access_log_len(&self) -> Result<i64, StoreFailure> {
         forward!(self, access_log_len())
     }
@@ -394,6 +481,7 @@ impl Versions {
 }
 
 /// Which backend to open, resolved from configuration by the caller.
+#[non_exhaustive]
 pub enum BackendConfig<'a> {
     Sqlite {
         db_path: &'a str,
@@ -406,6 +494,55 @@ pub enum BackendConfig<'a> {
         dsn: &'a str,
         assets_dir: &'a str,
     },
+    MySql {
+        /// `mysql://user:password@host/`. TLS policy comes from
+        /// `FHIR_MYSQL_SSL_MODE` and is verifying by default (`O10.7`).
+        dsn: &'a str,
+        assets_dir: &'a str,
+    },
+    MariaDb {
+        /// As for MySQL, with `FHIR_MARIADB_SSL_MODE`.
+        dsn: &'a str,
+        assets_dir: &'a str,
+    },
+    MsSql {
+        /// An ADO connection string that names a database.
+        dsn: &'a str,
+        assets_dir: &'a str,
+    },
+    Oracle {
+        /// `host:port/service`, or a TNS alias.
+        connect: &'a str,
+        /// The versions to serve, each with the password of the user that is its
+        /// schema: `R3`, `R4`, `R5` (`M14.5`).
+        passwords: &'a [(&'a str, String)],
+        assets_dir: &'a str,
+    },
+}
+
+impl BackendConfig<'_> {
+    /// The engine as its port and its map assets are named.
+    fn engine(&self) -> &'static str {
+        match self {
+            Self::Sqlite { .. } => "sqlite",
+            Self::Postgres { .. } => "postgresql",
+            Self::MySql { .. } => "mysql",
+            Self::MariaDb { .. } => "mariadb",
+            Self::MsSql { .. } => "mssql",
+            Self::Oracle { .. } => "oracle",
+        }
+    }
+
+    fn assets_dir(&self) -> &str {
+        match self {
+            Self::Sqlite { assets_dir, .. }
+            | Self::Postgres { assets_dir, .. }
+            | Self::MySql { assets_dir, .. }
+            | Self::MariaDb { assets_dir, .. }
+            | Self::MsSql { assets_dir, .. }
+            | Self::Oracle { assets_dir, .. } => assets_dir,
+        }
+    }
 }
 
 /// `SV1.2a`: the file name picks the URL, so the map inside must be for that
@@ -434,37 +571,31 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
     if let Some(v) = STORES.get() {
         return Ok(v);
     }
+    // First, so that a DSN that cannot be used is refused with no map present too.
     let pg_cfg = match &cfg {
-        BackendConfig::Postgres { dsn, .. } => Some(
-            dsn.parse::<tokio_postgres::Config>()
-                .map_err(|e| format!("FHIR_AXUM_PG_DSN: {e}"))?,
-        ),
-        BackendConfig::Sqlite { .. } => None,
-    };
-    let read_asset = |path: &std::path::Path| -> Result<Option<Vec<u8>>, String> {
-        match std::fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("reading {}: {e}", path.display())),
-        }
+        BackendConfig::Postgres { dsn, .. } => dsn
+            .parse::<tokio_postgres::Config>()
+            .map_err(|e| format!("FHIR_AXUM_PG_DSN: {e}"))?,
+        _ => tokio_postgres::Config::new(),
     };
     let mut inner = std::collections::BTreeMap::new();
     for version in ["r3", "r4", "r5"] {
+        let asset = std::path::Path::new(cfg.assets_dir())
+            .join(format!("fhir-{}-relmap-{version}.json.gz", cfg.engine()));
+        let unusable = |e| format!("{}: {e}", asset.display());
+        let bytes = match std::fs::read(&asset) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("reading {}: {e}", asset.display())),
+        };
+        // Any port's map parses as the sqlite one (X15.1): this is the copy
+        // `AnyStore::map` serves.
+        let mut map = RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+        check_release(&map, version, &asset)?;
+        // A chain key that cannot be used stops the boot (M3.16b). The PostgreSQL
+        // store reads its own; the others are given theirs.
         let store = match &cfg {
-            BackendConfig::Sqlite {
-                db_path,
-                assets_dir,
-            } => {
-                let asset = std::path::Path::new(assets_dir)
-                    .join(format!("fhir-sqlite-relmap-{version}.json.gz"));
-                let Some(bytes) = read_asset(&asset)? else {
-                    continue;
-                };
-                let map = RelMap::from_gz_bytes(&bytes)
-                    .map_err(|e| format!("{}: {e}", asset.display()))?;
-                check_release(&map, version, &asset)?;
-                // The PostgreSQL store reads its own; this one is given them.
-                // A key that cannot be used stops the boot (M3.16b).
+            BackendConfig::Sqlite { db_path, .. } => {
                 let keys = fhir_sqlite_store::chain::KeyRing::from_env("FHIR_SQLITE")?;
                 let store = SqliteStore::open(db_path, Arc::new(map))
                     .await
@@ -476,26 +607,71 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                     .map_err(|e| format!("opening {db_path}: {e}"))?;
                 AnyStore::Sqlite(Arc::new(store))
             }
-            BackendConfig::Postgres { assets_dir, .. } => {
-                let asset = std::path::Path::new(assets_dir)
-                    .join(format!("fhir-postgresql-relmap-{version}.json.gz"));
-                let Some(bytes) = read_asset(&asset)? else {
-                    continue;
-                };
-                let pg_map = fhir_postgresql_map::model::RelMap::from_gz_bytes(&bytes)
-                    .map_err(|e| format!("{}: {e}", asset.display()))?;
-                // Same bytes, token-identical model (X15.1): the sqlite-map
-                // parse is the copy `AnyStore::map` serves.
-                let map = RelMap::from_gz_bytes(&bytes)
-                    .map_err(|e| format!("{}: {e}", asset.display()))?;
-                check_release(&map, version, &asset)?;
-                let Some(cfg_clone) = pg_cfg.clone() else {
-                    continue;
-                };
-                let store = fhir_postgresql_store::Store::connect(cfg_clone, Arc::new(pg_map))
+            BackendConfig::Postgres { .. } => {
+                let own =
+                    fhir_postgresql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+                let store = fhir_postgresql_store::Store::connect(pg_cfg.clone(), Arc::new(own))
                     .await
                     .map_err(|e| format!("connecting postgres: {e}"))?;
                 AnyStore::Postgres(Arc::new(store), Arc::new(map))
+            }
+            BackendConfig::MySql { dsn, .. } => {
+                let keys = fhir_mysql_store::chain::KeyRing::from_env("FHIR_MYSQL")?;
+                let own = fhir_mysql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+                let store = fhir_mysql_store::mysql::MySqlStore::connect(dsn, Arc::new(own))
+                    .await
+                    .map_err(|e| format!("connecting mysql: {e}"))?
+                    .with_chain_keys(keys);
+                AnyStore::MySql(Arc::new(store), Arc::new(map))
+            }
+            BackendConfig::MariaDb { dsn, .. } => {
+                let keys = fhir_mariadb_store::chain::KeyRing::from_env("FHIR_MARIADB")?;
+                let own =
+                    fhir_mariadb_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+                let store = fhir_mariadb_store::mariadb::MariaDbStore::connect(dsn, Arc::new(own))
+                    .await
+                    .map_err(|e| format!("connecting mariadb: {e}"))?
+                    .with_chain_keys(keys);
+                AnyStore::MariaDb(Arc::new(store), Arc::new(map))
+            }
+            BackendConfig::MsSql { dsn, .. } => {
+                let keys = fhir_mssql_store::chain::KeyRing::from_env("FHIR_MSSQL")?;
+                let own = fhir_mssql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+                let store = fhir_mssql_store::mssql::MsSqlStore::connect(dsn, Arc::new(own))
+                    .await
+                    .map_err(|e| format!("connecting mssql: {e}"))?
+                    .with_chain_keys(keys);
+                AnyStore::MsSql(Arc::new(store), Arc::new(map))
+            }
+            BackendConfig::Oracle {
+                connect, passwords, ..
+            } => {
+                tracing::warn!(
+                    version,
+                    "the Oracle connection is encrypted only if the connect string or \
+                     sqlnet.ora says so (M14.22)"
+                );
+                let Some((_, password)) = passwords.iter().find(|(v, _)| *v == version) else {
+                    tracing::info!(version, "no Oracle password is set; not mounting");
+                    continue;
+                };
+                let keys = fhir_oracle_store::chain::KeyRing::from_env("FHIR_ORACLE")?;
+                let mut own =
+                    fhir_oracle_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+                // The schema is the user, and Oracle names users in capitals (M14.5).
+                own.schema = version.to_uppercase();
+                map.schema.clone_from(&own.schema);
+                let user = own.schema.clone();
+                let store = fhir_oracle_store::oracle::OracleStore::connect(
+                    &user,
+                    password,
+                    connect,
+                    Arc::new(own),
+                )
+                .await
+                .map_err(|e| format!("connecting oracle as {user}: {e}"))?
+                .with_chain_keys(keys);
+                AnyStore::Oracle(Arc::new(store), Arc::new(map))
             }
         };
         match store.installed_checksum().await {
@@ -601,30 +777,57 @@ mod tests {
             StoreFailure::Other(_)
         ));
 
-        // PostgreSQL StoreError -> StoreFailure
-        assert!(matches!(
-            StoreFailure::from(fhir_postgresql_store::StoreError::Unsupported("u".into())),
-            StoreFailure::Unsupported(_)
-        ));
-        assert!(matches!(
-            StoreFailure::from(fhir_postgresql_store::StoreError::Conflict {
-                expected: 1,
-                found: 2
-            }),
-            StoreFailure::Conflict { .. }
-        ));
-        assert!(matches!(
-            StoreFailure::from(fhir_postgresql_store::StoreError::Shred(
-                fhir_postgresql_map::ShredError::at("p", "m")
-            )),
-            StoreFailure::Invalid { .. }
-        ));
-        assert!(matches!(
-            StoreFailure::from(fhir_postgresql_store::StoreError::Shred(
-                fhir_postgresql_map::ShredError::integrity("bad")
-            )),
-            StoreFailure::Other(_)
-        ));
+        // The other ports, whose errors are alike.
+        macro_rules! told_apart {
+            ($store:ident, $map:ident) => {{
+                use $store::StoreError as E;
+                let of = |e: E| StoreFailure::from(e);
+                assert!(matches!(
+                    of(E::Unsupported("u".into())),
+                    StoreFailure::Unsupported(_)
+                ));
+                assert!(matches!(
+                    of(E::Conflict {
+                        expected: 1,
+                        found: 2
+                    }),
+                    StoreFailure::Conflict {
+                        expected: 1,
+                        found: 2
+                    }
+                ));
+                assert!(matches!(
+                    of(E::Shred($map::ShredError::at("p", "m"))),
+                    StoreFailure::Invalid { .. }
+                ));
+                assert!(matches!(
+                    of(E::Shred($map::ShredError::integrity("bad"))),
+                    StoreFailure::Other(_)
+                ));
+            }};
+        }
+        told_apart!(fhir_postgresql_store, fhir_postgresql_map);
+        told_apart!(fhir_mysql_store, fhir_mysql_map);
+        told_apart!(fhir_mariadb_store, fhir_mariadb_map);
+        told_apart!(fhir_mssql_store, fhir_mssql_map);
+        told_apart!(fhir_oracle_store, fhir_oracle_map);
+
+        // `SV2.4`: a server that is away is a `503`; one that refuses is not.
+        macro_rules! away {
+            ($store:ident) => {{
+                use $store::StoreError as E;
+                let of = |e: E| StoreFailure::from(e);
+                assert!(matches!(
+                    of(E::Pool("gone".into())),
+                    StoreFailure::Unavailable(_)
+                ));
+                assert!(matches!(of(E::Db("no".into())), StoreFailure::Other(_)));
+            }};
+        }
+        away!(fhir_mysql_store);
+        away!(fhir_mariadb_store);
+        away!(fhir_mssql_store);
+        away!(fhir_oracle_store);
     }
 
     /// How a connection fails when the server answers its first message with this
@@ -707,6 +910,80 @@ mod tests {
         let dsn = format!("host=127.0.0.1 port={port} user=u password=s3cret dbname=d");
         let err = start(dsn).await;
         assert!(err.starts_with("probing r5: store unavailable"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An engine that cannot be used stops the start, and the password is not
+    /// repeated.
+    #[tokio::test]
+    async fn an_unusable_server_stops_the_start() {
+        use BackendConfig as C;
+        let dir = std::env::temp_dir().join(format!("fhir-axum-away-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut map = RelMap::bundled("r5").unwrap();
+        map.resources.retain(|name, _| name == "Patient");
+        let map = map.to_gz_bytes().unwrap();
+        for engine in ["mysql", "mariadb", "mssql", "oracle"] {
+            std::fs::write(dir.join(format!("fhir-{engine}-relmap-r5.json.gz")), &map).unwrap();
+        }
+        let assets_dir = dir.to_str().unwrap();
+        // A port nothing listens on: bound once, and closed again.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let url = format!("mysql://u:s3cret@127.0.0.1:{port}/");
+        let ado = format!("server=tcp:127.0.0.1,{port};user=u;password=s3cret;database=d");
+        let mut refused = vec![
+            (
+                "connecting mysql: ",
+                C::MySql {
+                    dsn: &url,
+                    assets_dir,
+                },
+            ),
+            (
+                "connecting mariadb: ",
+                C::MariaDb {
+                    dsn: &url,
+                    assets_dir,
+                },
+            ),
+            (
+                "connecting mssql: ",
+                C::MsSql {
+                    dsn: &ado,
+                    assets_dir,
+                },
+            ),
+        ];
+        for dsn in ["mysql://u:s3cret@h:none/", "s3cret"] {
+            refused.push((
+                "connecting mysql: mysql: bad DSN",
+                C::MySql { dsn, assets_dir },
+            ));
+            refused.push((
+                "connecting mariadb: mariadb: bad DSN",
+                C::MariaDb { dsn, assets_dir },
+            ));
+        }
+        let dsn = "server=tcp:127.0.0.1,none;password=s3cret";
+        refused.push(("connecting mssql: bad DSN", C::MsSql { dsn, assets_dir }));
+        // Without the Oracle client library this fails too, and as early.
+        let passwords = [("r5", "s3cret".to_string())];
+        let connect = format!("127.0.0.1:{port}/none");
+        refused.push((
+            "connecting oracle as R5: ",
+            C::Oracle {
+                connect: &connect,
+                passwords: &passwords,
+                assets_dir,
+            },
+        ));
+        for (start, cfg) in refused {
+            let err = init(cfg).await.err().expect("refused");
+            assert!(err.starts_with(start), "{start}: {err}");
+            assert!(!err.contains("s3cret"), "{err}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

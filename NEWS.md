@@ -8,6 +8,15 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — the server runs on all six databases
+
+`fhir-axum` 0.6.0, the web server for FHIR® data, can now use MySQL, MariaDB, SQL Server
+or Oracle. Until now it could use only SQLite or PostgreSQL. If you already run it,
+nothing changes for you. The six database ports move to 0.7.6 with it, and need no
+database upgrade.
+
+---
+
 ## 2026-12-25 — the six database ports, 0.7.5
 
 All six databases can now store several records as a whole or not at all, and create a

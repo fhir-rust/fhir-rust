@@ -13,7 +13,7 @@ stacked one way (model knows nothing of databases; ports carry no HTTP):
 | Model | `fhir/` (+ `fhir-core`, `fhir-r2` ... `fhir-r6`) | Every resource, datatype, primitive newtype and code system as serde Rust types; one cargo feature per FHIR release |
 | Persistence core | `fhir-store/` | Engine-agnostic audit chain, `Audit`/`AccessRecord`, shared result types. A library, NOT an HTTP server |
 | Databases | `fhir-postgresql` (reference), `fhir-sqlite`, `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle` | FHIR stored as real relational tables (typed columns, child tables, constraints), read back losslessly |
-| HTTP surface | `fhir-axum/` | A FHIR RESTful API server (Axum/Axa/Tokio) over a store; mounts `fhir-sqlite` (default) or `fhir-postgresql` (`FHIR_AXUM_BACKEND=postgresql`) |
+| HTTP surface | `fhir-axum/` | A FHIR RESTful API server (Axum/Axa/Tokio) over a store; mounts `fhir-sqlite` (default) or any other port (`FHIR_AXUM_BACKEND=postgresql`, `mysql`, `mariadb`, `mssql`, `oracle`) |
 
 ## Pick a model release
 

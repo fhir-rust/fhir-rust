@@ -61,7 +61,7 @@ async fn connect_fails_loudly_on_a_bad_dsn() {
         .await
         .expect_err("connecting to a dead port should fail");
     assert!(
-        matches!(err, fhir_mariadb_store::StoreError::Db(_)),
+        matches!(err, fhir_mariadb_store::StoreError::Pool(_)),
         "unexpected error: {err:?}"
     );
 }

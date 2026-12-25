@@ -591,7 +591,9 @@ Native MariaDB store, no PostgreSQL dependencies. Same gaps as fhir-mysql,
 which is where the work should happen first: this port is a fork of it, and
 transfers cheaply.
 
-- [ ] **The rest of the HTTP-facing surface (`get_versioned`, `get_all`, `refs_of`, `access_log_for`), decimal sort columns.** See fhir-mysql's list for the reasoning; port when it lands
+- [x] **`get_versioned`, `get_all`, `refs_of`, `access_log_for`, `installed_map`** —
+  *done 2026-12-25* (0.7.6). `fhir-axum` 0.6.0 mounts this port.
+- [ ] **Decimal sort columns.** See fhir-mysql's list for the reasoning; port when it lands
   there. (`upgrade` is no longer on this list — it landed, with
   `backfill_norm`, at `mariadb.rs:298`/`:565`, live-verified by
   `tests/upgrade.rs`; **F-15** closed here. See T90a.)

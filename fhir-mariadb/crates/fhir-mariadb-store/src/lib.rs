@@ -29,7 +29,7 @@ pub enum StoreError {
     #[error("pool: {0}")]
     Pool(String),
     /// A database failure, as the engine reported it.
-    #[error("mysql: {0}")]
+    #[error("mariadb: {0}")]
     Db(String),
     #[error("shred: {0}")]
     Shred(#[from] fhir_mariadb_map::ShredError),

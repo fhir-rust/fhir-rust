@@ -17,7 +17,7 @@ Integration tests are **folded**: one `tests/main.rs` per crate, with modules
 at `tests/main/<stem>.rs` wired in by `#[path = "main/<stem>.rs"] mod <stem>;`.
 Run one module with `cargo test --test main -- <module>::`; there is no
 `--test <stem>` target any more (`fhir-axum` is the exception and keeps
-`--test pg_backend`). A new test file means a new `mod` line in that crate's
+`--test live_backend`). A new test file means a new `mod` line in that crate's
 `main.rs`, and in the gen crate a new entry in `GEN_TESTS` in
 `scripts/check-shared-core.sh`.
 

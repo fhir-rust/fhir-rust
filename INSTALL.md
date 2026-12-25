@@ -206,7 +206,7 @@ against a generated relational map rather than against Rust types.
 ## Install the HTTP surface
 
 [`fhir-axum`](fhir-axum/) is a FHIR RESTful API server on Axum, Axa, Tokio and
-Hyper, over `fhir-sqlite` or `fhir-postgresql`:
+Hyper, over any of the six databases (`FHIR_AXUM_BACKEND`, SQLite by default):
 
 ```sh
 cargo install fhir-axum

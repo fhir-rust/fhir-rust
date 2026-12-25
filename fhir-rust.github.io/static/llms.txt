@@ -67,7 +67,7 @@ are libraries and have no command.
 
 ## HTTP surface
 
-- [fhir-axum/README.md](https://fhir-rust.github.io/server/): a FHIR RESTful API server (Axum/Axa/Tokio/Hyper) mounted over `fhir-sqlite` by default, or `fhir-postgresql` via `FHIR_AXUM_BACKEND=postgresql` — the only crate in the repo that speaks HTTP
+- [fhir-axum/README.md](https://fhir-rust.github.io/server/): a FHIR RESTful API server (Axum/Axa/Tokio/Hyper) mounted over `fhir-sqlite` by default, or any of the other five ports via `FHIR_AXUM_BACKEND` — the only crate in the repo that speaks HTTP
 - [fhir-axum/spec/index.md](https://fhir-rust.github.io/server/spec/): server specification, ids `SV1.x`–`SV4.x`
 
 ## Documentation and tutorials

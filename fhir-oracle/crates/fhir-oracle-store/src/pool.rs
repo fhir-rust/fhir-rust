@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use oracle::pool::{GetMode, Pool, PoolBuilder};
 
-/// How long a request waits for a session before failing (M14.19a).
-const SESSION_WAIT: Duration = Duration::from_secs(30);
+/// How long a request waits for a session before failing (M14.19a): less than the
+/// time a server gives a request, so that the caller learns why.
+const SESSION_WAIT: Duration = Duration::from_secs(20);
 
 pub type OraclePool = Arc<Pool>;
 

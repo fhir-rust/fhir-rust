@@ -62,8 +62,9 @@ cargo test
 ```
 
 The request suite runs against `fhir-sqlite` in-process — no service
-containers, no DSN. `tests/pg_backend.rs` and any PostgreSQL-specific
-coverage need that port's own container; see `../fhir-postgresql/scripts/db.sh`.
+containers, no DSN. `tests/live_backend.rs` runs one of the other engines, named by
+`FHIR_AXUM_TEST_BACKEND`, and needs that port's own container; see
+`../fhir-<engine>/scripts/db.sh`.
 
 ## Status
 

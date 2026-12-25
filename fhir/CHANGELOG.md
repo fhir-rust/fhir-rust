@@ -5,6 +5,12 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.1.1 (fhir) — 2026-12-25
+
+- **Changed:** the `server` feature uses `fhir-axum` 0.6.0, which can also serve from
+  MySQL, MariaDB, SQL Server and Oracle. The feature is outside the semver promise
+  (R12.20). No other change.
+
 ## 5.1.0 (fhir) / 3.4.0 (fhir-core) / 4.3.0 (fhir-r2, r3, r4, r4b, r5, r6) / 0.2.0 (fhir-fake) / 0.2.1 (fhir-cli) — 2026-12-23
 
 - **Added** (`fhir` 5.1.0): features `fake`, `sqlite`, `postgresql`, `mysql`,

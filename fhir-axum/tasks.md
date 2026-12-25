@@ -123,11 +123,13 @@ ports this service sits over.
   token-identical model (`X15.1`), so `AnyStore::map` has one type. The
   `OnceLock` note is resolved by *when* the choice happens: backend picked
   at boot, one immutable version map per process. End-to-end proof:
-  `tests/pg_backend.rs` (separate binary, separate process) runs CRUD,
+  `tests/pg_backend.rs` (now `live_backend.rs`; separate binary, separate process) runs CRUD,
   search with modes, type-level history, and the 410/404 distinction over
-  live PostgreSQL through HTTP. mysql/mariadb/mssql/oracle remain
-  unwired — none has the audited-write surface this crate calls; the
-  matrix rows say exactly what each lacks.
+  live PostgreSQL through HTTP.
+- [x] **The other four engines mounted** (`SV1.10`, `SV1.10a`, `SV1.10b`) — *done
+  2026-12-25*. `fhir-mysql`, `fhir-mariadb`, `fhir-mssql` and `fhir-oracle` got the
+  store operations this crate calls in 0.7.4 to 0.7.6. The live test is now
+  `tests/live_backend.rs`, was `pg_backend.rs`, and runs once per engine in CI.
 
 The [conformance matrix](../spec/databases/conformance-matrix.md) is the status
 document to trust. This file is a plan; it is not evidence (`C0.9`).

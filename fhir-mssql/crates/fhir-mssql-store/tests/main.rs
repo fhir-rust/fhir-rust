@@ -14,6 +14,8 @@ mod conditional_writes;
 mod guarded_writes;
 #[path = "main/mssql_store.rs"]
 mod mssql_store;
+#[path = "main/reads.rs"]
+mod reads;
 #[path = "main/redaction.rs"]
 mod redaction;
 #[path = "main/roundtrip_types.rs"]

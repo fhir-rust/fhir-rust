@@ -99,8 +99,8 @@ socket. It exists because `chain.rs` alone was 618 lines byte-identical in all
 six ports, and unwatched by the shared-core gate.
 
 [`fhir-axum/`](fhir-axum/) is a FHIR RESTful API server — Axum, Axa, Tokio and
-Hyper — over `fhir-sqlite` by default, or `fhir-postgresql` via
-`FHIR_AXUM_BACKEND=postgresql`. The ports deliberately ship no
+Hyper — over `fhir-sqlite` by default, or any of the other five ports via
+`FHIR_AXUM_BACKEND`. The ports deliberately ship no
 server so that a program wanting FHIR storage does not also acquire a web
 framework; this is where that surface lives, and its job is narrow: translate
 HTTP to store calls and get the status codes right, so that a resource which was
@@ -253,7 +253,7 @@ Full walkthroughs: [`doc/`](doc/index.md).
 | Production today, with the full test suite behind it | `fhir-postgresql` — read the open findings in the [audit register](spec/databases/audit.md) first |
 | Embedded, no server, a single file | `fhir-sqlite` |
 | An existing MySQL or MariaDB estate | `fhir-mysql`, `fhir-mariadb` |
-| SQL Server or Oracle | supported, Store level — `fhir-mssql`, `fhir-oracle`; see the [matrix](spec/databases/conformance-matrix.md) for remaining gaps (no `fhir-axum` server over them yet) |
+| SQL Server or Oracle | supported, Store level — `fhir-mssql`, `fhir-oracle`; see the [matrix](spec/databases/conformance-matrix.md)  for remaining gaps |
 
 [`doc/choosing-an-engine.md`](doc/choosing-an-engine.md) has the long version,
 including what each engine costs you in its type bindings.

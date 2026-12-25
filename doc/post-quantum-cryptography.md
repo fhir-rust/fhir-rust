@@ -35,7 +35,8 @@ An application that installs its own rustls `CryptoProvider` before these crates
 connect keeps it. If that provider is `ring`, there is no hybrid. An application
 that links `ring` as well, and installs no provider, must now choose one with
 `CryptoProvider::install_default`, or rustls panics where it builds a
-configuration without one.
+configuration without one. `fhir-axum` links `ring` since 0.6.0, through the SQL
+Server driver; every store in it names or installs aws-lc-rs, so none uses it.
 
 Building these crates needs a C compiler (`aws-lc-sys`).
 

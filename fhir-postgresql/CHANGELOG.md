@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.6 — 2026-12-25
+
+- No change to this port. The six ports are released together; the other four gain
+  the reads that a server needs. No `upgrade` is needed.
+
 ## 0.7.5 — 2026-12-25
 
 - No change to this port. The six ports are released together; the other four gain

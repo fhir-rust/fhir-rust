@@ -9,6 +9,16 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.6.0 — 2026-12-25
+
+- **Added:** `FHIR_AXUM_BACKEND` can be `mysql`, `mariadb`, `mssql` or `oracle`
+  (`SV1.10`), each with its own connection setting. The README lists them. Oracle
+  needs Oracle Instant Client where the server runs, and takes one password for each
+  FHIR version (`SV1.10a`).
+- **Added:** a chain key for each of them, such as `FHIR_MYSQL_CHAIN_KEY`.
+- **Changed** (library): `AnyStore` and `BackendConfig` have more variants and are
+  `non_exhaustive`. Settings and behaviour for SQLite and PostgreSQL are unchanged.
+
 ## 0.5.1 — 2026-12-24
 
 - More tests of start-up and database failures (**F-212**), and an error path that

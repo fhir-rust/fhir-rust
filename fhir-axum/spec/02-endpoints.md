@@ -96,7 +96,8 @@
   Without the header, delete stays unconditional and idempotent.
 
   With the header, an id that is not currently live follows `H5.4c` and `H5.4e`
-  (unified across SQLite and PostgreSQL as of 2026-12-16):
+  (unified across SQLite and PostgreSQL as of 2026-12-16; the other four engines
+  answer as these two do):
 
   | State of the id | `If-Match` | SQLite | PostgreSQL |
   | --- | --- | --- | --- |

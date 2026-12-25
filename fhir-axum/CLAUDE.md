@@ -13,9 +13,9 @@ spec (`SV1.x`–`SV4.x`), not `C0.8`'s four database-port levels.
 Two things to know before editing anything here:
 
 1. **The database crates it mounts are path dependencies, not registry-only
-   ones** — `fhir-sqlite-store`/`-map` and `fhir-postgresql-store`/`-map`
+   ones** — the `-store` and `-map` crates of all six ports
    participate directly in this crate's own build graph. A dependency bump
-   in either port can require regenerating *this* crate's `Cargo.lock` too;
+   in any port can require regenerating *this* crate's `Cargo.lock` too;
    nothing checks for that automatically across the directory boundary.
 2. Only the six ports are embeddable libraries with no server of their own
    (`C0.17`, `C0.18`) — this crate is deliberately the one exception. Do not

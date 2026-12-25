@@ -17,6 +17,9 @@ ignore = [
     # (axum-test, expect-json), so no deployment contains it. Dated 2026-12-06;
     # re-check on every axum-test release and remove this entry.
     "RUSTSEC-2026-0543",
+    # `paste` is archived (unmaintained); a build-time proc-macro pulled by the
+    # `oracle` binding, as in `fhir-oracle/deny.toml`. Dated 2026-12-25.
+    "RUSTSEC-2024-0436",
 ]
 
 [licenses]
@@ -56,6 +59,13 @@ allow-wildcard-paths = true
 # that selects it removes the hybrid without an error
 # (doc/post-quantum-cryptography.md).
 deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs" }]
+
+# One exception, by graph, as in `fhir/deny.toml`: the `mssql` driver hard-enables
+# rustls's `ring` provider. Every store names or installs aws-lc-rs when it connects
+# (`M14.34`), so `ring` is compiled in but not used. `fhir-mssql`'s own deny check
+# covers the excluded crate's advisories and licences.
+[graph]
+exclude = ["fhir-mssql-store"]
 
 [sources]
 unknown-registry = "deny"

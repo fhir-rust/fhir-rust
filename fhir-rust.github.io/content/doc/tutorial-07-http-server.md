@@ -203,9 +203,9 @@ sqlite3 /path/to/first-store/clinic-r5.sqlite \
 - **TLS.** Put a TLS-terminating proxy in front before this leaves loopback.
 - **Transactions over HTTP.** `POST /r5` with a `transaction` or `batch`
   Bundle is answered `501` (`SV2.18`).
-- **The other four engines.** The server mounts `fhir-sqlite` or
-  `fhir-postgresql`. The MySQL, MariaDB, SQL Server and Oracle stores are
-  libraries only.
+- **The other engines.** This page uses SQLite. `FHIR_AXUM_BACKEND` selects
+  PostgreSQL, MySQL, MariaDB, SQL Server or Oracle instead; the
+  [server's README](../fhir-axum/README.md) lists the settings.
 
 ## What was run
 

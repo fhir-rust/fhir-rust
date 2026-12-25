@@ -599,6 +599,12 @@ schema per FHIR® version.
   the write: the search then holds no row lock, so it cannot deadlock with a writer.
   `transact` MUST lock all its ids first, in one order for all callers.
 
+- **M14.41** *(added 2026-12-25, **F-65**'s "connect returned `Ok`")* `connect` MUST make
+  one connection before it builds the pool, and report that one's error. A request
+  for a pooled connection MUST wait at most 20 seconds and then fail, which is less
+  than the 30 a server usually gives a request. The pool tries again until its wait
+  is over and then reports only that time ran out.
+
 ## Post-quantum key exchange
 
 - **M14.40** *Departs from `O10.7a`.* The hybrid is offered only with
@@ -617,9 +623,9 @@ Stated explicitly, because `X15.6` treats silence as a defect rather than as
 - **M14.27** **Install atomicity at scale (`G2.5`) is untested.** SQL Server has
   transactional DDL; whether ~7,400 tables in one transaction is workable, and
   what the staged-schema equivalent would be, is unknown.
-- **M14.28** **There is no store crate implementation.**
-  `crates/fhir-mssql-store/src/` contains `lib.rs` and `chain.rs` and nothing
-  else, and there are no store tests. This port is **Scaffold** level (`C0.8`).
+- **M14.28** *Resolved 2026-08-04 (**F-65**).* This said that there was no store
+  crate implementation and that the port was **Scaffold** level. There is one, and
+  the port is at **Store** level (`C0.8`).
 
 ## Testing
 

@@ -24,7 +24,7 @@ small shared **library** (the tamper-evident audit chain, `Audit`,
 returns), extracted from ~860 duplicated lines across the six ports
 (**F-45**) and governed by `spec/databases/` (`M3.16`, `PR12.x`). The actual HTTP surface is
 [`fhir-axum/`](fhir-axum/), a separate crate that mounts a FHIR REST API
-over `fhir-sqlite` (by default) or `fhir-postgresql` — it inherited the name `fhir-store` briefly before being
+over `fhir-sqlite` (by default) or any of the other five ports — it inherited the name `fhir-store` briefly before being
 renamed (**F-37**, fixed 2026-08-02), and the name was then reused for the
 unrelated library crate a few days later (**F-45**), which is exactly the
 kind of history a name collision leaves behind for the next reader to trip

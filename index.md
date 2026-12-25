@@ -169,7 +169,7 @@ the shared-core gate did not watch it (**F-45**).
 ## The HTTP surface
 
 [`fhir-axum/`](fhir-axum/) — a FHIR RESTful API server (Axum, Axa) over
-`fhir-sqlite`. The database ports carry no server of their own by design
+any of the six databases. The database ports carry no server of their own by design
 (`C0.17`), and this is where that surface lives.
 
 | | |

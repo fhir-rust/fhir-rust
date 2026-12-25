@@ -197,7 +197,7 @@ async fn a_purge_with_one_connection_logs_its_checkpoint() {
     assert_eq!(after_purge.len(), 2, "{log}");
     for line in after_purge {
         assert!(
-            line.contains("witness=held:") && !line.contains("verified"),
+            line.contains("witness=held:") && line.contains("history not verified"),
             "{line}"
         );
     }

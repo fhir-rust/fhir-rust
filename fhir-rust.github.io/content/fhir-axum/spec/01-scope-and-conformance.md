@@ -89,15 +89,38 @@
 
 - **SV1.10** *(added 2026-08-10, with the second backend)* The storage
   backend is selected by **configuration at boot** — `FHIR_AXUM_BACKEND`,
-  `sqlite` (default) or `postgresql` (with `FHIR_AXUM_PG_DSN`; TLS policy
-  from `PGSSLMODE`, the store's own `O10.7` mechanism) — never by Cargo
+  `sqlite` (default) or one of the engines below — never by Cargo
   feature, so a deployment changes engine without a rebuild. One backend
   per process; every mounted FHIR version is served by that backend. The
   HTTP surface MUST be backend-agnostic: the same requirements in this
   spec, the same status codes, the same distinctions (410/404, conflict,
   refusal-by-name), whichever engine is configured — verified end to end
-  against live PostgreSQL by `tests/pg_backend.rs`, a separate binary
+  against a live server of each by `tests/live_backend.rs`, a separate binary
   because the choice is per process.
+
+  | `FHIR_AXUM_BACKEND` | Connection | Transport policy (`O10.7`) |
+  | --- | --- | --- |
+  | `sqlite` | `FHIR_AXUM_DB` | a file, no connection |
+  | `postgresql` | `FHIR_AXUM_PG_DSN` | `PGSSLMODE` |
+  | `mysql` | `FHIR_AXUM_MYSQL_DSN` | `FHIR_MYSQL_SSL_MODE` |
+  | `mariadb` | `FHIR_AXUM_MARIADB_DSN` | `FHIR_MARIADB_SSL_MODE` |
+  | `mssql` | `FHIR_AXUM_MSSQL_DSN`, which names a database | in the DSN |
+  | `oracle` | `FHIR_AXUM_ORACLE_CONNECT` | the deployment's (`SV1.10a`) |
+
+  The last four were added 2026-12-25. Their map files are looked for under the
+  same directory and naming as the others, `fhir-<engine>-relmap-<version>.json.gz`.
+
+- **SV1.10a** *(added 2026-12-25)* On Oracle each FHIR version is a user of its own
+  (`db:M14.5`), so each has its own password, `FHIR_AXUM_ORACLE_R3_PASSWORD`,
+  `…_R4_PASSWORD` and `…_R5_PASSWORD`. A version whose password is unset is not
+  mounted; none set stops the start. The Oracle store does not decide on
+  encryption (`db:M14.22`), so the start MUST log a warning that says so. Oracle
+  Instant Client is needed where the server runs, and only with this backend.
+
+- **SV1.10b** *(added 2026-12-25)* A store whose database is unreachable MUST
+  answer before the request limit (`SV4.2`) ends the request, so that a client is
+  told `503` (`SV2.4`) and not `408`, which on a write leaves the outcome open
+  (`SV2.4a`). Tested by cutting the connection, on each engine but SQLite.
 
 ---
 

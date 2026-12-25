@@ -12,6 +12,22 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.6 — 2026-12-25
+
+- **Added:** `get_all` reads many resources from one moment, in the order asked for,
+  and reads each table once rather than once per resource (`P6.7`). `get_versioned`
+  reads one with its version.
+- **Added:** `refs_of` finds what a set of resources refers to by one search
+  parameter, for `_include`. `access_log_for` lists who has looked at a resource.
+- **Added:** `installed_map`; `emit_witness` is public.
+- **Changed:** an error that says the server is away, closing or full is
+  `StoreError::Pool`, so that a caller can tell what is worth trying again. It was
+  `Db`.
+- **Changed:** after a purge the log says that the history was not verified, in the same
+  words as the other ports.
+- **Fixed:** errors from the database began with `mysql:`; they begin with `mariadb:`.
+- No `upgrade` is needed.
+
 ## 0.7.5 — 2026-12-25
 
 - **Added:** `conditional_create` and `conditional_delete`, each with an `_audited`

@@ -52,6 +52,32 @@ pub fn disclosure_fail_open() -> Result<bool, String> {
     env_flag("FHIR_AXUM_DISCLOSURE_FAIL_OPEN")
 }
 
+/// `FHIR_AXUM_ORACLE_R3_PASSWORD`, `…_R4_PASSWORD`, `…_R5_PASSWORD`: each FHIR
+/// version is an Oracle user of its own (`M14.5`), and is served when its
+/// password is set (`SV1.10a`).
+///
+/// # Errors
+///
+/// When none is set.
+pub fn oracle_passwords() -> Result<Vec<(&'static str, String)>, String> {
+    let mut passwords = Vec::new();
+    for (version, name) in [
+        ("r3", "FHIR_AXUM_ORACLE_R3_PASSWORD"),
+        ("r4", "FHIR_AXUM_ORACLE_R4_PASSWORD"),
+        ("r5", "FHIR_AXUM_ORACLE_R5_PASSWORD"),
+    ] {
+        passwords.extend(env_opt(name)?.map(|password| (version, password)));
+    }
+    if passwords.is_empty() {
+        return Err(
+            "FHIR_AXUM_BACKEND=oracle needs FHIR_AXUM_ORACLE_R3_PASSWORD, \
+             FHIR_AXUM_ORACLE_R4_PASSWORD or FHIR_AXUM_ORACLE_R5_PASSWORD"
+                .to_string(),
+        );
+    }
+    Ok(passwords)
+}
+
 /// `FHIR_AXUM_BASE_URL`: the URL clients reach this service at, for `Location`
 /// and `fullUrl` (`SV2.21a`). `None` when unset.
 ///

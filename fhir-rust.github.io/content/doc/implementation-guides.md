@@ -187,7 +187,7 @@ New to the server? [Tutorial 7](tutorial-07-http-server.md) goes from nothing to
 a first request on loopback, including how to mint the token this section
 assumes you have.
 
-`fhir-axum` mounts `fhir-sqlite` (default) or `fhir-postgresql` behind a
+`fhir-axum` mounts `fhir-sqlite` (default) or any of the other five ports behind a
 fail-closed PASETO `v4.public` verifier (`SV3.1`–`SV3.6`). Install the relational
 schema via the library first — `fhir-axum` deliberately refuses to start against
 an uninitialized store — supply a 32-byte Ed25519 verifying key in hex,
@@ -198,7 +198,7 @@ and `/ready` separately on loopback (`FHIR_AXUM_ADMIN_BIND`, `SV4.1`).
 ```sh
 # 1. Required credentials and storage settings (`SV1`, `SV3.2`, `SV4.1`, `SV4.2`):
 export FHIR_AXUM_PASETO_PUBLIC_KEY="<64-hex-char-ed25519-verifying-key>"
-export FHIR_AXUM_BACKEND=sqlite                 # or postgresql (with FHIR_AXUM_PG_DSN)
+export FHIR_AXUM_BACKEND=sqlite                 # or postgresql, mysql, mariadb, mssql, oracle (`SV1.10`)
 export FHIR_AXUM_DB=/var/lib/fhir/clinic.sqlite
 export FHIR_AXUM_ASSETS=./fhir-sqlite/crates/fhir-sqlite-map/assets
 export FHIR_AXUM_ADMIN_BIND=127.0.0.1:9090      # loopback-only /health and /ready

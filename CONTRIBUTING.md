@@ -152,7 +152,8 @@ preimage** CodeLLDB launch (builds the test with `CARGO_PROFILE_TEST_DEBUG=2`
 so `version_id` and `actor` are visible). The live-PostgreSQL task fails, not
 skips, without a database: start one first with
 `fhir-postgresql/scripts/db.sh up`. The HTTP-over-PostgreSQL check is separate:
-`cd fhir-axum && cargo test --locked --test pg_backend -- --ignored --nocapture`.
+`cd fhir-axum && cargo test --locked --test live_backend -- --ignored --nocapture`
+(`FHIR_AXUM_TEST_BACKEND` names another engine).
 
 ## The five rules
 

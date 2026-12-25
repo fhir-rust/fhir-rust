@@ -344,6 +344,21 @@ impl MySqlStore {
         Ok(applied)
     }
 
+    /// The map the installed schema was generated from (`M14.30`), or `None` when
+    /// nothing is installed or the schema records none. A caller compares it with
+    /// the map it is about to serve.
+    ///
+    /// # Errors
+    /// If the stored map cannot be read, or on a database failure.
+    pub async fn installed_map(&self) -> Result<Option<RelMap>, StoreError> {
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        if self.installed_checksum_in(&mut conn).await?.is_none() {
+            return Ok(None);
+        }
+        let hex = self.meta(&mut conn, "map_asset").await?;
+        hex.map(|hex| stored_map(&hex)).transpose()
+    }
+
     /// The checksum of the installed schema, or `None` if none is installed.
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreError> {
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
@@ -547,11 +562,7 @@ impl MySqlStore {
                         .into(),
                 )
             })?;
-        let old_map = RelMap::from_gz_bytes(
-            &crate::chain::hex_decode(&old_hex)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))?,
-        )
-        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+        let old_map = stored_map(&old_hex)?;
 
         // Before anything changes: a fold this build does not know is refused.
         let stale = stale_fold_marker(self.installed_fold_version(&mut *conn).await?)
@@ -1190,8 +1201,34 @@ fn quote_ident(s: &str) -> String {
     format!("`{}`", s.replace('`', "``"))
 }
 
+/// A map from its stored form.
+fn stored_map(hex: &str) -> Result<RelMap, StoreError> {
+    let bytes =
+        crate::chain::hex_decode(hex).map_err(|_| StoreError::Other("bad hex asset".into()))?;
+    RelMap::from_gz_bytes(&bytes)
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))
+}
+
 fn db_err(e: mysql_async::Error) -> StoreError {
-    StoreError::Db(e.to_string())
+    if is_away(&e) {
+        StoreError::Pool(e.to_string())
+    } else {
+        StoreError::Db(e.to_string())
+    }
+}
+
+/// Whether the server cannot be reached, is closing, or has no room: the same
+/// request can succeed later. A query ended by the statement limit is not here,
+/// because it would take as long again.
+fn is_away(e: &mysql_async::Error) -> bool {
+    use mysql_async::{DriverError, Error};
+    match e {
+        Error::Io(_)
+        | Error::Driver(DriverError::ConnectionClosed | DriverError::PoolDisconnected) => true,
+        // Too many connections, shutdown in progress, and the two limits per user.
+        Error::Server(e) => matches!(e.code, 1040 | 1053 | 1203 | 1226),
+        _ => false,
+    }
 }
 
 const MAX_DEADLOCK_RETRIES: u32 = 4;
@@ -1547,6 +1584,30 @@ mod tests {
         assert_eq!(not_before(late.into(), Some(early)), late);
         assert_eq!(not_before(early.into(), Some(late)), late);
         assert_eq!(not_before(early.into(), None), early);
+    }
+
+    #[test]
+    fn only_a_server_that_is_away_is_worth_asking_again() {
+        let refused = |code| {
+            mysql_async::Error::Server(mysql_async::ServerError {
+                code,
+                message: String::new(),
+                state: String::new(),
+            })
+        };
+        let gone = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        for away in [
+            refused(1040),
+            refused(1053),
+            mysql_async::Error::from(gone),
+            mysql_async::DriverError::ConnectionClosed.into(),
+        ] {
+            assert!(matches!(db_err(away), StoreError::Pool(_)));
+        }
+        // A wrong password, an ended query, a missing table.
+        for lasting in [1045, 1969, 3024, 1146] {
+            assert!(matches!(db_err(refused(lasting)), StoreError::Db(_)));
+        }
     }
 
     #[test]
@@ -2200,23 +2261,172 @@ impl MySqlStore {
 
 impl MySqlStore {
     /// Read a resource back, reconstructed from its rows.
+    ///
+    /// # Errors
+    /// As [`Self::get_all`].
     pub async fn get(
         &self,
         rtype: &str,
         id: &str,
     ) -> Result<Option<serde_json::Value>, StoreError> {
+        Ok(self.get_versioned(rtype, id).await?.map(|got| got.resource))
+    }
+
+    /// A resource with the version it has and the time that was written.
+    ///
+    /// All three come from one snapshot, so the version is the body's own: a caller
+    /// can send it back as the version it expects ([`Self::put_audited`]).
+    ///
+    /// # Errors
+    /// As [`Self::get_all`].
+    pub async fn get_versioned(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Option<crate::Got>, StoreError> {
+        let one = [(rtype.to_string(), id.to_string())];
+        Ok(self.get_all(&one).await?.pop().flatten())
+    }
+
+    /// Several resources, in the order asked for and all from one snapshot
+    /// (`db:R4.5`). `None` stands where there is no such resource.
+    ///
+    /// Each table of a type is read once for every [`READ_AT_ONCE`] ids, however
+    /// many are asked for (`P6.7`).
+    ///
+    /// # Errors
+    /// If a resource type is unknown, a stored row cannot be read, or on a database
+    /// failure.
+    pub async fn get_all(
+        &self,
+        items: &[(String, String)],
+    ) -> Result<Vec<Option<crate::Got>>, StoreError> {
+        let mut wanted = std::collections::BTreeMap::new();
+        for (rtype, id) in items {
+            let rm = self
+                .map
+                .resources
+                .get(rtype)
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+            let (_, ids) = wanted
+                .entry(rtype.as_str())
+                .or_insert_with(|| (rm, std::collections::BTreeSet::new()));
+            ids.insert(id.as_str());
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        // R4.5: one snapshot for the whole read.
+        //
+        // A read touches the base table and every child table as separate
+        // statements. Outside a transaction each gets its own snapshot, so a
+        // writer committing between them yields a resource that never existed.
+        // REPEATABLE READ is the server default, but that is a property of a
+        // *transaction*, and this code had none — a reader observed `name` from
+        // one version beside `telecom` from the next (audit F-21).
+        //
+        // Read-only, so it is rolled back rather than committed. The level is
+        // named: under a SERIALIZABLE server default these reads would lock.
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(db_err)?;
+        let mut found = HashMap::new();
+        for (rtype, (rm, ids)) in wanted {
+            let ids: Vec<&str> = ids.into_iter().collect();
+            let mut of_type = HashMap::new();
+            for some in ids.chunks(READ_AT_ONCE) {
+                of_type.extend(read_in(&mut tx, &s, rm, some, None).await?);
+            }
+            found.insert(rtype, of_type);
+        }
+        tx.rollback().await.map_err(db_err)?;
+        // Copied, not moved: one resource may be asked for twice.
+        Ok(items
+            .iter()
+            .map(|(rtype, id)| {
+                let got = found.get(rtype.as_str())?.get(id)?;
+                Some(crate::Got {
+                    resource: got.resource.clone(),
+                    version_id: got.version_id,
+                    last_updated: got.last_updated.clone(),
+                })
+            })
+            .collect())
+    }
+
+    /// What a reference search parameter points at, from the resources in `ids`:
+    /// `(type, id)` pairs, each once. This is what `_include` needs.
+    ///
+    /// # Errors
+    /// If the type or the parameter is unknown, if the parameter is not a reference,
+    /// or on a database failure.
+    pub async fn refs_of(
+        &self,
+        rtype: &str,
+        ids: &[String],
+        param: &str,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        use fhir_mysql_map::model::TargetKind;
         let rm = self
             .map
             .resources
             .get(rtype)
             .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        let def =
+            rm.search.iter().find(|d| d.code == param).ok_or_else(|| {
+                StoreError::Other(format!("unknown _include parameter {param:?}"))
+            })?;
+        let mut references = Vec::new();
+        for t in &def.targets {
+            if let TargetKind::Reference {
+                c_type,
+                c_id,
+                types,
+                ..
+            } = &t.kind
+            {
+                references.push((t.table, c_type, c_id, types));
+            }
+        }
+        if references.is_empty() {
+            return Err(StoreError::Other(format!(
+                "search parameter {param:?} is not a reference"
+            )));
+        }
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-
-        let r = recon_with_map(&mut conn, &s, rm, id).await?;
-        Ok(r)
+        let mut out = std::collections::BTreeSet::new();
+        for (table, c_type, c_id, types) in references {
+            let key = if table == 0 { "id" } else { "rid" };
+            let table = quote_ident(&rm.tables[fhir_mysql_map::model::index(table)].name);
+            for some in ids.chunks(READ_AT_ONCE) {
+                let rows: Vec<(String, String)> = conn
+                    .exec(
+                        format!(
+                            "SELECT DISTINCT `{c_type}`, `{c_id}` FROM {s}.{table} \
+                             WHERE `{key}` IN ({}) \
+                               AND `{c_type}` IS NOT NULL AND `{c_id}` IS NOT NULL",
+                            vec!["?"; some.len()].join(",")
+                        ),
+                        some.to_vec(),
+                    )
+                    .await
+                    .map_err(db_err)?;
+                out.extend(
+                    rows.into_iter()
+                        .filter(|(rt, _)| types.is_empty() || types.contains(rt)),
+                );
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 }
+
+/// How many resources one statement reads at most (`P6.7`).
+const READ_AT_ONCE: usize = 900;
 
 /// The ordinal image in column `idx`. A NULL, missing or malformed one is
 /// corrupt stored data (RCA-IN-6) and fails the read, never an empty list.
@@ -2742,9 +2952,20 @@ impl MySqlStore {
         Ok(total)
     }
 
-    /// Log the chain witness on the `audit_checkpoint` target without verifying
-    /// the chains first (`M3.16c`).
-    async fn emit_witness(&self, reason: &str, message: &str) {
+    /// Log the witness over the chain heads without verifying history, and say
+    /// that it was not verified (`M3.16c`). For the start of a server, which a full
+    /// check of a large database would hold up.
+    ///
+    /// Never fatal, like [`Self::emit_checkpoint`].
+    pub async fn emit_witness(&self, reason: &str) {
+        self.log_witness(
+            reason,
+            "chain checkpoint: witness only, history not verified",
+        )
+        .await;
+    }
+
+    async fn log_witness(&self, reason: &str, message: &str) {
         match self.chain_witness().await {
             Ok(witness) => tracing::info!(
                 target: "audit_checkpoint",
@@ -2773,8 +2994,7 @@ impl MySqlStore {
     pub async fn emit_checkpoint(&self, reason: &str) {
         match self.verify_audit().await {
             Ok(breaks) if breaks.is_empty() => {
-                self.emit_witness(reason, "chain checkpoint: verified")
-                    .await;
+                self.log_witness(reason, "chain checkpoint: verified").await;
             }
             Ok(breaks) => tracing::error!(
                 target: "audit_checkpoint",
@@ -3434,6 +3654,54 @@ impl MySqlStore {
         Ok(())
     }
 
+    /// The disclosures recorded for one resource, newest first: who looked at this
+    /// patient (`PR12.5`).
+    ///
+    /// A search that showed the resource is recorded for its type, without an id, so
+    /// it is not among them.
+    ///
+    /// # Errors
+    /// On a database failure.
+    pub async fn access_log_for(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Vec<crate::AccessRecord>, StoreError> {
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        let rows: Vec<mysql_async::Row> = conn
+            .exec(
+                format!(
+                    "SELECT `request_id`, `actor`, `actor_source`, `client`, `interaction`, \
+                            `rtype`, `id`, `version_id`, `outcome`, `result_count`, `reason` \
+                     FROM {s}.`fhir_mysql_access_log` \
+                     WHERE `rtype` = ? AND `id` = ? ORDER BY `seq` DESC"
+                ),
+                (rtype, id),
+            )
+            .await
+            .map_err(db_err)?;
+        rows.iter()
+            .map(|r| {
+                Ok(crate::AccessRecord {
+                    audit: crate::Audit {
+                        request_id: col(r, 0, "request_id")?,
+                        actor: col(r, 1, "actor")?,
+                        actor_source: col(r, 2, "actor_source")?,
+                        client: col(r, 3, "client")?,
+                        reason: col(r, 10, "reason")?,
+                    },
+                    interaction: col(r, 4, "interaction")?,
+                    rtype: col(r, 5, "rtype")?,
+                    id: col(r, 6, "id")?,
+                    version_id: col(r, 7, "version_id")?,
+                    outcome: col(r, 8, "outcome")?,
+                    result_count: col(r, 9, "result_count")?,
+                })
+            })
+            .collect()
+    }
+
     /// How many disclosures have been recorded.
     pub async fn access_log_len(&self) -> Result<i64, StoreError> {
         let s = quote_ident(&self.map.schema);
@@ -3596,7 +3864,7 @@ impl MySqlStore {
         .await?;
 
         if report.existed {
-            self.emit_witness("after-purge", "chain checkpoint").await;
+            self.emit_witness("after-purge").await;
         }
         Ok(report)
     }
@@ -3774,46 +4042,14 @@ async fn write_shredded(
     Ok(())
 }
 
-/// Reconstruct one resource under an **explicitly supplied** map.
+/// Reconstruct one resource under an **explicitly supplied** map, inside a
+/// transaction the caller holds.
 ///
-/// `get` resolves the map from this store's artifact, which is what every read
-/// wants. The `O10.4c` re-shred cannot: it has to read rows laid out by the map
-/// that is still installed (`G2.5`'s stored asset) while the store already
-/// carries the new one. Factored out for that caller so the migration reads
-/// through the same path the conformance suite exercises on every other read,
-/// rather than a second implementation trusted on its own.
-async fn recon_with_map(
-    conn: &mut mysql_async::Conn,
-    s: &str,
-    rm: &fhir_mysql_map::model::ResourceMap,
-    id: &str,
-) -> Result<Option<serde_json::Value>, StoreError> {
-    // R4.5: one snapshot for the whole reconstruction.
-    //
-    // A read touches the base table and every child table as separate
-    // statements. Outside a transaction each gets its own snapshot, so a
-    // writer committing between them yields a resource that never existed.
-    // REPEATABLE READ is the server default, but that is a property of a
-    // *transaction*, and this code had none — a reader observed `name` from
-    // one version beside `telecom` from the next (audit F-21).
-    //
-    // Read-only, so it is rolled back rather than committed. The level is
-    // named: under a SERIALIZABLE server default these reads would lock.
-    let mut tx = conn
-        .start_transaction(repeatable_read())
-        .await
-        .map_err(db_err)?;
-    let got = recon_in(&mut tx, s, rm, id, None).await?;
-    tx.rollback().await.map_err(db_err)?;
-    Ok(got)
-}
-
-/// [`recon_with_map`] inside a transaction the caller holds, which must give all
-/// these reads one snapshot (R4.5).
-///
-/// `live` leaves out the tables and columns the schema no longer has. Only the
-/// re-shred passes it, to read through an old map part of which an interrupted
-/// upgrade has already dropped (`M14.38`).
+/// Every other read takes the map from this store's artifact. The `O10.4c`
+/// re-shred cannot: it has to read rows laid out by the map that is still installed
+/// (`G2.5`'s stored asset) while the store already carries the new one. It reads
+/// through [`read_in`] like all of them, rather than a second implementation trusted
+/// on its own.
 async fn recon_in(
     tx: &mut mysql_async::Transaction<'_>,
     s: &str,
@@ -3821,23 +4057,56 @@ async fn recon_in(
     id: &str,
     live: Option<&Catalogue>,
 ) -> Result<Option<serde_json::Value>, StoreError> {
+    let mut found = read_in(tx, s, rm, &[id], live).await?;
+    Ok(found.remove(id).map(|got| got.resource))
+}
+
+/// The current resources of one type among `ids`, by id; an id with none is left
+/// out. The caller's transaction must give all these reads one snapshot (R4.5).
+///
+/// `live` leaves out the tables and columns the schema no longer has. Only the
+/// re-shred passes it, to read through an old map part of which an interrupted
+/// upgrade has already dropped (`M14.38`).
+async fn read_in(
+    tx: &mut mysql_async::Transaction<'_>,
+    s: &str,
+    rm: &fhir_mysql_map::model::ResourceMap,
+    ids: &[&str],
+    live: Option<&Catalogue>,
+) -> Result<HashMap<String, crate::Got>, StoreError> {
     use fhir_mysql_map::model::TableKind;
     use fhir_mysql_map::reconstruct::{InRow, ReconIn};
 
     let base = quote_ident(&rm.base_table().name);
-    let present: Option<i64> = tx
-        .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (id,))
+    let marks = vec!["?"; ids.len()].join(",");
+    let versions: Vec<(String, i64, String)> = tx
+        .exec(
+            format!(
+                "SELECT `id`, `version_id`, \
+                        DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f') \
+                 FROM {s}.{base} WHERE `id` IN ({marks})"
+            ),
+            ids.to_vec(),
+        )
         .await
         .map_err(db_err)?;
-    if present.is_none() {
-        return Ok(None);
+    if versions.is_empty() {
+        return Ok(HashMap::new());
     }
+    let ids: Vec<&str> = versions.iter().map(|(id, ..)| id.as_str()).collect();
+    let marks = vec!["?"; ids.len()].join(",");
+    let mut inputs: HashMap<String, ReconIn> = ids
+        .iter()
+        .map(|id| {
+            let empty = ReconIn {
+                tables: vec![Vec::new(); rm.tables.len()],
+                ..Default::default()
+            };
+            ((*id).to_string(), empty)
+        })
+        .collect();
 
-    let mut input = ReconIn {
-        tables: vec![Vec::new(); rm.tables.len()],
-        ..Default::default()
-    };
-
+    // In every statement below the last column says whose row it is.
     for (ti, t) in rm.tables.iter().enumerate() {
         if live.is_some_and(|l| !l.tables.contains_key(&t.name)) {
             continue;
@@ -3864,16 +4133,15 @@ async fn recon_in(
                     sel.push("`ords`".to_string());
                 }
                 sel.extend(names.iter().map(|(n, _)| format!("`{n}`")));
-                if sel.is_empty() {
-                    sel.push("NULL".to_string());
-                }
+                let owner = sel.len();
+                sel.push(format!("`{key}`"));
                 let rows: Vec<mysql_async::Row> = tx
                     .exec(
                         format!(
-                            "SELECT {} FROM {s}.{table} WHERE `{key}` = ?",
+                            "SELECT {} FROM {s}.{table} WHERE `{key}` IN ({marks})",
                             sel.join(", ")
                         ),
-                        (id,),
+                        ids.clone(),
                     )
                     .await
                     .map_err(db_err)?;
@@ -3895,7 +4163,7 @@ async fn recon_in(
                             cols.insert(n.clone(), v);
                         }
                     }
-                    input.tables[ti].push(InRow { ords, cols });
+                    input_of(&mut inputs, &row, owner)?.tables[ti].push(InRow { ords, cols });
                 }
             }
             TableKind::Ext => {
@@ -3903,66 +4171,73 @@ async fn recon_in(
                     .exec(
                         format!(
                             "SELECT `path`,`ords`,`modifier`,`ext_ord`,`url`,`leaf`,\
-                                    `v_kind`,`v_text`,`v_num`,`v_bool` \
-                             FROM {s}.{table} WHERE `rid` = ?"
+                                    `v_kind`,`v_text`,`v_num`,`v_bool`,`rid` \
+                             FROM {s}.{table} WHERE `rid` IN ({marks})"
                         ),
-                        (id,),
+                        ids.clone(),
                     )
                     .await
                     .map_err(db_err)?;
                 for r in rows {
-                    input.ext.push(fhir_mysql_map::shred::ExtRow {
-                        path: col(&r, 0, "path")?,
-                        ords: ords_col(&r, 1)?,
-                        modifier: match col::<i64>(&r, 2, "modifier")? {
-                            0 => false,
-                            1 => true,
-                            other => {
-                                return Err(StoreError::Other(format!("bad modifier {other}")));
-                            }
-                        },
-                        ext_ord: col(&r, 3, "ext_ord")?,
-                        url: col(&r, 4, "url")?,
-                        leaf: col(&r, 5, "leaf")?,
-                        val: leaf_from_cols(
-                            &col::<String>(&r, 6, "v_kind")?,
-                            col(&r, 7, "v_text")?,
-                            col(&r, 8, "v_num")?,
-                            col(&r, 9, "v_bool")?,
-                        )?,
-                    });
+                    input_of(&mut inputs, &r, 10)?
+                        .ext
+                        .push(fhir_mysql_map::shred::ExtRow {
+                            path: col(&r, 0, "path")?,
+                            ords: ords_col(&r, 1)?,
+                            modifier: match col::<i64>(&r, 2, "modifier")? {
+                                0 => false,
+                                1 => true,
+                                other => {
+                                    return Err(StoreError::Other(format!("bad modifier {other}")));
+                                }
+                            },
+                            ext_ord: col(&r, 3, "ext_ord")?,
+                            url: col(&r, 4, "url")?,
+                            leaf: col(&r, 5, "leaf")?,
+                            val: leaf_from_cols(
+                                &col::<String>(&r, 6, "v_kind")?,
+                                col(&r, 7, "v_text")?,
+                                col(&r, 8, "v_num")?,
+                                col(&r, 9, "v_bool")?,
+                            )?,
+                        });
                 }
             }
             TableKind::Deep => {
                 let rows: Vec<mysql_async::Row> = tx
                     .exec(
                         format!(
-                            "SELECT `path`,`ords`,`leaf`,`v_kind`,`v_text`,`v_num`,`v_bool` \
-                             FROM {s}.{table} WHERE `rid` = ?"
+                            "SELECT `path`,`ords`,`leaf`,`v_kind`,`v_text`,`v_num`,`v_bool`,`rid` \
+                             FROM {s}.{table} WHERE `rid` IN ({marks})"
                         ),
-                        (id,),
+                        ids.clone(),
                     )
                     .await
                     .map_err(db_err)?;
                 for r in rows {
-                    input.deep.push(fhir_mysql_map::shred::DeepRow {
-                        path: col(&r, 0, "path")?,
-                        ords: ords_col(&r, 1)?,
-                        leaf: col(&r, 2, "leaf")?,
-                        val: leaf_from_cols(
-                            &col::<String>(&r, 3, "v_kind")?,
-                            col(&r, 4, "v_text")?,
-                            col(&r, 5, "v_num")?,
-                            col(&r, 6, "v_bool")?,
-                        )?,
-                    });
+                    input_of(&mut inputs, &r, 7)?
+                        .deep
+                        .push(fhir_mysql_map::shred::DeepRow {
+                            path: col(&r, 0, "path")?,
+                            ords: ords_col(&r, 1)?,
+                            leaf: col(&r, 2, "leaf")?,
+                            val: leaf_from_cols(
+                                &col::<String>(&r, 3, "v_kind")?,
+                                col(&r, 4, "v_text")?,
+                                col(&r, 5, "v_num")?,
+                                col(&r, 6, "v_bool")?,
+                            )?,
+                        });
                 }
             }
             TableKind::Contained => {
                 let rows: Vec<mysql_async::Row> = tx
                     .exec(
-                        format!("SELECT `ord`,`resource` FROM {s}.{table} WHERE `rid` = ?"),
-                        (id,),
+                        format!(
+                            "SELECT `ord`,`resource`,`rid` FROM {s}.{table} \
+                             WHERE `rid` IN ({marks})"
+                        ),
+                        ids.clone(),
                     )
                     .await
                     .map_err(db_err)?;
@@ -3970,20 +4245,46 @@ async fn recon_in(
                     let raw: String = col(&r, 1, "resource")?;
                     let v = serde_json::from_str(&raw)
                         .map_err(|e| StoreError::Other(format!("contained: {e}")))?;
-                    input.contained.push((col(&r, 0, "ord")?, v));
+                    input_of(&mut inputs, &r, 2)?
+                        .contained
+                        .push((col(&r, 0, "ord")?, v));
                 }
             }
             TableKind::History => {}
         }
     }
 
-    // `?` rather than flattening to `Other`: reconstruction audits row
-    // consumption and reports a residue as an integrity error (R4.7). That
-    // is the signal saying stored data went unread — exactly what F-20 was
-    // doing — and an untyped string makes it look like an I/O hiccup
-    // (audit F-23).
-    let v = fhir_mysql_map::reconstruct::reconstruct(rm, &input, Some(id))?;
-    Ok(Some(v))
+    let mut out = HashMap::with_capacity(versions.len());
+    for (id, version_id, last_updated) in versions {
+        let input = inputs.remove(&id).ok_or_else(unread_owner)?;
+        // `?` rather than flattening to `Other`: reconstruction audits row
+        // consumption and reports a residue as an integrity error (R4.7). That
+        // is the signal saying stored data went unread — exactly what F-20 was
+        // doing — and an untyped string makes it look like an I/O hiccup
+        // (audit F-23).
+        let resource = fhir_mysql_map::reconstruct::reconstruct(rm, &input, Some(&id))?;
+        let got = crate::Got {
+            resource,
+            version_id,
+            last_updated,
+        };
+        out.insert(id, got);
+    }
+    Ok(out)
+}
+
+/// The input of the resource that `row` belongs to, named in its column `owner`.
+fn input_of<'a>(
+    inputs: &'a mut HashMap<String, fhir_mysql_map::reconstruct::ReconIn>,
+    row: &mysql_async::Row,
+    owner: usize,
+) -> Result<&'a mut fhir_mysql_map::reconstruct::ReconIn, StoreError> {
+    let id: String = col(row, owner, "owner")?;
+    inputs.get_mut(&id).ok_or_else(unread_owner)
+}
+
+fn unread_owner() -> StoreError {
+    StoreError::Other("a stored row belongs to a resource that was not asked for".into())
 }
 
 #[cfg(test)]

@@ -63,9 +63,9 @@ Supported semantics, checked against `target_pred` in `mssql_search.rs`:
   `_offset`, `_sort` (base-table columns only — sorting on a child-table
   parameter returns an error rather than a wrong order, since `sort_col`
   has nowhere to put a `JOIN` in this builder), and `_total` via
-  `want_total`. **Not implemented: `_include`, `_revinclude`.** Nothing in
-  `mssql_search.rs` or `mssql.rs` builds an inclusion query; do not claim
-  them for this port.
+  `want_total`. **`_include` and `_revinclude` are the caller's**: `refs_of`
+  (since 0.7.6) finds what a page of resources refers to by one search parameter,
+  and `get_all` reads those together from one snapshot. `fhir-axum` uses both.
 - Keyset paging is `search_page`'s `after_id: Option<&str>` parameter,
   compiled as `p.[id] > @Pn` (`<` under `-_id`) added to the page query only — never to the
   `_total` count, so a `_total` that shrank as a caller paged would make

@@ -26,8 +26,8 @@ rather than merely flagged (audit **F-56**).
 
 **Not guaranteed, and not present in this crate at all** — check the
 [conformance matrix](../../../spec/databases/conformance-matrix.md) before
-assuming otherwise: `_include`/`_revinclude` search expansion. That is a gap in
-the library itself, not an HTTP concern.
+assuming otherwise: `_include`/`_revinclude` search expansion. `refs_of` and
+`get_all` (since 0.7.6) are the parts to build it from, and `fhir-axum` does.
 
 ## What the deployment must provide
 

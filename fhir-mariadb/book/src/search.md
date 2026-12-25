@@ -47,11 +47,10 @@ Supported semantics:
   alone for conventional page-N paging, whose cost grows with how deep the
   page is.
   A cursor follows id order only (`P6.3a`): no sort or `_id` ascending takes ids after it, `_id` descending ids before it, and any other sort with a cursor is refused as unsupported, so page that sort by `offset`.
-- **Not implemented at all: `_include` and `_revinclude`.** There is no
-  reference-expansion code anywhere in this store — searching still returns
-  only matching resources of the requested type, never resources they (or
-  things referencing them) point at. A caller that wants included resources
-  has to issue its own follow-up `get`s.
+- **`_include` and `_revinclude` are the caller's.** `search` returns only the
+  resources that match. `refs_of` (since 0.7.6) finds what a page of them refers to
+  by one search parameter, and `get_all` reads those together from one snapshot;
+  `_revinclude` is a search on the reference parameter. `fhir-axum` does both.
 
 Everything above is store-level search: `Vec<String>` of matching ids (plus
 an optional total), not a FHIR `Bundle`. Turning that into `Bundle.entry`,

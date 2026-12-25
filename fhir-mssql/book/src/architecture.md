@@ -31,8 +31,7 @@ of the three is a real store rather than a stub:
   `Audit`, `AccessRecord`, `PutOutcome`, `SearchOutcome`, `ChainBreak`, and
   the hash-chain functions — rather than duplicating them, and re-exports
   that crate so `fhir_mssql_store::Audit` resolves without an extra
-  dependency. **Not implemented:** `get_versioned`, `get_all`, `refs_of`,
-  `access_log_for`.
+    dependency.
 
 There is no `fhir-mssql-server` and no `fhir-mssql` CLI binary in this
 workspace, and there never has been one described accurately — the earlier

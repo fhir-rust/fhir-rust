@@ -161,6 +161,18 @@ fn a_setting_that_cannot_be_used_stops_the_start_by_name() {
     for (name, value, says) in [
         ("FHIR_AXUM_BACKEND", "mongodb", "unknown FHIR_AXUM_BACKEND"),
         ("FHIR_AXUM_BACKEND", "postgresql", "needs FHIR_AXUM_PG_DSN"),
+        ("FHIR_AXUM_BACKEND", "mysql", "needs FHIR_AXUM_MYSQL_DSN"),
+        (
+            "FHIR_AXUM_BACKEND",
+            "mariadb",
+            "needs FHIR_AXUM_MARIADB_DSN",
+        ),
+        ("FHIR_AXUM_BACKEND", "mssql", "needs FHIR_AXUM_MSSQL_DSN"),
+        (
+            "FHIR_AXUM_BACKEND",
+            "oracle",
+            "needs FHIR_AXUM_ORACLE_CONNECT",
+        ),
         (fhir_axum::terminology::ENV_RF2, missing, "SNOMED"),
         (
             "FHIR_AXUM_ADMIN_BIND",

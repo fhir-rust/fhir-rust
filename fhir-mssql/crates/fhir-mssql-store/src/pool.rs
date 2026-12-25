@@ -81,15 +81,16 @@ fn install_tls_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
+/// How long a request waits for a connection before failing (M14.41): less than the
+/// time a server gives a request, so that the caller learns why.
+const CONNECTION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Build a pool from an ADO connection string.
 ///
-/// `bb8::Builder::build` does not itself open a connection — found by running
-/// `connect` against a deliberately dead port, which returned `Ok` and only
-/// failed on first use. A store that constructs successfully and only fails
-/// at first use is a worse diagnostic than a connection error at startup, so
-/// this borrows and immediately releases one connection before returning,
-/// turning an unreachable server into a `connect`-time error rather than a
-/// surprise on whichever request happens to run first.
+/// Connects once first. A pool opens no connection when it is built, so an
+/// unreachable server or a wrong password would show only on first use; and the
+/// pool then tries again until its wait is over and reports a time-out, without
+/// the reason.
 ///
 /// # Errors
 /// If the connection string does not parse, or the pool cannot establish its
@@ -101,15 +102,19 @@ pub async fn connect_pool(
     install_tls_provider();
     let config = Config::from_ado_string(ado)
         .map_err(|e| crate::StoreError::Other(format!("bad DSN: {e}")))?;
-    let pool = bb8::Pool::builder()
+    let manager = ConnectionManager::new(config);
+    let first = bb8::ManageConnection::connect(&manager);
+    let first = tokio::time::timeout(CONNECTION_WAIT, first)
+        .await
+        .map_err(|_| crate::StoreError::Pool("the server did not answer in time".into()))?
+        .map_err(|e| crate::StoreError::Pool(e.to_string()))?;
+    drop(first);
+    bb8::Pool::builder()
         .max_size(max_connections.get())
-        .build(ConnectionManager::new(config))
+        .connection_timeout(CONNECTION_WAIT)
+        .build(manager)
         .await
-        .map_err(|e| crate::StoreError::Pool(e.to_string()))?;
-    pool.get()
-        .await
-        .map_err(|e| crate::StoreError::Pool(e.to_string()))?;
-    Ok(pool)
+        .map_err(|e| crate::StoreError::Pool(e.to_string()))
 }
 
 #[cfg(test)]

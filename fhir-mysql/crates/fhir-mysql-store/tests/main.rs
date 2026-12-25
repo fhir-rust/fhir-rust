@@ -16,6 +16,8 @@ mod conditional_writes;
 mod guarded_writes;
 #[path = "main/mysql_store.rs"]
 mod mysql_store;
+#[path = "main/reads.rs"]
+mod reads;
 #[path = "main/redaction.rs"]
 mod redaction;
 #[path = "main/roundtrip_types.rs"]

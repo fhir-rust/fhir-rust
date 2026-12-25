@@ -107,7 +107,7 @@ The visible difference is the collation: `utf8mb4_0900_bin` on MySQL,
 binary property `M3.6b` requires; `utf8mb4_bin` would be wrong, because it is
 PAD SPACE and would make `'Smith' = 'Smith '` true.
 
-Costs: no `fhir-axum` server yet. `DATETIME(6)` rather than `TIMESTAMP`, because `TIMESTAMP` converts
+Costs: `DATETIME(6)` rather than `TIMESTAMP`, because `TIMESTAMP` converts
 on session time zone and its range ends in 2038.
 
 ### SQL Server
@@ -132,7 +132,7 @@ works. What to weigh before choosing it:
 - A token's `system`/`code` are `NVARCHAR(MAX)` and are dropped from their
   index, so those searches scan. The intended fix is a persisted computed
   column holding the leading 450 characters (`P6.4a`).
-- No `fhir-axum` server yet.
+
 
 ### Oracle
 

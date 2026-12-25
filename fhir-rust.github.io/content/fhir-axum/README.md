@@ -213,14 +213,21 @@ capability already existed and only the route was missing.) Not
 implemented: HTTP `POST /{version}` `transaction` and `batch` Bundle dispatch
 — the system endpoint refuses those explicitly with `501` (`SV2.18`).
 
-`FHIR_AXUM_BACKEND=postgresql` (with `FHIR_AXUM_PG_DSN` and the postgres
-relmap assets in `FHIR_AXUM_ASSETS`) mounts `fhir-postgresql` instead —
-same HTTP surface, verified end to end by `tests/pg_backend.rs` against a
-live server (`SV1.10`). The other four ports are not wired: none carries
-the audited-write surface this crate calls. (Until 2026-08-10 this
-paragraph said the MySQL and MariaDB stores were "still being written in
-their own repositories" — stale twice over: all six ports have had stores
-since F-65/F-68, and they live in this monorepo, not sibling repos.)
+`FHIR_AXUM_BACKEND` mounts another database instead, with the same HTTP surface
+(`SV1.10`). Put that engine's map files in `FHIR_AXUM_ASSETS`.
+
+| `FHIR_AXUM_BACKEND` | Connection |
+| --- | --- |
+| `postgresql` | `FHIR_AXUM_PG_DSN="host=db user=fhir password=… dbname=fhir"` |
+| `mysql` | `FHIR_AXUM_MYSQL_DSN=mysql://fhir:…@db:3306/` |
+| `mariadb` | `FHIR_AXUM_MARIADB_DSN=mysql://fhir:…@db:3306/` |
+| `mssql` | `FHIR_AXUM_MSSQL_DSN="server=tcp:db,1433;user=fhir;password=…;database=fhir"` |
+| `oracle` | `FHIR_AXUM_ORACLE_CONNECT=db:1521/FHIR`, and `FHIR_AXUM_ORACLE_R5_PASSWORD` for user `R5` (also `R3`, `R4`) |
+
+MySQL, MariaDB, SQL Server and Oracle can be used since 0.6.0. Oracle needs Oracle
+Instant Client, and encrypts the connection only if you configure it to.
+`tests/live_backend.rs` runs the same requests against a live server of each
+engine: `FHIR_AXUM_TEST_BACKEND=mysql cargo test --test live_backend -- --ignored`.
 
 `serde_json` is built with `arbitrary_precision`, and that is not a preference:
 without it a FHIR `decimal` of `9.60` is parsed into an `f64` and handed back as
@@ -246,8 +253,7 @@ order things happen: settings, startup checks (`prepare`), router, serve.
 
 Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use, such as
 `https://fhir.example.org/api`: `Location` and `fullUrl` are built from it
-(`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or `FHIR_POSTGRESQL_CHAIN_KEY`, to
-sign the history (`M3.16b`); the start logs a warning when no key is set.
+(`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or the same with your engine's name, to sign the history (`M3.16b`); the start logs a warning when no key is set.
 
 There are no configuration files. `APP_ENV` names the environment, and a release
 build without it is production. `fhir_axum-cli check` prints the settings a

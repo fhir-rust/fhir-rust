@@ -24,6 +24,22 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.6 — 2026-12-25
+
+- **Added:** `get_all` reads many resources from one moment, in the order asked for,
+  and reads each table once rather than once per resource (`P6.7`). `get_versioned`
+  reads one with its version.
+- **Added:** `refs_of` finds what a set of resources refers to by one search
+  parameter, for `_include`. `access_log_for` lists who has looked at a resource.
+- **Added:** `installed_map`, `map` and `chain_key_id`; `emit_witness` is public.
+- **Changed:** an error that says the server is away, closing or full is
+  `StoreError::Pool`, so that a caller can tell what is worth trying again. It was
+  `Db`.
+- **Fixed:** `connect` reports why the server refused, at once. It tried again for 30
+  seconds and then said `Timed out in bb8` (`M14.41`).
+- **Changed:** a request waits at most 20 seconds for a connection, was 30.
+- No `upgrade` is needed.
+
 ## 0.7.5 — 2026-12-25
 
 - **Added:** `conditional_create` and `conditional_delete`, each with an `_audited`

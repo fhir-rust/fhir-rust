@@ -51,10 +51,10 @@ to the wire syntax:
   parameter codes AND together (`code=a,b` is an OR within `code`; `code=a` +
   `status=final` in the same call is an AND across them).
 
-**Not implemented: `_include` and `_revinclude`.** The core spec asks for
-them (`P6.3`, single hop); this port's `mysql_search.rs` has no code path for
-either, and no test exercises them. This is an open gap, not a documented
-`M14.x` departure — treat any claim otherwise as wrong until it is closed.
+**`_include` and `_revinclude` are the caller's.** `search` returns only the
+resources that match. `refs_of` (since 0.7.6) finds what a page of them refers to by
+one search parameter, and `get_all` reads those together from one snapshot;
+`_revinclude` is a search on the reference parameter. `fhir-axum` does both.
 
 Paging is keyset-based: pass the previous page's last id as `after_id` to
 narrow the *page* query; `want_total` (when set) runs a separate `COUNT(*)`

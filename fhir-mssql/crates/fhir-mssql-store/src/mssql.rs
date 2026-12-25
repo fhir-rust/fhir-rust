@@ -12,14 +12,13 @@
 //!
 //! Implemented and verified against a live `azure-sql-edge` container:
 //! `connect`, `init`, `upgrade`, `backfill_norm`, `search_ready`, `put`, `get`,
-//! `delete`, `history`, `vread`, `verify_audit`, `chain_witness`,
+//! `get_all`, `refs_of`, `access_log_for`, `transact_audited`, `history_page`, `delete`, `history`, `vread`, `verify_audit`, `chain_witness`,
 //! `resign_history`, `purge`, `log_access`, `search`/`search_full`/`search_page`
 //! (query construction lives in [`crate::mssql_search`]), plus the test/dev
 //! utilities `with_chain_keys`, `log_access_batch`, `table_count`,
 //! `trigger_count`, `exec_raw`.
 //!
-//! **Not implemented:** `get_versioned`, `get_all`, `refs_of`, `access_log_for`.
-//! A method absent here is a method this store does not have — there is no
+//! **Not implemented:** `export`. A method absent here is a method this store does not have — there is no
 //! stub that panics or returns `Unsupported` standing in for it, because a
 //! stub is exactly the kind of thing that gets mistaken for coverage
 //! (`C0.9`, and see `tasks.md` **F-27**).
@@ -140,8 +139,20 @@ struct Locked {
     live: Option<i64>,
 }
 
+/// A map from its stored form.
+fn stored_map(hex: &str) -> Result<RelMap, StoreError> {
+    let bytes =
+        crate::chain::hex_decode(hex).map_err(|_| StoreError::Other("bad hex asset".into()))?;
+    RelMap::from_gz_bytes(&bytes)
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))
+}
+
 fn db_err(e: mssql_driver::error::Error) -> StoreError {
-    StoreError::Db(e.to_string())
+    match e {
+        // The connection is gone: the same request can succeed later.
+        mssql_driver::error::Error::Io { .. } => StoreError::Pool(e.to_string()),
+        _ => StoreError::Db(e.to_string()),
+    }
 }
 
 /// Column `idx` decoded as `T`. A column that does not decode, or is NULL, is
@@ -660,6 +671,18 @@ impl MsSqlStore {
         self
     }
 
+    /// The map this store serves.
+    #[must_use]
+    pub fn map(&self) -> &Arc<RelMap> {
+        &self.map
+    }
+
+    /// The id of the signing key, if this store is keyed.
+    #[must_use]
+    pub fn chain_key_id(&self) -> Option<String> {
+        self.keys.signing().map(|k| k.id().to_string())
+    }
+
     /// Confirm the server is reachable.
     ///
     /// # Errors
@@ -834,6 +857,22 @@ impl MsSqlStore {
         read_meta(&mut conn, &meta, "checksum").await
     }
 
+    /// The map the installed schema was generated from (`M14.30`), or `None` when
+    /// nothing is installed or the schema records none. A caller compares it with
+    /// the map it is about to serve.
+    ///
+    /// # Errors
+    /// If the stored map cannot be read, or on a database failure.
+    pub async fn installed_map(&self) -> Result<Option<RelMap>, StoreError> {
+        if self.installed_checksum().await?.is_none() {
+            return Ok(None);
+        }
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let meta = qualified(&self.map.schema, "fhir_mssql_meta");
+        let hex = read_meta(&mut conn, &meta, "map_asset").await?;
+        hex.map(|hex| stored_map(&hex)).transpose()
+    }
+
     /// Drop every object in this store's schema. Test/dev convenience, not
     /// part of any FHIR operation.
     ///
@@ -964,11 +1003,7 @@ impl MsSqlStore {
                     .into(),
             )
         })?;
-        let old_map = RelMap::from_gz_bytes(
-            &crate::chain::hex_decode(&old_hex)
-                .map_err(|_| StoreError::Other("bad hex asset".into()))?,
-        )
-        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+        let old_map = stored_map(&old_hex)?;
 
         let (adds, destructive) = self.diff_maps(&old_map, &schema_name, &esc)?;
         // O10.4b: a moved column is not a drop. A map change that relocates
@@ -1974,24 +2009,62 @@ impl MsSqlStore {
     /// Read a resource back, reconstructed from its rows.
     ///
     /// # Errors
-    /// If the map has no such resource type, if the shredder's residue check
-    /// fails (a stored row went unread — an integrity error, `R4.7`), or on a
-    /// database failure.
+    /// As [`Self::get_all`].
     pub async fn get(
         &self,
         rtype: &str,
         id: &str,
     ) -> Result<Option<serde_json::Value>, StoreError> {
-        if names_nothing(id) {
-            return Ok(None);
+        Ok(self.get_versioned(rtype, id).await?.map(|got| got.resource))
+    }
+
+    /// A resource with the version it has and the time that was written.
+    ///
+    /// All three come from one snapshot, so the version is the body's own: a caller
+    /// can send it back as the version it expects ([`Self::put_audited`]).
+    ///
+    /// # Errors
+    /// As [`Self::get_all`].
+    pub async fn get_versioned(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Option<crate::Got>, StoreError> {
+        let one = [(rtype.to_string(), id.to_string())];
+        Ok(self.get_all(&one).await?.pop().flatten())
+    }
+
+    /// Several resources, in the order asked for and all from one snapshot
+    /// (`db:R4.5`). `None` stands where there is no such resource.
+    ///
+    /// Each table of a type is read once for every [`READ_AT_ONCE`] ids, however
+    /// many are asked for (`P6.7`).
+    ///
+    /// # Errors
+    /// If a resource type is unknown, a stored row cannot be read, or on a database
+    /// failure.
+    pub async fn get_all(
+        &self,
+        items: &[(String, String)],
+    ) -> Result<Vec<Option<crate::Got>>, StoreError> {
+        let mut wanted = Wanted::new();
+        for (rtype, id) in items {
+            let rm = self
+                .map
+                .resources
+                .get(rtype)
+                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+            if !names_nothing(id) {
+                let (_, ids) = wanted
+                    .entry(rtype.as_str())
+                    .or_insert_with(|| (rm, std::collections::BTreeSet::new()));
+                ids.insert(id.as_str());
+            }
         }
-        let rm = self
-            .map
-            .resources
-            .get(rtype)
-            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        if wanted.is_empty() {
+            return Ok(items.iter().map(|_| None).collect());
+        }
         let s = quote_ident(&self.map.schema);
-        let base = quote_ident(&rm.base_table().name);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
 
         // R4.5. A read touches the base table and every child table as
@@ -2015,62 +2088,252 @@ impl MsSqlStore {
         conn.simple_query("BEGIN TRANSACTION")
             .await
             .map_err(db_err)?;
-
-        let present = conn
-            .query(format!("SELECT 1 FROM {s}.{base} WHERE [id] = @P1"), &[&id])
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?;
-        if present.is_none() {
-            let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
-            // `SET TRANSACTION ISOLATION LEVEL` is session-scoped, not
-            // transaction-scoped — on this *pooled* connection it must not
-            // leak `SNAPSHOT` isolation to whichever caller borrows the
-            // connection next, the same leak risk `purge`'s `SESSION_CONTEXT`
-            // erasure flag has and is guarded against for the same reason.
-            let _ = conn
-                .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-                .await;
-            return Ok(None);
-        }
-
-        // The read loop below is wrapped so that a failure partway through —
-        // a query error, a malformed `[ords]` image — still reaches the
-        // rollback and isolation-level reset after it, rather than
-        // returning early with an open `SNAPSHOT` transaction still on this
-        // *pooled* connection. Before this wrap, an error here would have
-        // done exactly that: `?` inside the loop returned straight out of
-        // `get`, past both cleanup statements, leaving the next borrower of
-        // this connection to inherit an open transaction and `SNAPSHOT`
-        // isolation it never asked for.
-        let result = read_resource_rows(&mut conn, &s, rm, id).await;
+        // Whatever the reads answer, the transaction ends and the isolation level,
+        // which belongs to the session, is put back: the connection is pooled, and
+        // the next borrower must inherit neither.
+        let found = read_wanted(&mut conn, &s, wanted).await;
         let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
         let _ = conn
             .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             .await;
-        let input = result?;
+        let found = found?;
+        // Copied, not moved: one resource may be asked for twice.
+        Ok(items
+            .iter()
+            .map(|(rtype, id)| {
+                let got = found.get(rtype.as_str())?.get(id)?;
+                Some(crate::Got {
+                    resource: got.resource.clone(),
+                    version_id: got.version_id,
+                    last_updated: got.last_updated.clone(),
+                })
+            })
+            .collect())
+    }
 
-        let v = fhir_mssql_map::reconstruct::reconstruct(rm, &input, Some(id))?;
-        Ok(Some(v))
+    /// What a reference search parameter points at, from the resources in `ids`:
+    /// `(type, id)` pairs, each once. This is what `_include` needs.
+    ///
+    /// # Errors
+    /// If the type or the parameter is unknown, if the parameter is not a reference,
+    /// or on a database failure.
+    pub async fn refs_of(
+        &self,
+        rtype: &str,
+        ids: &[String],
+        param: &str,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        use fhir_mssql_map::model::TargetKind;
+        let rm = self
+            .map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        let def =
+            rm.search.iter().find(|d| d.code == param).ok_or_else(|| {
+                StoreError::Other(format!("unknown _include parameter {param:?}"))
+            })?;
+        let mut references = Vec::new();
+        for t in &def.targets {
+            if let TargetKind::Reference {
+                c_type,
+                c_id,
+                types,
+                ..
+            } = &t.kind
+            {
+                references.push((t.table, c_type, c_id, types));
+            }
+        }
+        if references.is_empty() {
+            return Err(StoreError::Other(format!(
+                "search parameter {param:?} is not a reference"
+            )));
+        }
+        let ids: Vec<&str> = ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !names_nothing(id))
+            .collect();
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let mut out = std::collections::BTreeSet::new();
+        for (table, c_type, c_id, types) in references {
+            let key = if table == 0 { "id" } else { "rid" };
+            let table = quote_ident(&rm.tables[fhir_mssql_map::model::index(table)].name);
+            let (c_type, c_id) = (quote_ident(c_type), quote_ident(c_id));
+            for some in ids.chunks(READ_AT_ONCE) {
+                let (marks, params) = in_list(some);
+                let rows = conn
+                    .query(
+                        format!(
+                            "SELECT DISTINCT {c_type}, {c_id} FROM {s}.{table} \
+                             WHERE [{key}] IN ({marks}) \
+                               AND {c_type} IS NOT NULL AND {c_id} IS NOT NULL"
+                        ),
+                        &params,
+                    )
+                    .await
+                    .map_err(db_err)?
+                    .into_first_result()
+                    .await
+                    .map_err(db_err)?;
+                for r in &rows {
+                    let rt = col::<&str>(r, 0, "reference type")?.to_string();
+                    if types.is_empty() || types.contains(&rt) {
+                        out.insert((rt, col::<&str>(r, 1, "reference id")?.to_string()));
+                    }
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 }
 
+/// How many resources one statement reads at most (`P6.7`). The server takes at
+/// most 2,100 parameters.
+const READ_AT_ONCE: usize = 900;
+
+/// The ids asked for of each type.
+type Wanted<'a> = std::collections::BTreeMap<
+    &'a str,
+    (
+        &'a fhir_mssql_map::model::ResourceMap,
+        std::collections::BTreeSet<&'a str>,
+    ),
+>;
+
+type ReconInputs = std::collections::HashMap<String, fhir_mssql_map::reconstruct::ReconIn>;
+
+/// The current resources of one type, by id.
+type GotById = std::collections::HashMap<String, crate::Got>;
+
+/// The markers and the parameters of an `IN` list.
+fn in_list<'a>(ids: &'a [&'a str]) -> (String, Vec<&'a dyn mssql_driver::ToSql>) {
+    let marks: Vec<String> = (1..=ids.len()).map(|n| format!("@P{n}")).collect();
+    let params = ids
+        .iter()
+        .map(|id| id as &dyn mssql_driver::ToSql)
+        .collect();
+    (marks.join(","), params)
+}
+
+/// The current resources among those `wanted`, by type and id; one that is not
+/// there is left out. The caller's transaction must give all these reads one
+/// snapshot (R4.5).
+async fn read_wanted<'a>(
+    conn: &mut pool::Connection,
+    s: &str,
+    wanted: Wanted<'a>,
+) -> Result<std::collections::HashMap<&'a str, GotById>, StoreError> {
+    let mut found = std::collections::HashMap::new();
+    for (rtype, (rm, ids)) in wanted {
+        let ids: Vec<&str> = ids.into_iter().collect();
+        let mut of_type = GotById::new();
+        for some in ids.chunks(READ_AT_ONCE) {
+            read_some(conn, s, rm, some, &mut of_type).await?;
+        }
+        found.insert(rtype, of_type);
+    }
+    Ok(found)
+}
+
+/// Add the current resources among `ids`, at most [`READ_AT_ONCE`] of them, to
+/// `found`.
+async fn read_some(
+    conn: &mut pool::Connection,
+    s: &str,
+    rm: &fhir_mssql_map::model::ResourceMap,
+    ids: &[&str],
+    found: &mut GotById,
+) -> Result<(), StoreError> {
+    let base = quote_ident(&rm.base_table().name);
+    let (marks, params) = in_list(ids);
+    let rows = conn
+        .query(
+            format!(
+                "SELECT [id], [version_id], [last_updated] FROM {s}.{base} WHERE [id] IN ({marks})"
+            ),
+            &params,
+        )
+        .await
+        .map_err(db_err)?
+        .into_first_result()
+        .await
+        .map_err(db_err)?;
+    let mut versions = Vec::with_capacity(rows.len());
+    for r in &rows {
+        let id = col::<&str>(r, 0, "id")?.to_string();
+        let at = fmt_micros(&col::<jiff::civil::DateTime>(r, 2, "last_updated")?);
+        versions.push((id, col::<i64>(r, 1, "version_id")?, at));
+    }
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let present: Vec<&str> = versions.iter().map(|(id, ..)| id.as_str()).collect();
+    let mut inputs = read_inputs(conn, s, rm, &present).await?;
+    for (id, version_id, last_updated) in versions {
+        let input = inputs.remove(&id).ok_or_else(unread_owner)?;
+        let resource = fhir_mssql_map::reconstruct::reconstruct(rm, &input, Some(&id))?;
+        let got = crate::Got {
+            resource,
+            version_id,
+            last_updated,
+        };
+        found.insert(id, got);
+    }
+    Ok(())
+}
+
+/// The input of the resource that `row` belongs to, named in its column `owner`.
+fn input_of<'a>(
+    inputs: &'a mut ReconInputs,
+    row: &Row,
+    owner: usize,
+) -> Result<&'a mut fhir_mssql_map::reconstruct::ReconIn, StoreError> {
+    let id: &str = col(row, owner, "owner")?;
+    inputs.get_mut(id).ok_or_else(unread_owner)
+}
+
+fn unread_owner() -> StoreError {
+    StoreError::Other("a stored row belongs to a resource that was not asked for".into())
+}
+
+/// The rows of one resource, as [`read_inputs`].
 async fn read_resource_rows(
     conn: &mut pool::Connection,
     s: &str,
     rm: &fhir_mssql_map::model::ResourceMap,
     id: &str,
 ) -> Result<fhir_mssql_map::reconstruct::ReconIn, StoreError> {
+    let mut inputs = read_inputs(conn, s, rm, &[id]).await?;
+    inputs.remove(id).ok_or_else(unread_owner)
+}
+
+/// The rows of the resources `ids`, at most [`READ_AT_ONCE`] of them, with one
+/// statement for each table. Every id gets an entry.
+async fn read_inputs(
+    conn: &mut pool::Connection,
+    s: &str,
+    rm: &fhir_mssql_map::model::ResourceMap,
+    ids: &[&str],
+) -> Result<ReconInputs, StoreError> {
     use fhir_mssql_map::model::TableKind;
     use fhir_mssql_map::reconstruct::{InRow, ReconIn};
 
-    let mut input = ReconIn {
-        tables: vec![Vec::new(); rm.tables.len()],
-        ..Default::default()
-    };
+    let mut inputs: ReconInputs = ids
+        .iter()
+        .map(|id| {
+            let empty = ReconIn {
+                tables: vec![Vec::new(); rm.tables.len()],
+                ..Default::default()
+            };
+            ((*id).to_string(), empty)
+        })
+        .collect();
+    let (marks, params) = in_list(ids);
 
+    // In every statement below the last column says whose row it is.
     for (ti, t) in rm.tables.iter().enumerate() {
         let table = quote_ident(&t.name);
         match t.kind {
@@ -2087,16 +2350,15 @@ async fn read_resource_rows(
                     sel.push("[ords]".to_string());
                 }
                 sel.extend(names.iter().map(|(n, _)| quote_ident(n)));
-                if sel.is_empty() {
-                    sel.push("NULL".to_string());
-                }
+                let owner = sel.len();
+                sel.push(format!("[{key}]"));
                 let rows = conn
                     .query(
                         format!(
-                            "SELECT {} FROM {s}.{table} WHERE [{key}] = @P1",
+                            "SELECT {} FROM {s}.{table} WHERE [{key}] IN ({marks})",
                             sel.join(", ")
                         ),
-                        &[&id],
+                        &params,
                     )
                     .await
                     .map_err(db_err)?
@@ -2117,7 +2379,7 @@ async fn read_resource_rows(
                             cols.insert(n.clone(), v);
                         }
                     }
-                    input.tables[ti].push(InRow { ords, cols });
+                    input_of(&mut inputs, &row, owner)?.tables[ti].push(InRow { ords, cols });
                 }
             }
             TableKind::Ext => {
@@ -2125,10 +2387,10 @@ async fn read_resource_rows(
                     .query(
                         format!(
                             "SELECT [path],[ords],[modifier],[ext_ord],[url],[leaf],\
-                                        [v_kind],[v_text],[v_num],[v_bool] \
-                                 FROM {s}.{table} WHERE [rid] = @P1"
+                                        [v_kind],[v_text],[v_num],[v_bool],[rid] \
+                                 FROM {s}.{table} WHERE [rid] IN ({marks})"
                         ),
-                        &[&id],
+                        &params,
                     )
                     .await
                     .map_err(db_err)?
@@ -2137,30 +2399,32 @@ async fn read_resource_rows(
                     .map_err(db_err)?;
                 for r in rows {
                     let ords_img = ords_bytes_to_str(&r, 1)?;
-                    input.ext.push(fhir_mssql_map::shred::ExtRow {
-                        path: col::<&str>(&r, 0, "path")?.to_string(),
-                        ords: parse_ords(ords_img)?,
-                        modifier: col(&r, 2, "modifier")?,
-                        ext_ord: col(&r, 3, "ext_ord")?,
-                        url: col_opt::<&str>(&r, 4, "url")?.map(str::to_string),
-                        leaf: col::<&str>(&r, 5, "leaf")?.to_string(),
-                        val: leaf_from_cols(
-                            col(&r, 6, "v_kind")?,
-                            col_opt::<&str>(&r, 7, "v_text")?.map(str::to_string),
-                            col_opt::<&str>(&r, 8, "v_num")?.map(str::to_string),
-                            col_opt(&r, 9, "v_bool")?,
-                        )?,
-                    });
+                    input_of(&mut inputs, &r, 10)?
+                        .ext
+                        .push(fhir_mssql_map::shred::ExtRow {
+                            path: col::<&str>(&r, 0, "path")?.to_string(),
+                            ords: parse_ords(ords_img)?,
+                            modifier: col(&r, 2, "modifier")?,
+                            ext_ord: col(&r, 3, "ext_ord")?,
+                            url: col_opt::<&str>(&r, 4, "url")?.map(str::to_string),
+                            leaf: col::<&str>(&r, 5, "leaf")?.to_string(),
+                            val: leaf_from_cols(
+                                col(&r, 6, "v_kind")?,
+                                col_opt::<&str>(&r, 7, "v_text")?.map(str::to_string),
+                                col_opt::<&str>(&r, 8, "v_num")?.map(str::to_string),
+                                col_opt(&r, 9, "v_bool")?,
+                            )?,
+                        });
                 }
             }
             TableKind::Deep => {
                 let rows = conn
                     .query(
                         format!(
-                            "SELECT [path],[ords],[leaf],[v_kind],[v_text],[v_num],[v_bool] \
-                                 FROM {s}.{table} WHERE [rid] = @P1"
+                            "SELECT [path],[ords],[leaf],[v_kind],[v_text],[v_num],[v_bool],[rid] \
+                                 FROM {s}.{table} WHERE [rid] IN ({marks})"
                         ),
-                        &[&id],
+                        &params,
                     )
                     .await
                     .map_err(db_err)?
@@ -2169,24 +2433,26 @@ async fn read_resource_rows(
                     .map_err(db_err)?;
                 for r in rows {
                     let ords_img = ords_bytes_to_str(&r, 1)?;
-                    input.deep.push(fhir_mssql_map::shred::DeepRow {
-                        path: col::<&str>(&r, 0, "path")?.to_string(),
-                        ords: parse_ords(ords_img)?,
-                        leaf: col::<&str>(&r, 2, "leaf")?.to_string(),
-                        val: leaf_from_cols(
-                            col(&r, 3, "v_kind")?,
-                            col_opt::<&str>(&r, 4, "v_text")?.map(str::to_string),
-                            col_opt::<&str>(&r, 5, "v_num")?.map(str::to_string),
-                            col_opt(&r, 6, "v_bool")?,
-                        )?,
-                    });
+                    input_of(&mut inputs, &r, 7)?
+                        .deep
+                        .push(fhir_mssql_map::shred::DeepRow {
+                            path: col::<&str>(&r, 0, "path")?.to_string(),
+                            ords: parse_ords(ords_img)?,
+                            leaf: col::<&str>(&r, 2, "leaf")?.to_string(),
+                            val: leaf_from_cols(
+                                col(&r, 3, "v_kind")?,
+                                col_opt::<&str>(&r, 4, "v_text")?.map(str::to_string),
+                                col_opt::<&str>(&r, 5, "v_num")?.map(str::to_string),
+                                col_opt(&r, 6, "v_bool")?,
+                            )?,
+                        });
                 }
             }
             TableKind::Contained => {
                 let rows = conn
                     .query(
-                        format!("SELECT [ord],[resource] FROM {s}.{table} WHERE [rid] = @P1"),
-                        &[&id],
+                        format!("SELECT [ord],[resource],[rid] FROM {s}.{table} WHERE [rid] IN ({marks})"),
+                        &params,
                     )
                     .await
                     .map_err(db_err)?
@@ -2197,14 +2463,16 @@ async fn read_resource_rows(
                     let raw: &str = col(&r, 1, "resource")?;
                     let v = serde_json::from_str(raw)
                         .map_err(|e| StoreError::Other(format!("contained: {e}")))?;
-                    input.contained.push((col(&r, 0, "ord")?, v));
+                    input_of(&mut inputs, &r, 2)?
+                        .contained
+                        .push((col(&r, 0, "ord")?, v));
                 }
             }
             TableKind::History => {}
         }
     }
 
-    Ok(input)
+    Ok(inputs)
 }
 
 impl MsSqlStore {
@@ -2885,8 +3153,11 @@ impl MsSqlStore {
     }
 
     /// Log the witness over the chain heads without verifying history, and say
-    /// that it was not verified (`M3.16c`).
-    async fn emit_witness(&self, reason: &str) {
+    /// that it was not verified (`M3.16c`). For the start of a server, which a full
+    /// check of a large database would hold up.
+    ///
+    /// Never fatal, like [`Self::emit_checkpoint`].
+    pub async fn emit_witness(&self, reason: &str) {
         match self.chain_witness().await {
             Ok(witness) => tracing::info!(
                 target: "audit_checkpoint",
@@ -3147,6 +3418,59 @@ impl MsSqlStore {
             self.log_access(r).await?;
         }
         Ok(())
+    }
+
+    /// The disclosures recorded for one resource, newest first: who looked at this
+    /// patient (`PR12.5`).
+    ///
+    /// A search that showed the resource is recorded for its type, without an id, so
+    /// it is not among them.
+    ///
+    /// # Errors
+    /// On a database failure.
+    pub async fn access_log_for(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Vec<crate::AccessRecord>, StoreError> {
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let log = qualified(&self.map.schema, "fhir_mssql_access_log");
+        let rows = conn
+            .query(
+                format!(
+                    "SELECT [request_id], [actor], [actor_source], [client], [interaction], \
+                            [rtype], [id], [version_id], [outcome], [result_count], [reason] \
+                     FROM {log} WHERE [rtype] = @P1 AND [id] = @P2 ORDER BY [seq] DESC"
+                ),
+                &[&rtype, &id],
+            )
+            .await
+            .map_err(db_err)?
+            .into_first_result()
+            .await
+            .map_err(db_err)?;
+        let text = |r: &Row, idx: usize, name: &str| {
+            col_opt::<&str>(r, idx, name).map(|v| v.map(str::to_string))
+        };
+        rows.iter()
+            .map(|r| {
+                Ok(crate::AccessRecord {
+                    audit: crate::Audit {
+                        request_id: text(r, 0, "request_id")?,
+                        actor: col::<&str>(r, 1, "actor")?.to_string(),
+                        actor_source: text(r, 2, "actor_source")?,
+                        client: text(r, 3, "client")?,
+                        reason: text(r, 10, "reason")?,
+                    },
+                    interaction: col::<&str>(r, 4, "interaction")?.to_string(),
+                    rtype: text(r, 5, "rtype")?,
+                    id: text(r, 6, "id")?,
+                    version_id: col_opt(r, 7, "version_id")?,
+                    outcome: col::<&str>(r, 8, "outcome")?.to_string(),
+                    result_count: col_opt(r, 9, "result_count")?,
+                })
+            })
+            .collect()
     }
 
     /// Row count of the access log. Test/dev convenience.

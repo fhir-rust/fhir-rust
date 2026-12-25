@@ -4,8 +4,7 @@
 //!
 //! Written 2026-08-04 against a live `azure-sql-edge` container (`mssql_ddl.rs`
 //! already proved the DDL installs; this proves the store built on it works).
-//! `conditional_create_audited` and `transact_audited` are not implemented — see the module docs on [`mssql`] for exactly what is and is
-//! not covered, and `C0.9`: the level claimed for this port is only what the
+//! See the module docs on [`mssql`] for exactly what is and is not covered, and `C0.9`: the level claimed for this port is only what the
 //! live suite actually exercises.
 //!
 //! `mssql` has no built-in connection pool or typed transaction API, unlike

@@ -56,7 +56,7 @@ for ws in "$@"; do
     if [[ "$ws" == fhir-axum ]]; then
       # Its own test binary, and ignored by default, because it needs a server.
       eval "$(../fhir-postgresql/scripts/db.sh dsn)"
-      cargo llvm-cov --locked --no-report --remap-path-prefix --test pg_backend -- --ignored
+      cargo llvm-cov --locked --no-report --remap-path-prefix --test live_backend -- --ignored
     fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"

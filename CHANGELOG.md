@@ -22,6 +22,18 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-25 — ports 0.7.6, fhir-axum 0.6.0, fhir 5.1.1
+
+- **Added:** `fhir-axum` serves from MySQL, MariaDB, SQL Server and Oracle too
+  (`SV1.10`). It could use SQLite and PostgreSQL.
+- **Added:** those four ports have `get_versioned`, `get_all`, `refs_of`,
+  `access_log_for` and `installed_map`. PostgreSQL and SQLite had them or the like.
+- **Changed:** on those four, an error that says the server is away is
+  `StoreError::Pool`; it was `Db`.
+- **Fixed:** `fhir-mssql` reports why a connection failed, at once, rather than a
+  time-out after 30 seconds.
+- `fhir` 5.1.1 uses the new `fhir-axum` in its `server` feature. No `upgrade` is needed.
+
 ## 2026-12-25 — ports 0.7.5
 
 - **Added:** MySQL, MariaDB, SQL Server and Oracle have conditional create and delete,

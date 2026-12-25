@@ -48,8 +48,9 @@
 //! but has no test calling it directly with a cursor. `upgrade` and
 //! `backfill_norm` exist too (2026-08-09, closing this port's share of
 //! **F-15**), exercised by `tests/upgrade.rs` — see their doc comments for
-//! the three engine-specific rules (`M14.35`–`M14.37`). **Not written**,
-//! matching those ports: `get_versioned`, `get_all`, `refs_of`, `access_log_for`.
+//! the three engine-specific rules (`M14.35`–`M14.37`). `get_all`, `refs_of` and
+//! `access_log_for` came on 2026-12-25 (`tests/main/reads.rs`). `export` is not
+//! written, as in every port.
 //!
 //! # Architecture, and why it differs from every other port but SQLite
 //!
@@ -126,8 +127,34 @@ struct Locked {
     live: Option<i64>,
 }
 
+/// A map from its stored form.
+fn stored_map(hex: &str) -> Result<RelMap, StoreError> {
+    let bytes =
+        crate::chain::hex_decode(hex).map_err(|_| StoreError::Other("bad hex asset".into()))?;
+    RelMap::from_gz_bytes(&bytes)
+        .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))
+}
+
 fn db_err(e: oracle::Error) -> StoreError {
-    StoreError::Db(e.to_string())
+    if is_away(e.oci_code(), e.dpi_code()) {
+        StoreError::Pool(e.to_string())
+    } else {
+        StoreError::Db(e.to_string())
+    }
+}
+
+/// Whether the server cannot be reached, is starting or closing, or no session
+/// became free in time: the same request can succeed later.
+fn is_away(oci: Option<i32>, dpi: Option<i32>) -> bool {
+    match oci {
+        // No session became free, starting or stopping, stopping now, connection lost.
+        Some(24457 | 1033 | 1034 | 1089 | 1090 | 1092 | 3113 | 3114 | 3135 | 25408) => true,
+        // TNS: the listener or the network is not there.
+        Some(12170 | 12514 | 12516..=12520 | 12528 | 12537 | 12541 | 12543 | 12545 | 12547) => true,
+        Some(_) => false,
+        // The driver found its connection closed.
+        None => matches!(dpi, Some(1010 | 1080)),
+    }
 }
 
 /// Column `idx` decoded as `Option<T>`: `None` is SQL NULL, which is a value
@@ -721,6 +748,18 @@ impl OracleStore {
         self
     }
 
+    /// The map this store serves.
+    #[must_use]
+    pub fn map(&self) -> &Arc<RelMap> {
+        &self.map
+    }
+
+    /// The id of the signing key, if this store is keyed.
+    #[must_use]
+    pub fn chain_key_id(&self) -> Option<String> {
+        self.keys.signing().map(|k| k.id().to_string())
+    }
+
     /// Confirm the server is reachable.
     ///
     /// # Errors
@@ -868,6 +907,28 @@ impl OracleStore {
         .map_err(join_err)?
     }
 
+    /// The map the installed schema was generated from (`M14.30`), or `None` when
+    /// nothing is installed or the schema records none. A caller compares it with
+    /// the map it is about to serve.
+    ///
+    /// # Errors
+    /// If the stored map cannot be read, or on a database failure.
+    pub async fn installed_map(&self) -> Result<Option<RelMap>, StoreError> {
+        if self.installed_checksum().await?.is_none() {
+            return Ok(None);
+        }
+        let map = self.map.clone();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            let meta = qualified(&map.schema, "fhir_oracle_meta");
+            let hex = read_meta_chunked(&conn, &meta, "map_asset")?;
+            hex.map(|hex| stored_map(&hex)).transpose()
+        })
+        .await
+        .map_err(join_err)?
+    }
+
     /// Upgrade an installed schema to this store's map (`O10.4a`, `L12`).
     ///
     /// Oracle has no transactional DDL: every statement autocommits, so a
@@ -963,11 +1024,7 @@ impl OracleStore {
                             .into(),
                     )
                 })?;
-                let old_map = RelMap::from_gz_bytes(
-                    &crate::chain::hex_decode(&old_hex)
-                        .map_err(|_| StoreError::Other("bad hex asset".into()))?,
-                )
-                .map_err(|e| StoreError::Other(format!("stored map asset unreadable: {e}")))?;
+                let old_map = stored_map(&old_hex)?;
 
                 let (adds, drops) = diff_maps(&map, &old_map)?;
                 // O10.4b: a moved column is not a drop. A map change that
@@ -1717,30 +1774,204 @@ impl OracleStore {
     /// Read a resource back, reconstructed from its rows.
     ///
     /// # Errors
-    /// If the resource type is unknown, a stored row fails to parse, or on a
-    /// database failure.
+    /// As [`Self::get_all`].
     pub async fn get(
         &self,
         rtype: &str,
         id: &str,
     ) -> Result<Option<serde_json::Value>, StoreError> {
+        Ok(self.get_versioned(rtype, id).await?.map(|got| got.resource))
+    }
+
+    /// A resource with the version it has and the time that was written.
+    ///
+    /// All three come from one snapshot, so the version is the body's own: a caller
+    /// can send it back as the version it expects ([`Self::put_audited`]).
+    ///
+    /// # Errors
+    /// As [`Self::get_all`].
+    pub async fn get_versioned(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Option<crate::Got>, StoreError> {
+        let one = [(rtype.to_string(), id.to_string())];
+        Ok(self.get_all(&one).await?.pop().flatten())
+    }
+
+    /// Several resources, in the order asked for and all from one snapshot
+    /// (`db:R4.5`). `None` stands where there is no such resource.
+    ///
+    /// Each table of a type is read once for every [`READ_AT_ONCE`] ids, however
+    /// many are asked for (`P6.7`).
+    ///
+    /// # Errors
+    /// If a resource type is unknown, a stored row cannot be read, or on a database
+    /// failure.
+    pub async fn get_all(
+        &self,
+        items: &[(String, String)],
+    ) -> Result<Vec<Option<crate::Got>>, StoreError> {
+        let mut wanted = std::collections::BTreeMap::new();
+        for (rtype, id) in items {
+            if !self.map.resources.contains_key(rtype) {
+                return Err(StoreError::Unsupported("unknown resource type".to_string()));
+            }
+            wanted
+                .entry(rtype.clone())
+                .or_insert_with(std::collections::BTreeSet::new)
+                .insert(id.clone());
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let items = items.to_vec();
         let map = self.map.clone();
         let pool = self.pool.clone();
-        let rtype = rtype.to_string();
-        let id = id.to_string();
         tokio::task::spawn_blocking(move || {
-            let rm = map
-                .resources
-                .get(&rtype)
-                .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
-
-            snapshot(&conn, || recon_with_map(&conn, &s, rm, &id))
+            let found = snapshot(&conn, || {
+                let mut found = std::collections::HashMap::new();
+                for (rtype, ids) in &wanted {
+                    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                    let mut of_type = GotById::new();
+                    for some in ids.chunks(READ_AT_ONCE) {
+                        of_type.extend(read_some(&conn, &s, &map.resources[rtype], some)?);
+                    }
+                    found.insert(rtype.clone(), of_type);
+                }
+                Ok(found)
+            })?;
+            // Copied, not moved: one resource may be asked for twice.
+            Ok(items
+                .iter()
+                .map(|(rtype, id)| {
+                    let got = found.get(rtype)?.get(id)?;
+                    Some(crate::Got {
+                        resource: got.resource.clone(),
+                        version_id: got.version_id,
+                        last_updated: got.last_updated.clone(),
+                    })
+                })
+                .collect())
         })
         .await
         .map_err(join_err)?
     }
+
+    /// What a reference search parameter points at, from the resources in `ids`:
+    /// `(type, id)` pairs, each once. This is what `_include` needs.
+    ///
+    /// # Errors
+    /// If the type or the parameter is unknown, if the parameter is not a reference,
+    /// or on a database failure.
+    pub async fn refs_of(
+        &self,
+        rtype: &str,
+        ids: &[String],
+        param: &str,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        use fhir_oracle_map::model::TargetKind;
+        let map = self.map.clone();
+        let rm = map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        let def =
+            rm.search.iter().find(|d| d.code == param).ok_or_else(|| {
+                StoreError::Other(format!("unknown _include parameter {param:?}"))
+            })?;
+        let mut references = Vec::new();
+        for t in &def.targets {
+            if let TargetKind::Reference {
+                c_type,
+                c_id,
+                types,
+                ..
+            } = &t.kind
+            {
+                references.push((t.table, c_type, c_id, types));
+            }
+        }
+        if references.is_empty() {
+            return Err(StoreError::Other(format!(
+                "search parameter {param:?} is not a reference"
+            )));
+        }
+        let s = quote_ident(&map.schema);
+        // No `DISTINCT`: Oracle has none for a `CLOB`.
+        let reads: Vec<(String, Vec<String>)> = references
+            .into_iter()
+            .map(|(table, c_type, c_id, types)| {
+                let key = if table == 0 { "id" } else { "rid" };
+                let table = quote_ident(&rm.tables[fhir_oracle_map::model::index(table)].name);
+                let (c_type, c_id) = (quote_ident(c_type), quote_ident(c_id));
+                let sql = format!(
+                    "SELECT {c_type}, {c_id} FROM {s}.{table} \
+                     WHERE {c_type} IS NOT NULL AND {c_id} IS NOT NULL AND \"{key}\" IN "
+                );
+                (sql, types.clone())
+            })
+            .collect();
+        let ids = ids.to_vec();
+        let pool = self.pool.clone();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let mut out = std::collections::BTreeSet::new();
+            for (sql, types) in &reads {
+                for some in ids.chunks(READ_AT_ONCE) {
+                    let (marks, params) = in_list(some);
+                    let rows = conn
+                        .query(&format!("{sql}({marks})"), &params)
+                        .map_err(db_err)?;
+                    for row in rows {
+                        let row = row.map_err(db_err)?;
+                        let rt: String = col(&row, 0, "reference type")?;
+                        if types.is_empty() || types.contains(&rt) {
+                            out.insert((rt, col::<String>(&row, 1, "reference id")?));
+                        }
+                    }
+                }
+            }
+            Ok(out.into_iter().collect())
+        })
+        .await
+        .map_err(join_err)?
+    }
+}
+
+/// How many resources one statement reads at most (`P6.7`). Before 23ai a list
+/// holds at most 1,000 values.
+const READ_AT_ONCE: usize = 900;
+
+type ReconInputs = std::collections::HashMap<String, fhir_oracle_map::reconstruct::ReconIn>;
+
+/// The current resources of one type, by id.
+type GotById = std::collections::HashMap<String, crate::Got>;
+
+/// The markers and the parameters of an `IN` list.
+fn in_list<'a>(ids: &'a [&'a str]) -> (String, Vec<&'a dyn ToSql>) {
+    let marks: Vec<String> = (1..=ids.len()).map(|n| format!(":{n}")).collect();
+    (
+        marks.join(","),
+        ids.iter().map(|id| id as &dyn ToSql).collect(),
+    )
+}
+
+/// The input of the resource that `row` belongs to, named in its column `owner`.
+fn input_of<'a>(
+    inputs: &'a mut ReconInputs,
+    row: &Row,
+    owner: usize,
+) -> Result<&'a mut fhir_oracle_map::reconstruct::ReconIn, StoreError> {
+    let id: String = col(row, owner, "owner")?;
+    inputs.get_mut(&id).ok_or_else(unread_owner)
+}
+
+fn unread_owner() -> StoreError {
+    StoreError::Other("a stored row belongs to a resource that was not asked for".into())
 }
 
 // --------------------------------------------------------- history / vread
@@ -2424,8 +2655,11 @@ fn log_mac_warning(rtype: &str, id: &str, version_id: i64, verdict: crate::chain
 
 impl OracleStore {
     /// Log the witness over the chain heads without verifying history, and say
-    /// that it was not verified (`M3.16c`).
-    async fn emit_witness(&self, reason: &str) {
+    /// that it was not verified (`M3.16c`). For the start of a server, which a full
+    /// check of a large database would hold up.
+    ///
+    /// Never fatal, like [`Self::emit_checkpoint`].
+    pub async fn emit_witness(&self, reason: &str) {
         match self.chain_witness().await {
             Ok(witness) => tracing::info!(
                 target: "audit_checkpoint",
@@ -2691,6 +2925,61 @@ impl OracleStore {
             self.log_access(r).await?;
         }
         Ok(())
+    }
+
+    /// The disclosures recorded for one resource, newest first: who looked at this
+    /// patient (`PR12.5`).
+    ///
+    /// A search that showed the resource is recorded for its type, without an id, so
+    /// it is not among them.
+    ///
+    /// # Errors
+    /// On a database failure.
+    pub async fn access_log_for(
+        &self,
+        rtype: &str,
+        id: &str,
+    ) -> Result<Vec<crate::AccessRecord>, StoreError> {
+        let map = self.map.clone();
+        let pool = self.pool.clone();
+        let rtype = rtype.to_string();
+        let id = id.to_string();
+        tokio::task::spawn_blocking(move || {
+            let conn = pool.get().map_err(db_err)?;
+            let log = qualified(&map.schema, "fhir_oracle_access_log");
+            let rows = conn
+                .query(
+                    &format!(
+                        "SELECT \"request_id\",\"actor\",\"actor_source\",\"client\",\"interaction\",\
+                                \"rtype\",\"id\",\"version_id\",\"outcome\",\"result_count\",\"reason\" \
+                         FROM {log} WHERE \"rtype\" = :1 AND \"id\" = :2 ORDER BY \"seq\" DESC"
+                    ),
+                    &[&rtype, &id],
+                )
+                .map_err(db_err)?;
+            let mut out = Vec::new();
+            for row in rows {
+                let r = row.map_err(db_err)?;
+                out.push(crate::AccessRecord {
+                    audit: crate::Audit {
+                        request_id: col_opt(&r, 0, "request_id")?,
+                        actor: col(&r, 1, "actor")?,
+                        actor_source: col_opt(&r, 2, "actor_source")?,
+                        client: col_opt(&r, 3, "client")?,
+                        reason: col_opt(&r, 10, "reason")?,
+                    },
+                    interaction: col(&r, 4, "interaction")?,
+                    rtype: col_opt(&r, 5, "rtype")?,
+                    id: col_opt(&r, 6, "id")?,
+                    version_id: col_opt(&r, 7, "version_id")?,
+                    outcome: col(&r, 8, "outcome")?,
+                    result_count: col_opt(&r, 9, "result_count")?,
+                });
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(join_err)?
     }
 
     /// Row count of the access log. Test/dev convenience.
@@ -3448,24 +3737,61 @@ fn recon_with_map(
     rm: &fhir_oracle_map::model::ResourceMap,
     id: &str,
 ) -> Result<Option<serde_json::Value>, StoreError> {
-    let base = quote_ident(&rm.base_table().name);
-    match conn.query_row(
-        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-        &[&id],
-    ) {
-        Ok(_) => {}
-        Err(err) if err.kind() == oracle::ErrorKind::NoDataFound => return Ok(None),
-        Err(err) => return Err(db_err(err)),
-    }
+    Ok(read_some(conn, s, rm, &[id])?
+        .remove(id)
+        .map(|got| got.resource))
+}
 
+/// The current resources of one type among `ids`, at most [`READ_AT_ONCE`] of
+/// them, by id; an id with none is left out. The caller's transaction must give all
+/// these reads one snapshot (R4.5).
+fn read_some(
+    conn: &Connection,
+    s: &str,
+    rm: &fhir_oracle_map::model::ResourceMap,
+    ids: &[&str],
+) -> Result<GotById, StoreError> {
     use fhir_oracle_map::model::TableKind;
     use fhir_oracle_map::reconstruct::{InRow, ReconIn};
 
-    let mut input = ReconIn {
-        tables: vec![Vec::new(); rm.tables.len()],
-        ..Default::default()
-    };
+    let base = quote_ident(&rm.base_table().name);
+    let (marks, params) = in_list(ids);
+    let rows = conn
+        .query(
+            &format!(
+                "SELECT \"id\",\"version_id\",\"last_updated\" FROM {s}.{base} \
+                 WHERE \"id\" IN ({marks})"
+            ),
+            &params,
+        )
+        .map_err(db_err)?;
+    let mut versions: Vec<(String, i64, String)> = Vec::new();
+    for row in rows {
+        let row = row.map_err(db_err)?;
+        let at: oracle::sql_type::Timestamp = col(&row, 2, "last_updated")?;
+        versions.push((
+            col(&row, 0, "id")?,
+            col(&row, 1, "version_id")?,
+            fmt_ora_micros(&at),
+        ));
+    }
+    if versions.is_empty() {
+        return Ok(GotById::new());
+    }
+    let ids: Vec<&str> = versions.iter().map(|(id, ..)| id.as_str()).collect();
+    let (marks, params) = in_list(&ids);
+    let mut inputs: ReconInputs = ids
+        .iter()
+        .map(|id| {
+            let empty = ReconIn {
+                tables: vec![Vec::new(); rm.tables.len()],
+                ..Default::default()
+            };
+            ((*id).to_string(), empty)
+        })
+        .collect();
 
+    // In every statement below the last column says whose row it is.
     for (ti, t) in rm.tables.iter().enumerate() {
         let table = quote_ident(&t.name);
         match t.kind {
@@ -3482,16 +3808,15 @@ fn recon_with_map(
                     sel.push("\"ords\"".to_string());
                 }
                 sel.extend(names.iter().map(|(n, _)| quote_ident(n)));
-                if sel.is_empty() {
-                    sel.push("NULL".to_string());
-                }
+                let owner = sel.len();
+                sel.push(format!("\"{key}\""));
                 let rows = conn
                     .query(
                         &format!(
-                            "SELECT {} FROM {s}.{table} WHERE \"{key}\" = :1",
+                            "SELECT {} FROM {s}.{table} WHERE \"{key}\" IN ({marks})",
                             sel.join(", ")
                         ),
-                        &[&id],
+                        &params,
                     )
                     .map_err(db_err)?;
                 for row in rows {
@@ -3508,7 +3833,7 @@ fn recon_with_map(
                             cols.insert(n.clone(), v);
                         }
                     }
-                    input.tables[ti].push(InRow { ords, cols });
+                    input_of(&mut inputs, &row, owner)?.tables[ti].push(InRow { ords, cols });
                 }
             }
             TableKind::Ext => {
@@ -3516,9 +3841,9 @@ fn recon_with_map(
                     .query(
                         &format!(
                             "SELECT \"path\",\"ords\",\"modifier\",\"ext_ord\",\"url\",\"leaf\",\
-                                    \"v_kind\",\"v_text\",\"v_num\",\"v_bool\" FROM {s}.{table} WHERE \"rid\" = :1"
+                                    \"v_kind\",\"v_text\",\"v_num\",\"v_bool\",\"rid\" FROM {s}.{table} WHERE \"rid\" IN ({marks})"
                         ),
-                        &[&id],
+                        &params,
                     )
                     .map_err(db_err)?;
                 for row in rows {
@@ -3539,25 +3864,27 @@ fn recon_with_map(
                         .map(|v| flag(v, "v_bool"))
                         .transpose()?;
                     let val = leaf_from_cols(&kind, text, num, b)?;
-                    input.ext.push(fhir_oracle_map::shred::ExtRow {
-                        path,
-                        ords,
-                        modifier,
-                        ext_ord,
-                        url,
-                        leaf,
-                        val,
-                    });
+                    input_of(&mut inputs, &row, 10)?
+                        .ext
+                        .push(fhir_oracle_map::shred::ExtRow {
+                            path,
+                            ords,
+                            modifier,
+                            ext_ord,
+                            url,
+                            leaf,
+                            val,
+                        });
                 }
             }
             TableKind::Deep => {
                 let rows = conn
                     .query(
                         &format!(
-                            "SELECT \"path\",\"ords\",\"leaf\",\"v_kind\",\"v_text\",\"v_num\",\"v_bool\" \
-                             FROM {s}.{table} WHERE \"rid\" = :1"
+                            "SELECT \"path\",\"ords\",\"leaf\",\"v_kind\",\"v_text\",\"v_num\",\"v_bool\",\"rid\" \
+                             FROM {s}.{table} WHERE \"rid\" IN ({marks})"
                         ),
-                        &[&id],
+                        &params,
                     )
                     .map_err(db_err)?;
                 for row in rows {
@@ -3574,19 +3901,21 @@ fn recon_with_map(
                         .map(|v| flag(v, "v_bool"))
                         .transpose()?;
                     let val = leaf_from_cols(&kind, text, num, b)?;
-                    input.deep.push(fhir_oracle_map::shred::DeepRow {
-                        path,
-                        ords,
-                        leaf,
-                        val,
-                    });
+                    input_of(&mut inputs, &row, 7)?
+                        .deep
+                        .push(fhir_oracle_map::shred::DeepRow {
+                            path,
+                            ords,
+                            leaf,
+                            val,
+                        });
                 }
             }
             TableKind::Contained => {
                 let rows = conn
                     .query(
-                        &format!("SELECT \"ord\",\"resource\" FROM {s}.{table} WHERE \"rid\" = :1"),
-                        &[&id],
+                        &format!("SELECT \"ord\",\"resource\",\"rid\" FROM {s}.{table} WHERE \"rid\" IN ({marks})"),
+                        &params,
                     )
                     .map_err(db_err)?;
                 for row in rows {
@@ -3596,15 +3925,25 @@ fn recon_with_map(
                     let raw: String = col(&row, 1, "resource")?;
                     let v: serde_json::Value = serde_json::from_str(&raw)
                         .map_err(|e| StoreError::Other(format!("contained: {e}")))?;
-                    input.contained.push((ord, v));
+                    input_of(&mut inputs, &row, 2)?.contained.push((ord, v));
                 }
             }
             TableKind::History => {}
         }
     }
 
-    let v = fhir_oracle_map::reconstruct::reconstruct(rm, &input, Some(id))?;
-    Ok(Some(v))
+    let mut out = GotById::with_capacity(versions.len());
+    for (id, version_id, last_updated) in versions {
+        let input = inputs.remove(&id).ok_or_else(unread_owner)?;
+        let resource = fhir_oracle_map::reconstruct::reconstruct(rm, &input, Some(&id))?;
+        let got = crate::Got {
+            resource,
+            version_id,
+            last_updated,
+        };
+        out.insert(id, got);
+    }
+    Ok(out)
 }
 
 /// Write one shredded resource's rows: the base row, the element tables, and
@@ -4487,7 +4826,20 @@ impl OracleStore {
 
 #[cfg(test)]
 mod since_tests {
-    use super::{read_again, shares, since_cutoff};
+    use super::{is_away, read_again, shares, since_cutoff};
+
+    #[test]
+    fn only_a_server_that_is_away_is_worth_asking_again() {
+        for code in [24457, 1033, 3113, 12541, 12547] {
+            assert!(is_away(Some(code), None), "{code}");
+        }
+        // A wrong password, a missing table, a full table space.
+        for code in [1017, 942, 1653] {
+            assert!(!is_away(Some(code), None), "{code}");
+        }
+        assert!(is_away(None, Some(1080)));
+        assert!(!is_away(None, None));
+    }
 
     #[test]
     fn only_errors_that_others_caused_are_read_again() {

@@ -297,8 +297,9 @@ RFC 2119 keywords.
   immediately followed table creation on the same session. A first read
   using serializable isolation succeeded in the same post-DDL probe.
 - **M14.19a** A request for a pooled session that finds none idle MUST wait for
-  one, for at most 30 seconds, and then fail. The driver's default is to fail at
-  once.
+  one, for at most 20 seconds (30 until 0.7.6), and then fail. The driver's default
+  is to fail at once. 20 is less than the 30 a server usually gives a request, so
+  the caller learns that the store is away rather than that time ran out.
 - **M14.20** Write serialization for `version_id` and the chain append
   (`H5.4`). **Implemented, 2026-08-04: `SELECT … FOR UPDATE`** on the base
   row (and first on the newest history row, `M14.42`), held until commit/rollback, mirroring the pattern in `put`/`delete`

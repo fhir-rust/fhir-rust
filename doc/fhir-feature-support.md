@@ -32,9 +32,8 @@ verified per feature.
 
 `fhir-axum` mounts the versions the process was configured with and answers a
 request for an unmounted version by saying which are mounted (`SV2.2`). It
-serves one backend per process: `fhir-sqlite` (default) or `fhir-postgresql`
-(`fhir-axum/spec/01-scope-and-conformance.md`). The other four ports are
-libraries without a mounted HTTP surface.
+serves one backend per process: `fhir-sqlite` (default) or any of the other five
+ports (`SV1.10`, `fhir-axum/spec/01-scope-and-conformance.md`).
 
 ## RESTful interactions (`fhir-axum`, route table `SV2.1`)
 
@@ -146,14 +145,13 @@ above are served *with*; the per-port detail belongs to the matrix.
 | `put_audited`, `delete_audited` | • | • | • | • | • | • |
 | `history_page` (type / system) | • | • | • | • | • | • |
 | `transact_audited` | • | • | • | • | • | • |
-| `get_all`, `refs_of` (for `_include`) | • | • | — | — | — | — |
+| `get_all`, `refs_of` (for `_include`) | • | • | • | • | • | • |
 | `verify_audit`, `purge`, `log_access` | • | • | • | • | • | • |
 | `export` store operation | — | — | — | — | — | — |
 
-**Consequence:** the conditional, audited and type/system-history endpoints
-above can be exercised only against the two backends `fhir-axum` mounts
-(`fhir-postgresql`, `fhir-sqlite`). The other four have the store operations since 0.7.5, but no HTTP surface:
-what is still missing for one is in the row for `_include` above. Conformance level per
+**Consequence:** the endpoints above are served over all six engines since
+`fhir-axum` 0.6.0. Each networked engine passes one live test over HTTP
+(`tests/live_backend.rs`); the full request suite runs on SQLite. Conformance level per
 port (Reference / Store) is in the matrix and is not repeated here; it is a
 claim about what has been verified, not about what the code contains (`C0.8`).
 

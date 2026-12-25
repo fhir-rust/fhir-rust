@@ -61,7 +61,7 @@ Integration tests are folded: one `tests/main.rs` per crate, modules at `tests/m
 wired with `#[path]`. Run one with `cargo test --test main -- <module>::`. In `fhir-axum`,
 stateless suites (`config`, `terminology_identity`) and `requests` live in `tests/main.rs`;
 the eleven `OnceLock`-initializing suites (`mount.rs` and the ten `app::boot` binaries,
-including `pg_backend`) remain separate because `STORES`, `VERIFIER`, and `TERMINOLOGY`
+including `live_backend`) remain separate because `STORES`, `VERIFIER`, and `TERMINOLOGY`
 are process-lifetime `OnceLock`s.
 A new test file needs a `mod` line, and in a port's gen crate an entry in `GEN_TESTS` in `scripts/check-shared-core.sh`.
 

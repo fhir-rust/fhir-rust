@@ -15,6 +15,10 @@ on:
       - 'fhir-axum/**'
       - 'fhir-sqlite/**'
       - 'fhir-postgresql/**'
+      - 'fhir-mysql/**'
+      - 'fhir-mariadb/**'
+      - 'fhir-mssql/**'
+      - 'fhir-oracle/**'
       - 'fhir-store/**'
       # The release models /metadata is checked against (F-126).
       - 'fhir/**'
@@ -26,6 +30,10 @@ on:
       - 'fhir-axum/**'
       - 'fhir-sqlite/**'
       - 'fhir-postgresql/**'
+      - 'fhir-mysql/**'
+      - 'fhir-mariadb/**'
+      - 'fhir-mssql/**'
+      - 'fhir-oracle/**'
       - 'fhir-store/**'
       # The release models /metadata is checked against (F-126).
       - 'fhir/**'
@@ -125,7 +133,63 @@ jobs:
       # The test is #[ignore]d so a plain `cargo test` cannot pass it
       # vacuously; --ignored makes it run, and fail without a database. It
       # drops and recreates its schema, so the database must be disposable.
-      - run: cargo test --locked --test pg_backend -- --ignored --nocapture
+      - run: cargo test --locked --test live_backend -- --ignored --nocapture
+
+  # The same test over each of the other networked engines (SV1.10). Each port's
+  # own script starts the database, as it does locally.
+  other-backends:
+    name: HTTP over ${{ matrix.engine }} (live)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [mysql, mariadb, mssql, oracle]
+    env:
+      FHIR_AXUM_TEST_BACKEND: ${{ matrix.engine }}
+      # The services present only their own certificates. These links are
+      # plaintext by design, as in each port's own live job.
+      FHIR_MYSQL_SSL_MODE: DISABLED
+      FHIR_MARIADB_SSL_MODE: DISABLED
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space (unused preinstalled runner bloat)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fhir-axum
+          key: ${{ matrix.engine }}-backend
+      # As in fhir-oracle-ci.yml, where the version and its SHA-256 are explained.
+      - name: Oracle Instant Client
+        if: matrix.engine == 'oracle'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libaio1t64 || sudo apt-get install -y -qq libaio1
+          sudo ln -sf /usr/lib/x86_64-linux-gnu/libaio.so.1t64 \
+            /usr/lib/x86_64-linux-gnu/libaio.so.1 2>/dev/null || true
+          curl -sSfLo ic.zip \
+            https://download.oracle.com/otn_software/linux/instantclient/2326400/instantclient-basiclite-linux.x64-23.26.4.0.0.zip
+          echo "d049e593bba0041feb15c14ea894e2f1a437377462b99d9bdb6b7ab30b2dd660  ic.zip" \
+            | sha256sum -c -
+          sudo mkdir -p /opt/oracle
+          sudo unzip -q ic.zip -d /opt/oracle
+          echo "LD_LIBRARY_PATH=$(echo /opt/oracle/instantclient_*)" >> "$GITHUB_ENV"
+      # The script prefers podman, which has no default registry on this runner.
+      - name: Run the live test
+        run: |
+          set -euo pipefail
+          sudo rm -f "$(command -v podman || echo /nonexistent)"
+          (cd "../fhir-$FHIR_AXUM_TEST_BACKEND" && bash scripts/db.sh up) | tee db.log
+          eval "$(grep '^export ' db.log)"
+          cargo test --locked --test live_backend -- --ignored --nocapture
 
   msrv:
     name: Minimum supported Rust version

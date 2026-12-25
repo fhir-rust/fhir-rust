@@ -614,7 +614,7 @@ async fn connecting_fails_for_a_malformed_dsn_or_an_absent_server() {
     let err = MySqlStore::connect_with("mysql://root@127.0.0.1:1", map, SslMode::Disabled)
         .await
         .expect_err("nobody listening");
-    assert!(matches!(err, StoreError::Db(_)), "{err:?}");
+    assert!(matches!(err, StoreError::Pool(_)), "{err:?}");
 }
 
 /// O10.7: each mode turns on exactly the checks it names, and a private CA

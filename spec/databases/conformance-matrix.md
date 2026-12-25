@@ -123,7 +123,7 @@ column is `ColTy::Bool`.
 | `conditional_create` | • | • | • | • | • | • |
 | `conditional_delete` | • | • | • | • | • | • |
 | `status` (live, deleted or unknown) | • | • | • | • | • | • |
-| `get_versioned`, `get_all`, `refs_of`, `access_log_for` | • | • | — | — | — | — |
+| `get_versioned`, `get_all`, `refs_of`, `access_log_for` | • | • | • | • | • | • |
 | `log_access` | • | • | • | • | • | • |
 | `verify_audit` | • | • | • | • | • | • |
 | `purge` (erasure) | • | • | • | • | • | • |
@@ -260,7 +260,7 @@ chain. It allows some refusals, so `T11.6` remains partial.
 | `U10` annex record | n/a | n/a | n/a | n/a | • | • | `M14.32`/`M14.33`; `M14.26`/`M14.27` |
 | `U12`/`U12a` bounded beats adjuncts | • | • | • | • | • | • | closed by **F-47** (six steps, 2026-08-09/10). `path` was the one offender: the four `TEXT` ports satisfy `U12` natively (`TEXT` indexes there, and `path` never had adjuncts); mssql and oracle now bind `NVARCHAR(path_bound)`/`VARCHAR2(path_bound CHAR)` — fresh installs via `create_table`, existing ones via live-verified upgrade conversions (`M14.37`; `M14.38`, add-copy-drop-rename, resumable). `path_bound` is `U12a`'s declared capacity limit, recorded per release in the asset (192/192/384 for R3/R4/R5), enforced loudly at shred time, tested in all six (`gen/tests/path_bound.rs`). `v_kind` proved bounded everywhere already (the finding's table was stale). oracle's `"path"` is nullable by design — NULL is the empty attach path (`M14.39`, **F-85**) |
 | `P6.6` fold in Rust | ~ | ~ | ~ | ~ | ~ | ~ | `fold.rs` identical across ports Since 2026-12-23 the fold unifies final sigma ([F-189](audit.md#f-189)) |
-| `P6.7` bounded search cost, `_include` cap | ! | ! | — | — | — | — | the libraries have no `_include`; it is `fhir-axum`'s, over its two backends. Materialization batches through `get_all`; past 1,000 included resources the request is **refused**, not truncated (`INCLUDE_CAP`, exercised in `tests/in_process.rs`). The library's own `search` has no maximum `count` (`P6.3c`) `fhir-axum` has read pages through `get_all` since 2026-12-23 ([F-192](audit.md#f-192)) |
+| `P6.7` bounded search cost, `_include` cap | ! | ! | ! | ! | ! | ! | the libraries have no `_include`; it is `fhir-axum`'s, over all six backends since 2026-12-25. Materialization batches through `get_all`; past 1,000 included resources the request is **refused**, not truncated (`INCLUDE_CAP`, exercised in `tests/in_process.rs`). The library's own `search` has no maximum `count` (`P6.3c`) `fhir-axum` has read pages through `get_all` since 2026-12-23 ([F-192](audit.md#f-192)) |
 | `P6.8` parameter binding | • | • | • | • | — | — | fuzz seed corpus committed in all six |
 | `L15a` multilingual name search | • | • | • | • | • | • | `l15a_multilingual_search_and_reconstruction` passed in all six [live jobs](#hosted-ci). SQLite also failed the folded `:exact` mutation ([F-103](audit.md#f-103)). |
 | `O10.2` structured `tracing` logs, no PHI | ~ | ~ | ~ | ~ | ~ | ~ | All six pass PHI log redaction (`redaction.rs`, `T11.7`; SQL Server coverage stops at `DEBUG`) and emit `tracing` diagnostics on chain/MAC checks; per-request correlation spans and JSON formatting live at the service layer (`fhir-axum`, `Audit.request_id`) |
@@ -337,8 +337,8 @@ mariadb turned eleven `?` cells into `•` and found five defects doing it
 - **`fhir-mysql`, `fhir-mariadb` → Reference.** All four suites are ported and
   green; doing so found **F-20**, **F-21**, **F-23**, **F-24**, and — writing
   the upgrade path — **F-28**. `upgrade` and `backfill_norm` now exist and are
-  verified live, closing **F-15** here. Conditional create and delete and `transact_audited` came on 2026-12-25;
-  `get_all` and `refs_of`, for `_include`, are still missing (per-algorithm
+  verified live, closing **F-15** here. Conditional create and delete, `transact_audited`,
+  `get_all` and `refs_of` came on 2026-12-25 (per-algorithm
   tamper isolation, `chain_witness`, `emit_checkpoint`, and `resign_history`
   are now live-tested in `mysql_store.rs` and `mariadb_store.rs`).
 - **`fhir-mssql` → Reference.** Reached Store this pass (**F-65**): a real

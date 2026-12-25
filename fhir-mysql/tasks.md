@@ -650,8 +650,8 @@ following surface, all of which fhir-sqlite already has:
 
 - [x] **Conditional create/delete, `transact_audited`, `history_page`, `status`** —
   *done 2026-12-25* (0.7.5).
-- [ ] **`get_versioned`, `get_all`, `refs_of`, `access_log_for`** — what an HTTP
-  layer still needs.
+- [x] **`get_versioned`, `get_all`, `refs_of`, `access_log_for`, `installed_map`** —
+  *done 2026-12-25* (0.7.6). `fhir-axum` 0.6.0 mounts this port.
 - [ ] **Decimal sort columns**, as for SQLite; `CAST(… AS DECIMAL(65,30))` is
   correct but unindexed.
 

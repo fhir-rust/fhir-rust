@@ -7,9 +7,10 @@ Part of **`fhir-oracle`**, which stores FHIR® R3, R4 and R5 resources in Oracle
 > **What works,** tested against a real server: `connect`, `init`, `put`, `get`,
 > `delete`, `history`, `vread`, `search`, `verify_audit`, `purge`, `log_access`, `upgrade` and `backfill_norm`.
 > A read is one snapshot (`R4.5`, `M14.19`). It needs Oracle Instant Client.
+> Conditional create and delete, `transact_audited` and `history_page` exist since
+> 0.7.5; `get_all`, `refs_of` (for `_include`) and `access_log_for` since 0.7.6.
 >
-> **What is missing:** `refs_of`, for `_include`. Conditional create and delete,
-> `transact_audited` and `history_page` exist since 0.7.5. Encryption of the connection is undecided (`M14.22`).
+> **What is missing:** a decision on encrypting the connection (`M14.22`).
 
 ## What is here
 

@@ -9,9 +9,8 @@ Part of **`fhir-mssql`**, which stores FHIR® R3, R4 and R5 resources in SQL Ser
 > A read is one snapshot (`R4.5`), so it needs `ALLOW_SNAPSHOT_ISOLATION` and
 > therefore a database of its own, not `master`. The server's certificate is
 > checked by default (`O10.7`).
->
-> **What is missing:** `refs_of`, for `_include`. Conditional create and delete,
-> `transact_audited` and `history_page` exist since 0.7.5.
+> Conditional create and delete, `transact_audited` and `history_page` exist since
+> 0.7.5; `get_all`, `refs_of` (for `_include`) and `access_log_for` since 0.7.6.
 
 ## What is here
 

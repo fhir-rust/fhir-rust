@@ -2,7 +2,7 @@
 
 [package]
 name = "fhir-axum"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 description = "FHIR® RESTful API server: Axum, Axa, Tokio and Hyper over the fhir-* relational stores. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
@@ -52,10 +52,18 @@ serde_urlencoded = "0.7"
 # The FHIR database crates. Path dependencies to the sibling repos: these are
 # libraries by design (each of those projects dropped its own server and CLI),
 # and this project is the HTTP surface they never had.
-fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.0" }
-fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.0" }
-fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.7.0" }
-fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.7.0" }
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.6" }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.6" }
+fhir-postgresql-store = { path = "../fhir-postgresql/crates/fhir-postgresql-store", version = "0.7.6" }
+fhir-postgresql-map = { path = "../fhir-postgresql/crates/fhir-postgresql-map", version = "0.7.6" }
+fhir-mysql-store = { path = "../fhir-mysql/crates/fhir-mysql-store", version = "0.7.6" }
+fhir-mysql-map = { path = "../fhir-mysql/crates/fhir-mysql-map", version = "0.7.6" }
+fhir-mariadb-store = { path = "../fhir-mariadb/crates/fhir-mariadb-store", version = "0.7.6" }
+fhir-mariadb-map = { path = "../fhir-mariadb/crates/fhir-mariadb-map", version = "0.7.6" }
+fhir-mssql-store = { path = "../fhir-mssql/crates/fhir-mssql-store", version = "0.7.6" }
+fhir-mssql-map = { path = "../fhir-mssql/crates/fhir-mssql-map", version = "0.7.6" }
+fhir-oracle-store = { path = "../fhir-oracle/crates/fhir-oracle-store", version = "0.7.6" }
+fhir-oracle-map = { path = "../fhir-oracle/crates/fhir-oracle-map", version = "0.7.6" }
 tokio-postgres = "0.7"
 tokio = { version = "1.54", default-features = false, features = [
   "fs",
@@ -101,8 +109,8 @@ hex = "0.4"
 # `fhir` depends on this crate (feature `server`), and cargo strips a
 # versionless dev-dependency at publish, which breaks the cycle.
 fhir = { path = "../fhir", default-features = false, features = ["r3", "r4", "r5"] }
-fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.0" }
-fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.0" }
+fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0.7.6" }
+fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.6" }
 # Drives the router in the request tests.
 axum-test = "21"
 serial_test = { version = "4.0.1" }

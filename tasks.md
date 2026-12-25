@@ -2078,8 +2078,8 @@ out of scope, restated here so nobody re-proposes them without reading why).
 - **Bring `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle` to
   audited-write parity with `fhir-postgresql`/`fhir-sqlite`.** *Done 2026-12-25* for
   writes (0.7.4, 0.7.5): version-guarded and conditional writes, `transact_audited`,
-  `history_page` and `status` exist on all six. Left before `fhir-axum` can mount the
-  other four: `get_versioned`, `get_all`, `refs_of` and `access_log_for`.
+  `history_page` and `status` exist on all six, and since 0.7.6 so do `get_versioned`,
+  `get_all`, `refs_of` and `access_log_for`. `fhir-axum` 0.6.0 mounts all six.
 - **Transaction Bundles.** `SV2.18` refuses these with `501` too, but for a
   named, harder reason: atomicity needs the store's `put`/`delete` to run
   inside one caller-held transaction, and `transact_audited` is `•` on all six since 2026-12-25, so what is left is in

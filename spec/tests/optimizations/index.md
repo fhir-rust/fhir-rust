@@ -53,9 +53,8 @@ By default (`CI_KEEP_CACHE` unset), `bin/ci-local` strips `kache/shims` from `PA
 
 [`bin/ci-changes`](../../../bin/ci-changes) classifies changed paths (`--stdin`, `--base REF`, or dirty worktree + untracked files) into `rust`, `crates`, `docs`, `site`, `scripts`, and `ci` from the actual `Cargo.toml` path-dependency graph:
 
-- `fhir-mysql/`, `fhir-mariadb/`, `fhir-mssql/`, `fhir-oracle/`, `fhir-axum/` -> only that single workspace.
-- `fhir-sqlite/` -> `fhir-axum fhir-sqlite` (`fhir-axum` path-depends on `fhir-sqlite-{map,store}`).
-- `fhir-postgresql/` -> `fhir-axum fhir-postgresql` (`fhir-axum` path-depends on `fhir-postgresql-{map,store}`).
+- `fhir-axum/` -> only that single workspace.
+- `fhir-<engine>/` -> `fhir-axum` and that port (`fhir-axum` path-depends on every port's `-map` and `-store`).
 - `fhir/` -> `fhir fhir-axum` (`fhir-axum` dev-depends on `../fhir`).
 - `fhir-store/` -> `fhir-store` plus all 6 database ports and `fhir-axum`.
 - `doc/fhir-feature-support.md` -> `docs=true`, `rust=true`, `crates='fhir-axum'` (read by `CapabilityStatement` tests).
