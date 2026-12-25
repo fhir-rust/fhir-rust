@@ -182,6 +182,26 @@ fn a_database_that_does_not_answer_stops_the_start_without_showing_the_password(
     ] {
         let asset = format!("assets/fhir-{engine}-relmap-r5.json.gz");
         std::fs::write(dir.join(asset), &map).expect("asset");
+        if engine == "oracle" {
+            // Each version is a user of its own (SV1.10a). With no password at
+            // all there is nothing to serve; one without is passed over.
+            let out = start(&dir)
+                .env("FHIR_AXUM_BACKEND", engine)
+                .env(dsn_name, &dsn)
+                .output()
+                .expect("start");
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success());
+            assert!(
+                said.contains("needs FHIR_AXUM_ORACLE_R3_PASSWORD"),
+                "{said}"
+            );
+            let mut older = RelMap::from_gz_bytes(&map).expect("decode");
+            older.schema = "r4".into();
+            older.fhir_version = "4.0.1".into();
+            let older = older.to_gz_bytes().expect("encode");
+            std::fs::write(dir.join("assets/fhir-oracle-relmap-r4.json.gz"), older).expect("asset");
+        }
         let out = start(&dir)
             .args(["--port", &free_port().to_string()])
             .env("FHIR_AXUM_BACKEND", engine)

@@ -888,6 +888,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `SV2.15`: an export that cannot be finished says so and leaves no
+    /// partial file; a cancelled one stops and writes nothing.
+    #[tokio::test]
+    async fn an_export_that_cannot_be_written_or_read_fails_and_leaves_no_files() {
+        use super::*;
+        use fhir_sqlite_store::sqlite::SqliteStore;
+
+        let _turn = SWEEP_TESTS.lock().await;
+        let root = std::env::temp_dir().join(format!("fhir-axum-unfit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch");
+        let mut map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|t, _| t == "Patient");
+        let sqlite = SqliteStore::open(root.join("fhir.sqlite"), Arc::new(map));
+        let sqlite = sqlite.await.expect("open");
+        sqlite.init("sum").await.expect("init");
+        let patient = serde_json::json!({"resourceType": "Patient", "id": "p",
+                                         "name": [{"family": "Zzmarkzz"}]});
+        let audit = fhir_sqlite_store::Audit::cli();
+        sqlite.put(&patient, &audit).await.expect("put");
+        let store = crate::store::AnyStore::Sqlite(Arc::new(sqlite));
+
+        let export = |dir: PathBuf, cancelled: bool| {
+            let store = store.clone();
+            async move {
+                let id = uuid::Uuid::new_v4().to_string();
+                let cancelled = Arc::new(AtomicBool::new(cancelled));
+                let job = Job {
+                    version: "r5".into(),
+                    request_url: "/r5/$export".into(),
+                    transaction_time: "2024-01-01T00:00:00Z".into(),
+                    status: JobStatus::Running { done: 0, total: 1 },
+                    outputs: vec![],
+                    dir: dir.clone(),
+                    created: Instant::now(),
+                    cancelled: cancelled.clone(),
+                };
+                lock_jobs().insert(id.clone(), job);
+                run_export(&store, &id, &["Patient".into()], &dir, &cancelled).await;
+                lock_jobs().remove(&id).expect("the job is still listed")
+            }
+        };
+
+        let dir = root.join("whole");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let job = export(dir.clone(), false).await;
+        assert!(matches!(job.status, JobStatus::Complete));
+        assert_eq!(job.outputs.len(), 1);
+        assert!(dir.join("Patient.ndjson").exists());
+
+        let dir = root.join("cancelled");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let job = export(dir.clone(), true).await;
+        assert!(matches!(job.status, JobStatus::Running { .. }));
+        assert!(!dir.join("Patient.ndjson").exists());
+
+        // Its directory is gone, so the file cannot be made.
+        let job = export(root.join("absent"), false).await;
+        assert!(matches!(job.status, JobStatus::Failed(_)));
+
+        // A row that cannot be read back.
+        rusqlite::Connection::open(root.join("fhir-r5.sqlite"))
+            .and_then(|c| c.execute("UPDATE patient_name SET ords = 'x'", []))
+            .expect("damage");
+        let dir = root.join("unreadable");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let job = export(dir.clone(), false).await;
+        assert!(matches!(job.status, JobStatus::Failed(_)));
+        assert!(job.outputs.is_empty() && !dir.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn sweep_expired_fail_and_running_status_paths_work() {
         use super::*;

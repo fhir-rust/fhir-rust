@@ -82,6 +82,11 @@ async fn a_map_that_does_not_fit_stops_the_start() {
     std::env::set_var("FHIR_SQLITE_CHAIN_KEY", "11".repeat(32));
     std::env::set_var("FHIR_SQLITE_CHAIN_KEY_ID", "mounted");
 
+    // An install from before maps were recorded cannot be compared; it mounts.
+    let forgotten = schema
+        .execute("DELETE FROM fhir_sqlite_meta WHERE key = 'map_asset'", [])
+        .expect("forget");
+    assert_eq!(forgotten, 1);
     assert_eq!(mount(&db, &matching).await.expect("mounts"), ["r5"]);
 
     // The key in the environment signs what the server writes.

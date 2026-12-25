@@ -39,21 +39,19 @@ fn committed_assets_match_this_generator() {
 }
 
 /// The command an operator runs says the same: every asset is current.
+/// Given no directory, it finds the definitions of this checkout.
 #[test]
 fn the_asset_check_passes_on_the_committed_assets() {
-    if assets::definitions_root().is_none() {
-        eprintln!(
-            "SKIPPING the_asset_check_passes_on_the_committed_assets: no FHIR \
-             definitions. Set {} to run it.",
-            assets::ENV_SPEC_DIR
-        );
-        return;
-    }
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_regen-assets"))
         .arg("--check")
+        .env_remove(assets::ENV_SPEC_DIR)
         .output()
         .expect("run regen-assets");
     let text = String::from_utf8([out.stdout, out.stderr].concat()).expect("utf-8");
+    if out.status.code() == Some(2) {
+        eprintln!("SKIPPING the_asset_check_passes_on_the_committed_assets: {text}");
+        return;
+    }
     assert!(out.status.success(), "{text}");
     assert!(
         !text.contains("DRIFTED") && !text.contains("wrote"),
