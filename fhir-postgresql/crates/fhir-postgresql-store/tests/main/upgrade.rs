@@ -478,6 +478,68 @@ async fn reshred_carries_data_back_out_of_a_child_table() {
     store.drop_schema().await.expect("drop");
 }
 
+/// Something in the database puts a value back into the column being emptied.
+/// The column is then not dropped, and once the cause is gone a rerun finishes.
+#[tokio::test]
+async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
+    let Some(_db) = common::test_db() else {
+        return;
+    };
+    let Some(defs) = spec_defs() else {
+        eprintln!("skipping: no spec dir");
+        return;
+    };
+    let full = fhir_postgresql_gen::generate(&defs, "reshredleft").expect("generate");
+    let moved = with_multiple_birth_moved(&full);
+    let config = || fhir_postgresql_store::pg_config(None).expect("cfg");
+    let store = Store::connect(config(), Arc::new(full))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    let twin = json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true});
+    let single = json!({"resourceType": "Patient", "id": "none", "active": true});
+    for doc in [&twin, &single] {
+        store.put(doc).await.expect("seed");
+    }
+    let (raw, connection) = config().connect(tokio_postgres::NoTls).await.expect("raw");
+    tokio::spawn(connection);
+    raw.batch_execute(
+        "ALTER TABLE reshredleft.patient ALTER COLUMN multiple_birth_boolean SET DEFAULT true",
+    )
+    .await
+    .expect("default");
+    drop(store);
+
+    let store = Store::connect(config(), Arc::new(moved))
+        .await
+        .expect("connect moved");
+    let opts = fhir_postgresql_store::UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let err = store.upgrade_with("moved-sum", opts).await;
+    let err = err.expect_err("the column is not empty").to_string();
+    assert!(
+        err.contains("left data behind in patient.multiple_birth_boolean"),
+        "{err}"
+    );
+
+    // Its column still being there is what lets this statement succeed.
+    raw.batch_execute(
+        "ALTER TABLE reshredleft.patient ALTER COLUMN multiple_birth_boolean DROP DEFAULT",
+    )
+    .await
+    .expect("the column was kept");
+    store.upgrade_with("moved-sum", opts).await.expect("rerun");
+    for doc in [&twin, &single] {
+        let id = doc["id"].as_str().expect("id");
+        let got = store.get("Patient", id).await.expect("get").expect("kept");
+        assert_eq!(&got.resource, doc);
+    }
+    store.drop_schema().await.expect("drop");
+}
+
 /// Rerunning a completed re-shred carries nothing: the sources are empty and
 /// the map already matches, so `reshredded` is zero and the upgrade is the
 /// no-op every other upgrade path promises to be.

@@ -825,6 +825,59 @@ async fn reshred_carries_data_back_out_of_a_child_table() {
     store.drop_schema().await.expect("drop");
 }
 
+/// Something in the database puts a value back into the column being emptied.
+/// The column is then not dropped, and once the cause is gone a rerun finishes.
+#[tokio::test]
+async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
+    let Some(full) = sampled(&["Patient"]) else {
+        eprintln!("skipping: no map");
+        return;
+    };
+    let moved = with_multiple_birth_moved(&full);
+    let Some(store) = connect(full).await else {
+        eprintln!("skipping: no oracle credentials");
+        return;
+    };
+    store.drop_schema().await.expect("drop");
+    store.init("full-sum").await.expect("init");
+    let twin = json!({"resourceType": "Patient", "id": "mb", "multipleBirthBoolean": true});
+    let single = json!({"resourceType": "Patient", "id": "none", "active": true});
+    for doc in [&twin, &single] {
+        let audit = fhir_oracle_store::Audit::default();
+        store.put(doc, &audit).await.expect("seed");
+    }
+    store
+        .exec_raw("ALTER TABLE \"R5\".\"patient\" MODIFY (\"multiple_birth_boolean\" DEFAULT 1)")
+        .await
+        .expect("default");
+    drop(store);
+
+    let store = connect(moved).await.expect("credentials vanished mid-test");
+    let opts = fhir_oracle_store::UpgradeOpts {
+        allow_destructive: true,
+        reshred_moved: true,
+    };
+    let err = store.upgrade_with("moved-sum", opts).await;
+    let err = err.expect_err("the column is not empty").to_string();
+    assert!(
+        err.contains("left data behind in patient.multiple_birth_boolean"),
+        "{err}"
+    );
+
+    // Its column still being there is what lets this statement succeed.
+    store
+        .exec_raw("ALTER TABLE \"R5\".\"patient\" MODIFY (\"multiple_birth_boolean\" DEFAULT NULL)")
+        .await
+        .expect("the column was kept");
+    store.upgrade_with("moved-sum", opts).await.expect("rerun");
+    for doc in [&twin, &single] {
+        let id = doc["id"].as_str().expect("id");
+        let got = store.get("Patient", id).await.expect("get").expect("kept");
+        assert_eq!(&got, doc);
+    }
+    store.drop_schema().await.expect("drop");
+}
+
 /// Rerunning a completed re-shred carries nothing: the sources are empty and
 /// the map already matches.
 #[tokio::test]
