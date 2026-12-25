@@ -17,7 +17,7 @@ pass's own section](#the-2026-08-06-pass) below).
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
 Still open: **F-212**, **F-221**, **F-223**.
-**Second audit:** 2026-12-25 (**F-228** to **F-232**; see
+**Second audit:** 2026-12-25 (**F-228** to **F-233**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
@@ -253,6 +253,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-233](#f-233) | Medium | A store opened on a busy machine can fail every request until it is opened again (Oracle) | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
 | [F-231](#f-231) | Low | A history page can hold a version from just before the requested instant (PostgreSQL) | **fixed** 2026-12-25 |
 | [F-230](#f-230) | Medium | A conditional create can search one type and create another (all six ports) | **fixed** 2026-12-25 |
@@ -8457,8 +8458,8 @@ The work also found that no port tested the check an upgrade makes before it dro
 old columns: that each resource reads back the same (`O10.4c`). The check worked.
 Each port now has a test that fails without it.
 
-Figures of 2026-12-24 are in [`BENCHMARKS.md`](../../BENCHMARKS.md): `fhir` and
-`fhir-store` reach 99%, the other seven 97 to 98%. Most of what they leave out is of
+Figures are in [`BENCHMARKS.md`](../../BENCHMARKS.md): `fhir` and
+`fhir-store` reached 99% on 2026-12-24, the other seven 97 to 98%. Most of what they leave out is of
 three kinds, for which a test would prove nothing:
 
 - refusals of what cannot happen, such as a count past the range of its type, or a
@@ -8467,7 +8468,14 @@ three kinds, for which a test would prove nothing:
 - the text of log messages, which the tool counts apart from the message. Tests that
   read the server's log cover some that it reports as missed.
 
-Still open: whether 99% stays the target for those seven.
+**Confirmed 2026-12-25: 99% stays the target for those seven.** They now have 97.88 to
+98.67% by the tool's summary, and 98.33 to 99.15% counting a line once any test has run
+it. New tests cover, among others, the refusal to drop a moved column that is not empty
+(`O10.4c`), which no server port tested; two sessions creating one id (Oracle); and
+exports that cannot be written. They found one fault in passing, **F-233**. What is left
+is nearly all of the three kinds above.
+
+Still open: which of the two figures the target applies to.
 
 ## F-213
 
@@ -8832,6 +8840,25 @@ included, against `SV2.17`. The other five ports round up.
   variable that nothing sets.
 - `ci-changes` did not select `fhir-axum` for a change in the four ports it now
   mounts, and selected everything for an audit report.
+
+## F-233
+
+**A store opened on a busy machine can fail every request until it is opened again.**
+Severity: Medium. Applies to: `fhir-oracle`. **Closed**, found 2026-12-25.
+
+At a load of 180 to 340, 7 of 120 session pools opened one after the other held no
+session. Each took 3 seconds to open and was reported as a success. The server saw no
+attempt to connect. Every request to such a pool failed at once with `ORA-24416`, and
+still did when asked again over the next 2 seconds. `connect` returned it as a working
+store. An earlier test run had failed with the same error once. Why Oracle's client
+gives up is not known, and starving one process of processor time did not cause it.
+
+**Fixed 2026-12-25** in 0.7.7 (`M14.19b`): a pool must give out a session before it is
+used, and one that cannot is replaced for at most 20 seconds. Then `connect` fails.
+A pool that failed is not freed, because Oracle's client may still use its memory: in
+a first version that freed it, one test panicked while unpacking a constant file, and
+never again. That this was the cause is likely and not proved. Test:
+`a_pool_that_opened_dead_is_built_again`, with stand-ins for the pools.
 
 ## Withheld 2026-12-22
 

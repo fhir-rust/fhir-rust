@@ -8458,8 +8458,8 @@ The work also found that no port tested the check an upgrade makes before it dro
 old columns: that each resource reads back the same (`O10.4c`). The check worked.
 Each port now has a test that fails without it.
 
-Figures of 2026-12-24 are in [`BENCHMARKS.md`](../../BENCHMARKS.md): `fhir` and
-`fhir-store` reach 99%, the other seven 97 to 98%. Most of what they leave out is of
+Figures are in [`BENCHMARKS.md`](../../BENCHMARKS.md): `fhir` and
+`fhir-store` reached 99% on 2026-12-24, the other seven 97 to 98%. Most of what they leave out is of
 three kinds, for which a test would prove nothing:
 
 - refusals of what cannot happen, such as a count past the range of its type, or a
@@ -8468,7 +8468,14 @@ three kinds, for which a test would prove nothing:
 - the text of log messages, which the tool counts apart from the message. Tests that
   read the server's log cover some that it reports as missed.
 
-Still open: whether 99% stays the target for those seven.
+**Confirmed 2026-12-25: 99% stays the target for those seven.** They now have 97.88 to
+98.67% by the tool's summary, and 98.33 to 99.15% counting a line once any test has run
+it. New tests cover, among others, the refusal to drop a moved column that is not empty
+(`O10.4c`), which no server port tested; two sessions creating one id (Oracle); and
+exports that cannot be written. They found one fault in passing, **F-233**. What is left
+is nearly all of the three kinds above.
+
+Still open: which of the two figures the target applies to.
 
 ## F-213
 

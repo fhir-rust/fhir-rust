@@ -8,6 +8,17 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — a fix for Oracle, and more tests
+
+**If you use Oracle, please update** `fhir-oracle` to 0.7.7. On a very busy machine a
+program could start with a connection to the database that never worked, and every
+request failed until it was restarted. No stored data was affected.
+
+The other five database ports move to 0.7.7 and `fhir-axum` to 0.6.1, mostly with more
+tests. No database upgrade is needed.
+
+---
+
 ## 2026-12-25 — the server runs on all six databases
 
 `fhir-axum` 0.6.0, the web server for FHIR® data, can now use MySQL, MariaDB, SQL Server
