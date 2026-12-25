@@ -32,8 +32,7 @@ of the three is a real store rather than a stub:
   the hash-chain functions — rather than duplicating them, and re-exports
   that crate so `fhir_mssql_store::Audit` resolves without an extra
   dependency. **Not implemented:** `conditional_create_audited`,
-  `put_audited` (optimistic concurrency), `transact_audited`, `upgrade`,
-  `backfill_norm`.
+  `transact_audited`.
 
 There is no `fhir-mssql-server` and no `fhir-mssql` CLI binary in this
 workspace, and there never has been one described accurately — the earlier

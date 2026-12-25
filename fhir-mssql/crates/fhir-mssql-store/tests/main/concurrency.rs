@@ -16,11 +16,8 @@
 //!   `WITH (UPDLOCK, ROWLOCK)` on the base row before reading the chain tip,
 //!   which is the serialisation this test is checking for.
 //!
-//! Not tested here, because this port does not implement them: conditional
-//! create/delete, and version-guarded (`If-Match`) updates. There is no
-//! `put_audited` and no `expected_version` anywhere in the crate. Their
-//! absence belongs in the conformance matrix, not in a test asserting a
-//! missing feature.
+//! Version-guarded writes race in `guarded_writes.rs`. Conditional create and
+//! delete are not tested, because this port does not implement them.
 //!
 //! Needs `FHIR_MSSQL_TEST_DSN`; `scripts/db.sh up` prints it. Run with
 //! `--test-threads=1` alongside the rest of this port's live suite (see

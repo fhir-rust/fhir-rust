@@ -57,9 +57,8 @@ store, search, history, and the audit chain all work, and a live MariaDB 11.4
 gate runs them in CI — 102 tests, green (measured 2026-08-03; see the
 [conformance matrix](../../../spec/databases/conformance-matrix.md)).
 
-Two things this port does **not** have: optimistic concurrency (no
-`put_audited`, no `expected_version` anywhere in the crate) and
-`transact_audited` or conditional create/delete. `upgrade` and `backfill_norm`
+This port does **not** have `transact_audited` or conditional create and
+delete. `upgrade` and `backfill_norm`
 do exist, closing this port's share of **F-15**.
 
 `doc/benchmarks.md` states plainly what is and is not measured for this

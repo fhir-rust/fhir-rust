@@ -25,6 +25,18 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.4 — 2026-12-25
+
+- **Added:** `put_audited` and `delete_expected_audited` write or delete only at
+  the version the caller expects, and otherwise answer `StoreError::Conflict` and
+  change nothing (`H5.4a`, `H5.4c`). So two people editing one resource cannot
+  overwrite each other unnoticed. `delete_audited` reports whether there was
+  anything to delete.
+- **Fixed:** a version's time is taken after the wait for another writer, and is
+  never earlier than the previous version's. A client polling history with `_since`
+  could miss a version (`H5.4f`, **F-226**).
+- No `upgrade` is needed.
+
 ## 0.7.3 — 2026-12-25
 
 - **Fixed:** a dateTime whose offset puts it before the year 1, and a date from 5 to 14

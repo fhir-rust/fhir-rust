@@ -24,12 +24,10 @@ this workspace.
 | Diagnostics do not leak stored content | `StoreError::Unsupported` (client-safe, names only what the caller sent) is a separate variant from `StoreError::Other`/`Db` (operator diagnostics); `redaction.rs` asserts a rejected write never echoes the value | A7.11, T11.7 |
 | Nothing is silently dropped on write | the shredder rejects elements the map does not define, naming the path, rather than dropping them | R4.7 |
 
-Two rows a reader of the PostgreSQL original would expect and will not find
-here: **there is no optimistic concurrency** (`If-Match`/`ETag` comparison
-against an `expected_version`) and **no conditional create/delete**
-anywhere in this crate. `put`/`delete` always replace or remove the current
-version; a caller wanting compare-and-swap semantics has to build it on top
-today.
+A row a reader of the PostgreSQL original would expect and will not find here:
+there is **no conditional create/delete** in this crate. `put` and `delete`
+always replace or remove the current version; `put_audited` and
+`delete_expected_audited` do so only at the version the caller expects.
 
 ### `R4.5`, in more detail: the fix took two tries
 

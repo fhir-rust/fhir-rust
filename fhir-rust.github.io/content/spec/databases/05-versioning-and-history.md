@@ -53,6 +53,11 @@
   2026-12-10 (audit **F-170**); amended 2026-12-16 per `C0.22` and owner
   decision, driven by `fhir-postgresql` (Reference) and standard FHIR®
   `PUT`-after-`DELETE` semantics.*
+- **H5.4f** `last_updated` MUST be read from the clock after the writer holds the
+  lock of `H5.4`, and MUST NOT be earlier than that of the id's previous version:
+  a clock that reads earlier is overruled by it. Otherwise a writer that waited
+  commits a later version with an earlier time, and a client that polls with
+  `_since` never receives it. *Added 2026-12-25 (audit **F-226**).*
 - **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
   guarded delete (`delete_expected_audited`) on the same terms (`H5.4a`,
   `H5.4e`): the expected version is checked inside the deleting transaction, a

@@ -6,6 +6,8 @@ mod common;
 
 #[path = "main/awkward_values.rs"]
 mod awkward_values;
+#[path = "main/guarded_writes.rs"]
+mod guarded_writes;
 #[path = "main/integrity.rs"]
 mod integrity;
 #[path = "main/live.rs"]

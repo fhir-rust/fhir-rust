@@ -8,8 +8,7 @@ Part of **`fhir-oracle`**, which stores FHIR® R3, R4 and R5 resources in Oracle
 > `delete`, `history`, `vread`, `search`, `verify_audit`, `purge`, `log_access`, `upgrade` and `backfill_norm`.
 > A read is one snapshot (`R4.5`, `M14.19`). It needs Oracle Instant Client.
 >
-> **What is missing:** `put_audited`, `conditional_create_audited`,
-> `transact_audited`. Encryption of the connection is undecided (`M14.22`).
+> **What is missing:** `conditional_create_audited` and `transact_audited`. Encryption of the connection is undecided (`M14.22`).
 
 ## What is here
 

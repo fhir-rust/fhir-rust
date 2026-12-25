@@ -304,9 +304,8 @@ RFC 2119 keywords.
   row (and first on the newest history row, `M14.42`), held until commit/rollback, mirroring the pattern in `put`/`delete`
   (`oracle.rs`). This is exercised by every live test in
   `tests/oracle_store.rs` in the sense that each test's single-writer
-  sequence passes, but **no test races concurrent writers** the way
-  `fhir-mssql`'s and `fhir-mysql`'s `concurrency.rs` do — the mechanism is
-  present and plausible, not contention-verified.
+  sequence passes, and `guarded_writes.rs` races writers of one id (added
+  2026-12-25).
 - **M14.21** Paging. `OFFSET … FETCH` exists from 12c, so it is available at the
   `M14.2` floor. Placeholders are `:1`, `:2`, …. Implemented in
   `oracle.rs::search_page`; cursor paging is exercised by
@@ -868,7 +867,8 @@ Part of the [fhir-oracle specification](index.md), which is part of the
   it is still the newest, and then lock the current row, in that order. History
   exists when there is no current row, so a create of a deleted id cannot commit
   during its erasure. An id with no history has nothing to lock: of two racing
-  first creates, one fails on the primary key. The re-shred locks only the
+  first creates, one fails on the primary key. A guarded one MUST then report the
+  version conflict of `H5.4a`, not the constraint (*amended 2026-12-25*). The re-shred locks only the
   current row, because it writes no version.
 
 - **M14.43** *(added 2026-12-23, audit **F-216**)* Token indexes MUST lead with

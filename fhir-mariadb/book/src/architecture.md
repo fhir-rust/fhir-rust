@@ -40,10 +40,10 @@ mounted over a store.
   multi-table reconstruction sees one snapshot (`R4.5`, closing **F-21**);
   `Ext`/`Deep` tables get a Rust-computed `BINARY(32)` surrogate primary key
   (`M14.12`); `init`/`upgrade`/`backfill_norm` for schema management; and
-  `search`/`search_full`/`search_page` for query execution. There is no
-  optimistic concurrency, no `transact_audited`, and no conditional
-  create/delete anywhere in this crate — only `put`, `get`, `delete`,
-  `history`, `vread`, `purge`, and `verify_audit`. It depends on
+  `search`/`search_full`/`search_page` for query execution. A write
+  or delete can name the version it expects (`put_audited`,
+  `delete_expected_audited`). There is no `transact_audited` and no conditional
+  create or delete. It depends on
   [`fhir-store`](../../../fhir-store/) for the engine-agnostic half: `Audit`,
   `AccessRecord`, and the hash-chain machinery in `chain.rs`, shared rather
   than duplicated across all six ports (closing **F-45**).

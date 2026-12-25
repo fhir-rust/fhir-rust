@@ -8,6 +8,15 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — the six database ports, 0.7.4
+
+All six databases can now refuse an update made from an out-of-date copy, so two
+people editing one record cannot overwrite each other unnoticed. Until now only
+PostgreSQL and SQLite could. On SQL Server and Oracle, times in a record's history no
+longer go backwards. No database upgrade is needed.
+
+---
+
 ## 2026-12-25 — the six database ports, 0.7.3
 
 `fhir-mysql` and `fhir-mariadb` now store attachments and other texts over 64 KB,

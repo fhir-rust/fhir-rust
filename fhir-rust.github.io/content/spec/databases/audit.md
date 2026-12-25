@@ -251,6 +251,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-226](#f-226) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (SQL Server, Oracle) | **fixed** 2026-12-25 |
 | [F-225](#f-225) | Low | A valid date at the edge of the calendar is refused (SQL Server, Oracle, MariaDB) | **fixed** 2026-12-25 |
 | [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
 | [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; **open** for `fhir-r2` to `fhir-r6` until their next release |
@@ -8710,6 +8711,24 @@ October 1582. The whole resource was refused with a database error.
 in the shared core of all six; `M14.45` for Oracle). Tests, failing before the fix:
 `awkward_values_come_back_as_they_were_stored`, and on Oracle
 `a_day_oracle_does_not_have_can_be_stored_and_searched_for`.
+
+## F-226
+
+**`last_updated` can go backwards on SQL Server and Oracle.** Severity: Medium.
+Applies to: `fhir-mssql`, `fhir-oracle`. **Closed**, found 2026-12-25 while adding
+version-guarded writes.
+
+The defect of [F-197](#f-197), which was fixed on the other four engines only. The
+time was taken before the writer waited for its lock, so a later version could carry
+an earlier time, and a client that polls with `_since` never received it. A clock
+set back had the same effect, on `purge` as well. The rule stood in three dialect
+annexes and not in the shared core, so nothing asked the other two for it.
+
+**Fixed 2026-12-25** in 0.7.4 of both ports: the time is taken once the lock is held
+and is never earlier than the previous version's. `H5.4f` now requires it of every
+port. Tests, live and failing before the fix:
+`times_do_not_follow_a_clock_that_was_set_back` on both engines, and
+`times_rise_with_versions_when_writers_wait` on Oracle.
 
 ## Withheld 2026-12-22
 

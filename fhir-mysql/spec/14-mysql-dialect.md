@@ -598,8 +598,7 @@ The sibling `fhir-mariadb` project began as a fork of this one. The two are
 12. **Unmet core requirements (`C0.12`):** `G2.5` atomic DDL rollback on
     mid-install failure (`M14.22`), `M3.4a` depths above 255 bytes (`M14.11`,
     **F-177**), and store methods outside this engine's Store-level surface
-    (`put_audited`, `delete_expected_audited`, `conditional_*`,
-    `transact_audited`, documented in conformance matrix; `emit_checkpoint`,
+    (`conditional_*`, `transact_audited`, documented in conformance matrix; `emit_checkpoint`,
     `chain_witness`, and `resign_history` are implemented as of 2026-12-16).
 
 ---

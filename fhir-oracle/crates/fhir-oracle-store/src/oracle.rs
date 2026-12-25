@@ -109,8 +109,22 @@ use oracle::{Connection, Row, SqlValue};
 use crate::StoreError;
 use crate::pool::{self, OraclePool};
 
-/// A history row's chain tip: `(version_id, sha256 link, sha3 link)`.
-type ChainTip = (i64, Option<Vec<u8>>, Option<Vec<u8>>);
+/// What the newest history row gives the next one:
+/// `(its version_id, sha256 link, sha3 link, the newest row's time)`.
+type ChainTip = (i64, Option<Vec<u8>>, Option<Vec<u8>>, Option<String>);
+
+/// What a writer finds once it holds the lock for a resource id.
+struct Locked {
+    /// The version the next history row gets.
+    version_id: i64,
+    /// Its time: taken here, so that a writer that waited does not stamp the
+    /// moment it started waiting, and never earlier than the previous version's.
+    last_updated: String,
+    prev_256: Option<Vec<u8>>,
+    prev_3: Option<Vec<u8>>,
+    /// The version of the current row.
+    live: Option<i64>,
+}
 
 fn db_err(e: oracle::Error) -> StoreError {
     StoreError::Db(e.to_string())
@@ -162,10 +176,11 @@ fn chain_tip(prev_row: Result<Row, oracle::Error>) -> Result<ChainTip, StoreErro
                 })?,
                 col_opt(&r, 1, "row_hash")?,
                 col_opt(&r, 2, "row_hash_sha3")?,
+                Some(fmt_ora_micros(&col(&r, 3, "last_updated")?)),
             ))
         }
         // RCA-IN-3: absent only
-        Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => Ok((1, None, None)),
+        Err(e) if e.kind() == oracle::ErrorKind::NoDataFound => Ok((1, None, None, None)),
         Err(e) => Err(db_err(e)),
     }
 }
@@ -420,7 +435,7 @@ fn refold_stale(conn: &Connection, map: &RelMap, marker: &str) -> Result<usize, 
 }
 
 /// Lock one resource id against every other writer until the transaction ends
-/// (`H5.4`, `H5.4b`, `M14.42`), and return its chain tip.
+/// (`H5.4`, `H5.4b`, `M14.42`), and return what the next version starts from.
 ///
 /// The newest history row comes first, because it exists whether or not there
 /// is a current row: a create of a deleted id cannot commit in the middle of an
@@ -436,12 +451,12 @@ fn lock_id(
     base: &str,
     hist: &str,
     id: &str,
-) -> Result<ChainTip, StoreError> {
+) -> Result<Locked, StoreError> {
     let newest = format!("SELECT MAX(\"version_id\") FROM {hist} WHERE \"id\" = :1");
     let tip = loop {
         let tip = chain_tip(conn.query_row(
             &format!(
-                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\" FROM {hist} \
+                "SELECT \"version_id\", \"row_hash\", \"row_hash_sha3\", \"last_updated\" FROM {hist} \
                  WHERE \"id\" = :1 AND \"version_id\" = ({newest}) FOR UPDATE"
             ),
             &[&id],
@@ -452,11 +467,46 @@ fn lock_id(
             break tip;
         }
     };
-    found(conn.query_row(
+    let live = found(conn.query_row(
         &format!("SELECT \"version_id\" FROM {s}.{base} WHERE \"id\" = :1 FOR UPDATE"),
         &[&id],
-    ))?;
-    Ok(tip)
+    ))?
+    .map(|r| col(&r, 0, "version_id"))
+    .transpose()?;
+    let (version_id, prev_256, prev_3, previous) = tip;
+    Ok(Locked {
+        version_id,
+        last_updated: not_before(
+            utc_micros(std::time::SystemTime::now()),
+            previous.as_deref(),
+        ),
+        prev_256,
+        prev_3,
+        live,
+    })
+}
+
+/// The version precondition of a guarded write or delete (`H5.4a`, `H5.4c`,
+/// `H5.4e`), tested with the id locked. `live` is the version of the current
+/// row; `latest` that of the newest history row, 0 when there is none. An
+/// expected 0 means "no current resource", deleted ones included.
+fn check_expected(live: Option<i64>, latest: i64, expected: Option<i64>) -> Result<(), StoreError> {
+    match expected {
+        Some(expected) if live.unwrap_or(0) != expected => Err(StoreError::Conflict {
+            expected,
+            found: live.unwrap_or(latest),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// `now`, or the previous version's time when the clock reads earlier than that.
+/// Both are the fixed-width form, so text order is time order.
+fn not_before(now: String, previous: Option<&str>) -> String {
+    match previous {
+        Some(p) if p > now.as_str() => p.to_string(),
+        _ => now,
+    }
 }
 
 /// Wrap a statement so a rerun survives "already applied" (`M14.15`'s shape).
@@ -1289,7 +1339,6 @@ struct PreparedPut<'a> {
     out: fhir_oracle_map::shred::ShredOut,
     id: String,
     canon: String,
-    ts: String,
     base: String,
     hist: String,
 }
@@ -1340,7 +1389,6 @@ fn prepare_put<'a>(
         .clone()
         .ok_or_else(|| StoreError::Other("resource has no id".into()))?;
     let canon = fhir_oracle_map::canon::canonicalize(resource);
-    let ts = utc_micros(std::time::SystemTime::now());
     let base = quote_ident(&rm.base_table().name);
     let hist = qualified(
         &map.schema,
@@ -1353,7 +1401,6 @@ fn prepare_put<'a>(
         out,
         id,
         canon,
-        ts,
         base,
         hist,
     })
@@ -1367,6 +1414,22 @@ impl OracleStore {
     pub async fn put(
         &self,
         resource: &serde_json::Value,
+        audit: &crate::Audit,
+    ) -> Result<crate::PutOutcome, StoreError> {
+        self.put_audited(resource, None, audit).await
+    }
+
+    /// Write a resource, optionally guarded by the version the caller expects
+    /// (`H5.4a`). `Some(0)` means "no current resource"; with any other version
+    /// than the current one nothing is written, and the caller gets
+    /// [`StoreError::Conflict`]. The check and the write are one transaction.
+    ///
+    /// # Errors
+    /// As [`Self::put`], and on a version conflict.
+    pub async fn put_audited(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
         let map = self.map.clone();
@@ -1389,16 +1452,23 @@ impl OracleStore {
                 &prep.out,
                 &prep.id,
                 &prep.canon,
-                &prep.ts,
+                expected_version,
                 &audit,
             );
-            match &outcome {
-                Ok(_) => conn.commit().map_err(db_err)?,
-                Err(_) => {
-                    let _ = conn.rollback();
-                }
+            let Err(e) = outcome else {
+                conn.commit().map_err(db_err)?;
+                return outcome;
+            };
+            let _ = conn.rollback();
+            // Racing first creates of an id have nothing to lock (M14.42) and
+            // meet on the primary key. To the loser that is a version conflict.
+            if expected_version.is_some() && e.to_string().contains("ORA-00001") {
+                let winner = lock_id(&conn, &s, &prep.base, &prep.hist, &prep.id);
+                let _ = conn.rollback();
+                let winner = winner?;
+                check_expected(winner.live, winner.version_id - 1, expected_version)?;
             }
-            outcome
+            Err(e)
         })
         .await
         .map_err(join_err)?
@@ -1416,16 +1486,20 @@ fn put_in_tx(
     out: &fhir_oracle_map::shred::ShredOut,
     id: &str,
     canon: &str,
-    ts: &str,
+    expected: Option<i64>,
     audit: &crate::Audit,
 ) -> Result<crate::PutOutcome, StoreError> {
-    let (version_id, prev_256, prev_3) = lock_id(conn, s, base, hist, id)?;
+    let Locked {
+        version_id,
+        last_updated,
+        prev_256,
+        prev_3,
+        live,
+    } = lock_id(conn, s, base, hist, id)?;
+    let ts = last_updated.as_str();
+    check_expected(live, version_id - 1, expected)?;
 
-    let existed = found(conn.query_row(
-        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-        &[&id],
-    ))?
-    .is_some();
+    let existed = live.is_some();
     if existed {
         conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
             .map_err(db_err)?;
@@ -1629,6 +1703,52 @@ impl OracleStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
+        self.delete_if(rtype, id, None, audit).await
+    }
+
+    /// Delete, reporting whether there was anything to delete.
+    ///
+    /// # Errors
+    /// As [`Self::delete`].
+    pub async fn delete_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self.delete(rtype, id, audit).await?.is_some())
+    }
+
+    /// Delete only if the current version is the one the caller expects
+    /// (`H5.4c`), the delete counterpart of [`Self::put_audited`].
+    ///
+    /// `None` is [`Self::delete_audited`]. With no current resource, `Some(0)`
+    /// answers `false` and any other version conflicts. A conflict deletes
+    /// nothing and appends no history row.
+    ///
+    /// # Errors
+    /// As [`Self::delete`], and on a version conflict.
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .delete_if(rtype, id, expected_version, audit)
+            .await?
+            .is_some())
+    }
+
+    /// [`Self::delete`] under a version precondition.
+    async fn delete_if(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<Option<i64>, StoreError> {
         let map = self.map.clone();
         let pool = self.pool.clone();
         let keys = self.keys.clone();
@@ -1649,7 +1769,7 @@ impl OracleStore {
                     .map(|(_, t)| t.name.clone())
                     .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
             );
-            let outcome = delete_in_tx(&conn, &keys, &s, &base, &hist, &id, &audit);
+            let outcome = delete_in_tx(&conn, &keys, &s, &base, &hist, &id, expected, &audit);
             match &outcome {
                 Ok(_) => conn.commit().map_err(db_err)?,
                 Err(_) => {
@@ -1663,6 +1783,7 @@ impl OracleStore {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn delete_in_tx(
     conn: &Connection,
     keys: &crate::chain::KeyRing,
@@ -1670,21 +1791,23 @@ fn delete_in_tx(
     base: &str,
     hist: &str,
     id: &str,
+    expected: Option<i64>,
     audit: &crate::Audit,
 ) -> Result<Option<i64>, StoreError> {
-    let (version_id, prev_256, prev_3) = lock_id(conn, s, base, hist, id)?;
-    let existed = found(conn.query_row(
-        &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-        &[&id],
-    ))?
-    .is_some();
-    if !existed {
+    let Locked {
+        version_id,
+        last_updated: ts,
+        prev_256,
+        prev_3,
+        live,
+    } = lock_id(conn, s, base, hist, id)?;
+    check_expected(live, version_id - 1, expected)?;
+    if live.is_none() {
         return Ok(None);
     }
     conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
         .map_err(db_err)?;
 
-    let ts = utc_micros(std::time::SystemTime::now());
     let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
     let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
     let row_mac = keys
@@ -2219,12 +2342,13 @@ impl OracleStore {
                 // H5.4b: no version can be written between here and the commit.
                 // The tip is captured before erasing, so the tombstone links to
                 // the terminated chain and advances `version_id`.
-                let (tomb_version, prev_hash, prev_sha3) = lock_id(&conn, &s, &base, &hist, &id)?;
-                let current = found(conn.query_row(
-                    &format!("SELECT 1 FROM {s}.{base} WHERE \"id\" = :1"),
-                    &[&id],
-                ))?
-                .is_some();
+                let Locked {
+                    version_id: tomb_version,
+                    last_updated: ts,
+                    prev_256: prev_hash,
+                    prev_3: prev_sha3,
+                    live,
+                } = lock_id(&conn, &s, &base, &hist, &id)?;
 
                 // Counted before the delete, the same fix `fhir-mssql` needed
                 // live (its `ExecuteResult::total()` double-counted a nested
@@ -2242,7 +2366,7 @@ impl OracleStore {
                         .map_err(db_err)?,
                     "erased version count",
                 )?;
-                let existed = current || versions_erased > 0;
+                let existed = live.is_some() || versions_erased > 0;
                 if !existed {
                     return Ok(crate::PurgeReport {
                         versions_erased: 0,
@@ -2281,7 +2405,6 @@ impl OracleStore {
                 conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
                     .map_err(db_err)?;
 
-                let ts = utc_micros(std::time::SystemTime::now());
                 let pre = crate::chain::preimage(&id, tomb_version, &ts, "P", None, &audit.actor);
                 let (row_hash, row_sha3) =
                     crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);
@@ -3640,7 +3763,7 @@ mod stored_column_tests {
     #[test]
     fn an_empty_history_starts_at_version_one_and_other_errors_propagate() {
         let none = oracle::Error::new(oracle::ErrorKind::NoDataFound, "no data found");
-        assert_eq!(chain_tip(Err(none)).unwrap(), (1, None, None));
+        assert_eq!(chain_tip(Err(none)).unwrap(), (1, None, None, None));
         let other = oracle::Error::new(oracle::ErrorKind::InternalError, "boom");
         assert!(chain_tip(Err(other)).is_err());
     }

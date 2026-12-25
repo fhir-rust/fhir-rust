@@ -24,8 +24,7 @@ rather than merely flagged (audit **F-56**).
 
 **Not guaranteed, and not present in this crate at all** — check the
 [conformance matrix](../../../spec/databases/conformance-matrix.md) before
-assuming otherwise: optimistic concurrency (no `ETag`/`If-Match`, no
-`put_audited`, no `expected_version`), conditional create or delete,
+assuming otherwise: conditional create or delete,
 multi-operation transactions (`transact_audited`), `_include`/`_revinclude`
 search expansion, an external chain witness or checkpoint (`M3.16c` is `—` for
 this port — unlike `fhir-postgresql`, which has one, and `fhir-sqlite`, which

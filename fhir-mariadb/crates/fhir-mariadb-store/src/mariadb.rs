@@ -1812,6 +1812,20 @@ fn next_version(tip: Option<ChainTip>) -> Result<NextVersion, StoreError> {
     })
 }
 
+/// The version precondition of a guarded write or delete (`H5.4a`, `H5.4c`,
+/// `H5.4e`), tested with the id locked. `live` is the version of the current
+/// row; `latest` that of the newest history row, 0 when there is none. An
+/// expected 0 means "no current resource", deleted ones included.
+fn check_expected(live: Option<i64>, latest: i64, expected: Option<i64>) -> Result<(), StoreError> {
+    match expected {
+        Some(expected) if live.unwrap_or(0) != expected => Err(StoreError::Conflict {
+            expected,
+            found: live.unwrap_or(latest),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// `now`, or the previous version's time when the clock reads earlier than that.
 /// Both are the fixed-width form, so text order is time order.
 fn not_before(now: String, previous: Option<&str>) -> String {
@@ -1847,6 +1861,38 @@ impl MariaDbStore {
         resource: &serde_json::Value,
         audit: &crate::Audit,
     ) -> Result<Put, StoreError> {
+        Ok(self.put_if(resource, None, audit).await?.0)
+    }
+
+    /// Write a resource, optionally guarded by the version the caller expects
+    /// (`H5.4a`). `Some(0)` means "no current resource"; with any other version
+    /// than the current one nothing is written, and the caller gets
+    /// [`StoreError::Conflict`]. The check and the write are one transaction.
+    ///
+    /// # Errors
+    /// As [`Self::put`], and on a version conflict.
+    pub async fn put_audited(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<crate::PutOutcome, StoreError> {
+        let (put, last_updated) = self.put_if(resource, expected_version, audit).await?;
+        Ok(crate::PutOutcome {
+            id: put.id,
+            version_id: put.version_id,
+            last_updated,
+            created: put.kind == PutKind::Created,
+        })
+    }
+
+    /// [`Self::put`] under a version precondition, with the version's time.
+    async fn put_if(
+        &self,
+        resource: &serde_json::Value,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<(Put, String), StoreError> {
         use mysql_async::Value as V;
 
         let rtype = resource
@@ -1883,7 +1929,7 @@ impl MariaDbStore {
 
         retry_deadlock(|| async {
             let mut held = self.lock_id(&rtype, &id).await?;
-            let done: Result<Put, TxError> = async {
+            let done: Result<(Put, String), TxError> = async {
                 let mut tx = held
                     .conn
                     .start_transaction(repeatable_read())
@@ -1906,7 +1952,7 @@ impl MariaDbStore {
                 // the PostgreSQL store does and what H5.4 requires. The named lock taken
                 // above covers an id with no base row (H5.4b); this one also excludes
                 // the re-shred, which takes only the row.
-                let _lock: Option<i64> = tx
+                let live: Option<i64> = tx
                     .exec_first(
                         format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
                         (&id,),
@@ -1921,11 +1967,9 @@ impl MariaDbStore {
                     prev_3,
                 } = next_version(chain_tip(&mut tx, &s, &hist, &id).await?)?;
 
-                let existed: Option<i64> = tx
-                    .exec_first(format!("SELECT 1 FROM {s}.{base} WHERE `id` = ?"), (&id,))
-                    .await
-                    .map_err(tx_db_err)?;
-                let existed = existed.is_some();
+                check_expected(live, version_id - 1, expected)?;
+
+                let existed = live.is_some();
                 if existed {
                     tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (&id,))
                         .await
@@ -1979,7 +2023,7 @@ impl MariaDbStore {
                 .map_err(tx_db_err)?;
 
                 tx.commit().await.map_err(tx_db_err)?;
-                Ok(Put {
+                let put = Put {
                     id: id.clone(),
                     version_id,
                     kind: if existed {
@@ -1987,7 +2031,8 @@ impl MariaDbStore {
                     } else {
                         PutKind::Created
                     },
-                })
+                };
+                Ok((put, ts))
             }
             .await;
             held.release().await;
@@ -2237,6 +2282,52 @@ impl MariaDbStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
+        self.delete_if(rtype, id, None, audit).await
+    }
+
+    /// Delete, reporting whether there was anything to delete.
+    ///
+    /// # Errors
+    /// As [`Self::delete`].
+    pub async fn delete_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self.delete(rtype, id, audit).await?.is_some())
+    }
+
+    /// Delete only if the current version is the one the caller expects
+    /// (`H5.4c`), the delete counterpart of [`Self::put_audited`].
+    ///
+    /// `None` is [`Self::delete_audited`]. With no current resource, `Some(0)`
+    /// answers `false` and any other version conflicts. A conflict deletes
+    /// nothing and appends no history row.
+    ///
+    /// # Errors
+    /// As [`Self::delete`], and on a version conflict.
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .delete_if(rtype, id, expected_version, audit)
+            .await?
+            .is_some())
+    }
+
+    /// [`Self::delete`] under a version precondition.
+    async fn delete_if(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<Option<i64>, StoreError> {
         use mysql_async::Value as V;
         let rm = self
             .map
@@ -2255,14 +2346,14 @@ impl MariaDbStore {
                     .await
                     .map_err(tx_db_err)?;
 
-                let present: Option<i64> = tx
+                let live: Option<i64> = tx
                     .exec_first(
-                        format!("SELECT 1 FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
+                        format!("SELECT `version_id` FROM {s}.{base} WHERE `id` = ? FOR UPDATE"),
                         (id,),
                     )
                     .await
                     .map_err(tx_db_err)?;
-                if present.is_none() {
+                if live.is_none() && expected.is_none_or(|v| v == 0) {
                     return Ok(None);
                 }
 
@@ -2272,6 +2363,7 @@ impl MariaDbStore {
                     prev_256,
                     prev_3,
                 } = next_version(chain_tip(&mut tx, &s, &hist, id).await?)?;
+                check_expected(live, version_id - 1, expected)?;
 
                 tx.exec_drop(format!("DELETE FROM {s}.{base} WHERE `id` = ?"), (id,))
                     .await

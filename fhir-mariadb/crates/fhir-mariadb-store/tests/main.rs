@@ -10,6 +10,8 @@ mod audit_policy;
 mod awkward_values;
 #[path = "main/concurrency.rs"]
 mod concurrency;
+#[path = "main/guarded_writes.rs"]
+mod guarded_writes;
 #[path = "main/mariadb_store.rs"]
 mod mariadb_store;
 #[path = "main/redaction.rs"]

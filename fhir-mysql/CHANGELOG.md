@@ -12,6 +12,15 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.4 — 2026-12-25
+
+- **Added:** `put_audited` and `delete_expected_audited` write or delete only at
+  the version the caller expects, and otherwise answer `StoreError::Conflict` and
+  change nothing (`H5.4a`, `H5.4c`). So two people editing one resource cannot
+  overwrite each other unnoticed. `delete_audited` reports whether there was
+  anything to delete.
+- No `upgrade` is needed.
+
 ## 0.7.3 — 2026-12-25
 
 - **Fixed:** a text over 64 KB is stored. It was refused, and with it most

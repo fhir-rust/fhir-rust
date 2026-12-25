@@ -73,11 +73,9 @@ Work breakdown: [`tasks.md`](tasks.md).
   References are parsed into (type, id) columns for joins; an advisory
   integrity report replaces constraints (M3.10).
 - **D11 — ETag optimistic concurrency.** `W/"{version_id}"`, If-Match on
-  PUT/DELETE, 412 on mismatch. In this port that is future work, not a built
-  thing: there is no `put_audited` and no conditional operations, so no code
-  path checks a precondition (`tasks.md`). The lower half — `H5.4`'s
-  serialized `version_id` via `SELECT … FOR UPDATE` — is implemented but not
-  yet raced by a concurrency test.
+  PUT/DELETE, 412 on mismatch: `put_audited` and `delete_expected_audited`,
+  since 0.7.4. There are no conditional operations yet (`tasks.md`). Racing
+  writers are tested in `guarded_writes.rs`.
 - **D12 — Reject unknown elements.** Silent data loss is disqualifying in a
   clinical system; anything the map doesn't know is a 422/load error naming
   the path (R4.3).

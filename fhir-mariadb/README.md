@@ -31,10 +31,9 @@ with its own generated schema in its own database (`r5`, `r4`, `r3`).
 > writes to a resource succeeded — the rest failed on a raw duplicate-key error
 > (**F-24**). Both fixed; 8 of 8 now succeed with a verifying chain.
 >
-> **Not yet:** there is no optimistic concurrency at all — no `put_audited` and
-> no `expected_version` anywhere in the crate — and no `transact_audited`,
-> conditional create/delete, `emit_checkpoint`, `chain_witness`, or
-> `resign_history`. (`init --upgrade` and `backfill_norm` **do** exist now,
+> **Not yet:** there is no `transact_audited` and no conditional create or
+> delete. A write or delete can name the version it expects since 0.7.4
+> (`put_audited`, `delete_expected_audited`, `H5.4a`). (`init --upgrade` and `backfill_norm` **do** exist now,
 > live-verified by `tests/upgrade.rs` — closing this port's share of **F-15**;
 > an earlier revision of this line listed `init --upgrade` as missing after it
 > had shipped.) Read the

@@ -48,7 +48,7 @@ not JSON blobs.
 >
 > **What is still missing:**
 >
-> - `put_audited`, `conditional_create_audited` and `transact_audited`.
+> - `conditional_create_audited` and `transact_audited`.
 > - **Transport security is undecided** (`O10.7`, `M14.22`) — the live tests
 >   connect over a plain local port with no encryption configured either way.
 >

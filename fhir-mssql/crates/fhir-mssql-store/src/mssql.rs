@@ -51,8 +51,18 @@ use crate::StoreError;
 use crate::mssql_search::{fit_key, folded_key};
 use crate::pool::{self, Pool};
 
-/// A history row's chain tip: `(version_id, sha256 link, sha3 link)`.
-type ChainTip = (i64, Option<Vec<u8>>, Option<Vec<u8>>);
+/// What a writer finds once it holds the lock for a resource id.
+struct Locked {
+    /// The version the next history row gets.
+    version_id: i64,
+    /// Its time: taken here, so that a writer that waited does not stamp the
+    /// moment it started waiting, and never earlier than the previous version's.
+    last_updated: String,
+    prev_256: Option<Vec<u8>>,
+    prev_3: Option<Vec<u8>>,
+    /// The version of the current row.
+    live: Option<i64>,
+}
 
 fn db_err(e: mssql_driver::error::Error) -> StoreError {
     StoreError::Db(e.to_string())
@@ -339,6 +349,85 @@ async fn lock_id(
         )));
     }
     Ok(())
+}
+
+/// [`lock_id`], then the current row's version and the chain tip. The row lock is
+/// for a re-shred, which locks rows (`O10.4d`).
+async fn lock_versions(
+    conn: &mut pool::Connection,
+    s: &str,
+    base: &str,
+    hist: &str,
+    id: &str,
+) -> Result<Locked, StoreError> {
+    lock_id(conn, s, base, id).await?;
+    let row = conn
+        .query(
+            format!("SELECT [version_id] FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .into_row()
+        .await
+        .map_err(db_err)?;
+    let live = row.map(|r| col(&r, 0, "version_id")).transpose()?;
+    let tip = conn
+        .query(
+            format!(
+                "SELECT TOP (1) [version_id], [row_hash], [row_hash_sha3], [last_updated] \
+                 FROM {s}.{hist} WHERE [id] = @P1 ORDER BY [version_id] DESC"
+            ),
+            &[&id],
+        )
+        .await
+        .map_err(db_err)?
+        .into_row()
+        .await
+        .map_err(db_err)?;
+    let now = utc_micros(std::time::SystemTime::now());
+    Ok(match tip {
+        Some(r) => {
+            let previous = fmt_micros(&col::<jiff::civil::DateTime>(&r, 3, "last_updated")?);
+            Locked {
+                version_id: next_version(Some(col(&r, 0, "version_id")?))?,
+                last_updated: not_before(now, Some(&previous)),
+                prev_256: col_opt::<&[u8]>(&r, 1, "row_hash")?.map(<[u8]>::to_vec),
+                prev_3: col_opt::<&[u8]>(&r, 2, "row_hash_sha3")?.map(<[u8]>::to_vec),
+                live,
+            }
+        }
+        None => Locked {
+            version_id: next_version(None)?,
+            last_updated: now,
+            prev_256: None,
+            prev_3: None,
+            live,
+        },
+    })
+}
+
+/// The version precondition of a guarded write or delete (`H5.4a`, `H5.4c`,
+/// `H5.4e`), tested with the id locked. `live` is the version of the current
+/// row; `latest` that of the newest history row, 0 when there is none. An
+/// expected 0 means "no current resource", deleted ones included.
+fn check_expected(live: Option<i64>, latest: i64, expected: Option<i64>) -> Result<(), StoreError> {
+    match expected {
+        Some(expected) if live.unwrap_or(0) != expected => Err(StoreError::Conflict {
+            expected,
+            found: live.unwrap_or(latest),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// `now`, or the previous version's time when the clock reads earlier than that.
+/// Both are the fixed-width form, so text order is time order.
+fn not_before(now: String, previous: Option<&str>) -> String {
+    match previous {
+        Some(p) if p > now.as_str() => p.to_string(),
+        _ => now,
+    }
 }
 
 /// A pool bound to one relational map.
@@ -1543,6 +1632,22 @@ impl MsSqlStore {
         resource: &serde_json::Value,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
+        self.put_audited(resource, None, audit).await
+    }
+
+    /// Write a resource, optionally guarded by the version the caller expects
+    /// (`H5.4a`). `Some(0)` means "no current resource"; with any other version
+    /// than the current one nothing is written, and the caller gets
+    /// [`StoreError::Conflict`]. The check and the write are one transaction.
+    ///
+    /// # Errors
+    /// As [`Self::put`], and on a version conflict.
+    pub async fn put_audited(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<crate::PutOutcome, StoreError> {
         let rtype = resource
             .get("resourceType")
             .and_then(serde_json::Value::as_str)
@@ -1566,7 +1671,6 @@ impl MsSqlStore {
         // two engines render JSON alike, so a chain written by one could never
         // be verified by another unless the pre-image is engine-independent.
         let canon = fhir_mssql_map::canon::canonicalize(resource);
-        let ts = utc_micros(std::time::SystemTime::now());
         let s = quote_ident(&self.map.schema);
         let base = quote_ident(&rm.base_table().name);
         let hist = quote_ident(
@@ -1582,7 +1686,16 @@ impl MsSqlStore {
 
         let result = self
             .put_in_tx(
-                &mut conn, &s, &base, &hist, rm, &out, &id, &canon, &ts, audit,
+                &mut conn,
+                &s,
+                &base,
+                &hist,
+                rm,
+                &out,
+                &id,
+                &canon,
+                expected_version,
+                audit,
             )
             .await;
 
@@ -1614,56 +1727,22 @@ impl MsSqlStore {
         out: &fhir_mssql_map::shred::ShredOut,
         id: &str,
         canon: &str,
-        ts: &str,
+        expected: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
         // H5.4: serialise writers for this resource id before reading the
-        // chain tip, held until commit. The row lock is for a re-shred, which
-        // locks rows (O10.4d).
-        lock_id(conn, s, base, id).await?;
-        let _lock: Option<Row> = conn
-            .query(
-                format!(
-                    "SELECT [version_id] FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"
-                ),
-                &[&id],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?;
+        // chain tip, held until commit.
+        let Locked {
+            version_id,
+            last_updated,
+            prev_256,
+            prev_3,
+            live,
+        } = lock_versions(conn, s, base, hist, id).await?;
+        let ts = last_updated.as_str();
+        check_expected(live, version_id - 1, expected)?;
 
-        let prev_row = conn
-            .query(
-                format!(
-                    "SELECT TOP (1) [version_id], [row_hash], [row_hash_sha3] FROM {s}.{hist} \
-                     WHERE [id] = @P1 ORDER BY [version_id] DESC"
-                ),
-                &[&id],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?;
-        let (version_id, prev_256, prev_3): ChainTip = match prev_row {
-            Some(r) => (
-                next_version(Some(col(&r, 0, "version_id")?))?,
-                col_opt::<&[u8]>(&r, 1, "row_hash")?.map(<[u8]>::to_vec),
-                col_opt::<&[u8]>(&r, 2, "row_hash_sha3")?.map(<[u8]>::to_vec),
-            ),
-            None => (next_version(None)?, None, None),
-        };
-
-        let existed = conn
-            .query(format!("SELECT 1 FROM {s}.{base} WHERE [id] = @P1"), &[&id])
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?
-            .is_some();
+        let existed = live.is_some();
         if existed {
             conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[&id])
                 .await
@@ -2067,7 +2146,54 @@ impl MsSqlStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
+        self.delete_if(rtype, id, None, audit).await
+    }
+
+    /// Delete, reporting whether there was anything to delete.
+    ///
+    /// # Errors
+    /// As [`Self::delete`].
+    pub async fn delete_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self.delete(rtype, id, audit).await?.is_some())
+    }
+
+    /// Delete only if the current version is the one the caller expects
+    /// (`H5.4c`), the delete counterpart of [`Self::put_audited`].
+    ///
+    /// `None` is [`Self::delete_audited`]. With no current resource, `Some(0)`
+    /// answers `false` and any other version conflicts. A conflict deletes
+    /// nothing and appends no history row.
+    ///
+    /// # Errors
+    /// As [`Self::delete`], and on a version conflict.
+    pub async fn delete_expected_audited(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected_version: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<bool, StoreError> {
+        Ok(self
+            .delete_if(rtype, id, expected_version, audit)
+            .await?
+            .is_some())
+    }
+
+    /// [`Self::delete`] under a version precondition.
+    async fn delete_if(
+        &self,
+        rtype: &str,
+        id: &str,
+        expected: Option<i64>,
+        audit: &crate::Audit,
+    ) -> Result<Option<i64>, StoreError> {
         if names_nothing(id) {
+            check_expected(None, 0, expected)?;
             return Ok(None);
         }
         let rm = self
@@ -2077,7 +2203,6 @@ impl MsSqlStore {
             .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
         let base = quote_ident(&rm.base_table().name);
         let (s, hist) = self.hist_target(rtype)?;
-        let ts = utc_micros(std::time::SystemTime::now());
 
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         conn.simple_query("BEGIN TRANSACTION")
@@ -2085,7 +2210,7 @@ impl MsSqlStore {
             .map_err(db_err)?;
 
         let result = self
-            .delete_in_tx(&mut conn, &s, &base, &hist, id, &ts, audit)
+            .delete_in_tx(&mut conn, &s, &base, &hist, id, expected, audit)
             .await;
         match result {
             Ok(v) => {
@@ -2109,46 +2234,21 @@ impl MsSqlStore {
         base: &str,
         hist: &str,
         id: &str,
-        ts: &str,
+        expected: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
-        lock_id(conn, s, base, id).await?;
-        let present = conn
-            .query(
-                format!("SELECT 1 FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
-                &[&id],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?
-            .is_some();
-        if !present {
+        let Locked {
+            version_id,
+            last_updated,
+            prev_256,
+            prev_3,
+            live,
+        } = lock_versions(conn, s, base, hist, id).await?;
+        let ts = last_updated.as_str();
+        check_expected(live, version_id - 1, expected)?;
+        if live.is_none() {
             return Ok(None);
         }
-
-        let prev_row = conn
-            .query(
-                format!(
-                    "SELECT TOP (1) [version_id],[row_hash],[row_hash_sha3] FROM {s}.{hist} \
-                     WHERE [id] = @P1 ORDER BY [version_id] DESC"
-                ),
-                &[&id],
-            )
-            .await
-            .map_err(db_err)?
-            .into_row()
-            .await
-            .map_err(db_err)?;
-        let (version_id, prev_256, prev_3): ChainTip = match prev_row {
-            Some(r) => (
-                next_version(Some(col(&r, 0, "version_id")?))?,
-                col_opt::<&[u8]>(&r, 1, "row_hash")?.map(<[u8]>::to_vec),
-                col_opt::<&[u8]>(&r, 2, "row_hash_sha3")?.map(<[u8]>::to_vec),
-            ),
-            None => (next_version(None)?, None, None),
-        };
 
         conn.execute(format!("DELETE FROM {s}.{base} WHERE [id] = @P1"), &[&id])
             .await
@@ -2683,18 +2783,15 @@ impl MsSqlStore {
 
         let result = async {
             // H5.4b: no version can be written between here and the commit.
-            lock_id(&mut conn, &s, &base, id).await?;
-            let current = conn
-                .query(
-                    format!("SELECT 1 FROM {s}.{base} WITH (UPDLOCK, ROWLOCK) WHERE [id] = @P1"),
-                    &[&id],
-                )
-                .await
-                .map_err(db_err)?
-                .into_row()
-                .await
-                .map_err(db_err)?
-                .is_some();
+            // The chain tip is read before erasing, so the tombstone links to
+            // the terminated chain and advances `version_id` monotonically.
+            let Locked {
+                version_id: tomb_version,
+                last_updated: ts,
+                prev_256: prev_hash,
+                prev_3: prev_sha3,
+                live,
+            } = lock_versions(&mut conn, &s, &base, &hist, id).await?;
 
             // Counted before the delete, from `COUNT(*)`, rather than trusted
             // from `execute().total()` after it. The `M3.17` trigger below is
@@ -2718,37 +2815,13 @@ impl MsSqlStore {
                 .map_err(db_err)?;
             let versions_erased = u64::try_from(count_of(erased_row, "erased version count")?)
                 .map_err(|_| StoreError::Other("erased version count is negative".into()))?;
-            let existed = current || versions_erased > 0;
+            let existed = live.is_some() || versions_erased > 0;
             if !existed {
                 return Ok::<_, StoreError>(crate::PurgeReport {
                     versions_erased: 0,
                     existed: false,
                 });
             }
-
-            // Capture the chain tip before erasing so the tombstone links to
-            // the terminated chain and advances `version_id` monotonically.
-            let tip_row = conn
-                .query(
-                    format!(
-                        "SELECT TOP (1) [version_id], [row_hash], [row_hash_sha3] \
-                         FROM {s}.{hist} WHERE [id] = @P1 ORDER BY [version_id] DESC"
-                    ),
-                    &[&id],
-                )
-                .await
-                .map_err(db_err)?
-                .into_row()
-                .await
-                .map_err(db_err)?;
-            let (tomb_version, prev_hash, prev_sha3) = match tip_row {
-                Some(r) => (
-                    next_version(Some(col(&r, 0, "version_id")?))?,
-                    r.get::<&[u8], _>(1).map(<[u8]>::to_vec),
-                    r.get::<&[u8], _>(2).map(<[u8]>::to_vec),
-                ),
-                None => (next_version(None)?, None, None),
-            };
 
             // The `M3.17` append-only trigger's escape hatch (`ddl.rs`,
             // `append_only_triggers`): `SESSION_CONTEXT` is connection-scoped,
@@ -2782,7 +2855,6 @@ impl MsSqlStore {
                 .await
                 .map_err(db_err)?;
 
-            let ts = utc_micros(std::time::SystemTime::now());
             let pre = crate::chain::preimage(id, tomb_version, &ts, "P", None, &audit.actor);
             let (row_hash, row_sha3) =
                 crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);

@@ -69,12 +69,9 @@ Work breakdown: [`tasks.md`](tasks.md).
   enforcement would make load order matter and break real-world data.
   References are parsed into (type, id) columns for joins; an advisory
   integrity report replaces constraints (M3.10).
-- **D11 — ETag optimistic concurrency.** *Future work in this port.* The
-  design stands — `W/"{version_id}"`, If-Match semantics, a conflict on
-  mismatch — but no optimistic concurrency exists here yet: there is no
-  `put_audited` and no `expected_version` anywhere in the store (tasks
-  T34). What does exist is write serialization per resource id (`FOR
-  UPDATE` on the base row, H5.4). The If-Match header itself is
+- **D11 — ETag optimistic concurrency.** `W/"{version_id}"`, If-Match semantics, a
+  conflict on mismatch: `put_audited` and `delete_expected_audited`, since
+  0.7.4 (H5.4a). The If-Match header itself is
   `fhir-axum`'s to honor.
 - **D12 — Reject unknown elements.** Silent data loss is disqualifying in a
   clinical system; anything the map doesn't know is a 422/load error naming

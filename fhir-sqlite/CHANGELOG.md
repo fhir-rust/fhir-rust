@@ -12,6 +12,11 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.4 — 2026-12-25
+
+- No change to this port. The six ports are released together; the other four gain
+  version-guarded writes. No `upgrade` is needed.
+
 ## 0.7.3 — 2026-12-25
 
 - **Changed:** a dateTime whose offset puts it outside the years 1 to 9999 sorts at

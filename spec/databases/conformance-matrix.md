@@ -52,7 +52,7 @@ not about what its code contains.
 | `fhir-sqlite` | **Store**, nearing Reference | native store; full offline test suite incl. concurrency, redaction, round-trip-by-type, upgrade+backfill, and atomic `transact` / `transact_audited` inside `BEGIN IMMEDIATE` (none needing a server); store-level `export` unimplemented (`fhir-axum` serves async `$export`). A boolean-token search defect (`active=true` silently matching nothing — SQLite's TEXT/INTEGER affinity rule never converts the word `"true"`) was found and fixed 2026-08-04, **F-71**, adding one test; `get_all` single-snapshot reconstruction (**F-163**) fixed 2026-12-08 |
 | `fhir-mysql` | **Store** | native store + search; **102** tests incl. round-trip-by-type, concurrency, redaction, upgrade+backfill and the new live TLS suite, green against live MySQL 8.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
 | `fhir-mariadb` | **Store** | native store + search; same suites, **102** tests, green against live MariaDB 11.4 (measured 2026-08-03). The corpus links this rests on could not resolve until **F-55**. **F-90** (2026-08-10): the *full* schema did not install on stock InnoDB — the widest `value[x]` tables exceeded the row-size limit; fixed at the shared generator 2026-08-11 (`G2.6a` byte-aware split) and live-verified the same day: full R3/R4/R5 installs green, and the port's whole workflow — including the store suite's first-ever CI execution (F-91) — green |
-| `fhir-mssql` | **Store** | native store + search; **36** tests (13 `mssql_store.rs`, 2 `concurrency.rs`, 2 `redaction.rs`, 6 `roundtrip_types.rs`, 1 `ssl_live.rs`, 12 `upgrade.rs`) green against live `azure-sql-edge`, **0 ignored** (measured 2026-08-10; store **F-65**, `upgrade.rs` closing this port's share of **F-15**, its last three tests F-47 step 4's `path` conversion). `M3.15`/`M3.16`/`M3.17`/`M3.18`/`H5.4`/`R4.5` all now live-verified where they were previously untested or, for `R4.5`, briefly confirmed violated before being fixed in a same-day follow-up pass. `upgrade` is one transaction (`M14.35`) — T-SQL DDL is transactional, unlike MySQL/MariaDB, so a failed upgrade rolls back rather than half-applying. No `conditional_create_audited`, `put_audited`, or `transact_audited` |
+| `fhir-mssql` | **Store** | native store + search; **36** tests (13 `mssql_store.rs`, 2 `concurrency.rs`, 2 `redaction.rs`, 6 `roundtrip_types.rs`, 1 `ssl_live.rs`, 12 `upgrade.rs`) green against live `azure-sql-edge`, **0 ignored** (measured 2026-08-10; store **F-65**, `upgrade.rs` closing this port's share of **F-15**, its last three tests F-47 step 4's `path` conversion). `M3.15`/`M3.16`/`M3.17`/`M3.18`/`H5.4`/`R4.5` all now live-verified where they were previously untested or, for `R4.5`, briefly confirmed violated before being fixed in a same-day follow-up pass. `upgrade` is one transaction (`M14.35`) — T-SQL DDL is transactional, unlike MySQL/MariaDB, so a failed upgrade rolls back rather than half-applying. No `conditional_create_audited` or `transact_audited` |
 | `fhir-oracle` | **Store** | Native store and search. The 2026-11-19 run on Oracle 26ai Free 23.26.2.0.0 passed all **25** store integration tests (8 in `oracle_store.rs`, 16 in `upgrade.rs`, 1 in `root_extension.rs`). The suite covers snapshot reads (`M14.19`, **F-68**) and upgrade/backfill (**F-15**). The December live job also exercised racing writers and concurrent `search_page` reads. |
 
 `fhir-mssql` moved from Scaffold to Store in the same pass that gave it a
@@ -105,11 +105,11 @@ column is `ColTy::Bool`.
 | `init` | • | • | • | • | • | • |
 | `init --upgrade` | • | • | • | • | • | • |
 | `put` | • | • | • | • | • | • |
-| `put_audited` | • | • | — | — | — | — |
+| `put_audited` | • | • | • | • | • | • |
 | `get` | • | • | • | • | • | • |
 | `delete` | • | • | • | • | • | • |
-| `delete_audited` | • | • | — | — | — | — |
-| `delete_expected_audited` (`H5.4c`) | • | • | — | — | — | — |
+| `delete_audited` | • | • | • | • | • | • |
+| `delete_expected_audited` (`H5.4c`) | • | • | • | • | • | • |
 | `history` | • | • | • | • | • | • |
 | `history_page` (type/system) | • | • | — | — | — | — | added 2026-08-10 for `fhir-axum`'s `SV2.17`; merged per-type history, newest first, `_since` at-or-after. pg's landed with the multi-port wiring (`SV1.10`), live-tested. sqlite's `_since` dropped same-day versions until 2026-11-26 (**F-105**) |
 | `vread` | • | • | • | • | • | • |
@@ -137,9 +137,9 @@ tests; see this port's paragraph below and **F-15**, now closed on all six.
 
 `put_audited` and `delete_audited` have their own rows as of 2026-08-06: an
 earlier revision folded each into one cell with its plain sibling and showed
-the union as `•` for all six, while the `_audited` variants exist only in
-`fhir-postgresql` and `fhir-sqlite` — as this file's own port paragraphs
-already said (**F-74**). (`search_page`'s pg cell was briefly challenged
+the union as `•` for all six, while the `_audited` variants existed only in
+`fhir-postgresql` and `fhir-sqlite` (**F-74**). The other four have them since
+2026-12-25: `guarded_writes.rs`, live on each engine. (`search_page`'s pg cell was briefly challenged
 during the same audit on the theory that pg pages by offset only — checked
 against the code, `search_page` takes `after_id: Option<&str>`, a keyset
 cursor for the default id ordering, so `•` stands.)
@@ -212,6 +212,8 @@ chain. It allows some refusals, so `T11.6` remains partial.
 | `G2.4` identifier budget | • | • | • | • | • | • | 63 everywhere; now justified on Oracle by the 12.2 floor |
 | `G2.5` idempotent install | • | • | • | • | ? | ? | staged-schema on pg. The `•` for sqlite, mysql and mariadb was false until 2026-12-10: a second `init` failed (**F-166**). Fixed in five ports and live-tested in all five (mssql and oracle by the hosted jobs at `32e46cc`); their `?` is for atomicity at scale (`M14.27`, `M14.18`) |
 | `M3.8` choice enforcement | • | • | • | • | • | • | one column per alternative, and `shred` refuses a second; `M3.8` amended 2026-12-16 so shredder write enforcement is normative (**F-167** closed) |
+| `H5.4a`, `H5.4c` version-guarded write and delete | • | • | • | • | • | • | racing writers: one wins, the others get the version conflict (`concurrency.rs` on pg and sqlite, `guarded_writes.rs` elsewhere) |
+| `H5.4f` time taken under the lock, never earlier than the previous version | • | • | • | • | • | • | **F-197**, **F-226**; live test on each engine |
 | `H5.4e` conditional create never replaces | • | • | — | — | — | — | owner resolution 2026-12-16: both postgresql and sqlite recreate a deleted id under `expected_version = 0` (`If-Match: W/"0"`) or `conditional_create` at `v + 1`, and answer `201` (`SV2.5a`); live id still refuses with `412` |
 | `P6.2d` numeric sort | • | • | • | • | • | • | Live quantity ordering in `search_semantics`, SQLite `search_defects`, Oracle `search` ([F-115](audit.md#f-112-to-f-119)). This covers store search, not direct SQL on a text column. |
 | `P6.2e` fractional-second bounds | • | • | • | • | • | • | `search_cursor::a_fractional_second_is_not_widened_to_a_whole_second` on every engine ([F-124](audit.md#f-120-to-f-131)) |
@@ -278,7 +280,7 @@ chain. It allows some refusals, so `T11.6` remains partial.
 | `T11.14` ignored tests tracked | • | • | • | • | • | • | Oracle's eleven ignored tests have now been **replaced** with Oracle-asserting ones (**F-08**); the crate has 48 tests, 0 ignored |
 | `T11.15` tests are deterministic | ? | • | ? | ? | ~ | ~ | sqlite: three consecutive full-parallelism runs of the store crate's suite (35 unit + 104 integration) passed on 2026-12-11 under a load average of 75 to 115, on the uncommitted 0.6.13 tree, after the hang fixed in `7525826`; the map and gen crates were not repeated. New requirement (**F-52**). mssql's `mssql_ddl.rs` specifically was flaky two runs in three, fixed, and now passes 5/5 in isolation — but running the *full* live suite (`scripts/db.sh test`, no `--test-threads=1`) against `azure-sql-edge` reproduced live-server contention twice while verifying the `upgrade`/`backfill_norm` work (**F-15**): a different unrelated test deadlocked (SQL Server error 1205) on one run, four `upgrade.rs` tests failed on another — both times every failing test passed cleanly rerun alone with `--test-threads=1`. So `~`, not `•`: individual tests are deterministic, the suite as a whole is not safe to run at full parallelism against one shared server instance. oracle is `~` for the same reason: 20/20 green serially, but every test shares the one uppercase `R5` schema (`M14.5`), and a full-parallelism run against a fresh container failed 6 of 7 — run `--test-threads=1`. The others are `?` — not suspected, but no port has been run repeatedly enough to say |
 | `T11.16` restore drill | ~ | • | ~ | ~ | ~ | ~ | Full-R5 keyed restores on SQLite 3.54.1 and PostgreSQL 18.7. MySQL 8.4.13, MariaDB 11.4.13, and Oracle 26ai Free 23.26.2.0.0 restored keyed Patient slices; Azure SQL Edge 15.0 restored a native whole-database backup of the same slice. SQLite has a regression test. See [F-104](audit.md#f-104). |
-| `PR12.4` transactional principal recording | • | • | • | • | • | • | Every state change (`put`, `delete`, `purge`, plus `_audited` variants on pg/sqlite) commits `Audit` (`actor`, `actor_source`, `client`, `request_id`, `reason`) in the history row inside the same transaction as the write |
+| `PR12.4` transactional principal recording | • | • | • | • | • | • | Every state change (`put`, `delete`, `purge`, and the `_audited` variants) commits `Audit` (`actor`, `actor_source`, `client`, `request_id`, `reason`) in the history row inside the same transaction as the write |
 | `X15.1` shared core identical | • | • | • | • | • | • | `scripts/check-shared-core.sh`, 100 files, token-based (`X15.1a`, F-48). Gated in CI since `gates.yml` and its inputs were committed (`60bfcbe`); the per-family CI consolidation followed on 2026-08-06, closing **F-49** |
 | `X15.2` canonical form in Rust | • | • | • | • | • | • | **F-07** fixed — `canon.rs` ported into pg; gate now has 0 exemptions |
 | `X15.6` annex covers checklist | • | • | • | • | • | • | pg written (F-14), mssql/oracle rewritten (F-16); sqlite, mysql, and mariadb annexes updated to cover all 12 `X15.6` items and match `ddl.rs` |
@@ -333,9 +335,8 @@ mariadb turned eleven `?` cells into `•` and found five defects doing it
   green; doing so found **F-20**, **F-21**, **F-23**, **F-24**, and — writing
   the upgrade path — **F-28**. `upgrade` and `backfill_norm` now exist and are
   verified live, closing **F-15** here. What remains is missing *features*
-  rather than unverified ones: no `put_audited` and no `expected_version`
-  anywhere in either crate, so there is no optimistic concurrency to test;
-  likewise no `transact_audited` and no conditional create/delete (per-algorithm
+  rather than unverified ones: no `transact_audited` and no conditional
+  create or delete (per-algorithm
   tamper isolation, `chain_witness`, `emit_checkpoint`, and `resign_history`
   are now live-tested in `mysql_store.rs` and `mariadb_store.rs`).
 - **`fhir-mssql` → Reference.** Reached Store this pass (**F-65**): a real

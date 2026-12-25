@@ -22,6 +22,15 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-25 — ports 0.7.4
+
+- **Added:** on MySQL, MariaDB, SQL Server and Oracle, `put_audited` and
+  `delete_expected_audited` write or delete only at the version the caller expects.
+  PostgreSQL and SQLite had them.
+- **Fixed:** on SQL Server and Oracle, a version's time could be earlier than the
+  previous version's, so a client polling history could miss it (**F-226**).
+- No `upgrade` is needed.
+
 ## 2026-12-25 — ports 0.7.3
 
 - **Fixed:** `fhir-mysql` and `fhir-mariadb` store texts over 64 KB, such as most

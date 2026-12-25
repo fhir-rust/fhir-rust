@@ -80,8 +80,8 @@ not because this port did them.
 
 Not "planned and unstarted" — **absent**.
 
-- [ ] **`conditional_create_audited`, `put_audited`, `transact_audited`.** No
-  optimistic concurrency, no conditional operations, no atomic Bundles.
+- [ ] **`conditional_create_audited`, `transact_audited`.** No conditional
+  operations, no atomic Bundles. (`put_audited` landed in 0.7.4.)
 - [x] **`path` to `NVARCHAR(path_bound)`** (`M14.37`, `U12a`) — *done
   2026-08-10* (**F-47** steps 3–4). Fresh installs bounded by
   `create_table`; existing installs converted by `upgrade`

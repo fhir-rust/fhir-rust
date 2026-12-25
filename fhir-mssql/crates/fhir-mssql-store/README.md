@@ -10,8 +10,7 @@ Part of **`fhir-mssql`**, which stores FHIR® R3, R4 and R5 resources in SQL Ser
 > therefore a database of its own, not `master`. The server's certificate is
 > checked by default (`O10.7`).
 >
-> **What is missing:** `put_audited`, `conditional_create_audited`,
-> `transact_audited`.
+> **What is missing:** `conditional_create_audited` and `transact_audited`.
 
 ## What is here
 

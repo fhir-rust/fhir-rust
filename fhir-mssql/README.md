@@ -43,8 +43,8 @@ bindings in Rust. The generated schema has no `CHECK` constraints for them.
 > four advisory packages remain anywhere in the dependency tree. See
 > `M14.34` and [`audit.md`](../spec/databases/audit.md) **F-67**, closed.
 >
-> **What does not exist:** `conditional_create_audited`, `put_audited`
-> (optimistic concurrency), `transact_audited`. `upgrade` and `backfill_norm`
+> **What does not exist:** `conditional_create_audited` and
+> `transact_audited`. (`put_audited` and `delete_expected_audited` do, since 0.7.4.) `upgrade` and `backfill_norm`
 > now exist (closes this port's share of **F-15**) and are covered in
 > `tests/main/upgrade.rs`. Unlike `fhir-mysql`/`fhir-mariadb`,
 > `upgrade` is genuinely atomic: T-SQL DDL is transactional, so the whole

@@ -2055,10 +2055,10 @@ out of scope, restated here so nobody re-proposes them without reading why).
 ### Tier 2 — high value, blocked on store-layer work first
 
 - **Bring `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, and `fhir-oracle` to
-  audited-write parity with `fhir-postgresql`/`fhir-sqlite`.** The
-  conformance matrix shows `conditional_create`, `conditional_delete`,
-  `put_audited`, `delete_audited`, and `history_page` (type/system) all
-  `—` on those four ports today — meaning `fhir-loco`'s conditional-create
+  audited-write parity with `fhir-postgresql`/`fhir-sqlite`.** *Partly done 2026-12-25:* `put_audited`, `delete_audited` and
+  `delete_expected_audited` exist on all six. The conformance matrix shows
+  `conditional_create`, `conditional_delete` and `history_page` (type/system)
+  still `—` on those four ports — meaning `fhir-loco`'s conditional-create
   endpoint (`SV2.14`) and type/system history endpoints (`SV2.17`) can only
   ever be meaningfully exercised against two of the six backends it could
   mount. This is the single largest lever for making the other four ports'

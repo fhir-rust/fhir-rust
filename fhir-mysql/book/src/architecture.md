@@ -36,9 +36,9 @@ Three crates. There is no server crate and no CLI binary in this workspace
   result types — and re-exports it, so `fhir_mysql_store::Audit` resolves
   without an extra dependency line.
 
-No optimistic concurrency (no `put_audited`, no `expected_version`), no
-`transact_audited`, and no conditional create or delete exist anywhere in this
-crate — see the [conformance matrix](../../../spec/databases/conformance-matrix.md)
+A write or delete can name the version it expects (`put_audited`,
+`delete_expected_audited`). No `transact_audited` and no conditional create or
+delete exist in this crate — see the [conformance matrix](../../../spec/databases/conformance-matrix.md)
 before assuming otherwise. `upgrade` and `backfill_norm` do exist, closing this
 port's share of **F-15**; see [Operations](operations.md).
 

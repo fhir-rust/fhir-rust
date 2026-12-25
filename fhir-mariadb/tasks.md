@@ -272,9 +272,8 @@ guarantees, P2 items are reach.
   (`mariadb.rs`; `put(&self, resource, audit)`), and `upgrade` reconciles the
   audit columns against `information_schema.columns` (M14.36). A plain write
   is attributed, not anonymous. Missing, which is why the box is open: the
-  `put_audited`/`delete_audited`/`transact_audited`/`conditional_*_audited`
-  variants and optimistic concurrency (`expected_version`) do not exist in
-  this port. `PrincipalPolicy`, `--trust-proxy` and `--require-principal`
+  `transact_audited`/`conditional_*_audited` variants do not exist in this port
+  (`put_audited` and `delete_expected_audited` do, since 0.7.4). `PrincipalPolicy`, `--trust-proxy` and `--require-principal`
   were server machinery and belong to [`fhir-axum`](../fhir-axum/) (F-27).
 ### T35. — removed 2026-08-06: misattributed ancestor (REST/CLI) work; the server is [fhir-axum](../fhir-axum/) (F-27)
 
@@ -394,8 +393,8 @@ guarantees, P2 items are reach.
 - [x] **T48 Concurrency, redaction, and audit test suites (T11.6–T11.8).**
   The adversarial tests that keep T31–T42 honest. *Done here:*
   `tests/concurrency.rs` covers torn reads and racing writers getting
-  distinct versions with a verifiable chain (T11.6 — not racing conditional
-  creates or `If-Match`, since neither operation exists in this port);
+  distinct versions with a verifiable chain (T11.6 — version-guarded writes race in `guarded_writes.rs`; conditional creates do not
+  exist in this port);
   `tests/redaction.rs` covers T11.7. The audit assertions — the envelope, the
   disclosure record, chain verification, tamper detection — live in
   `tests/mariadb_store.rs` (T11.8). There is no `audit.rs` or
@@ -600,8 +599,7 @@ which is where the work should happen first: this port is a fork of it, and
 transfers cheaply.
 
 - [ ] **Conditional create/delete, the HTTP-facing surface (`status`,
-  `get_versioned`, `get_all`, `put_audited`, `delete_audited`,
-  `access_log_for`), `transact_audited`, `resign_history`, decimal
+  `get_versioned`, `get_all`, `access_log_for`), `transact_audited`, `resign_history`, decimal
   sort columns.** See fhir-mysql's list for the reasoning; port when it lands
   there. (`upgrade` is no longer on this list — it landed, with
   `backfill_norm`, at `mariadb.rs:298`/`:565`, live-verified by

@@ -16,10 +16,8 @@
 //!   version *n* commits to the digest of *n−1*, so two writers reading the same
 //!   tip would append two rows claiming the same predecessor.
 //!
-//! Not tested here, because this port does not implement them: conditional
-//! create/delete, and version-guarded (`If-Match`) updates. There is no
-//! `put_audited` and no `expected_version` anywhere in the crate. Their absence
-//! belongs in the conformance matrix, not in a test asserting a missing feature.
+//! Version-guarded writes race in `guarded_writes.rs`. Conditional create and
+//! delete are not tested, because this port does not implement them.
 //!
 //! Needs `FHIR_MARIADB_TEST_DSN`; `scripts/db.sh up` prints it.
 
