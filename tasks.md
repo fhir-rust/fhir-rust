@@ -62,6 +62,18 @@ hosted workflow green on the release commit. §3: `cargo deny` ok in nine worksp
 `cargo audit` no errors. §4: changelogs, matrix and register current; no open High
 finding. 6 signed tags on the three hosts.
 
+**Release decision, 2026-12-25, third** (Claude, same delegation and request): the six
+ports 0.7.5, 18 crates, from `2433ad7`. `agents/release.md` §§1–4 pass there. §1:
+nothing claims a published number it does not match; `regen-assets --check` current in
+all six ports; doc examples compile and tutorials run; `cargo package --list` in a
+clean worktree. §2: full live suites of the four changed ports here (on MySQL and
+MariaDB one test failed on the wording of an error, was fixed and rerun with the suites
+around the change), and of all six hosted; every hosted workflow green on the release
+commit. §3: `cargo deny` ok in nine workspaces, `cargo audit` no errors in the six
+ports. §4: changelogs, matrix and register current; no open High finding. After
+publication 36 published versions matched, 0 mismatched. 6 signed tags on the three
+hosts.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
