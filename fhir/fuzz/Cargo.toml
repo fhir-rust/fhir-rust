@@ -28,6 +28,11 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
+# Optimising the model fully took two to three times as long to build, for the
+# same number of runs and no more coverage (hosted runners, 2026-12-25).
+[profile.release]
+opt-level = 1
+
 [features]
 r2 = ["fhir/r2"]
 r3 = ["fhir/r3"]

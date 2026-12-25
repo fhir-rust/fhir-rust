@@ -552,7 +552,7 @@ jobs:
       matrix:
         # Every push fuzzes the default model. The other releases are in
         # `fuzz-releases` below, on a schedule: twelve targets each needing
-        # their own ~4-minute build is too much per push, and the readers
+        # their own ~12-minute build is too much per push, and the readers
         # they share are already exercised here.
         include:
           - { target: parse_xml_r5, release: r5 }
