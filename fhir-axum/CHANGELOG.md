@@ -17,7 +17,9 @@ surface — it inherited the name `fhir-store` briefly before being renamed
   FHIR version (`SV1.10a`).
 - **Added:** a chain key for each of them, such as `FHIR_MYSQL_CHAIN_KEY`.
 - **Changed** (library): `AnyStore` and `BackendConfig` have more variants and are
-  `non_exhaustive`. Settings and behaviour for SQLite and PostgreSQL are unchanged.
+  `non_exhaustive`. Settings for SQLite and PostgreSQL are unchanged.
+- **Fixed** on PostgreSQL: `GET /_history` could show half of a transaction (**F-228**,
+  `fhir-postgresql` 0.7.6).
 
 ## 0.5.1 — 2026-12-24
 

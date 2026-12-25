@@ -38,6 +38,9 @@
 - **Fixed:** `connect` reports why the server refused, at once. It tried again for 30
   seconds and then said `Timed out in bb8` (`M14.41`).
 - **Changed:** a request waits at most 20 seconds for a connection, was 30.
+- **Fixed:** `status` says that an erased resource is deleted (**F-229**). It said active.
+- **Fixed:** `conditional_create` refuses a resource of another type than the criteria are
+  for (`H5.4g`, **F-230**). It created it, and once more on every repetition.
 - No `upgrade` is needed.
 
 ## 0.7.5 — 2026-12-25

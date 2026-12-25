@@ -190,3 +190,79 @@ async fn history_page_does_not_depend_on_the_session_time_zone() {
         assert!(!err.to_string().contains(bad), "echoed since: {err}");
     }
 }
+
+/// `R4.5`: the page is from one moment. Read table by table, each at its own
+/// moment, it held half of a transaction that committed in between (**F-228**).
+#[tokio::test]
+async fn a_system_history_page_never_holds_half_a_transaction() {
+    let Some(store) = seeded("hp_snapshot").await else {
+        eprintln!("skipping: set FHIR_POSTGRESQL_TEST_DB to run");
+        return;
+    };
+    let mut writer = crate::support::raw().await;
+    let watch = crate::support::raw().await;
+    let pid = writer.query_one("SELECT pg_backend_pid()", &[]).await;
+    let pid: i32 = pid.expect("pid").get(0);
+    // Observation is read before Patient, where the reader has to wait.
+    let tx = writer.transaction().await.expect("begin");
+    tx.batch_execute("LOCK TABLE hp_snapshot.patient_history IN ACCESS EXCLUSIVE MODE")
+        .await
+        .expect("lock");
+    let reader = tokio::spawn(async move { store.history_page(None, 1000, None).await });
+    crate::support::wait_until_blocked(&watch, pid, 1).await;
+    tx.batch_execute(
+        "INSERT INTO hp_snapshot.observation_history (id, version_id, last_updated, op) \
+           VALUES ('both', 1, now(), 'D'); \
+         INSERT INTO hp_snapshot.patient_history (id, version_id, last_updated, op) \
+           VALUES ('both', 1, now(), 'D')",
+    )
+    .await
+    .expect("write both");
+    tx.commit().await.expect("commit");
+    let page = reader.await.expect("join").expect("page");
+    let of: Vec<&str> = page
+        .iter()
+        .filter(|r| r.1 == "both")
+        .map(|r| r.0.as_str())
+        .collect();
+    assert!(of.is_empty() || of.len() == 2, "half a transaction: {of:?}");
+    assert_eq!(page.len(), 4 + of.len(), "the versions from before");
+}
+
+/// At or after means that: an instant between two microseconds leaves out the
+/// earlier one (`SV2.17`). PostgreSQL rounds it to the nearest (**F-231**).
+#[tokio::test]
+async fn a_since_finer_than_a_stored_time_is_rounded_up() {
+    let Some(store) = seeded("hp_finer").await else {
+        eprintln!("skipping: set FHIR_POSTGRESQL_TEST_DB to run");
+        return;
+    };
+    crate::support::raw()
+        .await
+        .batch_execute(
+            "INSERT INTO hp_finer.patient_history (id, version_id, last_updated, op) VALUES \
+               ('early', 1, '2018-11-04T06:10:00.123456Z', 'D'), \
+               ('late', 1, '2018-11-04T06:10:01Z', 'D')",
+        )
+        .await
+        .expect("seed");
+    for (since, early, late) in [
+        ("2018-11-04T06:10:00.123456Z", true, true),
+        ("2018-11-04T06:10:00.1234560Z", true, true),
+        ("2018-11-04T06:10:00.1234561Z", false, true),
+        ("2018-11-04T07:10:00.1234569+01:00", false, true),
+        ("2018-11-04T06:10:00.9999991Z", false, true),
+        ("2018-11-04T06:10:01.0000001Z", false, false),
+    ] {
+        for rtype in [None, Some("Patient")] {
+            let page = store.history_page(rtype, 100, Some(since)).await;
+            let page = page.expect("page");
+            let has = |id: &str| page.iter().any(|r| r.1 == id);
+            assert_eq!(
+                (has("early"), has("late")),
+                (early, late),
+                "{since} {rtype:?}"
+            );
+        }
+    }
+}

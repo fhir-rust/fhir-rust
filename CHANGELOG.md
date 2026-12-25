@@ -32,6 +32,11 @@ assembled from, and lives in the per-family changelogs above.
   `StoreError::Pool`; it was `Db`.
 - **Fixed:** `fhir-mssql` reports why a connection failed, at once, rather than a
   time-out after 30 seconds.
+- **Fixed:** `fhir-postgresql` could put half of a transaction on a history page over all
+  types (**F-228**), and a version from just before the requested time (**F-231**).
+- **Fixed:** the four ports above said that an erased resource was active (**F-229**).
+- **Fixed:** in all six ports a conditional create refuses a resource of another type than
+  it searches (**F-230**).
 - `fhir` 5.1.1 uses the new `fhir-axum` in its `server` feature. No `upgrade` is needed.
 
 ## 2026-12-25 — ports 0.7.5

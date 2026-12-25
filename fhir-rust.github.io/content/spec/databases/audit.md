@@ -17,6 +17,8 @@ pass's own section](#the-2026-08-06-pass) below).
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
 Still open: **F-212**, **F-221**, **F-223**.
+**Second audit:** 2026-12-25 (**F-228** to **F-232**; see
+[the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -251,6 +253,11 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-148](#f-148) | Medium | `fhir-postgresql` replaced an unreadable `PGPORT`, pool size or statement timeout with the default | **fixed** 2026-12-05 (`M14.18a`) |
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
+| [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
+| [F-231](#f-231) | Low | A history page can hold a version from just before the requested instant (PostgreSQL) | **fixed** 2026-12-25 |
+| [F-230](#f-230) | Medium | A conditional create can search one type and create another (all six ports) | **fixed** 2026-12-25 |
+| [F-229](#f-229) | Medium | An erased resource is reported as active (MySQL, MariaDB, SQL Server, Oracle) | **fixed** 2026-12-25 |
+| [F-228](#f-228) | High | A system history page can hold half of a transaction (PostgreSQL) | **fixed** 2026-12-25 |
 | [F-227](#f-227) | Medium | A search can fail while others store their first resources (Oracle) | **fixed** 2026-12-25 |
 | [F-226](#f-226) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (SQL Server, Oracle) | **fixed** 2026-12-25 |
 | [F-225](#f-225) | Low | A valid date at the edge of the calendar is refused (SQL Server, Oracle, MariaDB) | **fixed** 2026-12-25 |
@@ -8747,6 +8754,79 @@ returned.
 reads try again after either error, a limited number of times (`M14.47`). Test, live:
 `a_search_during_the_first_writes_does_not_fail`. It depends on timing: without the
 fix it failed in 2 of 4 runs, with it in none of 4.
+
+## F-228
+
+**A system history page can hold half of a transaction.** Severity: High. Applies to:
+`fhir-postgresql`. **Closed**, found by the [audit of 2026-12-25](../../docs/audits/2026-12-25.md),
+as are F-229 to F-232.
+
+`history_page` without a type read one table after the other, each at its own moment.
+A transaction that committed in between was on the page in part, against `R4.5`. A
+client that polls with `_since` from the newest time on that page could miss the rest.
+The history of one type or one resource was not affected.
+
+**Fixed 2026-12-25** in 0.7.6: the page is read in one snapshot. It also chooses the
+versions first and reads only their bodies; it read up to 1,000 for each type. Test,
+live and failing before the fix:
+`a_system_history_page_never_holds_half_a_transaction`.
+
+## F-229
+
+**An erased resource is reported as active.** Severity: Medium. Applies to:
+`fhir-mysql`, `fhir-mariadb`, `fhir-mssql`, `fhir-oracle`. **Closed**, found 2026-12-25.
+
+`purge` leaves a marker as the newest version (`M3.18a`). `status`, new in 0.7.5,
+knew the marker of a delete and took any other for a live version. The data itself was
+erased. No released server uses these four stores.
+
+**Fixed 2026-12-25** in 0.7.6: an erased resource is deleted, and an operation the
+store does not know is an error. Test, live and failing before the fix:
+`a_status_tells_deleted_from_unknown`.
+
+## F-230
+
+**A conditional create can search one type and create another.** Severity: Medium.
+Applies to: all six ports. **Closed**, found 2026-12-25.
+
+`conditional_create` takes the type to search and the resource to create, and did not
+compare them. With criteria for `Patient` and an `Organization` as the body it created
+the `Organization`, and would do so again each time, because the criteria never match
+it. `fhir-axum` compares the two before it calls the store, so this needed a direct
+caller.
+
+**Fixed 2026-12-25** in 0.7.6 (`H5.4g`): refused, and nothing is written. Test, live on
+all six and failing before the fix:
+`a_conditional_create_refuses_a_resource_of_another_type`.
+
+## F-231
+
+**A history page can hold a version from just before the requested instant.** Severity:
+Low. Applies to: `fhir-postgresql`. **Closed**, found 2026-12-25.
+
+Times are stored to the microsecond. PostgreSQL rounds a finer `since` to the nearest
+one, so half of the time down, and a version up to half a microsecond too early was
+included, against `SV2.17`. The other five ports round up.
+
+**Fixed 2026-12-25** in 0.7.6: rounded up. Test, live and failing before the fix:
+`a_since_finer_than_a_stored_time_is_rounded_up`.
+
+## F-232
+
+**Five checks could pass without checking.** Severity: Medium. Applies to: tests and CI.
+**Closed**, found 2026-12-25.
+
+- Tests of `fhir-oracle` passed without a database when the user or the password was
+  not set, also with `FHIR_ORACLE_REQUIRE_DB` (`T11.12`). The hosted job sets both.
+- Tests of `fhir-mysql` and `fhir-mariadb` shared a schema that each of them drops, so
+  running them at the same time, as `scripts/db.sh test` does, could fail (`T11.15`).
+  Each test has its own now.
+- `check-shared-core.sh` took two files it could not read for equal ones. It now stops,
+  and `test-check-shared-core.sh` checks that.
+- `ci-local --full` skipped the live tests of `fhir-postgresql`: it looked for a
+  variable that nothing sets.
+- `ci-changes` did not select `fhir-axum` for a change in the four ports it now
+  mounts, and selected everything for an audit report.
 
 ## Withheld 2026-12-22
 

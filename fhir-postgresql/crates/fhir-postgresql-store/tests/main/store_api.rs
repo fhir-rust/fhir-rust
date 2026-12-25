@@ -530,6 +530,29 @@ async fn conditional_interactions_distinguish_none_one_and_many() {
     assert!(matches!(err, StoreError::Unsupported(_)), "{err}");
 }
 
+/// The criteria are for one type and the body is of another: the criteria would go
+/// on matching nothing, and every repetition would create one more (`H5.4g`).
+#[tokio::test]
+async fn a_conditional_create_refuses_a_resource_of_another_type() {
+    let Some(store) = fresh("cov_cond_type", TYPES).await else {
+        return;
+    };
+    let body = json!({"resourceType": "QuestionnaireResponse", "id": "q", "status": "completed",
+        "questionnaire": "http://example.org/q"});
+    let smith = params(&[("family", "Smith")]);
+    let refused = store.conditional_create("Patient", &smith, &body).await;
+    assert!(
+        matches!(refused, Err(StoreError::Unsupported(_))),
+        "{refused:?}"
+    );
+    let history = store.history("QuestionnaireResponse", "q").await;
+    assert!(history.expect("history").is_empty());
+    // With a match nothing is written, so the body does not matter.
+    store.put(&patient("a", "Smith")).await.expect("put");
+    let existing = store.conditional_create("Patient", &smith, &body).await;
+    assert!(matches!(existing, Ok(CondCreate::Existing(id)) if id == "a"));
+}
+
 #[tokio::test]
 async fn the_disclosure_log_keeps_single_and_batched_records() {
     let Some(store) = fresh("cov_access", TYPES).await else {

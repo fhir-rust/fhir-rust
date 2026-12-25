@@ -14,8 +14,9 @@
 
 ## 0.7.6 — 2026-12-25
 
-- No change to this port. The six ports are released together; the other four gain
-  the reads that a server needs. No `upgrade` is needed.
+- **Fixed:** `conditional_create` refuses a resource of another type than the criteria are
+  for (`H5.4g`, **F-230**). It created it, and once more on every repetition.
+- No `upgrade` is needed.
 
 ## 0.7.5 — 2026-12-25
 

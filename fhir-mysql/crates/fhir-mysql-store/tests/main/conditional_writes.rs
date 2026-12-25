@@ -11,15 +11,17 @@ use crate::common;
 const RACERS: i64 = 6;
 const ROUNDS: i64 = 12;
 
-fn map() -> RelMap {
+/// Each test has its own schema, so that they can run at the same time (`T11.15`).
+fn map(test: u32) -> RelMap {
     let mut map = RelMap::bundled("r5").expect("map");
-    map.resources.retain(|k, _| k == "Patient");
-    map.schema = "fhir_mysql_conditional".to_string();
+    map.resources
+        .retain(|k, _| k == "Patient" || k == "Organization");
+    map.schema = format!("fhir_mysql_conditional_{test}");
     map
 }
 
-async fn fresh() -> Option<Arc<Store>> {
-    let store = Store::connect(common::dsn()?, Arc::new(map()))
+async fn fresh(test: u32) -> Option<Arc<Store>> {
+    let store = Store::connect(common::dsn()?, Arc::new(map(test)))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");
@@ -50,7 +52,7 @@ fn criteria(family: &str) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn a_conditional_create_writes_only_when_nothing_matches() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(1).await else { return };
     let audit = Audit::cli();
     let create = async |family: &str, body: &Value| {
         store
@@ -102,9 +104,35 @@ async fn a_conditional_create_writes_only_when_nothing_matches() {
     store.drop_schema().await.expect("drop");
 }
 
+/// The criteria are for one type and the body is of another: the criteria would go
+/// on matching nothing, and every repetition would create one more (`H5.4g`).
+#[tokio::test]
+async fn a_conditional_create_refuses_a_resource_of_another_type() {
+    let Some(store) = fresh(2).await else { return };
+    let audit = Audit::cli();
+    let body = json!({"resourceType": "Organization", "id": "o", "name": "F1"});
+    let create = async || {
+        store
+            .conditional_create_audited("Patient", &criteria("F1"), &body, &audit)
+            .await
+    };
+    let refused = create().await;
+    assert!(
+        matches!(refused, Err(StoreError::Unsupported(_))),
+        "{refused:?}"
+    );
+    let history = store.history("Organization", "o").await.expect("history");
+    assert!(history.is_empty());
+    // With a match nothing is written, so the body does not matter.
+    store.put(&patient("a", 1), &audit).await.expect("put");
+    let existing = create().await.expect("existing");
+    assert!(matches!(existing, CondCreate::Existing(id) if id == "a"));
+    store.drop_schema().await.expect("drop");
+}
+
 #[tokio::test]
 async fn a_conditional_delete_removes_only_a_single_match() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(3).await else { return };
     let audit = Audit::cli();
     let delete = async |family: &str| {
         store
@@ -134,7 +162,7 @@ async fn a_conditional_delete_removes_only_a_single_match() {
 /// acting on "the one match" of those would hit whatever is alone (H5.4d).
 #[tokio::test]
 async fn criteria_that_narrow_nothing_are_refused() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(4).await else { return };
     let audit = Audit::cli();
     store.put(&patient("a", 1), &audit).await.expect("put");
     let unknown = vec![("nope".to_string(), "x".to_string())];
@@ -169,7 +197,7 @@ async fn criteria_that_narrow_nothing_are_refused() {
 /// person at once, and one of them ends up in the chart (T11.6).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn racing_conditional_creates_make_one_resource() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(5).await else { return };
     for round in 0..ROUNDS {
         let racers: Vec<_> = (0..RACERS)
             .map(|n| {
@@ -207,7 +235,7 @@ async fn racing_conditional_creates_make_one_resource() {
 /// reports it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_racing_conditional_delete_removes_only_what_matches() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(6).await else { return };
     let audit = Audit::cli();
     for round in 0..ROUNDS {
         let id = format!("d{round}");

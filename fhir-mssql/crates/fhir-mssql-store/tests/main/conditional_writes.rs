@@ -13,7 +13,8 @@ const ROUNDS: i64 = 12;
 
 fn map() -> RelMap {
     let mut map = RelMap::bundled("r5").expect("map");
-    map.resources.retain(|k, _| k == "Patient");
+    map.resources
+        .retain(|k, _| k == "Patient" || k == "Organization");
     map.schema = "fhir_mssql_conditional".to_string();
     map
 }
@@ -99,6 +100,32 @@ async fn a_conditional_create_writes_only_when_nothing_matches() {
         other => panic!("expected a create, got {other:?}"),
     }
     assert!(store.verify_audit().await.expect("verify").is_empty());
+    store.drop_schema().await.expect("drop");
+}
+
+/// The criteria are for one type and the body is of another: the criteria would go
+/// on matching nothing, and every repetition would create one more (`H5.4g`).
+#[tokio::test]
+async fn a_conditional_create_refuses_a_resource_of_another_type() {
+    let Some(store) = fresh().await else { return };
+    let audit = Audit::cli();
+    let body = json!({"resourceType": "Organization", "id": "o", "name": "F1"});
+    let create = async || {
+        store
+            .conditional_create_audited("Patient", &criteria("F1"), &body, &audit)
+            .await
+    };
+    let refused = create().await;
+    assert!(
+        matches!(refused, Err(StoreError::Unsupported(_))),
+        "{refused:?}"
+    );
+    let history = store.history("Organization", "o").await.expect("history");
+    assert!(history.is_empty());
+    // With a match nothing is written, so the body does not matter.
+    store.put(&patient("a", 1), &audit).await.expect("put");
+    let existing = create().await.expect("existing");
+    assert!(matches!(existing, CondCreate::Existing(id) if id == "a"));
     store.drop_schema().await.expect("drop");
 }
 

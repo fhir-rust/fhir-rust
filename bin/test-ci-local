@@ -41,24 +41,23 @@ classify() {
   eval "$(printf '%s\n' "$1" | sh "$root/bin/ci-changes" --stdin --format=env)"
 }
 
-# 1. Ports only `fhir` depends on (F-208)
+# 1. Every port is mounted by fhir-axum and re-exported by fhir (F-208, SV1.10)
 classify "fhir-mssql/crates/fhir-mssql-store/src/lib.rs"
 assert_eq "$rust" "true" "mssql rust"
-assert_eq "$crates" "fhir fhir-mssql" "mssql crates"
+assert_eq "$crates" "fhir fhir-axum fhir-mssql" "mssql crates"
 
 classify "fhir-mysql/crates/fhir-mysql-store/src/lib.rs"
 assert_eq "$rust" "true" "mysql rust"
-assert_eq "$crates" "fhir fhir-mysql" "mysql crates"
+assert_eq "$crates" "fhir fhir-axum fhir-mysql" "mysql crates"
 
 classify "fhir-mariadb/crates/fhir-mariadb-store/src/lib.rs"
 assert_eq "$rust" "true" "mariadb rust"
-assert_eq "$crates" "fhir fhir-mariadb" "mariadb crates"
+assert_eq "$crates" "fhir fhir-axum fhir-mariadb" "mariadb crates"
 
 classify "fhir-oracle/crates/fhir-oracle-store/src/lib.rs"
 assert_eq "$rust" "true" "oracle rust"
-assert_eq "$crates" "fhir fhir-oracle" "oracle crates"
+assert_eq "$crates" "fhir fhir-axum fhir-oracle" "oracle crates"
 
-# 2. Ports that fhir-axum depends on
 classify "fhir-sqlite/crates/fhir-sqlite-store/src/sqlite.rs"
 assert_eq "$rust" "true" "sqlite rust"
 assert_eq "$crates" "fhir fhir-axum fhir-sqlite" "sqlite crates"
@@ -85,6 +84,7 @@ classify "README.md
 spec/index.md
 doc/tutorial-01-getting-started.md
 llms.txt
+docs/audits/2026-12-25.md
 fhir-mssql/CHANGELOG.md"
 assert_eq "$rust" "false" "docs-only rust"
 assert_eq "$crates" "" "docs-only crates"
@@ -102,7 +102,7 @@ assert_eq "$docs" "true" "feature-support docs"
 
 # 5. Human output format
 human_out="$(printf '%s\n' "fhir-mssql/Cargo.toml" | sh "$root/bin/ci-changes" --stdin --format=human)"
-assert_contains "$human_out" "crates=fhir fhir-mssql" "human format crates"
+assert_contains "$human_out" "crates=fhir fhir-axum fhir-mssql" "human format crates"
 
 # 6. Unknown file fallback
 classify "unclassified-new-config.toml"
@@ -124,7 +124,13 @@ assert_contains "$fast_list" "check-llms" "fast includes check-llms"
 
 full_list="$(sh "$root/bin/ci-local" --full --list)"
 assert_contains "$full_list" "check-doc-examples" "full includes doc-examples"
-assert_contains "$full_list" "live-db-fhir-postgresql" "full includes live-db"
+# Each live step waits for the variable that the port's own tests read (F-232).
+for engine in postgresql mysql mariadb mssql oracle; do
+  var="$(printf '%s\n' "$full_list" | sed -n "s/^live-db-fhir-$engine (\(.*\))$/\1/p")"
+  assert_contains "$var" "FHIR_" "full includes live-db-fhir-$engine"
+  grep -q "env::var(\"$var\")" "$root/fhir-$engine/crates/fhir-$engine-store/tests/common/mod.rs" ||
+    { echo "FAIL: $engine tests do not read $var" >&2; exit 1; }
+done
 
 scoped_list="$(sh "$root/bin/ci-local" --crate fhir-mssql --smoke --list)"
 assert_contains "$scoped_list" "test-smoke-fhir-mssql" "scoped list mssql"
@@ -209,7 +215,7 @@ assert_eq "$(git -C "$hook_repo" config --get core.hooksPath)" ".githooks" "inst
 
 # Dry run must not invoke runner.
 dry_out="$(cd "$hook_repo" && printf 'refs/heads/main %s refs/heads/main %s\n' "$head_sha" "$(git -C "$hook_repo" rev-parse github/main)" | CI_PRE_PUSH_DRY_RUN=1 sh .githooks/pre-push github "$tmpdir/github.git")"
-assert_contains "$dry_out" "crates=fhir fhir-mssql" "pre-push dry-run"
+assert_contains "$dry_out" "crates=fhir fhir-axum fhir-mssql" "pre-push dry-run"
 assert_eq "$([ -f "$runs_log" ] && wc -l <"$runs_log" | tr -d ' ' || echo 0)" "0" "dry-run makes zero runner calls"
 
 # Push to mirrors 1, 2, 3 (github, gitlab, codefloe): runner invoked ONCE for fhir-mssql.
@@ -217,7 +223,7 @@ for m in github gitlab codefloe; do
   CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q "$m" main 2>/dev/null
 done
 assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "1" "4-mirror dedup runs once across github/gitlab/codefloe"
-assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir fhir-mssql" "first mirror runs fhir-mssql"
+assert_contains "$(sed -n '1p' "$runs_log")" "crates=fhir fhir-axum fhir-mssql" "first mirror runs fhir-mssql"
 
 # Push to lagging mirror 4 (lagging at base_sha): needs mssql+oracle, runs ONLY missing delta fhir-oracle!
 CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" git -C "$hook_repo" push -q lagging main 2>/dev/null

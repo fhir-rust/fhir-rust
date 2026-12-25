@@ -2,8 +2,14 @@
 
 ## 0.7.6 — 2026-12-25
 
-- No change to this port. The six ports are released together; the other four gain
-  the reads that a server needs. No `upgrade` is needed.
+- **Fixed:** `history_page` over all types reads them at one moment (`R4.5`, **F-228**). A
+  transaction that committed during the read could be on the page in part.
+- **Changed:** it reads the bodies of the versions on the page only.
+- **Fixed:** a `since` finer than a microsecond is rounded up (**F-231**). A version from
+  just before it could be included.
+- **Fixed:** `conditional_create` refuses a resource of another type than the criteria are
+  for (`H5.4g`, **F-230**). It created it, and once more on every repetition.
+- No `upgrade` is needed.
 
 ## 0.7.5 — 2026-12-25
 

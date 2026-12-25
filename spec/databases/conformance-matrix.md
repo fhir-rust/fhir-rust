@@ -218,6 +218,7 @@ chain. It allows some refusals, so `T11.6` remains partial.
 | `H5.4f` time taken under the lock, never earlier than the previous version | • | • | • | • | • | • | **F-197**, **F-226**; live test on each engine |
 | `H5.4b`, `H5.4d` conditional create and delete: one winner, only what matches, no empty criteria | • | • | • | • | • | • | `concurrency.rs` on pg and sqlite, `conditional_writes.rs` elsewhere; without the lock or the second search the race tests fail |
 | `H5.4e` conditional create never replaces | • | • | • | • | • | • | owner resolution 2026-12-16: both postgresql and sqlite recreate a deleted id under `expected_version = 0` (`If-Match: W/"0"`) or `conditional_create` at `v + 1`, and answer `201` (`SV2.5a`); live id still refuses with `412` |
+| `H5.4g` conditional create refuses another type | • | • | • | • | • | • | **F-230**; live test on each engine |
 | `P6.2d` numeric sort | • | • | • | • | • | • | Live quantity ordering in `search_semantics`, SQLite `search_defects`, Oracle `search` ([F-115](audit.md#f-112-to-f-119)). This covers store search, not direct SQL on a text column. |
 | `P6.2e` fractional-second bounds | • | • | • | • | • | • | `search_cursor::a_fractional_second_is_not_widened_to_a_whole_second` on every engine ([F-124](audit.md#f-120-to-f-131)) |
 | `P6.2f` quantity system and code | • | • | • | • | • | • | `a_money_search_honours_its_system_and_code` exercises the implied ISO 4217 system ([F-133](audit.md#f-133)) |

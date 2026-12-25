@@ -119,6 +119,18 @@ is_exempt() {
   return 1
 }
 
+work="$(mktemp -d "${TMPDIR:-/tmp}/check-shared-core.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+# Tokens of $1 into $2. Two files that could not be read are not two equal files
+# (audit F-232), so a tokenizer that fails, or finds nothing, stops the check.
+tokens() {
+  if ! tokenize "$1" >"$2" || [ ! -s "$2" ]; then
+    echo "check-shared-core: cannot read the tokens of $1" >&2
+    exit 2
+  fi
+}
+
 fail=0
 checked=0
 missing=0
@@ -143,8 +155,15 @@ check_one() {
   checked=$((checked + 1))
   # The verdict is on tokens (F-48); the diff shown to a human is on lines,
   # because a token-per-line diff is unreadable.
-  local n
-  n=$(diff <(tokenize "$rel_baseline") <(tokenize "$rel_port") | grep -c '^[<>]' || true)
+  local n status=0
+  tokens "$rel_baseline" "$work/baseline"
+  tokens "$rel_port" "$work/port"
+  diff "$work/baseline" "$work/port" >"$work/diff" || status=$?
+  if [ "$status" -gt 1 ]; then
+    echo "check-shared-core: cannot compare $rel_port" >&2
+    exit 2
+  fi
+  n=$(grep -c '^[<>]' "$work/diff" || true)
   if [ "$n" -eq 0 ]; then
     return
   fi

@@ -11,15 +11,16 @@ use crate::common;
 
 const WRITERS: i64 = 6;
 
-fn map() -> RelMap {
+/// Each test has its own schema, so that they can run at the same time (`T11.15`).
+fn map(test: u32) -> RelMap {
     let mut map = RelMap::bundled("r5").expect("map");
     map.resources.retain(|k, _| k == "Patient");
-    map.schema = "fhir_mysql_guarded".to_string();
+    map.schema = format!("fhir_mysql_guarded_{test}");
     map
 }
 
-async fn fresh() -> Option<Arc<Store>> {
-    let store = Store::connect(common::dsn()?, Arc::new(map()))
+async fn fresh(test: u32) -> Option<Arc<Store>> {
+    let store = Store::connect(common::dsn()?, Arc::new(map(test)))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");
@@ -46,7 +47,7 @@ async fn versions(store: &Store, id: &str) -> Vec<(i64, char)> {
 
 #[tokio::test]
 async fn a_guarded_write_happens_only_at_the_expected_version() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(1).await else { return };
     let audit = Audit::cli();
     let put = async |n, expected| store.put_audited(&patient("p", n), expected, &audit).await;
 
@@ -84,7 +85,7 @@ async fn a_guarded_write_happens_only_at_the_expected_version() {
 
 #[tokio::test]
 async fn a_guarded_delete_happens_only_at_the_expected_version() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(2).await else { return };
     let audit = Audit::cli();
     let delete = async |id: &str, expected| {
         store
@@ -125,7 +126,7 @@ async fn a_guarded_delete_happens_only_at_the_expected_version() {
 /// of the conflict rather than of a lock or a constraint.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_of_several_guarded_writers_wins() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(3).await else { return };
     for round in 0..10 {
         let id = format!("r{round}");
         for expected in 0..=1 {
@@ -169,7 +170,7 @@ async fn one_of_several_guarded_writers_wins() {
 /// it began to wait (F-197, F-226).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn times_rise_with_versions_when_writers_wait() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(4).await else { return };
     let audit = Audit::cli();
     store.put(&patient("p", 0), &audit).await.expect("seed");
     for _ in 0..10 {
@@ -199,15 +200,16 @@ async fn times_rise_with_versions_when_writers_wait() {
 /// Nor is a version older than the one before it when the clock was set back.
 #[tokio::test]
 async fn times_do_not_follow_a_clock_that_was_set_back() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(5).await else { return };
     let audit = Audit::cli();
     // A deletion written while the clock was wrong, without digests, as rows
     // from before the chain are.
     store
-        .exec_raw(
-            r#"INSERT INTO `fhir_mysql_guarded`.`patient_history` (`id`, `version_id`, `last_updated`, `op`, `actor`)
+        .exec_raw(&format!(
+            r#"INSERT INTO `{}`.`patient_history` (`id`, `version_id`, `last_updated`, `op`, `actor`)
                VALUES ('p', 1, '2999-01-01 00:00:00.000001', 'D', 'test')"#,
-        )
+            store.map().schema
+        ))
         .await
         .expect("seed");
     let put = store.put(&patient("p", 2), &audit).await.expect("put");

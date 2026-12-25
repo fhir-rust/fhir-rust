@@ -151,6 +151,18 @@ pub struct SqliteStore {
 /// awaited: well under a millisecond's worth.
 const ABANDONED_CHECK_STEPS: std::ffi::c_int = 10_000;
 
+/// Refuse to create a resource of another type than the criteria are for
+/// (`H5.4g`): the criteria would go on matching nothing, so every repetition would
+/// create one more. A resource that names no type is refused by the write.
+fn require_same_type(rtype: &str, resource: &serde_json::Value) -> Result<(), StoreError> {
+    match resource.get("resourceType").and_then(|t| t.as_str()) {
+        Some(t) if t != rtype => Err(StoreError::Unsupported(
+            "a conditional create needs a resource of the type it searches".to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
 /// criteria that narrow nothing would pick whatever resource happens to be
 /// alone. An empty value matches every value, as does one that folds to empty.
@@ -5942,7 +5954,7 @@ impl SqliteStore {
         let guard = self.put_guard(resource, Some(0));
         // Not `?` yet: a body that would be refused only matters if it is
         // about to be written.
-        let prepared = self.prepare_put(resource);
+        let prepared = require_same_type(rtype, resource).and_then(|()| self.prepare_put(resource));
         let audit = audit.clone();
         let signing = self.keys.signing().cloned();
         self.write_transaction(move |tx| {

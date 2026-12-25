@@ -289,6 +289,7 @@ if [ "$run_scripts" = true ] || [ "$run_ci" = true ] || [ "$mode" != "--smoke" ]
 fi
 
 if [ "$mode" != "--smoke" ]; then
+  gate test-check-shared-core "$root" "./scripts/test-check-shared-core.sh"
   gate test-check-no-saturation "$root" "./scripts/test-check-no-saturation.sh"
   gate test-check-no-input-substitution "$root" "./scripts/test-check-no-input-substitution.sh"
   gate test-check-published-match "$root" "./scripts/test-check-published-match.sh"
@@ -378,9 +379,16 @@ else
         fhir-postgresql | fhir-mysql | fhir-mariadb | fhir-mssql | fhir-oracle)
           engine="${ws#fhir-}"
           upper="$(printf '%s' "$engine" | tr '[:lower:]' '[:upper:]')"
-          dsn_var="FHIR_${upper}_TEST_DSN"
+          # The variable that the port's tests/common/mod.rs reads (F-232).
+          case "$ws" in
+            fhir-postgresql) dsn_var="FHIR_POSTGRESQL_TEST_DB" ;;
+            fhir-oracle) dsn_var="FHIR_ORACLE_TEST_CONNECT" ;;
+            *) dsn_var="FHIR_${upper}_TEST_DSN" ;;
+          esac
           eval "dsn_val=\${$dsn_var:-}"
-          if [ "$list_only" = yes ] || [ -n "$dsn_val" ]; then
+          if [ "$list_only" = yes ]; then
+            printf 'live-db-%s (%s)\n' "$ws" "$dsn_var"
+          elif [ -n "$dsn_val" ]; then
             gate "live-db-$ws" "$root/$ws" "FHIR_${upper}_REQUIRE_DB=1 cargo test --workspace --locked -- --test-threads=1"
           else
             skip "live-db-$ws" "$dsn_var not set (start container with $ws/scripts/db.sh up)"

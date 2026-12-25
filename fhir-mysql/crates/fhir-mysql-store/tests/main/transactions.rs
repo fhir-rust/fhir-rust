@@ -14,16 +14,17 @@ use crate::common;
 const RACERS: i64 = 6;
 const ROUNDS: i64 = 12;
 
-fn map() -> RelMap {
+/// Each test has its own schema, so that they can run at the same time (`T11.15`).
+fn map(test: u32) -> RelMap {
     let mut map = RelMap::bundled("r5").expect("map");
     map.resources
         .retain(|k, _| k == "Patient" || k == "Organization");
-    map.schema = "fhir_mysql_transact".to_string();
+    map.schema = format!("fhir_mysql_transact_{test}");
     map
 }
 
-async fn fresh() -> Option<Arc<Store>> {
-    let store = Store::connect(common::dsn()?, Arc::new(map()))
+async fn fresh(test: u32) -> Option<Arc<Store>> {
+    let store = Store::connect(common::dsn()?, Arc::new(map(test)))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");
@@ -57,7 +58,7 @@ fn delete(rtype: &str, id: &str) -> TxOp {
 
 #[tokio::test]
 async fn a_transaction_happens_as_a_whole_or_not_at_all() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(1).await else { return };
     let audit = Audit::cli();
     assert!(store.transact(&[]).await.expect("empty").is_empty());
 
@@ -132,7 +133,7 @@ async fn a_transaction_happens_as_a_whole_or_not_at_all() {
 /// for ever nor mix: what one wrote last, it wrote everywhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn racing_transactions_over_the_same_ids_all_succeed() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(2).await else { return };
     for round in 0..ROUNDS {
         // The ids are new in each round: there is no row to lock yet.
         let ids: Vec<String> = (0..4).map(|n| format!("t{round}-{n}")).collect();
@@ -170,7 +171,7 @@ async fn racing_transactions_over_the_same_ids_all_succeed() {
 
 #[tokio::test]
 async fn a_status_tells_deleted_from_unknown() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(3).await else { return };
     let audit = Audit::cli();
     let status = async |id: &str| store.status("Patient", id).await.expect("status");
     assert_eq!(status("s").await, ResourceStatus::Unknown);
@@ -180,6 +181,17 @@ async fn a_status_tells_deleted_from_unknown() {
     assert_eq!(status("s").await, ResourceStatus::Active(2));
     store.delete("Patient", "s", &audit).await.expect("delete");
     assert_eq!(status("s").await, ResourceStatus::Deleted(3));
+
+    // An erasure leaves a marker (`M3.18a`), which is not a resource either.
+    let live = store.put(&patient("s", 4), &audit).await.expect("put");
+    assert_eq!(status("s").await, ResourceStatus::Active(live.version_id));
+    store.purge("Patient", "s", &audit).await.expect("purge");
+    assert!(store.get("Patient", "s").await.expect("get").is_none());
+    let marker = versions(&store, "s").await[0].0;
+    assert_eq!(status("s").await, ResourceStatus::Deleted(marker));
+    let again = store.put(&patient("s", 5), &audit).await.expect("put");
+    assert!(again.version_id > marker);
+    assert_eq!(status("s").await, ResourceStatus::Active(again.version_id));
     let unknown = store.status("Nope", "s").await;
     assert!(matches!(unknown, Err(StoreError::Unsupported(_))));
     store.drop_schema().await.expect("drop");
@@ -192,7 +204,7 @@ fn instant(stored: &str) -> String {
 
 #[tokio::test]
 async fn a_history_page_holds_the_newest_versions_of_every_type() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(4).await else { return };
     let audit = Audit::cli();
     let page = async |rtype, count, since: Option<&str>| {
         let entries = store.history_page(rtype, count, since).await?;

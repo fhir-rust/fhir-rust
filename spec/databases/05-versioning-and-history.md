@@ -58,6 +58,10 @@
   a clock that reads earlier is overruled by it. Otherwise a writer that waited
   commits a later version with an earlier time, and a client that polls with
   `_since` never receives it. *Added 2026-12-25 (audit **F-226**).*
+- **H5.4g** A conditional create whose criteria match nothing MUST refuse a
+  resource of another type than the criteria are for, and write nothing. The
+  criteria would never match what was written, so every repetition would create
+  one more. *Added 2026-12-25 (audit **F-230**).*
 - **H5.4c** A store that offers a guarded write (`put_audited`) MUST offer the
   guarded delete (`delete_expected_audited`) on the same terms (`H5.4a`,
   `H5.4e`): the expected version is checked inside the deleting transaction, a

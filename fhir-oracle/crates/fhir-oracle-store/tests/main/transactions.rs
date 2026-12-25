@@ -184,6 +184,17 @@ async fn a_status_tells_deleted_from_unknown() {
     assert_eq!(status("s").await, ResourceStatus::Active(2));
     store.delete("Patient", "s", &audit).await.expect("delete");
     assert_eq!(status("s").await, ResourceStatus::Deleted(3));
+
+    // An erasure leaves a marker (`M3.18a`), which is not a resource either.
+    let live = store.put(&patient("s", 4), &audit).await.expect("put");
+    assert_eq!(status("s").await, ResourceStatus::Active(live.version_id));
+    store.purge("Patient", "s", &audit).await.expect("purge");
+    assert!(store.get("Patient", "s").await.expect("get").is_none());
+    let marker = versions(&store, "s").await[0].0;
+    assert_eq!(status("s").await, ResourceStatus::Deleted(marker));
+    let again = store.put(&patient("s", 5), &audit).await.expect("put");
+    assert!(again.version_id > marker);
+    assert_eq!(status("s").await, ResourceStatus::Active(again.version_id));
     let unknown = store.status("Nope", "s").await;
     assert!(matches!(unknown, Err(StoreError::Unsupported(_))));
     store.drop_schema().await.expect("drop");

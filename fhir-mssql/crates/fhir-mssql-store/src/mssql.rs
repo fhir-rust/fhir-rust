@@ -50,6 +50,18 @@ use crate::StoreError;
 use crate::mssql_search::{fit_key, folded_key};
 use crate::pool::{self, Pool};
 
+/// Refuse to create a resource of another type than the criteria are for
+/// (`H5.4g`): the criteria would go on matching nothing, so every repetition would
+/// create one more. A resource that names no type is refused by the write.
+fn require_same_type(rtype: &str, resource: &serde_json::Value) -> Result<(), StoreError> {
+    match resource.get("resourceType").and_then(|t| t.as_str()) {
+        Some(t) if t != rtype => Err(StoreError::Unsupported(
+            "a conditional create needs a resource of the type it searches".to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
 /// criteria that narrow nothing would pick whatever resource happens to be
 /// alone. An empty value matches every value, as does one that folds to empty.
@@ -197,6 +209,16 @@ fn next_version(tip: Option<i64>) -> Result<i64, StoreError> {
         Some(v) => v
             .checked_add(1)
             .ok_or_else(|| StoreError::Other(format!("version_id {v} cannot be incremented"))),
+    }
+}
+
+/// What a resource is when its newest version came from `op`. An erasure
+/// (`P`, `M3.18a`) leaves nothing to read, just as a delete does.
+fn status_after(op: char, version: i64) -> Result<crate::ResourceStatus, StoreError> {
+    match op {
+        'C' | 'U' => Ok(crate::ResourceStatus::Active(version)),
+        'D' | 'P' => Ok(crate::ResourceStatus::Deleted(version)),
+        _ => Err(StoreError::Other(format!("bad history op {op:?}"))),
     }
 }
 
@@ -4586,10 +4608,7 @@ impl MsSqlStore {
             return Ok(crate::ResourceStatus::Unknown);
         };
         let version = col(&row, 0, "version_id")?;
-        Ok(match op_char(col(&row, 1, "op")?)? {
-            'D' => crate::ResourceStatus::Deleted(version),
-            _ => crate::ResourceStatus::Active(version),
-        })
+        status_after(op_char(col(&row, 1, "op")?)?, version)
     }
 
     /// The newest versions of one type, or of every type (`rtype` `None`), newest
@@ -4740,6 +4759,7 @@ impl MsSqlStore {
         require_criteria(criteria)?;
         let mut ids = self.search(rtype, criteria, 2, 0).await?;
         if ids.is_empty() {
+            require_same_type(rtype, resource)?;
             let none = Criteria::new(&self.map, rtype, criteria, Vec::new())?;
             match self.put_if(resource, Some(0), Some(&none), audit).await {
                 Ok(put) => return Ok(crate::CondCreate::Created(put)),

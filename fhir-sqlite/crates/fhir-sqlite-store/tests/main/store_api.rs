@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use fhir_sqlite_map::model::RelMap;
 use fhir_sqlite_store::sqlite::SqliteStore;
-use fhir_sqlite_store::{Audit, StoreError};
+use fhir_sqlite_store::{Audit, CondCreate, StoreError};
 use serde_json::{Value, json};
 
 fn sampled(types: &[&str]) -> Arc<RelMap> {
@@ -124,6 +124,33 @@ async fn unknown_types_are_refused_and_nothing_asked_is_nothing_found() {
             .await
             .expect_err("conditional create"),
     );
+}
+
+/// The criteria are for one type and the body is of another: the criteria would go
+/// on matching nothing, and every repetition would create one more (`H5.4g`).
+#[tokio::test]
+async fn a_conditional_create_refuses_a_resource_of_another_type() {
+    let store = seeded("cond-type", &["Organization", "Patient"], &[]).await;
+    let audit = Audit::cli();
+    let body = json!({"resourceType": "Organization", "id": "o", "name": "F1"});
+    let criteria = [("family".to_string(), "F1".to_string())];
+    let create = async || {
+        store
+            .conditional_create_audited("Patient", &criteria, &body, &audit)
+            .await
+    };
+    let refused = create().await;
+    assert!(
+        matches!(refused, Err(StoreError::Unsupported(_))),
+        "{refused:?}"
+    );
+    let history = store.history("Organization", "o").await.expect("history");
+    assert!(history.is_empty());
+    // With a match nothing is written, so the body does not matter.
+    let patient = json!({"resourceType": "Patient", "id": "a", "name": [{"family": "F1"}]});
+    store.put(&patient, &audit).await.expect("put");
+    let existing = create().await.expect("existing");
+    assert!(matches!(existing, CondCreate::Existing(id) if id == "a"));
 }
 
 /// `patient` and `subject` read the same element, but `patient` is limited to

@@ -9,16 +9,17 @@ use serde_json::{Value, json};
 
 use crate::common;
 
-fn map() -> RelMap {
+/// Each test has its own schema, so that they can run at the same time (`T11.15`).
+fn map(test: u32) -> RelMap {
     let mut map = RelMap::bundled("r5").expect("map");
     map.resources
         .retain(|k, _| k == "Patient" || k == "Organization");
-    map.schema = "fhir_mariadb_reads".to_string();
+    map.schema = format!("fhir_mariadb_reads_{test}");
     map
 }
 
-async fn fresh() -> Option<Arc<Store>> {
-    let store = Store::connect(common::dsn()?, Arc::new(map()))
+async fn fresh(test: u32) -> Option<Arc<Store>> {
+    let store = Store::connect(common::dsn()?, Arc::new(map(test)))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");
@@ -58,7 +59,7 @@ fn ask(ids: &[(&str, &str)]) -> Vec<(String, String)> {
 /// the order asked for.
 #[tokio::test]
 async fn a_page_is_read_in_order_and_each_resource_with_its_own_rows() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(1).await else { return };
     let audit = Audit::cli();
     let organization = json!({"resourceType": "Organization", "id": "a", "name": "Org"});
     for resource in [full("a"), full("b"), full("c"), organization.clone()] {
@@ -129,7 +130,7 @@ async fn a_page_is_read_in_order_and_each_resource_with_its_own_rows() {
 /// read at different versions, and a version is never paired with another's body.
 #[tokio::test]
 async fn a_page_is_read_from_one_moment() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(2).await else { return };
     let both = |n: i64| {
         ["x", "y"].map(|id| TxOp::Put {
             resource: patient(id, n),
@@ -168,7 +169,7 @@ async fn a_page_is_read_from_one_moment() {
 /// What `_include` follows: each target once, of the types the parameter allows.
 #[tokio::test]
 async fn references_of_a_page_are_found_by_search_parameter() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(3).await else { return };
     for (id, org, doctors) in [
         ("a", "o1", vec!["Practitioner/p1", "Organization/o9"]),
         ("b", "o1", vec!["Practitioner/p1", "Practitioner/p2"]),
@@ -215,7 +216,7 @@ async fn references_of_a_page_are_found_by_search_parameter() {
 /// `PR12.5`: who looked at this patient, newest first, and nobody else's readers.
 #[tokio::test]
 async fn the_disclosures_of_one_resource_can_be_listed() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(4).await else { return };
     let mut audit = Audit::principal("alice", "test");
     audit.request_id = Some("r-1".to_string());
     audit.client = Some("ward".to_string());
@@ -251,7 +252,7 @@ async fn the_disclosures_of_one_resource_can_be_listed() {
 /// `M14.30`, `M3.16c`: what a server asks before it serves a schema.
 #[tokio::test]
 async fn an_installed_schema_says_which_map_and_which_key_it_has() {
-    let Some(store) = fresh().await else { return };
+    let Some(store) = fresh(5).await else { return };
     let installed = store
         .installed_map()
         .await

@@ -25,6 +25,9 @@
   `Db`.
 - **Changed:** after a purge the log says that the history was not verified, in the same
   words as the other ports.
+- **Fixed:** `status` says that an erased resource is deleted (**F-229**). It said active.
+- **Fixed:** `conditional_create` refuses a resource of another type than the criteria are
+  for (`H5.4g`, **F-230**). It created it, and once more on every repetition.
 - No `upgrade` is needed.
 
 ## 0.7.5 — 2026-12-25

@@ -36,13 +36,50 @@ const PORT: &str = "11521";
 /// The DSN for the live suite, or `None` when there is no server.
 pub fn dsn() -> Option<&'static str> {
     static RESOLVED: OnceLock<Option<String>> = OnceLock::new();
-    RESOLVED.get_or_init(resolve).as_deref()
+    RESOLVED
+        .get_or_init(|| {
+            let connect = resolve()?;
+            let set = |key| std::env::var(key).is_ok_and(|v| !v.is_empty());
+            let user = set("FHIR_ORACLE_TEST_USER");
+            let password = set("FHIR_ORACLE_TEST_PASSWORD");
+            usable(connect, user, password, require_db())
+        })
+        .as_deref()
 }
 
 /// True when this run was promised a database, so a skip is a failure
 /// (`T11.12`, `T11.13`).
 pub fn require_db() -> bool {
     std::env::var("FHIR_ORACLE_REQUIRE_DB").is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
+/// A server without a user and password cannot be tested. Every module took a
+/// missing one for "skip", without a word, also where a database was promised
+/// (**F-232**), so it is decided here, once.
+fn usable(connect: String, user: bool, password: bool, required: bool) -> Option<String> {
+    if user && password {
+        return Some(connect);
+    }
+    let missing =
+        "FHIR_ORACLE_TEST_CONNECT needs FHIR_ORACLE_TEST_USER and FHIR_ORACLE_TEST_PASSWORD";
+    assert!(!required, "FHIR_ORACLE_REQUIRE_DB is set, but {missing}");
+    eprintln!("\n==> fhir-oracle live tests SKIPPED: {missing}\n");
+    None
+}
+
+#[test]
+fn a_missing_user_or_password_fails_a_run_that_needs_a_database() {
+    let ask = |user, password, required| {
+        std::panic::catch_unwind(|| usable("db".to_string(), user, password, required))
+    };
+    for required in [false, true] {
+        let ready = ask(true, true, required).expect("ready");
+        assert_eq!(ready.as_deref(), Some("db"));
+    }
+    for (user, password) in [(false, true), (true, false), (false, false)] {
+        assert_eq!(ask(user, password, false).expect("skip"), None);
+        assert!(ask(user, password, true).is_err(), "{user} {password}");
+    }
 }
 
 fn resolve() -> Option<String> {

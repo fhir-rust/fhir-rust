@@ -155,7 +155,7 @@ for path in $classified_lines; do
     SECURITY.md | PHI.md | GOVERNANCE.md | MAINTAINERS.md | BENCHMARKS.md | COMPARISONS.md | \
     RFC.md | AI_STATEMENT.md | plan.md | tasks.md | INSTALL.md | CLAUDE.md | AGENTS.md | \
     LICENSE.md | CITATION.cff | CODEOWNERS | llms.txt | llms.json | persistence.code-workspace | \
-    LICENSES/* | audits/* | help/* | spec/* | agents/* | fhir-skill/* | fhir-rust-maintainer-skill/*)
+    LICENSES/* | docs/* | help/* | spec/* | agents/* | fhir-skill/* | fhir-rust-maintainer-skill/*)
       docs=true
       ;;
     # doc/fhir-feature-support.md is read by fhir-axum's CapabilityStatement test (F-57/U11a).
@@ -215,7 +215,7 @@ for path in $classified_lines; do
       c_oracle=true
       c_axum=true
       ;;
-    # Ports that fhir-axum depends on.
+    # The ports: `fhir` re-exports them and fhir-axum serves from them.
     fhir-sqlite/*)
       rust=true
       c_fhir=true
@@ -228,26 +228,29 @@ for path in $classified_lines; do
       c_postgresql=true
       c_axum=true
       ;;
-    # Ports only `fhir` depends on.
     fhir-mysql/*)
       rust=true
       c_fhir=true
       c_mysql=true
+      c_axum=true
       ;;
     fhir-mariadb/*)
       rust=true
       c_fhir=true
       c_mariadb=true
+      c_axum=true
       ;;
     fhir-mssql/*)
       rust=true
       c_fhir=true
       c_mssql=true
+      c_axum=true
       ;;
     fhir-oracle/*)
       rust=true
       c_fhir=true
       c_oracle=true
+      c_axum=true
       ;;
     # HTTP surface (only `fhir` depends on it).
     fhir-axum/*)

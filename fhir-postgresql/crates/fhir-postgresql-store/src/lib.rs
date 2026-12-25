@@ -676,6 +676,44 @@ fn statement_timeout_option() -> Result<String, StoreError> {
     Ok(format!("-c statement_timeout={stmt_ms}"))
 }
 
+/// Refuse to create a resource of another type than the criteria are for
+/// (`H5.4g`): the criteria would go on matching nothing, so every repetition would
+/// create one more. A resource that names no type is refused by the write.
+fn require_same_type(rtype: &str, resource: &serde_json::Value) -> Result<(), StoreError> {
+    match resource.get("resourceType").and_then(|t| t.as_str()) {
+        Some(t) if t != rtype => Err(StoreError::Unsupported(
+            "a conditional create needs a resource of the type it searches".to_string(),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A `since` cutoff to the microsecond, which is what a stored time has, and
+/// whether digits beyond that were cut off. PostgreSQL would round them, down as
+/// often as up, and a version before the cutoff would count as at or after it.
+fn since_cutoff(v: &str) -> (String, bool) {
+    let Some((whole, rest)) = v.split_once('.') else {
+        return (v.to_string(), false);
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let (fraction, zone) = rest.split_at(digits);
+    let (kept, cut) = fraction.split_at(digits.min(6));
+    let finer = cut.bytes().any(|d| d != b'0');
+    (format!("{whole}.{kept}{zone}"), finer)
+}
+
+/// How many of the newest `count` versions each table holds, given the time and
+/// version of the newest in each (`(last_updated, version_id, table)`).
+fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
+    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
+    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut shares = vec![0; tables];
+    for (_, _, table) in newest {
+        shares[table] += 1;
+    }
+    shares
+}
+
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
 /// criteria that narrow nothing would pick whatever resource happens to be
 /// alone. An empty value matches every value, as does one that folds to empty.
@@ -2054,7 +2092,8 @@ impl Store {
     /// `last_updated` then `version_id`, both descending. `since` keeps
     /// versions written **at or after** that instant, cast by the engine
     /// (`$1::timestamptz`), so an unparseable instant errors rather than
-    /// comparing as text. A `since` without an offset is refused: it would
+    /// comparing as text; one finer than a microsecond is rounded up. All entries
+    /// are from one snapshot. A `since` without an offset is refused: it would
     /// be read in the session's time zone (`P6.2h`). Entries merge across
     /// per-type queries by each stamp's UTC form, because the text of
     /// `last_updated` is local time, which runs backwards where a zone's
@@ -2091,42 +2130,72 @@ impl Store {
                 ));
             }
         }
-        let s = &self.map.schema;
-        let client = self.pool.get().await?;
-        // Each entry with the UTC form of its stamp, which sorts as time does.
-        let mut out: Vec<(String, (String, String, HistEntry))> = Vec::new();
-        for t in types {
-            let rm = self.rm(t)?;
-            let hist = &rm.find_table(TableKind::History).expect("history").1.name;
-            let filter = if since.is_some() {
-                " WHERE \"last_updated\" >= ($1::text)::timestamptz"
+        let since = since.map(since_cutoff);
+        let filter = since.as_ref().map_or(String::new(), |(_, finer)| {
+            // The cutoff is between two storable instants: the later one counts.
+            let up = if *finer {
+                " + interval '1 microsecond'"
             } else {
                 ""
             };
-            let sql = format!(
-                "SELECT \"id\", \"version_id\", \"last_updated\"::text, \"op\", \
-                 \"resource\"::text, \
-                 to_char(\"last_updated\" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') \
+            format!(" WHERE \"last_updated\" >= ($1::text)::timestamptz{up}")
+        });
+        let binds: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> =
+            since.iter().map(|(at, _)| at as _).collect();
+        let s = &self.map.schema;
+        let page = |hist: &str, bodies: &str, limit: i64| {
+            format!(
+                "SELECT \"version_id\", \
+                 to_char(\"last_updated\" AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US'){bodies} \
                  FROM \"{s}\".\"{hist}\"{filter} \
-                 ORDER BY \"last_updated\" DESC, \"version_id\" DESC LIMIT {count}"
-            );
-            let rows = match since {
-                Some(v) => client.query(&sql, &[&v]).await?,
-                None => client.query(&sql, &[]).await?,
-            };
+                 ORDER BY \"last_updated\" DESC, \"version_id\" DESC, \"id\" DESC LIMIT {limit}"
+            )
+        };
+        let targets = types
+            .into_iter()
+            .map(|t| {
+                let hist = self.rm(t)?.find_table(TableKind::History);
+                Ok((t, hist.expect("history").1.name.as_str()))
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?;
+
+        // One snapshot (R4.5): a transaction that commits between two of these
+        // statements would otherwise be on the page in part.
+        let mut client = self.pool.get().await?;
+        let tx = snapshot(&mut client).await?;
+        // With several tables, their indexes say first how many versions each
+        // has on the page: the bodies of the others need not be read.
+        let mut wanted = vec![count; targets.len()];
+        if targets.len() > 1 {
+            let mut newest = Vec::new();
+            for (table, (_, hist)) in targets.iter().enumerate() {
+                for row in tx.query(&page(hist, "", count), &binds).await? {
+                    newest.push((row.get::<_, String>(1), row.get::<_, i64>(0), table));
+                }
+            }
+            wanted = shares(newest, targets.len(), count);
+        }
+        // Each entry with the UTC form of its stamp, which sorts as time does.
+        let mut out: Vec<(String, (String, String, HistEntry))> = Vec::new();
+        for ((t, hist), limit) in targets.into_iter().zip(wanted) {
+            if limit == 0 {
+                continue;
+            }
+            let bodies = ", \"id\", \"last_updated\"::text, \"op\", \"resource\"::text";
+            let rows = tx.query(&page(hist, bodies, limit), &binds).await?;
             for row in rows {
-                let id: String = row.get(0);
-                let version_id: i64 = row.get(1);
-                let last_updated: String = row.get(2);
-                let op: String = row.get(3);
-                let raw: Option<String> = row.get(4);
+                let version_id: i64 = row.get(0);
+                let instant: String = row.get(1);
+                let id: String = row.get(2);
+                let last_updated: String = row.get(3);
+                let op: String = row.get(4);
+                let raw: Option<String> = row.get(5);
                 let resource = match raw {
                     Some(txt) => Some(serde_json::from_str(&txt).map_err(|e| {
                         StoreError::Other(format!("history {t}/{id}/{version_id}: {e}"))
                     })?),
                     None => None,
                 };
-                let instant: String = row.get(5);
                 let entry = (
                     t.to_string(),
                     id,
@@ -2141,7 +2210,6 @@ impl Store {
             }
         }
         out.sort_by(|a, b| (&b.0, b.1.2.version_id).cmp(&(&a.0, a.1.2.version_id)));
-        out.truncate(usize::try_from(count).unwrap_or(usize::MAX));
         Ok(out.into_iter().map(|(_, entry)| entry).collect())
     }
 
@@ -2193,7 +2261,10 @@ impl Store {
         let tx = client.transaction().await?;
         let ids = self.locked_match(&tx, rtype, criteria).await?;
         let out = match ids.len() {
-            0 => CondCreate::Created(self.put_in_audited(&tx, resource, Some(0), audit).await?),
+            0 => {
+                require_same_type(rtype, resource)?;
+                CondCreate::Created(self.put_in_audited(&tx, resource, Some(0), audit).await?)
+            }
             1 => CondCreate::Existing(ids.into_iter().next().expect("one")),
             _ => CondCreate::Multiple,
         };
@@ -3470,6 +3541,49 @@ use futures_util::future::join_all as futures_join_all;
 
 #[cfg(test)]
 mod tls_tests {
+    #[test]
+    fn a_since_cutoff_keeps_microseconds_and_says_what_it_cut() {
+        for (since, want, finer) in [
+            ("2026-12-25T07:00:00Z", "2026-12-25T07:00:00Z", false),
+            (
+                "2026-12-25T07:00:00.5+02:00",
+                "2026-12-25T07:00:00.5+02:00",
+                false,
+            ),
+            (
+                "2026-12-25T07:00:00.123456Z",
+                "2026-12-25T07:00:00.123456Z",
+                false,
+            ),
+            (
+                "2026-12-25T07:00:00.1234560Z",
+                "2026-12-25T07:00:00.123456Z",
+                false,
+            ),
+            (
+                "2026-12-25T07:00:00.1234561Z",
+                "2026-12-25T07:00:00.123456Z",
+                true,
+            ),
+            (
+                "2026-12-25T07:00:00.9999999-05:00",
+                "2026-12-25T07:00:00.999999-05:00",
+                true,
+            ),
+            (
+                "2026-12-25 07:00:00.123456+00",
+                "2026-12-25 07:00:00.123456+00",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                super::since_cutoff(since),
+                (want.to_string(), finer),
+                "{since}"
+            );
+        }
+    }
+
     #[test]
     fn the_database_tls_prefers_the_post_quantum_hybrid() {
         assert_eq!(

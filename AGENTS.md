@@ -161,7 +161,7 @@ append-only trigger, index-using search plans — and none of it is exercised
 without a server. The live suite is the real gate.
 
 Every live test in the five server ports finds its own server: the port's
-`*_TEST_DSN` when set, otherwise the `scripts/db.sh` container if it is
+`*_TEST_DSN` (PostgreSQL `*_TEST_DB`, Oracle `*_TEST_CONNECT`) when set, otherwise the `scripts/db.sh` container if it is
 listening. `./scripts/db.sh up` and then a plain `cargo test` is the whole
 local workflow, and `FHIR_<PORT>_REQUIRE_DB=1` — which every live CI job now
 sets — turns a skip into a failure, so a job that reached no server is red
@@ -173,7 +173,7 @@ Run cross-workspace local checks with [`bin/ci-local`](bin/ci-local) (or `make s
 
 - `./bin/ci-local --changed` classifies modified files via [`bin/ci-changes`](bin/ci-changes) and runs `--smoke` only on affected workspaces (docs/site-only edits run zero Cargo invocations).
 - `./bin/ci-local --smoke` runs cheap-first repo gates (`scripts/check-*.sh`, `bin/test-ci-local`), `cargo fmt --all --check`, single-pass `cargo clippy -- -D warnings`, and `--lib` unit tests via `cargo nextest --config-file .config/nextest.toml --profile smoke`.
-- `./bin/ci-local --fast` and `--full` add multi-release `fhir` checks, integration/request suites, doctests, `rustdoc` (`-D warnings`), doc-example/tutorial checks, and live server DB suites (when `*_TEST_DSN` is set).
+- `./bin/ci-local --fast` and `--full` add multi-release `fhir` checks, integration/request suites, doctests, `rustdoc` (`-D warnings`), doc-example/tutorial checks, and live server DB suites (when the variable the port's tests read is set).
 - `./bin/install-hooks` (`make install-hooks`) enables [`.githooks/pre-push`](.githooks/pre-push), which runs `bin/ci-local` for pushed changes (`CI_PRE_PUSH_MODE=changed|smoke|fast|full|off`) with SHA-256 stamp deduplication across `origin`'s four mirrors.
 
 ## Commit conventions

@@ -44,6 +44,8 @@ jobs:
       # bash, python3, and diff only. Deliberately no Rust toolchain: this
       # compares text and must stay fast enough that nobody is tempted to skip
       # it, and it must keep working if a port stops compiling.
+      - name: Self-test
+        run: ./scripts/test-check-shared-core.sh
       - name: Check
         run: ./scripts/check-shared-core.sh --diff
 
