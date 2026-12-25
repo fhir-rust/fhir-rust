@@ -112,9 +112,8 @@ let _ = std::fs::remove_dir_all(&dir);
 
 **Limits beside capabilities:**
 
-- `history_page` (type- and system-level history) is implemented in
-  `fhir-postgresql` and `fhir-sqlite` only and returns the newest slice up to
-  `_count` with no continuation cursor (`SV2.17`).
+- `history_page` (type- and system-level history) is implemented in all six ports (in four of them since 0.7.5). It returns the
+  newest slice up to `_count`, with no continuation cursor (`SV2.17`).
 
 ## 3. Audited writes, disclosures, chain verification, and erasure
 

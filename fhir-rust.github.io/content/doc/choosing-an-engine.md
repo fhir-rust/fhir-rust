@@ -22,10 +22,10 @@ the `store` crate — and in how much has been verified.
 | Store implementation | • | • | • | • | • | • |
 | Search | • | • | • | • | • | • |
 | History, audit, chain | • | • | • | • | • | • |
-| Transaction bundles | • | • | — | — | — | — |
-| Conditional create/delete | • | • | — | — | — | — |
+| Several writes in one transaction | • | • | • | • | • | • |
+| Conditional create/delete | • | • | • | • | • | • |
 | `upgrade` / backfill | • | • | • | • | • | • |
-| `chain_witness`, re-sign | • | • | — | — | — | — |
+| `chain_witness`, re-sign | • | • | • | • | • | • |
 | Concurrency / redaction / audit **tests** | • | • | • | • | • | ~ |
 | CI runs the right engine | • | • | • | • | • | • |
 | Dialect annex describes the right engine | • | • | • | • | • | • |
@@ -107,9 +107,7 @@ The visible difference is the collation: `utf8mb4_0900_bin` on MySQL,
 binary property `M3.6b` requires; `utf8mb4_bin` would be wrong, because it is
 PAD SPACE and would make `'Smith' = 'Smith '` true.
 
-Costs: no `transact_audited`, no conditional operations, no
-checkpoint (`upgrade`/`backfill_norm` exist and are live-verified — **F-15**
-closed here). `DATETIME(6)` rather than `TIMESTAMP`, because `TIMESTAMP` converts
+Costs: no `fhir-axum` server yet. `DATETIME(6)` rather than `TIMESTAMP`, because `TIMESTAMP` converts
 on session time zone and its range ends in 2038.
 
 ### SQL Server
@@ -134,7 +132,7 @@ works. What to weigh before choosing it:
 - A token's `system`/`code` are `NVARCHAR(MAX)` and are dropped from their
   index, so those searches scan. The intended fix is a persisted computed
   column holding the leading 450 characters (`P6.4a`).
-- No `put_audited`, `transact_audited`, or conditional operations.
+- No `fhir-axum` server yet.
 
 ### Oracle
 
