@@ -113,6 +113,8 @@ fhir-sqlite-map = { path = "../fhir-sqlite/crates/fhir-sqlite-map", version = "0
 fhir-sqlite-store = { path = "../fhir-sqlite/crates/fhir-sqlite-store", version = "0.7.7" }
 # Drives the router in the request tests.
 axum-test = "21"
+# Catches what is logged when no `tracing` subscriber is set; already in the tree.
+log = "0.4"
 serial_test = { version = "4.0.1" }
 # Makes the access-log insert fail on demand (PR12.5 fail-closed test);
 # the same version and bundled SQLite fhir-sqlite-store already links.

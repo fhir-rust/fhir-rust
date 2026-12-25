@@ -9,6 +9,11 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## Unreleased
+
+- A test that the server's log never holds what a client stored or searched for, at any
+  level (`T11.7`, `O10.2`). Only the database ports had one. It found nothing.
+
 ## 0.6.1 — 2026-12-25
 
 - **Fixed:** clinical requests now receive `Retry-After: 2` on a `503` when the store

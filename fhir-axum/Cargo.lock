@@ -1115,6 +1115,7 @@ dependencies = [
  "hex",
  "insta",
  "jiff 1.1.1",
+ "log",
  "pasetors",
  "rstest",
  "rusqlite",
