@@ -18,7 +18,7 @@
 //! utilities `with_chain_keys`, `log_access_batch`, `table_count`,
 //! `trigger_count`, `exec_raw`.
 //!
-//! **Not implemented:** `conditional_create_audited`, `put_audited`.
+//! **Not implemented:** `transact_audited`, `history_page`.
 //! A method absent here is a method this store does not have — there is no
 //! stub that panics or returns `Unsupported` standing in for it, because a
 //! stub is exactly the kind of thing that gets mistaken for coverage
@@ -50,6 +50,82 @@ use mssql_driver::{ColumnData, FromSql, Row};
 use crate::StoreError;
 use crate::mssql_search::{fit_key, folded_key};
 use crate::pool::{self, Pool};
+
+/// H5.4d: a conditional operation acts on "the one resource that matches", so
+/// criteria that narrow nothing would pick whatever resource happens to be
+/// alone. An empty value matches every value, as does one that folds to empty.
+fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
+    let vague = |value: &str| {
+        fhir_store::search::split_or(value)
+            .iter()
+            .any(|alternative| fhir_mssql_map::fold::fold(alternative).is_empty())
+    };
+    if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
+        return Err(StoreError::Unsupported(
+            "a conditional operation needs criteria, each with a value".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The search a conditional write depends on (`H5.4b`). It runs again in the
+/// writing transaction, once the locks are held.
+struct Criteria {
+    query: crate::mssql_search::CompiledQuery,
+    /// Names the criteria, whatever order they are in, so that writers with the
+    /// same ones take turns.
+    lock: String,
+    /// What the search must find for the write to go ahead.
+    wanted: Vec<String>,
+    /// What it found, when that was something else.
+    other: std::sync::Mutex<Option<Vec<String>>>,
+}
+
+impl Criteria {
+    fn new(
+        map: &RelMap,
+        rtype: &str,
+        criteria: &[(String, String)],
+        wanted: Vec<String>,
+    ) -> Result<Self, StoreError> {
+        let rm = map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        // Two results tell none, one and several apart.
+        let query = crate::mssql_search::build_search_sql(map, rm, criteria, 2, 0, &[], None)?;
+        let mut sorted: Vec<_> = criteria.iter().collect();
+        sorted.sort();
+        let lock = serde_json::to_string(&("criteria", &map.schema, rtype, sorted))
+            .map_err(|e| StoreError::Other(format!("criteria: {e}")))?;
+        Ok(Self {
+            query,
+            lock,
+            wanted,
+            other: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Compare what the search found in the writing transaction.
+    fn settle(&self, found: Vec<String>) -> Result<(), StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        if found == self.wanted {
+            *other = None;
+            return Ok(());
+        }
+        *other = Some(found);
+        Err(StoreError::Other(
+            "the criteria match other resources than before".into(),
+        ))
+    }
+
+    /// After a failed write: what the criteria matched instead, or the error
+    /// when it was not about them.
+    fn instead(&self, error: StoreError) -> Result<Vec<String>, StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        other.take().ok_or(error)
+    }
+}
 
 /// What a writer finds once it holds the lock for a resource id.
 struct Locked {
@@ -328,13 +404,18 @@ async fn lock_id(
         "fhir:{}",
         hex_encode(&fhir_mssql_map::fold::digest(&format!("{s}.{base}/{id}")))
     );
+    take_lock(conn, &name).await
+}
+
+/// Hold the named lock until the transaction ends.
+async fn take_lock(conn: &mut pool::Connection, name: &str) -> Result<(), StoreError> {
     let row = conn
         .query(
             "DECLARE @r INT; \
              EXEC @r = sp_getapplock @Resource = @P1, @LockMode = N'Exclusive', \
                   @LockOwner = N'Transaction', @LockTimeout = -1; \
              SELECT @r",
-            &[&name.as_str()],
+            &[&name],
         )
         .await
         .map_err(db_err)?
@@ -345,8 +426,70 @@ async fn lock_id(
     let granted: i32 = col(&row, 0, "sp_getapplock result")?;
     if granted < 0 {
         return Err(StoreError::Other(format!(
-            "the writer lock for a resource was not granted (sp_getapplock: {granted})"
+            "the writer lock was not granted (sp_getapplock: {granted})"
         )));
+    }
+    Ok(())
+}
+
+/// Begin the transaction of a write. One that depends on a search first waits
+/// for others with the same criteria, then for the id: that order keeps two
+/// sessions from waiting for each other. The search reads a snapshot, taken once
+/// the locks are held, so it holds no lock a writer could be waiting for.
+async fn begin_write(
+    conn: &mut pool::Connection,
+    s: &str,
+    base: &str,
+    id: &str,
+    criteria: Option<&Criteria>,
+) -> Result<(), StoreError> {
+    let Some(criteria) = criteria else {
+        return conn
+            .simple_query("BEGIN TRANSACTION")
+            .await
+            .map(drop)
+            .map_err(db_err);
+    };
+    conn.simple_query("SET TRANSACTION ISOLATION LEVEL SNAPSHOT; BEGIN TRANSACTION")
+        .await
+        .map_err(db_err)?;
+    let settled = async {
+        let digest = hex_encode(&fhir_mssql_map::fold::digest(&criteria.lock));
+        take_lock(conn, &format!("fhir:{digest}")).await?;
+        lock_id(conn, s, base, id).await?;
+        let binds = criteria.query.binds.iter();
+        let binds: Vec<Bound> = binds.map(MsSqlStore::search_bound).collect();
+        let params: Vec<&dyn mssql_driver::ToSql> = binds
+            .iter()
+            .map(|b| b as &dyn mssql_driver::ToSql)
+            .collect();
+        let rows = conn
+            .query(&criteria.query.sql, &params)
+            .await
+            .map_err(db_err)?
+            .into_first_result()
+            .await
+            .map_err(db_err)?;
+        let found = rows
+            .iter()
+            .map(|r| col::<&str>(r, 0, "id").map(str::to_string))
+            .collect::<Result<_, _>>()?;
+        criteria.settle(found)
+    }
+    .await;
+    if settled.is_err() {
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+    }
+    // The level belongs to the session, which is pooled. The write itself runs
+    // under the same one as any other write.
+    let reset = conn
+        .simple_query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .await
+        .map(drop);
+    settled?;
+    if let Err(e) = reset {
+        let _ = conn.simple_query("ROLLBACK TRANSACTION").await;
+        return Err(db_err(e));
     }
     Ok(())
 }
@@ -1648,6 +1791,17 @@ impl MsSqlStore {
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
+        self.put_if(resource, expected_version, None, audit).await
+    }
+
+    /// [`Self::put`] under a version precondition and search criteria.
+    async fn put_if(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
+        criteria: Option<&Criteria>,
+        audit: &crate::Audit,
+    ) -> Result<crate::PutOutcome, StoreError> {
         let rtype = resource
             .get("resourceType")
             .and_then(serde_json::Value::as_str)
@@ -1680,9 +1834,7 @@ impl MsSqlStore {
         );
 
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        conn.simple_query("BEGIN TRANSACTION")
-            .await
-            .map_err(db_err)?;
+        begin_write(&mut conn, &s, &base, &id, criteria).await?;
 
         let result = self
             .put_in_tx(
@@ -2146,7 +2298,7 @@ impl MsSqlStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
-        self.delete_if(rtype, id, None, audit).await
+        self.delete_if(rtype, id, None, None, audit).await
     }
 
     /// Delete, reporting whether there was anything to delete.
@@ -2179,17 +2331,18 @@ impl MsSqlStore {
         audit: &crate::Audit,
     ) -> Result<bool, StoreError> {
         Ok(self
-            .delete_if(rtype, id, expected_version, audit)
+            .delete_if(rtype, id, expected_version, None, audit)
             .await?
             .is_some())
     }
 
-    /// [`Self::delete`] under a version precondition.
+    /// [`Self::delete`] under a version precondition and search criteria.
     async fn delete_if(
         &self,
         rtype: &str,
         id: &str,
         expected: Option<i64>,
+        criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
         if names_nothing(id) {
@@ -2205,9 +2358,7 @@ impl MsSqlStore {
         let (s, hist) = self.hist_target(rtype)?;
 
         let mut conn = self.pool.get().await.map_err(pool_err)?;
-        conn.simple_query("BEGIN TRANSACTION")
-            .await
-            .map_err(db_err)?;
+        begin_write(&mut conn, &s, &base, id, criteria).await?;
 
         let result = self
             .delete_in_tx(&mut conn, &s, &base, &hist, id, expected, audit)
@@ -3947,6 +4098,100 @@ mod stored_column_tests {
                 assert!(msg.contains("M3.4a"), "{msg}");
             }
             other => panic!("expected StoreError::Shred, got {other:?}"),
+        }
+    }
+}
+
+// ------------------------------------------------------- conditional writes
+
+impl MsSqlStore {
+    /// Create only if nothing matches the criteria (`If-None-Exist`), without
+    /// saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_create_audited`].
+    pub async fn conditional_create(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+    ) -> Result<crate::CondCreate, StoreError> {
+        self.conditional_create_audited(rtype, criteria, resource, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Create only if nothing matches the criteria (`If-None-Exist`).
+    ///
+    /// Of several callers with the same criteria, one creates and the others
+    /// find what it created (`H5.4b`). A live resource is never replaced: when
+    /// nothing matches but the body's id is taken, the answer is
+    /// [`StoreError::Conflict`] with `expected: 0` (`H5.4e`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), as
+    /// [`Self::put_audited`] when nothing matches, or on a database failure.
+    pub async fn conditional_create_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+        audit: &crate::Audit,
+    ) -> Result<crate::CondCreate, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        if ids.is_empty() {
+            let none = Criteria::new(&self.map, rtype, criteria, Vec::new())?;
+            match self.put_if(resource, Some(0), Some(&none), audit).await {
+                Ok(put) => return Ok(crate::CondCreate::Created(put)),
+                Err(e) => ids = none.instead(e)?,
+            }
+        }
+        Ok(match ids.pop() {
+            Some(id) if ids.is_empty() => crate::CondCreate::Existing(id),
+            _ => crate::CondCreate::Multiple,
+        })
+    }
+
+    /// Delete the one resource that matches the criteria, without saying who is
+    /// responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_delete_audited`].
+    pub async fn conditional_delete(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+    ) -> Result<crate::CondDelete, StoreError> {
+        self.conditional_delete_audited(rtype, criteria, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Delete the one resource that matches the criteria. With several matches
+    /// nothing is deleted, nor is a resource that stopped matching before it was
+    /// locked (`H5.4b`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), or on a database
+    /// failure.
+    pub async fn conditional_delete_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        audit: &crate::Audit,
+    ) -> Result<crate::CondDelete, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        loop {
+            let id = match ids.as_slice() {
+                [] => return Ok(crate::CondDelete::NoMatch),
+                [id] => id.clone(),
+                _ => return Ok(crate::CondDelete::Multiple),
+            };
+            let one = Criteria::new(&self.map, rtype, criteria, ids)?;
+            ids = match self.delete_if(rtype, &id, None, Some(&one), audit).await {
+                Ok(_) => return Ok(crate::CondDelete::Deleted),
+                Err(e) => one.instead(e)?,
+            };
         }
     }
 }

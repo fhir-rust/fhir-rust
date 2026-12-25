@@ -8,6 +8,8 @@ mod common;
 mod awkward_values;
 #[path = "main/concurrency.rs"]
 mod concurrency;
+#[path = "main/conditional_writes.rs"]
+mod conditional_writes;
 #[path = "main/guarded_writes.rs"]
 mod guarded_writes;
 #[path = "main/mssql_store.rs"]

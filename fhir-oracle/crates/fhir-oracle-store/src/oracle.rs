@@ -49,7 +49,7 @@
 //! `backfill_norm` exist too (2026-08-09, closing this port's share of
 //! **F-15**), exercised by `tests/upgrade.rs` — see their doc comments for
 //! the three engine-specific rules (`M14.35`–`M14.37`). **Not written**,
-//! matching those ports: `conditional_create_audited`, `put_audited`.
+//! matching those ports: `transact_audited`, `history_page`.
 //!
 //! # Architecture, and why it differs from every other port but SQLite
 //!
@@ -432,6 +432,116 @@ fn refold_stale(conn: &Connection, map: &RelMap, marker: &str) -> Result<usize, 
         }
     }
     Ok(total)
+}
+
+/// H5.4d: a conditional operation acts on "the one resource that matches", so
+/// criteria that narrow nothing would pick whatever resource happens to be
+/// alone. An empty value matches every value, as does one that folds to empty.
+fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
+    let vague = |value: &str| {
+        fhir_store::search::split_or(value)
+            .iter()
+            .any(|alternative| fhir_oracle_map::fold::fold(alternative).is_empty())
+    };
+    if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
+        return Err(StoreError::Unsupported(
+            "a conditional operation needs criteria, each with a value".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The search a conditional write depends on (`H5.4b`). It runs again in the
+/// writing transaction, once the locks are held.
+struct Criteria {
+    query: crate::oracle_search::CompiledQuery,
+    /// Names the criteria, whatever order they are in, so that writers with the
+    /// same ones take turns.
+    lock: String,
+    /// What the search must find for the write to go ahead.
+    wanted: Vec<String>,
+    /// What it found, when that was something else.
+    other: std::sync::Mutex<Option<Vec<String>>>,
+}
+
+impl Criteria {
+    fn new(
+        map: &RelMap,
+        rtype: &str,
+        criteria: &[(String, String)],
+        wanted: Vec<String>,
+    ) -> Result<Self, StoreError> {
+        let rm = map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        // Two results tell none, one and several apart.
+        let query = crate::oracle_search::build_search_sql(map, rm, criteria, 2, 0, &[], None)?;
+        let mut sorted: Vec<_> = criteria.iter().collect();
+        sorted.sort();
+        let lock = serde_json::to_string(&("criteria", &map.schema, rtype, sorted))
+            .map_err(|e| StoreError::Other(format!("criteria: {e}")))?;
+        Ok(Self {
+            query,
+            lock,
+            wanted,
+            other: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Compare what the search found in the writing transaction.
+    fn settle(&self, found: Vec<String>) -> Result<(), StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        if found == self.wanted {
+            *other = None;
+            return Ok(());
+        }
+        *other = Some(found);
+        Err(StoreError::Other(
+            "the criteria match other resources than before".into(),
+        ))
+    }
+
+    /// After a failed write: what the criteria matched instead, or the error
+    /// when it was not about them.
+    fn instead(&self, error: StoreError) -> Result<Vec<String>, StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        other.take().ok_or(error)
+    }
+}
+
+/// Wait for conditional writes with the same criteria to end (`M14.46`).
+///
+/// Oracle's named locks need a grant this port does not ask for. A second insert
+/// of a key waits until the transaction of the first ends, and that one has
+/// deleted the row by then, so nothing stays behind.
+fn take_turn(conn: &Connection, map: &RelMap, criteria: &Criteria) -> Result<(), StoreError> {
+    let meta = qualified(&map.schema, "fhir_oracle_meta");
+    let key = format!(
+        "lock:{}",
+        hex_encode(&fhir_oracle_map::fold::digest(&criteria.lock))
+    );
+    conn.execute(
+        &format!("INSERT INTO {meta} (\"key\", \"value\") VALUES (:1, '-')"),
+        &[&key],
+    )
+    .map_err(db_err)?;
+    conn.execute(&format!("DELETE FROM {meta} WHERE \"key\" = :1"), &[&key])
+        .map(drop)
+        .map_err(db_err)
+}
+
+/// Search again, inside the writing transaction, with the locks held.
+fn settle(conn: &Connection, criteria: &Criteria) -> Result<(), StoreError> {
+    search_session(conn)?;
+    let binds = criteria.query.binds.iter().cloned();
+    let params: Vec<Bound> = binds.map(bind_to_bound).collect();
+    let refs: Vec<&dyn ToSql> = params.iter().map(|b| b as &dyn ToSql).collect();
+    let mut found = Vec::new();
+    for row in conn.query(&criteria.query.sql, &refs).map_err(db_err)? {
+        found.push(col(&row.map_err(db_err)?, 0, "id")?);
+    }
+    criteria.settle(found)
 }
 
 /// Lock one resource id against every other writer until the transaction ends
@@ -1432,6 +1542,17 @@ impl OracleStore {
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
+        self.put_if(resource, expected_version, None, audit).await
+    }
+
+    /// [`Self::put`] under a version precondition and search criteria.
+    async fn put_if(
+        &self,
+        resource: &serde_json::Value,
+        expected_version: Option<i64>,
+        criteria: Option<Arc<Criteria>>,
+        audit: &crate::Audit,
+    ) -> Result<crate::PutOutcome, StoreError> {
         let map = self.map.clone();
         let pool = self.pool.clone();
         let keys = self.keys.clone();
@@ -1442,19 +1563,25 @@ impl OracleStore {
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
 
-            let outcome = put_in_tx(
-                &conn,
-                &keys,
-                &s,
-                &prep.base,
-                &prep.hist,
-                prep.rm,
-                &prep.out,
-                &prep.id,
-                &prep.canon,
-                expected_version,
-                &audit,
-            );
+            let settled = criteria.map_or(Ok(()), |c| {
+                take_turn(&conn, &map, &c)?;
+                settle(&conn, &c)
+            });
+            let outcome = settled.and_then(|()| {
+                put_in_tx(
+                    &conn,
+                    &keys,
+                    &s,
+                    &prep.base,
+                    &prep.hist,
+                    prep.rm,
+                    &prep.out,
+                    &prep.id,
+                    &prep.canon,
+                    expected_version,
+                    &audit,
+                )
+            });
             let Err(e) = outcome else {
                 conn.commit().map_err(db_err)?;
                 return outcome;
@@ -1703,7 +1830,7 @@ impl OracleStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
-        self.delete_if(rtype, id, None, audit).await
+        self.delete_if(rtype, id, None, None, audit).await
     }
 
     /// Delete, reporting whether there was anything to delete.
@@ -1736,17 +1863,18 @@ impl OracleStore {
         audit: &crate::Audit,
     ) -> Result<bool, StoreError> {
         Ok(self
-            .delete_if(rtype, id, expected_version, audit)
+            .delete_if(rtype, id, expected_version, None, audit)
             .await?
             .is_some())
     }
 
-    /// [`Self::delete`] under a version precondition.
+    /// [`Self::delete`] under a version precondition and search criteria.
     async fn delete_if(
         &self,
         rtype: &str,
         id: &str,
         expected: Option<i64>,
+        criteria: Option<Arc<Criteria>>,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
         let map = self.map.clone();
@@ -1769,7 +1897,15 @@ impl OracleStore {
                     .map(|(_, t)| t.name.clone())
                     .ok_or_else(|| StoreError::Other(format!("{rtype} has no history table")))?,
             );
-            let outcome = delete_in_tx(&conn, &keys, &s, &base, &hist, &id, expected, &audit);
+            let settled = criteria.map_or(Ok(()), |c| {
+                take_turn(&conn, &map, &c)?;
+                // Locked before the search, so what matches then still does when
+                // it is deleted.
+                lock_id(&conn, &s, &base, &hist, &id)?;
+                settle(&conn, &c)
+            });
+            let outcome = settled
+                .and_then(|()| delete_in_tx(&conn, &keys, &s, &base, &hist, &id, expected, &audit));
             match &outcome {
                 Ok(_) => conn.commit().map_err(db_err)?,
                 Err(_) => {
@@ -2653,12 +2789,7 @@ impl OracleStore {
             // `ORDER BY` but not `>`, so a page cursor would disagree with
             // the order it pages through. The decimal separator `TO_NUMBER`
             // reads follows the locale too (`M14.7a`).
-            conn.execute(
-                "ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY \
-                 NLS_NUMERIC_CHARACTERS = '.,'",
-                &[],
-            )
-            .map_err(db_err)?;
+            search_session(&conn)?;
 
             // R4.5a: one snapshot for the count and the page, as in `get`
             // (`M14.19`). Read-only, so it cannot fail to serialize.
@@ -2700,6 +2831,17 @@ impl OracleStore {
         .await
         .map_err(join_err)?
     }
+}
+
+/// Session settings a search depends on.
+fn search_session(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute(
+        "ALTER SESSION SET NLS_SORT = BINARY NLS_COMP = BINARY \
+         NLS_NUMERIC_CHARACTERS = '.,'",
+        &[],
+    )
+    .map(drop)
+    .map_err(db_err)
 }
 
 fn bind_to_bound(b: crate::oracle_search::Bind) -> Bound {
@@ -3936,6 +4078,106 @@ mod failed_read_tests {
                 assert!(msg.contains("M3.4a"), "{msg}");
             }
             other => panic!("expected StoreError::Shred, got {other:?}"),
+        }
+    }
+}
+
+// ------------------------------------------------------- conditional writes
+
+impl OracleStore {
+    /// Create only if nothing matches the criteria (`If-None-Exist`), without
+    /// saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_create_audited`].
+    pub async fn conditional_create(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+    ) -> Result<crate::CondCreate, StoreError> {
+        self.conditional_create_audited(rtype, criteria, resource, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Create only if nothing matches the criteria (`If-None-Exist`).
+    ///
+    /// Of several callers with the same criteria, one creates and the others
+    /// find what it created (`H5.4b`). A live resource is never replaced: when
+    /// nothing matches but the body's id is taken, the answer is
+    /// [`StoreError::Conflict`] with `expected: 0` (`H5.4e`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), as
+    /// [`Self::put_audited`] when nothing matches, or on a database failure.
+    pub async fn conditional_create_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+        audit: &crate::Audit,
+    ) -> Result<crate::CondCreate, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        if ids.is_empty() {
+            let none = Arc::new(Criteria::new(&self.map, rtype, criteria, Vec::new())?);
+            match self
+                .put_if(resource, Some(0), Some(none.clone()), audit)
+                .await
+            {
+                Ok(put) => return Ok(crate::CondCreate::Created(put)),
+                Err(e) => ids = none.instead(e)?,
+            }
+        }
+        Ok(match ids.pop() {
+            Some(id) if ids.is_empty() => crate::CondCreate::Existing(id),
+            _ => crate::CondCreate::Multiple,
+        })
+    }
+
+    /// Delete the one resource that matches the criteria, without saying who is
+    /// responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_delete_audited`].
+    pub async fn conditional_delete(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+    ) -> Result<crate::CondDelete, StoreError> {
+        self.conditional_delete_audited(rtype, criteria, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Delete the one resource that matches the criteria. With several matches
+    /// nothing is deleted, nor is a resource that stopped matching before it was
+    /// locked (`H5.4b`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), or on a database
+    /// failure.
+    pub async fn conditional_delete_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        audit: &crate::Audit,
+    ) -> Result<crate::CondDelete, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        loop {
+            let id = match ids.as_slice() {
+                [] => return Ok(crate::CondDelete::NoMatch),
+                [id] => id.clone(),
+                _ => return Ok(crate::CondDelete::Multiple),
+            };
+            let one = Arc::new(Criteria::new(&self.map, rtype, criteria, ids)?);
+            ids = match self
+                .delete_if(rtype, &id, None, Some(one.clone()), audit)
+                .await
+            {
+                Ok(_) => return Ok(crate::CondDelete::Deleted),
+                Err(e) => one.instead(e)?,
+            };
         }
     }
 }

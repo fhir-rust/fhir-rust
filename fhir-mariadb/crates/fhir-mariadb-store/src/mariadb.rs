@@ -1729,27 +1729,114 @@ fn opt_text(s: Option<&str>) -> mysql_async::Value {
     })
 }
 
-/// A connection holding a named lock. The pool resets it on return, so work
+/// H5.4d: a conditional operation acts on "the one resource that matches", so
+/// criteria that narrow nothing would pick whatever resource happens to be
+/// alone. An empty value matches every value, as does one that folds to empty.
+fn require_criteria(criteria: &[(String, String)]) -> Result<(), StoreError> {
+    let vague = |value: &str| {
+        fhir_store::search::split_or(value)
+            .iter()
+            .any(|alternative| fhir_mariadb_map::fold::fold(alternative).is_empty())
+    };
+    if criteria.is_empty() || criteria.iter().any(|(_, value)| vague(value)) {
+        return Err(StoreError::Unsupported(
+            "a conditional operation needs criteria, each with a value".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The search a conditional write depends on (`H5.4b`). It runs again in the
+/// writing transaction, once the locks are held.
+struct Criteria {
+    query: crate::mariadb_search::CompiledQuery,
+    /// Names the criteria, whatever order they are in, so that writers with the
+    /// same ones take turns.
+    lock: String,
+    /// What the search must find for the write to go ahead.
+    wanted: Vec<String>,
+    /// What it found, when that was something else.
+    other: std::sync::Mutex<Option<Vec<String>>>,
+}
+
+impl Criteria {
+    fn new(
+        map: &RelMap,
+        rtype: &str,
+        criteria: &[(String, String)],
+        wanted: Vec<String>,
+    ) -> Result<Self, StoreError> {
+        let rm = map
+            .resources
+            .get(rtype)
+            .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
+        // Two results tell none, one and several apart.
+        let query = crate::mariadb_search::build_search_sql(map, rm, criteria, 2, 0, &[], None)?;
+        let mut sorted: Vec<_> = criteria.iter().collect();
+        sorted.sort();
+        let lock = serde_json::to_string(&("criteria", &map.schema, rtype, sorted))
+            .map_err(|e| StoreError::Other(format!("criteria: {e}")))?;
+        Ok(Self {
+            query,
+            lock,
+            wanted,
+            other: std::sync::Mutex::new(None),
+        })
+    }
+
+    /// Compare what the search found in the writing transaction.
+    fn settle(&self, found: Vec<String>) -> Result<(), StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        if found == self.wanted {
+            *other = None;
+            return Ok(());
+        }
+        *other = Some(found);
+        Err(StoreError::Other(
+            "the criteria match other resources than before".into(),
+        ))
+    }
+
+    /// After a failed write: what the criteria matched instead, or the error
+    /// when it was not about them.
+    fn instead(&self, error: StoreError) -> Result<Vec<String>, StoreError> {
+        let mut other = self.other.lock().unwrap_or_else(|e| e.into_inner());
+        other.take().ok_or(error)
+    }
+}
+
+/// A connection holding named locks. The pool resets it on return, so work
 /// abandoned part-way gives the lock up too (`M14.24`).
 struct NamedLock {
     conn: Conn,
-    name: String,
+    names: Vec<String>,
 }
 
 impl NamedLock {
     /// Lock what `parts` name on `conn`, or fail with `busy` when another
     /// session still holds it after [`LOCK_WAIT_SECS`].
-    async fn acquire(mut conn: Conn, parts: &[&str], busy: &str) -> Result<Self, TxError> {
+    async fn acquire(conn: Conn, parts: &[&str], busy: &str) -> Result<Self, TxError> {
+        let names = Vec::new();
+        Self { conn, names }.and(parts, busy).await
+    }
+
+    /// Lock what `parts` name as well. Whoever takes two takes the criteria's
+    /// first, so that no two sessions wait for each other.
+    async fn and(mut self, parts: &[&str], busy: &str) -> Result<Self, TxError> {
         // Lock names are global to the server and at most 64 characters.
         let digest = hex_encode(&surrogate_key(parts));
         let name: String = "fhir:".chars().chain(digest.chars()).take(61).collect();
-        conn.reset_connection(true);
-        let got: Option<Option<i64>> = conn
+        self.conn.reset_connection(true);
+        let got: Option<Option<i64>> = self
+            .conn
             .exec_first("SELECT GET_LOCK(?, ?)", (&name, LOCK_WAIT_SECS))
             .await
             .map_err(tx_db_err)?;
         match got.flatten() {
-            Some(1) => Ok(Self { conn, name }),
+            Some(1) => {
+                self.names.push(name);
+                Ok(self)
+            }
             Some(0) => Err(TxError::Fatal(StoreError::Db(busy.into()))),
             _ => Err(TxError::Fatal(StoreError::Db(
                 "the server could not take a named lock (M14.24)".into(),
@@ -1757,16 +1844,15 @@ impl NamedLock {
         }
     }
 
-    /// Give the lock up. The driver first rolls back a transaction that was
+    /// Give the locks up. The driver first rolls back a transaction that was
     /// dropped without a commit, so nothing is written after this.
     async fn release(mut self) {
-        let released = self
-            .conn
-            .exec_drop("DO RELEASE_LOCK(?)", (&self.name,))
-            .await;
-        if let Err(e) = released {
-            // The work is already decided, and the lock ends with the session.
-            tracing::warn!(error = %e, "could not release a named lock");
+        for name in &self.names {
+            let released = self.conn.exec_drop("DO RELEASE_LOCK(?)", (name,)).await;
+            if let Err(e) = released {
+                // The work is already decided, and the lock ends with the session.
+                tracing::warn!(error = %e, "could not release a named lock");
+            }
         }
     }
 }
@@ -1841,13 +1927,46 @@ impl MariaDbStore {
     ///
     /// A row lock cannot do this alone: for an id with no row, InnoDB grants the
     /// same gap lock to two transactions at once.
-    async fn lock_id(&self, rtype: &str, id: &str) -> Result<NamedLock, TxError> {
+    async fn lock_id(
+        &self,
+        rtype: &str,
+        id: &str,
+        criteria: Option<&Criteria>,
+    ) -> Result<NamedLock, TxError> {
+        let conn = self.pool.get_conn().await.map_err(tx_db_err)?;
+        let parts = [self.map.schema.as_str(), rtype, id];
+        let busy = "timed out waiting for another write of the same resource (H5.4b)";
+        let Some(criteria) = criteria else {
+            return NamedLock::acquire(conn, &parts, busy).await;
+        };
         NamedLock::acquire(
-            self.pool.get_conn().await.map_err(tx_db_err)?,
-            &[&self.map.schema, rtype, id],
-            "timed out waiting for another write of the same resource (H5.4b)",
+            conn,
+            &[&criteria.lock],
+            "timed out waiting for a conditional write with the same criteria (H5.4b)",
         )
+        .await?
+        .and(&parts, busy)
         .await
+    }
+
+    /// Run the search of a conditional write in its transaction. It comes first,
+    /// so the snapshot is taken with the locks already held.
+    async fn settle(
+        tx: &mut mysql_async::Transaction<'_>,
+        criteria: Option<&Criteria>,
+    ) -> Result<(), TxError> {
+        let Some(criteria) = criteria else {
+            return Ok(());
+        };
+        let binds = criteria.query.binds.iter();
+        let binds = binds
+            .map(|b| mysql_async::Value::Bytes(b.clone().into()))
+            .collect();
+        let found: Vec<String> = tx
+            .exec(&criteria.query.sql, mysql_async::Params::Positional(binds))
+            .await
+            .map_err(tx_db_err)?;
+        Ok(criteria.settle(found)?)
     }
 
     /// Store a resource, appending a history row with its hash chain.
@@ -1861,7 +1980,7 @@ impl MariaDbStore {
         resource: &serde_json::Value,
         audit: &crate::Audit,
     ) -> Result<Put, StoreError> {
-        Ok(self.put_if(resource, None, audit).await?.0)
+        Ok(self.put_if(resource, None, None, audit).await?.0)
     }
 
     /// Write a resource, optionally guarded by the version the caller expects
@@ -1877,7 +1996,7 @@ impl MariaDbStore {
         expected_version: Option<i64>,
         audit: &crate::Audit,
     ) -> Result<crate::PutOutcome, StoreError> {
-        let (put, last_updated) = self.put_if(resource, expected_version, audit).await?;
+        let (put, last_updated) = self.put_if(resource, expected_version, None, audit).await?;
         Ok(crate::PutOutcome {
             id: put.id,
             version_id: put.version_id,
@@ -1886,11 +2005,13 @@ impl MariaDbStore {
         })
     }
 
-    /// [`Self::put`] under a version precondition, with the version's time.
+    /// [`Self::put`] under a version precondition and search criteria, with the
+    /// version's time.
     async fn put_if(
         &self,
         resource: &serde_json::Value,
         expected: Option<i64>,
+        criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<(Put, String), StoreError> {
         use mysql_async::Value as V;
@@ -1928,13 +2049,14 @@ impl MariaDbStore {
         );
 
         retry_deadlock(|| async {
-            let mut held = self.lock_id(&rtype, &id).await?;
+            let mut held = self.lock_id(&rtype, &id, criteria).await?;
             let done: Result<(Put, String), TxError> = async {
                 let mut tx = held
                     .conn
                     .start_transaction(repeatable_read())
                     .await
                     .map_err(tx_db_err)?;
+                Self::settle(&mut tx, criteria).await?;
 
                 // H5.4: serialise writers for this resource id before reading the chain
                 // tip.
@@ -2282,7 +2404,7 @@ impl MariaDbStore {
         id: &str,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
-        self.delete_if(rtype, id, None, audit).await
+        self.delete_if(rtype, id, None, None, audit).await
     }
 
     /// Delete, reporting whether there was anything to delete.
@@ -2315,17 +2437,18 @@ impl MariaDbStore {
         audit: &crate::Audit,
     ) -> Result<bool, StoreError> {
         Ok(self
-            .delete_if(rtype, id, expected_version, audit)
+            .delete_if(rtype, id, expected_version, None, audit)
             .await?
             .is_some())
     }
 
-    /// [`Self::delete`] under a version precondition.
+    /// [`Self::delete`] under a version precondition and search criteria.
     async fn delete_if(
         &self,
         rtype: &str,
         id: &str,
         expected: Option<i64>,
+        criteria: Option<&Criteria>,
         audit: &crate::Audit,
     ) -> Result<Option<i64>, StoreError> {
         use mysql_async::Value as V;
@@ -2338,13 +2461,14 @@ impl MariaDbStore {
         let (s, hist) = self.hist_target(rtype)?;
 
         retry_deadlock(|| async {
-            let mut held = self.lock_id(rtype, id).await?;
+            let mut held = self.lock_id(rtype, id, criteria).await?;
             let done: Result<Option<i64>, TxError> = async {
                 let mut tx = held
                     .conn
                     .start_transaction(repeatable_read())
                     .await
                     .map_err(tx_db_err)?;
+                Self::settle(&mut tx, criteria).await?;
 
                 let live: Option<i64> = tx
                     .exec_first(
@@ -2890,6 +3014,107 @@ impl MariaDbStore {
     }
 }
 
+// ------------------------------------------------------- conditional writes
+
+impl MariaDbStore {
+    /// Create only if nothing matches the criteria (`If-None-Exist`), without
+    /// saying who is responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_create_audited`].
+    pub async fn conditional_create(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+    ) -> Result<crate::CondCreate, StoreError> {
+        self.conditional_create_audited(rtype, criteria, resource, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Create only if nothing matches the criteria (`If-None-Exist`).
+    ///
+    /// Of several callers with the same criteria, one creates and the others
+    /// find what it created (`H5.4b`). A live resource is never replaced: when
+    /// nothing matches but the body's id is taken, the answer is
+    /// [`StoreError::Conflict`] with `expected: 0` (`H5.4e`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), as
+    /// [`Self::put_audited`] when nothing matches, or on a database failure.
+    pub async fn conditional_create_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        resource: &serde_json::Value,
+        audit: &crate::Audit,
+    ) -> Result<crate::CondCreate, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        if ids.is_empty() {
+            let none = Criteria::new(&self.map, rtype, criteria, Vec::new())?;
+            match self.put_if(resource, Some(0), Some(&none), audit).await {
+                Ok((put, last_updated)) => {
+                    return Ok(crate::CondCreate::Created(crate::PutOutcome {
+                        id: put.id,
+                        version_id: put.version_id,
+                        last_updated,
+                        created: put.kind == PutKind::Created,
+                    }));
+                }
+                Err(e) => ids = none.instead(e)?,
+            }
+        }
+        Ok(match ids.pop() {
+            Some(id) if ids.is_empty() => crate::CondCreate::Existing(id),
+            _ => crate::CondCreate::Multiple,
+        })
+    }
+
+    /// Delete the one resource that matches the criteria, without saying who is
+    /// responsible.
+    ///
+    /// # Errors
+    /// As [`Self::conditional_delete_audited`].
+    pub async fn conditional_delete(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+    ) -> Result<crate::CondDelete, StoreError> {
+        self.conditional_delete_audited(rtype, criteria, &crate::Audit::unattributed())
+            .await
+    }
+
+    /// Delete the one resource that matches the criteria. With several matches
+    /// nothing is deleted, nor is a resource that stopped matching before it was
+    /// locked (`H5.4b`).
+    ///
+    /// # Errors
+    /// If the criteria are empty or unsupported (`H5.4d`), or on a database
+    /// failure.
+    pub async fn conditional_delete_audited(
+        &self,
+        rtype: &str,
+        criteria: &[(String, String)],
+        audit: &crate::Audit,
+    ) -> Result<crate::CondDelete, StoreError> {
+        require_criteria(criteria)?;
+        let mut ids = self.search(rtype, criteria, 2, 0).await?;
+        loop {
+            let id = match ids.as_slice() {
+                [] => return Ok(crate::CondDelete::NoMatch),
+                [id] => id.clone(),
+                _ => return Ok(crate::CondDelete::Multiple),
+            };
+            let one = Criteria::new(&self.map, rtype, criteria, ids)?;
+            ids = match self.delete_if(rtype, &id, None, Some(&one), audit).await {
+                Ok(_) => return Ok(crate::CondDelete::Deleted),
+                Err(e) => one.instead(e)?,
+            };
+        }
+    }
+}
+
 // ------------------------------------------------------- access log & erasure
 
 impl MariaDbStore {
@@ -2987,7 +3212,7 @@ impl MariaDbStore {
         let (s, hist) = self.hist_target(rtype)?;
 
         let report = retry_deadlock(|| async {
-            let mut held = self.lock_id(rtype, id).await?;
+            let mut held = self.lock_id(rtype, id, None).await?;
             let done: Result<crate::PurgeReport, TxError> = async {
                 // Open the escape hatch on this connection only.
                 "SET @fhir_mariadb_erasure = 'on'"
