@@ -109,6 +109,22 @@ The only skip was the unpublished `fhir-codegen`. The
 [Pages deployment](https://github.com/fhir-rust/fhir-rust.github.io/actions/runs/51831512788)
 served the updated audit register.
 
+**Release decision, 2026-12-25, sixth** (Claude, under the 2026-09-02 delegation and the
+owner's request): the six database ports 0.7.8 (18 crates) and `fhir-axum` 0.6.2, from
+[`5b0f1139`](https://github.com/fhir-rust/fhir-rust/commit/5b0f11390bc989c3eb14ecdc88d0a91403ba888b).
+Tests only; nothing changes in how the crates work. `agents/release.md` §§1–4 pass there.
+
+- §1. Before the bump was published, no crate claimed a published number it did not match.
+  All six generators reproduce the maps; doc examples and tutorials run; package lists
+  pass in a clean worktree.
+- §2. Every hosted workflow is green on the release commit, with the live suites of all six
+  engines. Here, the server's own tests and HTTP over the five networked engines.
+- §3. `cargo deny` and `cargo audit` pass in the seven released workspaces.
+- §4. Changelogs, matrix and register are current, and no High finding is open.
+
+After publication 36 published versions matched, 0 mismatched. 7 signed tags are on the
+three hosts, each with a GitHub Release.
+
 ### Before the next release
 
 - [x] **`fhir-axum` locks a dependency with two new advisories, so its
