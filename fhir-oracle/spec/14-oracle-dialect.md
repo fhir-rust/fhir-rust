@@ -300,6 +300,11 @@ RFC 2119 keywords.
   one, for at most 20 seconds (30 until 0.7.6), and then fail. The driver's default
   is to fail at once. 20 is less than the 30 a server usually gives a request, so
   the caller learns that the store is away rather than that time ran out.
+- **M14.19b** A new pool MUST give out one session before the store uses it. On a busy
+  machine Oracle's client can stop opening a pool after 3 seconds and report success;
+  every later request then fails with `ORA-24416`. Such a pool is replaced, for at
+  most 20 seconds, and then the connection fails. It MUST NOT be freed, because the
+  client may still use its memory (**F-233**).
 - **M14.20** Write serialization for `version_id` and the chain append
   (`H5.4`). **Implemented, 2026-08-04: `SELECT … FOR UPDATE`** on the base
   row (and first on the newest history row, `M14.42`), held until commit/rollback, mirroring the pattern in `put`/`delete`

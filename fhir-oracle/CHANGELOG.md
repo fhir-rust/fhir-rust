@@ -27,6 +27,9 @@
 
 ## 0.7.7 — 2026-12-25
 
+- **Fixed:** on a busy machine `connect` could return a store that failed every request
+  with `ORA-24416` (`M14.19b`, **F-233**). It now opens the session pool again, for at
+  most 20 seconds, and then fails.
 - **Changed:** when stored rows do not fit the map, the error says how many rows were
   used and how many are stored.
 - More tests, among them of two sessions that create the same id at once, and of a column

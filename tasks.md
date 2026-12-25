@@ -283,8 +283,9 @@ publication 36 published versions matched, 0 mismatched. 8 signed tags on the th
 - [ ] The `Test (r5)` job of `fhir-ci.yml` takes about 93 minutes, nearly all of it
       `fhir-fake tests`: it builds six models optimised, one at a time, to stay
       within the runner's memory. Try a lower optimisation level.
-- [ ] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
-      run at load 50 to 60, and none of eight reruns. Unexplained.
+- [x] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
+      run at load 50 to 60. Oracle's client can open a pool without a session
+      ([F-233](spec/databases/audit.md#f-233)); fixed 2026-12-25.
 
 ### Owner decisions
 
