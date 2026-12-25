@@ -1125,9 +1125,9 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
       worktree at `a13cbe5`: 28 crates, all in dependency order, none failed;
       16 signed tags pushed. `fhir-r1`/`r7`–`r10` 0.0.5 were already published
       and remain untagged (TG1.11 reports them).
-- [ ] **PR #142** (an outside contributor's 401-OperationOutcome change against
-      the old `fhir-loco` path) is still open; `fhir-axum` already returns an
-      `OperationOutcome` on `401` (`SV2.6`). Owner to reply and close.
+- [x] **PR #142** (an outside contributor's 401-OperationOutcome change against
+      the old `fhir-loco` path): the owner thanked maxfunke, and their commit was
+      merged on 2026-12-25 without file changes, so that they are credited.
 - [x] **Antigravity's 2026-12-09 handoff** (F-165, `bench.rs`, the
       `check-no-saturation.sh` extension): integrated 2026-12-10 at the owner's
       request; see the section above.
@@ -1709,8 +1709,8 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       days between layers): `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow`
       with `--locked` is now documented as routine for same-day layered
       publishes in `agents/release.md` §5 (updated 2026-12-08).
-- [ ] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27 and is
-      still open on GitHub; closing it with credit is the owner's.
+- [x] **#142** (401 OperationOutcome) was merged by hand on 2026-11-27, and on
+      GitHub with credit on 2026-12-25.
 - [ ] **`fhir-axum` stays on edition 2021**: 2024 makes `set_var` unsafe,
       which its tests use under `forbid(unsafe_code)`.
 
