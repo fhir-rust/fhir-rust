@@ -12,6 +12,11 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.7.8 — 2026-12-25
+
+- One more test of the generator: two types that each hold the other (**F-212**).
+- Nothing changes in how it works, and no `upgrade` is needed.
+
 ## 0.7.7 — 2026-12-25
 
 - **Changed:** when stored rows do not fit the map, the error says how many rows were

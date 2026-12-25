@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-axum"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "async-trait",
  "axa",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1180,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "fhir-mariadb-map",
  "fhir-store",
@@ -1200,7 +1200,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "bb8",
  "fhir-mssql-map",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "fhir-mysql-map",
  "fhir-store",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "fhir-oracle-map",
  "fhir-store",
@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "deadpool-postgres",
  "fhir-postgresql-map",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -1389,7 +1389,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",

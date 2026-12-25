@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-gen"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "fhir-mssql-map",
  "flate2",
@@ -299,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-map"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "flate2",
  "fnv",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-store"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "bb8",
  "fhir-mssql-gen",

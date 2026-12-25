@@ -8,6 +8,14 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-25 — more tests, no change in use
+
+The six database ports move to 0.7.8 and `fhir-axum` to 0.6.2. They work as before, and
+there is no need to update. One new test checks that patient data never reaches the
+server's log.
+
+---
+
 ## 2026-12-25 — a fix for Oracle, and more tests
 
 **If you use Oracle, please update** `fhir-oracle` to 0.7.7. On a very busy machine a

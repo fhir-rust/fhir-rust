@@ -22,6 +22,15 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-25 — ports 0.7.8, fhir-axum 0.6.2
+
+- Tests only. Among them: nothing a client stored or searched for reaches the server's
+  log (`T11.7`), an export of a server in use (`SV2.15`), and an `upgrade` of more
+  values than one batch holds (`L14`).
+- **Changed:** `bin/test-coverage` counts a line once any test has run it (**F-212**).
+  MySQL and MariaDB reach 99%, as four other workspaces had.
+- No `upgrade` is needed.
+
 ## 2026-12-25 — ports 0.7.7, fhir-axum 0.6.1, fhir-store 0.4.2
 
 - **Fixed:** on a busy machine `fhir-oracle` could open a store that failed every request

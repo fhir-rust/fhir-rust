@@ -25,6 +25,12 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.7.8 — 2026-12-25
+
+- More tests: an `upgrade` that refolds more values than one batch holds, and two types
+  that each hold the other (**F-212**).
+- Nothing changes in how it works, and no `upgrade` is needed.
+
 ## 0.7.7 — 2026-12-25
 
 - **Fixed:** a timeout opening a pooled session (`ORA-24459`) now returns
