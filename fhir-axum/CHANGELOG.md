@@ -9,6 +9,21 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.7.0 — 2026-12-26
+
+- **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
+  `RV1.6`, following Rust stable `1.101.0`).
+- **Changed:** upgraded `axa` from `0.26` to `0.31` (timed-out write methods
+  now answer `504 Gateway Timeout` while read-only timeouts remain `408 Request
+  Timeout`, per `SV2.4a`, preventing browser auto-retry of timed-out writes),
+  `snomed` from `0.60.0` to
+  `0.67.1`, `pasetors` from `0.8` to `0.9` (explicitly using
+  `pasetors::version4::PublicToken` for `v4.public` verification and test
+  signing, since `pasetors::public` moved to `v6`), and all six database ports
+  to `0.8.0` (which removes `ring` completely from the build graph; `deny.toml`
+  now bans `ring` without any exclusion).
+- Updated `Cargo.lock` (`uuid 1.30.0`, `thiserror 2.0.24`, etc.).
+
 ## 0.6.3 — 2026-12-26
 
 - **Added:** `*_FILE` secret-mount support (`FHIR_AXUM_PG_DSN_FILE`,

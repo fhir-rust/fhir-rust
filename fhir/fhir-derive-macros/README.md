@@ -10,7 +10,7 @@ this crate directly — it re-exports the derives already.
 
 ```toml
 [dependencies]
-fhir-derive-macros = "1.2"
+fhir-derive-macros = "1.7"
 ```
 
 ## What it generates

@@ -61,7 +61,7 @@ The signing key's fingerprint is
 
 | | |
 | --- | --- |
-| Rust | **1.98**, every crate in the repository alike. The policy is current-minus-two (`RV1.1`) |
+| Rust | **1.99**, every crate in the repository alike. The policy is current-minus-two (`RV1.1`) |
 | Edition | 2024 |
 | A database | only for the ports, and only the one you pick — see the table below |
 
@@ -100,8 +100,8 @@ Each port ships three crates. You normally need two:
 
 ```toml
 [dependencies]
-fhir-sqlite-map   = "0.7"   # the relational map, compiled in
-fhir-sqlite-store = "0.7"   # the store: put/get/delete/history/search/audit
+fhir-sqlite-map   = "0.8"   # the relational map, compiled in
+fhir-sqlite-store = "0.8"   # the store: put/get/delete/history/search/audit
 tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
@@ -116,8 +116,8 @@ if you are regenerating assets from FHIR specification packages.
 R5 is on by default. Add the others as features, on **both** crates:
 
 ```toml
-fhir-sqlite-map   = { version = "0.7", features = ["r3", "r4"] }
-fhir-sqlite-store = { version = "0.7", features = ["r3", "r4"] }
+fhir-sqlite-map   = { version = "0.8", features = ["r3", "r4"] }
+fhir-sqlite-store = { version = "0.8", features = ["r3", "r4"] }
 ```
 
 ## Use it
@@ -185,7 +185,7 @@ database, no I/O.
 
 ```toml
 [dependencies]
-fhir = { version = "5.1", features = ["r5"] }   # or r2, r3, r4, r4b, r6
+fhir = { version = "5.2", features = ["r5"] }   # or r2, r3, r4, r4b, r6
 ```
 
 The same crate can also pull in the rest of the project, each part behind a
@@ -193,7 +193,7 @@ feature that is off by default:
 
 ```toml
 [dependencies]
-fhir = { version = "5.1", features = ["fake", "sqlite"] }
+fhir = { version = "5.2", features = ["fake", "sqlite"] }
 # also: postgresql, mysql, mariadb, mssql, oracle, server
 ```
 

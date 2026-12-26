@@ -10,17 +10,17 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.8"
+version = "0.8.0"
 keywords = ["fhir", "healthcare", "sqlserver", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 repository = "https://github.com/fhir-rust/fhir-rust/"
-rust-version = "1.98"
+rust-version = "1.99"
 
 [workspace.dependencies]
-fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.7.8" }
-fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.7.8" }
+fhir-mssql-map = { path = "crates/fhir-mssql-map", version = "0.8.0" }
+fhir-mssql-gen = { path = "crates/fhir-mssql-gen", version = "0.8.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"
@@ -52,10 +52,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "syn
 # (`fhir-mssql-store::mssql`) — an unaliased `mssql` dependency collides
 # with it at the crate root. See deny.toml for the advisories this removed
 # and CHANGELOG.md for the account of what was tried before this existed.
-mssql-driver = { package = "mssql", version = "3.0", default-features = false, features = ["rustls", "tds73", "jiff"] }
-# Named to give the driver a provider with the hybrid post-quantum group
-# X25519MLKEM768: `mssql` falls back to `ring` unless one is installed
-# (doc/post-quantum-cryptography.md).
+mssql-driver = { package = "mssql", version = "4.3", default-features = false, features = ["rustls", "tds73", "jiff"] }
+# Named to enable `prefer-post-quantum` with the `aws-lc-rs` provider for the
+# hybrid post-quantum group X25519MLKEM768 (doc/post-quantum-cryptography.md).
+# Since `mssql 4.3`, `rustls` uses `aws_lc_rs` and no longer pulls `ring`.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 # mssql ships no connection pool of its own (unlike mysql_async's Pool or

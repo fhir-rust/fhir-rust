@@ -2322,7 +2322,7 @@ impl MariaDbStore {
     /// Several resources, in the order asked for and all from one snapshot
     /// (`db:R4.5`). `None` stands where there is no such resource.
     ///
-    /// Each table of a type is read once for every [`READ_AT_ONCE`] ids, however
+    /// Each table of a type is read once for every `READ_AT_ONCE` ids, however
     /// many are asked for (`P6.7`).
     ///
     /// # Errors

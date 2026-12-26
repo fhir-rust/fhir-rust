@@ -475,24 +475,6 @@ impl ::core::convert::From<TaskOutputDe> for TaskOutput {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = Task;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `Task.input.value[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -827,4 +809,23 @@ pub enum TaskOutputValue {
     /// `valueMeta` variant.
     #[fhir("valueMeta")]
     Meta(Box<types::Meta>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = Task;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

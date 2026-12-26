@@ -392,6 +392,21 @@ pub struct PaymentReconciliationProcessNote {
     pub text_ext: Option<types::Element>,
 }
 
+/// The `PaymentReconciliation.allocation.targetItem[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum PaymentReconciliationAllocationTargetItem {
+    /// `targetItemString` variant.
+    #[fhir("targetItemString")]
+    String(crate::r5::choice::Primitive<types::String>),
+    /// `targetItemIdentifier` variant.
+    #[fhir("targetItemIdentifier")]
+    Identifier(Box<types::Identifier>),
+    /// `targetItemPositiveInt` variant.
+    #[fhir("targetItemPositiveInt")]
+    PositiveInt(crate::r5::choice::Primitive<types::PositiveInt>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,18 +424,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `PaymentReconciliation.allocation.targetItem[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum PaymentReconciliationAllocationTargetItem {
-    /// `targetItemString` variant.
-    #[fhir("targetItemString")]
-    String(crate::r5::choice::Primitive<types::String>),
-    /// `targetItemIdentifier` variant.
-    #[fhir("targetItemIdentifier")]
-    Identifier(Box<types::Identifier>),
-    /// `targetItemPositiveInt` variant.
-    #[fhir("targetItemPositiveInt")]
-    PositiveInt(crate::r5::choice::Primitive<types::PositiveInt>),
 }

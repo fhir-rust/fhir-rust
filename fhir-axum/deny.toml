@@ -57,15 +57,9 @@ wildcards = "deny"
 allow-wildcard-paths = true
 # rustls's `ring` provider has no post-quantum key exchange, and a dependency
 # that selects it removes the hybrid without an error
-# (doc/post-quantum-cryptography.md).
+# (doc/post-quantum-cryptography.md). The `[graph]` exclusion for
+# `fhir-mssql-store` was removed once `mssql 4.3` stopped hard-enabling `ring`.
 deny = [{ crate = "ring", reason = "no post-quantum key exchange; use aws-lc-rs" }]
-
-# One exception, by graph, as in `fhir/deny.toml`: the `mssql` driver hard-enables
-# rustls's `ring` provider. Every store names or installs aws-lc-rs when it connects
-# (`M14.34`), so `ring` is compiled in but not used. `fhir-mssql`'s own deny check
-# covers the excluded crate's advisories and licences.
-[graph]
-exclude = ["fhir-mssql-store"]
 
 [sources]
 unknown-registry = "deny"

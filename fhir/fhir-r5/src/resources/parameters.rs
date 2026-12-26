@@ -171,24 +171,6 @@ impl ::core::convert::From<ParametersParameterDe> for ParametersParameter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = Parameters;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `Parameters.parameter.value[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -355,4 +337,23 @@ pub enum ParametersParameterValue {
     /// `valueMeta` variant.
     #[fhir("valueMeta")]
     Meta(Box<types::Meta>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = Parameters;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

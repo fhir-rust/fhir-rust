@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ./scripts/check-tags.sh                 # tag naming (TG1.x)
 ./scripts/check-site-sync.sh
 ./scripts/check-published-match.sh [--diff]   # slow; needs CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow
-make ci-minimum-supported-rust-version  # MSRV (1.98) and next release, all workspaces
+make ci-minimum-supported-rust-version  # MSRV (1.99) and next release, all workspaces
 make test-coverage WORKSPACE=all        # cargo-llvm-cov, 97-99% line floors; ports need scripts/db.sh up
 ```
 

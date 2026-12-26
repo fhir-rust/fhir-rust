@@ -879,24 +879,6 @@ pub struct RequestOrchestrationActionDynamicValue {
     pub expression: Option<types::Expression>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = RequestOrchestration;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `RequestOrchestration.action.definition[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -955,4 +937,23 @@ pub enum RequestOrchestrationActionTiming {
     /// `timingTiming` variant.
     #[fhir("timingTiming")]
     Timing(Box<types::Timing>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = RequestOrchestration;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

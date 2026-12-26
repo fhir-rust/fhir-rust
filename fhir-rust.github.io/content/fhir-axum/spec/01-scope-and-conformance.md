@@ -124,7 +124,7 @@
 
 - **SV1.10b** *(added 2026-12-25)* A store whose database is unreachable MUST
   answer before the request limit (`SV4.2`) ends the request, so that a client is
-  told `503` (`SV2.4`) and not `408`, which on a write leaves the outcome open
+  told `503` (`SV2.4`) and not a request timeout (`408`/`504`), which on a write leaves the outcome open
   (`SV2.4a`). Tested by cutting the connection, on each engine but SQLite.
 
 ---

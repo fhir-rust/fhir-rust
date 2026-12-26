@@ -285,6 +285,21 @@ pub struct DeviceUsageAdherence {
     pub reason: vec1::Vec1<types::CodeableConcept>,
 }
 
+/// The `DeviceUsage.timing[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum DeviceUsageTiming {
+    /// `timingTiming` variant.
+    #[fhir("timingTiming")]
+    Timing(Box<types::Timing>),
+    /// `timingPeriod` variant.
+    #[fhir("timingPeriod")]
+    Period(Box<types::Period>),
+    /// `timingDateTime` variant.
+    #[fhir("timingDateTime")]
+    DateTime(crate::r5::choice::Primitive<types::DateTime>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,18 +317,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `DeviceUsage.timing[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum DeviceUsageTiming {
-    /// `timingTiming` variant.
-    #[fhir("timingTiming")]
-    Timing(Box<types::Timing>),
-    /// `timingPeriod` variant.
-    #[fhir("timingPeriod")]
-    Period(Box<types::Period>),
-    /// `timingDateTime` variant.
-    #[fhir("timingDateTime")]
-    DateTime(crate::r5::choice::Primitive<types::DateTime>),
 }

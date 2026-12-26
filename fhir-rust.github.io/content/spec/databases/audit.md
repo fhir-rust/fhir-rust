@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**, **F-223**.
+Still open: **F-212**, **F-221**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
@@ -266,7 +266,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-226](#f-226) | Medium | `last_updated` can go backwards, so a client polling history can miss a version (SQL Server, Oracle) | **fixed** 2026-12-25 |
 | [F-225](#f-225) | Low | A valid date at the edge of the calendar is refused (SQL Server, Oracle, MariaDB) | **fixed** 2026-12-25 |
 | [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
-| [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; **open** for `fhir-r2` to `fhir-r6` until their next release |
+| [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; `fhir-r2` to `fhir-r6` READMEs updated and `EXEMPT` emptied 2026-12-26 (4.4.0) |
 | [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
 | [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
 | [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
@@ -8696,9 +8696,7 @@ the port has no store, and those of `fhir-oracle` that it emits MySQL DDL.
 
 **Fixed 2026-12-24** in the ports 0.7.2 and `fhir-store` 0.4.1.
 `scripts/check-readme-versions.sh` now fails when a documented dependency does not
-select the crate in the tree. **Open:** the READMEs of `fhir-r2` to `fhir-r6` name
-`fhir` 2. They are part of the published 4.3.0 (`O10.11`), so they change with the
-next release, and the script lists them as exempt until then.
+select the crate in the tree. **Closed in full 2026-12-26** in `fhir-r2` to `fhir-r6` 4.4.0: their READMEs now name `fhir = "5"` and `EXEMPT` in `scripts/check-readme-versions.sh` is empty.
 
 ## F-224
 

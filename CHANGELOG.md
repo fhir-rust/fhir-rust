@@ -23,6 +23,27 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-26 — MSRV 1.99, dependency updates, ring removed (all 36 crates)
+
+- **Breaking (MSRV):** Rust stable updated to `1.101.0` (`rust-toolchain.toml`,
+  `Containerfile`); raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
+  `RV1.6`) across all 43 `[package]` manifests in all nine workspaces.
+- **Versions:** `fhir-store` `0.5.0`, all six database ports `0.8.0`,
+  `fhir-axum` `0.7.0`, `fhir-core` `3.5.0`, `fhir-derive-macros` `1.7.0`,
+  `fhir-r2`..`r6`/`r4b` `4.4.0`, `fhir-fake` `0.3.0`, `fhir` `5.2.0`,
+  `fhir-cli` `0.3.0`, `fhir-r1`/`r10` `0.0.6`, and `fhir-r7`..`r9` `0.0.7`.
+- **Changed:** upgraded `mssql` `3.0 -> 4.3.1` (dropping `ring` completely from
+  every workspace's build graph so all nine `deny.toml` files now ban `ring`),
+  `axa` `0.26 -> 0.31`, `snomed` `0.60.0 -> 0.67.1`, `pasetors` `0.8 -> 0.9`
+  (explicit `version4::PublicToken`), `quick-xml` `0.42 -> 0.43`, `rand_chacha`
+  `0.9 -> 0.10` (unchanged pinned ChaCha8 stream), plus `tokio 1.55.0`,
+  `thiserror 2.0.24`, `uuid 1.30.0`, `rustls 0.23.49`, and all 10
+  `fhir-rust.github.io` npm packages. Supersedes Dependabot PRs `#188`–`#205`.
+- **Fixed:** `fhir-r2`..`r6` README dependency examples corrected to
+  `fhir = "5"` (**F-223**, emptying `EXEMPT` in `check-readme-versions.sh`), and
+  `fhir/llms.json` winget identifier corrected to `fhir-rust.fhir`.
+- No database `upgrade` is needed.
+
 ## 2026-12-26 — fhir-axum 0.6.3, rootless Podman containerization
 
 - **Added:** `fhir-axum` 0.6.3 supports `*_FILE` secret mounts for database connection

@@ -738,6 +738,18 @@ pub struct NutritionOrderEnteralFormulaAdministrationSchedule {
     pub as_needed_for: Option<types::CodeableConcept>,
 }
 
+/// The `NutritionOrder.enteralFormula.administration.rate[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum NutritionOrderEnteralFormulaAdministrationRate {
+    /// `rateQuantity` variant.
+    #[fhir("rateQuantity")]
+    Quantity(Box<types::Quantity>),
+    /// `rateRatio` variant.
+    #[fhir("rateRatio")]
+    Ratio(Box<types::Ratio>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,15 +767,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `NutritionOrder.enteralFormula.administration.rate[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum NutritionOrderEnteralFormulaAdministrationRate {
-    /// `rateQuantity` variant.
-    #[fhir("rateQuantity")]
-    Quantity(Box<types::Quantity>),
-    /// `rateRatio` variant.
-    #[fhir("rateRatio")]
-    Ratio(Box<types::Ratio>),
 }

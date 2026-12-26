@@ -258,6 +258,21 @@ pub struct MedicationBatch {
     pub expiration_date_ext: Option<types::Element>,
 }
 
+/// The `Medication.ingredient.strength[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum MedicationIngredientStrength {
+    /// `strengthRatio` variant.
+    #[fhir("strengthRatio")]
+    Ratio(Box<types::Ratio>),
+    /// `strengthCodeableConcept` variant.
+    #[fhir("strengthCodeableConcept")]
+    CodeableConcept(Box<types::CodeableConcept>),
+    /// `strengthQuantity` variant.
+    #[fhir("strengthQuantity")]
+    Quantity(Box<types::Quantity>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,18 +290,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Medication.ingredient.strength[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum MedicationIngredientStrength {
-    /// `strengthRatio` variant.
-    #[fhir("strengthRatio")]
-    Ratio(Box<types::Ratio>),
-    /// `strengthCodeableConcept` variant.
-    #[fhir("strengthCodeableConcept")]
-    CodeableConcept(Box<types::CodeableConcept>),
-    /// `strengthQuantity` variant.
-    #[fhir("strengthQuantity")]
-    Quantity(Box<types::Quantity>),
 }

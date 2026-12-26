@@ -76,10 +76,13 @@
   | `500` | this server's fault | `400` |
   | `503` | the store is unreachable, busy, or refusing connections; sent with `Retry-After` | `500` — one is retryable, the other is not |
 
-- **SV2.4a** *(added 2026-12-23, **F-199**)* A `408` on a write MUST NOT be
-  documented as "not stored". The limit ends the response, not always the
-  transaction, so the write may have committed. A client MUST read the resource
-  or its history before it retries. `If-Match` on `PUT` and `If-None-Exist` on
+- **SV2.4a** *(added 2026-12-23, **F-199**; amended 2026-12-26 for `axa`
+  0.31)* A `504` (or `408`) timeout on a write MUST NOT be documented as
+  "not stored". (`axa` 0.31 answers `408` on read-only methods and `504` on
+  methods that may write so browsers never auto-retry a write on a reused
+  connection.) The limit ends the response, not always the transaction, so
+  the write may have committed. A client MUST read the resource or its
+  history before it retries. `If-Match` on `PUT` and `If-None-Exist` on
   `POST` make the retry itself safe.
 
 - **SV2.5** `If-Match` MUST be honoured on `PUT`, and MUST take a **weak** ETag

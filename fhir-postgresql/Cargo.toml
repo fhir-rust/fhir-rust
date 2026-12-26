@@ -10,17 +10,17 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.8"
+version = "0.8.0"
 keywords = ["fhir", "healthcare", "postgresql", "hl7", "medical"]
 categories = ["database", "science", "data-structures"]
 edition = "2024"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 repository = "https://github.com/fhir-rust/fhir-rust/"
-rust-version = "1.98"
+rust-version = "1.99"
 
 [workspace.dependencies]
-fhir-postgresql-map = { path = "crates/fhir-postgresql-map", version = "0.7.8" }
-fhir-postgresql-gen = { path = "crates/fhir-postgresql-gen", version = "0.7.8" }
+fhir-postgresql-map = { path = "crates/fhir-postgresql-map", version = "0.8.0" }
+fhir-postgresql-gen = { path = "crates/fhir-postgresql-gen", version = "0.8.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["arbitrary_precision", "float_roundtrip", "preserve_order"] }
 thiserror = "2"

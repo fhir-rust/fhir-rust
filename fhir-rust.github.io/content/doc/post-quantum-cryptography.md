@@ -35,8 +35,9 @@ An application that installs its own rustls `CryptoProvider` before these crates
 connect keeps it. If that provider is `ring`, there is no hybrid. An application
 that links `ring` as well, and installs no provider, must now choose one with
 `CryptoProvider::install_default`, or rustls panics where it builds a
-configuration without one. `fhir-axum` links `ring` since 0.6.0, through the SQL
-Server driver; every store in it names or installs aws-lc-rs, so none uses it.
+configuration without one. Since `mssql 4.3`, neither `fhir-mssql` nor
+`fhir-axum` compiles `ring` at all; every store still names or installs
+`aws-lc-rs`.
 
 Building these crates needs a C compiler (`aws-lc-sys`).
 
@@ -59,14 +60,15 @@ is the urgent part: recorded traffic can be read later.
 [`scripts/check-crypto-inventory.sh`](../scripts/check-crypto-inventory.sh) fails
 when a lockfile names a cryptographic crate that this table does not. It
 recognises crates by a list of names and patterns, so a crate with an
-unrevealing name would pass it. Every workspace but `fhir-mssql` bans `ring` in
-its `deny.toml`, so `cargo deny check` fails if it enters a build.
+unrevealing name would pass it. Every workspace bans `ring` in
+its `deny.toml` (including `fhir-mssql`, `fhir-axum`, and `fhir` since `mssql 4.3`
+dropped `ring`), so `cargo deny check` fails if it enters a build.
 
 | Crate | Why it is here |
 | --- | --- |
 | `rustls`, `tokio-rustls`, `hyper-rustls`, `tokio-postgres-rustls` | TLS |
 | `aws-lc-rs`, `aws-lc-sys` | The TLS provider |
-| `ring` | Built in `fhir-mssql` only: `mssql` enables it unconditionally, and does no key exchange with it once the store has installed aws-lc-rs. Other lockfiles list it as an unbuilt optional crate |
+| `ring` | Unbuilt optional crate in lockfiles only since `mssql 4.3` dropped it; banned by every workspace's `deny.toml` |
 | `rustls-webpki`, `rustls-pki-types`, `rustls-native-certs`, `rustls-platform-verifier`, `rustls-platform-verifier-android`, `webpki-root-certs`, `webpki-roots` | Certificates and trust anchors |
 | `openssl-probe`, `security-framework`, `security-framework-sys`, `schannel` | Reading the platform's trust store |
 | `mysql_async`, `mssql`, `oracle`, `postgres-protocol`, `reqwest` | Drivers and the HTTP client that open connections |

@@ -365,6 +365,21 @@ pub struct ChargeItemPerformer {
     pub actor: types::Reference,
 }
 
+/// The `ChargeItem.occurrence[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum ChargeItemOccurrence {
+    /// `occurrenceDateTime` variant.
+    #[fhir("occurrenceDateTime")]
+    DateTime(crate::r5::choice::Primitive<types::DateTime>),
+    /// `occurrencePeriod` variant.
+    #[fhir("occurrencePeriod")]
+    Period(Box<types::Period>),
+    /// `occurrenceTiming` variant.
+    #[fhir("occurrenceTiming")]
+    Timing(Box<types::Timing>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,18 +397,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `ChargeItem.occurrence[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum ChargeItemOccurrence {
-    /// `occurrenceDateTime` variant.
-    #[fhir("occurrenceDateTime")]
-    DateTime(crate::r5::choice::Primitive<types::DateTime>),
-    /// `occurrencePeriod` variant.
-    #[fhir("occurrencePeriod")]
-    Period(Box<types::Period>),
-    /// `occurrenceTiming` variant.
-    #[fhir("occurrenceTiming")]
-    Timing(Box<types::Timing>),
 }

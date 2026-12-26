@@ -119,8 +119,13 @@ async fn harness() -> &'static Harness {
                 .expect("kp");
             let mut claims = Claims::new().expect("claims");
             claims.subject("terminology-tester").expect("subject");
-            let token =
-                pasetors::public::sign(&kp.secret, &claims, None, None).expect("sign token");
+            let token = pasetors::version4::PublicToken::sign(
+                &kp.secret,
+                &claims.to_string().expect("claims json"),
+                None,
+                None,
+            )
+            .expect("sign token");
 
             let scratch = std::env::temp_dir()
                 .join(format!("fhir-axum-term-releases-{}", std::process::id()));

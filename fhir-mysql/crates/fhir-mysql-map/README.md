@@ -8,7 +8,7 @@ Part of **`fhir-mysql`**, which stores FHIR R3, R4 and R5 resources in MySQL 8.4
 
 ```toml
 [dependencies]
-fhir-mysql-map = "0.7"
+fhir-mysql-map = "0.8"
 serde_json = "1"
 ```
 

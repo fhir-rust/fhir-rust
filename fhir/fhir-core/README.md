@@ -15,7 +15,7 @@ crates up for you.
 
 ```toml
 [dependencies]
-fhir-core = "3.4"
+fhir-core = "3.5"
 ```
 
 ## What is in here

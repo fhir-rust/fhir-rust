@@ -282,24 +282,6 @@ impl ::core::convert::From<QuestionnaireResponseItemAnswerDe> for QuestionnaireR
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = QuestionnaireResponse;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `QuestionnaireResponse.item.answer.value[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -340,4 +322,23 @@ pub enum QuestionnaireResponseItemAnswerValue {
     /// `valueReference` variant.
     #[fhir("valueReference")]
     Reference(Box<types::Reference>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = QuestionnaireResponse;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

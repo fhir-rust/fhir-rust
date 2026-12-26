@@ -62,7 +62,13 @@ async fn a_damaged_database_is_an_error_and_not_an_empty_one() {
     let key = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("key");
     let mut claims = Claims::new().expect("claims");
     claims.subject("dr-broken").expect("subject");
-    let token = pasetors::public::sign(&key.secret, &claims, None, None).expect("sign");
+    let token = pasetors::version4::PublicToken::sign(
+        &key.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
     let token = format!("Bearer {token}");
     std::env::set_var(
         fhir_axum::auth::ENV_PUBLIC_KEY,

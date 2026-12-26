@@ -9,7 +9,7 @@ search.
 
 ## Setup
 
-You need Rust 1.98 or later and nothing else. The first build compiles the
+You need Rust 1.99 or later and nothing else. The first build compiles the
 bundled SQLite, so no SQLite needs to be installed.
 
 ```sh
@@ -19,8 +19,8 @@ cargo new first-store && cd first-store
 ```toml
 # Cargo.toml
 [dependencies]
-fhir-sqlite-map   = "0.7"
-fhir-sqlite-store = "0.7"
+fhir-sqlite-map   = "0.8"
+fhir-sqlite-store = "0.8"
 tokio      = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

@@ -426,24 +426,6 @@ pub struct ProcedureFocalDevice {
     pub manipulated: types::Reference<crate::r5::resources::Device>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = Procedure;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `Procedure.occurrence[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -478,4 +460,23 @@ pub enum ProcedureReported {
     /// `reportedReference` variant.
     #[fhir("reportedReference")]
     Reference(Box<types::Reference>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = Procedure;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

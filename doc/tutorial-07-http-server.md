@@ -22,7 +22,7 @@ Normative reference: [`fhir-axum/spec`](../fhir-axum/spec/index.md).
 In the `first-store` project from tutorial 1, add one dependency:
 
 ```toml
-pasetors = { version = "0.8", default-features = false, features = ["v4", "std"] }
+pasetors = { version = "0.9", default-features = false, features = ["v4", "std"] }
 ```
 
 and one file, `src/bin/mint.rs`:
@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pair = AsymmetricKeyPair::<V4>::generate()?;
     let mut claims = Claims::new()?; // expires one hour from now
     claims.subject("dr.jones@clinic.example")?;
-    let token = pasetors::public::sign(&pair.secret, &claims, None, None)?;
+    let token = pasetors::version4::PublicToken::sign(&pair.secret, &claims.to_string()?, None, None)?;
     let key: String = pair.public.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
     println!("export FHIR_AXUM_PASETO_PUBLIC_KEY={key}");
     println!("export TOKEN={token}");

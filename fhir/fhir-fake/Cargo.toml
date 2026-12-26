@@ -1,8 +1,8 @@
 [package]
 name = "fhir-fake"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fake data for FHIR®: seeded, reproducible random FHIR resources and message Bundles that pass the fhir crate's own validation — structurally valid synthetic test data, not clinically plausible records. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
@@ -30,17 +30,17 @@ r6 = ["dep:fhir-r6"]
 [dependencies]
 # The PRNG (ChaCha8): random generators must come from a vetted dependency,
 # not workspace code (spec/rust-checked-arithmetic RCA-EXC-3).
-rand_chacha = { version = "0.9", default-features = false }
+rand_chacha = { version = "0.10", default-features = false }
 # The model: its `meta` tables are what the generator walks, and its
 # `Validate` is what every output must pass before it is returned. The release
 # crates are used directly, not through `fhir`, which depends on this crate.
-fhir-core = { path = "../fhir-core", version = "3.4.0" }
-fhir-r2 = { path = "../fhir-r2", version = "4.3.0", optional = true }
-fhir-r3 = { path = "../fhir-r3", version = "4.3.0", optional = true }
-fhir-r4 = { path = "../fhir-r4", version = "4.3.0", optional = true }
-fhir-r4b = { path = "../fhir-r4b", version = "4.3.0", optional = true }
-fhir-r5 = { path = "../fhir-r5", version = "4.3.0", optional = true }
-fhir-r6 = { path = "../fhir-r6", version = "4.3.0", optional = true }
+fhir-core = { path = "../fhir-core", version = "3.5.0" }
+fhir-r2 = { path = "../fhir-r2", version = "4.4.0", optional = true }
+fhir-r3 = { path = "../fhir-r3", version = "4.4.0", optional = true }
+fhir-r4 = { path = "../fhir-r4", version = "4.4.0", optional = true }
+fhir-r4b = { path = "../fhir-r4b", version = "4.4.0", optional = true }
+fhir-r5 = { path = "../fhir-r5", version = "4.4.0", optional = true }
+fhir-r6 = { path = "../fhir-r6", version = "4.4.0", optional = true }
 # `arbitrary_precision` keeps a generated decimal's lexeme (`12.50`) intact,
 # and the model requires it anyway (R2.2).
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }

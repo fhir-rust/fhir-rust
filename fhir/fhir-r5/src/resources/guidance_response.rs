@@ -232,6 +232,21 @@ impl ::core::convert::From<GuidanceResponseDe> for GuidanceResponse {
     }
 }
 
+/// The `GuidanceResponse.module[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum GuidanceResponseModule {
+    /// `moduleUri` variant.
+    #[fhir("moduleUri")]
+    Uri(crate::r5::choice::Primitive<types::Uri>),
+    /// `moduleCanonical` variant.
+    #[fhir("moduleCanonical")]
+    Canonical(crate::r5::choice::Primitive<types::Canonical>),
+    /// `moduleCodeableConcept` variant.
+    #[fhir("moduleCodeableConcept")]
+    CodeableConcept(Box<types::CodeableConcept>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,18 +264,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `GuidanceResponse.module[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum GuidanceResponseModule {
-    /// `moduleUri` variant.
-    #[fhir("moduleUri")]
-    Uri(crate::r5::choice::Primitive<types::Uri>),
-    /// `moduleCanonical` variant.
-    #[fhir("moduleCanonical")]
-    Canonical(crate::r5::choice::Primitive<types::Canonical>),
-    /// `moduleCodeableConcept` variant.
-    #[fhir("moduleCodeableConcept")]
-    CodeableConcept(Box<types::CodeableConcept>),
 }

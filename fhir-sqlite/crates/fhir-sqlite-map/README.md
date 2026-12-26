@@ -8,7 +8,7 @@ Part of **`fhir-sqlite`**, which stores FHIR R3, R4 and R5 resources in SQLite 3
 
 ```toml
 [dependencies]
-fhir-sqlite-map = "0.7"
+fhir-sqlite-map = "0.8"
 serde_json = "1"
 ```
 

@@ -315,6 +315,18 @@ pub struct PractitionerCommunication {
     pub preferred_ext: Option<types::Element>,
 }
 
+/// The `Practitioner.deceased[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum PractitionerDeceased {
+    /// `deceasedBoolean` variant.
+    #[fhir("deceasedBoolean")]
+    Boolean(crate::r5::choice::Primitive<types::Boolean>),
+    /// `deceasedDateTime` variant.
+    #[fhir("deceasedDateTime")]
+    DateTime(crate::r5::choice::Primitive<types::DateTime>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,15 +344,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Practitioner.deceased[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum PractitionerDeceased {
-    /// `deceasedBoolean` variant.
-    #[fhir("deceasedBoolean")]
-    Boolean(crate::r5::choice::Primitive<types::Boolean>),
-    /// `deceasedDateTime` variant.
-    #[fhir("deceasedDateTime")]
-    DateTime(crate::r5::choice::Primitive<types::DateTime>),
 }

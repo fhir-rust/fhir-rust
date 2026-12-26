@@ -12,6 +12,14 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.8.0 — 2026-12-26
+
+- **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
+  `RV1.6`, following Rust stable `1.101.0`).
+- Updated `fhir-store` to `0.5.0`, crate README dependency lines to `0.8`, and
+  `Cargo.lock` (`tokio 1.55.0`, `thiserror 2.0.24`, etc.).
+- No `upgrade` is needed.
+
 ## 0.7.8 — 2026-12-25
 
 - One more test of the generator: two types that each hold the other (**F-212**).

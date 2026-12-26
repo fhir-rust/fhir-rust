@@ -91,12 +91,8 @@ dependency reaches all of them. None of these is on by default.
 
 ```toml
 [dependencies]
-fhir = { version = "5.1", features = ["fake", "sqlite"] }
+fhir = { version = "5.2", features = ["fake", "sqlite"] }
 ```
-
-The `mssql` feature compiles in rustls's `ring` provider, because the SQL
-Server driver requires it. The stores still install `aws-lc-rs`, which has the
-post-quantum key exchange; if you install a provider yourself, yours is used.
 
 The release features apply to the companions too: `features = ["r4", "sqlite"]`
 compiles the R4 map into the store. The database and server features are

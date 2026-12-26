@@ -634,6 +634,18 @@ pub struct ObservationDefinitionComponent {
     pub qualified_value: Vec<ObservationDefinitionQualifiedValue>,
 }
 
+/// The `ObservationDefinition.versionAlgorithm[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum ObservationDefinitionVersionAlgorithm {
+    /// `versionAlgorithmString` variant.
+    #[fhir("versionAlgorithmString")]
+    String(crate::r5::choice::Primitive<types::String>),
+    /// `versionAlgorithmCoding` variant.
+    #[fhir("versionAlgorithmCoding")]
+    Coding(Box<types::Coding>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,15 +663,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `ObservationDefinition.versionAlgorithm[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum ObservationDefinitionVersionAlgorithm {
-    /// `versionAlgorithmString` variant.
-    #[fhir("versionAlgorithmString")]
-    String(crate::r5::choice::Primitive<types::String>),
-    /// `versionAlgorithmCoding` variant.
-    #[fhir("versionAlgorithmCoding")]
-    Coding(Box<types::Coding>),
 }

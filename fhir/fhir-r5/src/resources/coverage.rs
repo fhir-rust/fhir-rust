@@ -412,6 +412,18 @@ pub struct CoverageCostToBeneficiaryException {
     pub period: Option<types::Period>,
 }
 
+/// The `Coverage.costToBeneficiary.value[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum CoverageCostToBeneficiaryValue {
+    /// `valueQuantity` variant.
+    #[fhir("valueQuantity")]
+    Quantity(Box<types::Quantity>),
+    /// `valueMoney` variant.
+    #[fhir("valueMoney")]
+    Money(Box<types::Money>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -429,15 +441,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Coverage.costToBeneficiary.value[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum CoverageCostToBeneficiaryValue {
-    /// `valueQuantity` variant.
-    #[fhir("valueQuantity")]
-    Quantity(Box<types::Quantity>),
-    /// `valueMoney` variant.
-    #[fhir("valueMoney")]
-    Money(Box<types::Money>),
 }

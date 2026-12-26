@@ -83,6 +83,24 @@ impl ::core::convert::From<UsageContextDe> for UsageContext {
     }
 }
 
+/// The `UsageContext.value[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum UsageContextValue {
+    /// `valueCodeableConcept` variant.
+    #[fhir("valueCodeableConcept")]
+    CodeableConcept(Box<types::CodeableConcept>),
+    /// `valueQuantity` variant.
+    #[fhir("valueQuantity")]
+    Quantity(Box<types::Quantity>),
+    /// `valueRange` variant.
+    #[fhir("valueRange")]
+    Range(Box<types::Range>),
+    /// `valueReference` variant.
+    #[fhir("valueReference")]
+    Reference(Box<types::Reference>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,21 +118,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `UsageContext.value[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum UsageContextValue {
-    /// `valueCodeableConcept` variant.
-    #[fhir("valueCodeableConcept")]
-    CodeableConcept(Box<types::CodeableConcept>),
-    /// `valueQuantity` variant.
-    #[fhir("valueQuantity")]
-    Quantity(Box<types::Quantity>),
-    /// `valueRange` variant.
-    #[fhir("valueRange")]
-    Range(Box<types::Range>),
-    /// `valueReference` variant.
-    #[fhir("valueReference")]
-    Reference(Box<types::Reference>),
 }

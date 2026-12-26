@@ -8,7 +8,7 @@ Part of **`fhir-mysql`**, which stores FHIR® R3, R4 and R5 resources in MySQL 8
 
 ```toml
 [dependencies]
-fhir-mysql-store = "0.7"
+fhir-mysql-store = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```

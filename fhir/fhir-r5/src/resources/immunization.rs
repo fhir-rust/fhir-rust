@@ -516,6 +516,18 @@ pub struct ImmunizationProtocolApplied {
     pub series_doses_ext: Option<types::Element>,
 }
 
+/// The `Immunization.occurrence[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum ImmunizationOccurrence {
+    /// `occurrenceDateTime` variant.
+    #[fhir("occurrenceDateTime")]
+    DateTime(crate::r5::choice::Primitive<types::DateTime>),
+    /// `occurrenceString` variant.
+    #[fhir("occurrenceString")]
+    String(crate::r5::choice::Primitive<types::String>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,15 +545,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Immunization.occurrence[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum ImmunizationOccurrence {
-    /// `occurrenceDateTime` variant.
-    #[fhir("occurrenceDateTime")]
-    DateTime(crate::r5::choice::Primitive<types::DateTime>),
-    /// `occurrenceString` variant.
-    #[fhir("occurrenceString")]
-    String(crate::r5::choice::Primitive<types::String>),
 }

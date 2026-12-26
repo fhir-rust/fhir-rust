@@ -168,7 +168,7 @@ impl From<fhir_oracle_store::StoreError> for StoreFailure {
 }
 
 /// How long a request waits for another process's write to end: less than the
-/// request timeout (SV4.2), so that the answer is `503` and not `408`.
+/// request timeout (SV4.2), so that the answer is `503` and not `408`/`504`.
 const SQLITE_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Whether the server is gone, closing, or refusing for load (SV2.4): the same

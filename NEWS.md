@@ -8,6 +8,18 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-26 — MSRV 1.99, updated dependencies, and no `ring` in any build
+
+All 36 published crates move up a minor version (`fhir` 5.2.0, `fhir-cli` 0.3.0,
+`fhir-axum` 0.7.0, `fhir-store` 0.5.0, and all six database ports 0.8.0) as the
+Minimum Supported Rust Version rises from 1.98 to 1.99 (`RV1.1`) alongside Rust
+1.101.0. Direct dependencies move to `mssql` 4.3.1, `axa` 0.31, `snomed` 0.67.1,
+`pasetors` 0.9, `quick-xml` 0.43, and `rand_chacha` 0.10. Moving to `mssql` 4.3.1
+removes `ring` completely from every build graph in the repository, so every
+workspace now bans it in `deny.toml`. No database upgrade is needed.
+
+---
+
 ## 2026-12-26 — container image and secret files for the server
 
 `fhir-axum` 0.6.3 adds `*_FILE` secret mounts for database credentials, PASETO

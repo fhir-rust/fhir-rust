@@ -92,29 +92,29 @@ started requiring a newer toolchain than the policy allows.
 
 ## Where the tree stands
 
-Non-normative, re-verified 2026-12-20 (`rustc 1.100.1`, so `N-2` is **1.98**;
-checked and tested across all nine workspaces on Rust `1.98` and `1.99.1`, and
-checked `--all-targets --locked` on Rust `1.100.1`) across all 41 `[package]`
+Non-normative, re-verified 2026-12-26 (`rustc 1.101.0`, so `N-2` is **1.99**;
+checked and tested across all nine workspaces on Rust `1.99.1` and `1.100.1`, and
+checked `--all-targets --locked` on Rust `1.101.0`) across all 43 `[package]`
 manifests, all nine workspaces:
 
 | Crates | Declared | Under `RV1.1` |
 | --- | --- | --- |
-| model family (`fhir/`) — 14 crates | `1.98` | conformant — at the new floor, not above it |
-| the six database ports — 6 roots, 18 members inheriting | `1.98` | conformant, same reason |
-| [`fhir-store/`](../../fhir-store/) | `1.98` | conformant — `RV1.4` was unmet until this change; see below |
-| [`fhir-axum/`](../../fhir-axum/) | `1.98` | conformant — `RV1.4` was unmet until this change; see below |
+| model family (`fhir/`) — 16 crates | `1.99` | conformant — at the new floor, not above it |
+| the six database ports — 6 roots, 18 members inheriting | `1.99` | conformant, same reason |
+| [`fhir-store/`](../../fhir-store/) | `1.99` | conformant — `RV1.4` was unmet until this change; see below |
+| [`fhir-axum/`](../../fhir-axum/) | `1.99` | conformant — `RV1.4` was unmet until this change; see below |
 | the seven `fuzz/` crates | none | out of scope — `publish = false` |
 
 **Two things this measurement closes, not just records.** The previous
 version of this table (under the old `N-3` rule) found `fhir-store` and
 `fhir-axum` declaring no `rust-version` at all — `RV1.4` unmet in both, a gap
 this document itself said was worth catching and nobody had. Both now
-declare `1.98`, verified by `cargo +1.98 check --all-targets --workspace
+declare `1.99`, verified by `cargo +1.99 check --all-targets --workspace
 --locked` before being written down (`RV1.5`), and both gained an `msrv` CI
 job for the first time — declaring the number without a job that builds on
 it would repeat exactly the failure mode `RV1.5` exists to prevent.
 
-Every crate in the tree now sits at the same declared value, `1.98` — the new
+Every crate in the tree now sits at the same declared value, `1.99` — the new
 `N-2` exactly, not comfortably below it the way the old `N-3`-era values
 (`1.88`, `1.90`) sat eight and ten releases back. That is a deliberate
 consequence of narrowing the policy, not an oversight: a floor set exactly at

@@ -128,6 +128,24 @@ impl ::core::convert::From<TriggerDefinitionDe> for TriggerDefinition {
     }
 }
 
+/// The `TriggerDefinition.timing[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum TriggerDefinitionTiming {
+    /// `timingTiming` variant.
+    #[fhir("timingTiming")]
+    Timing(Box<types::Timing>),
+    /// `timingReference` variant.
+    #[fhir("timingReference")]
+    Reference(Box<types::Reference>),
+    /// `timingDate` variant.
+    #[fhir("timingDate")]
+    Date(crate::r5::choice::Primitive<types::Date>),
+    /// `timingDateTime` variant.
+    #[fhir("timingDateTime")]
+    DateTime(crate::r5::choice::Primitive<types::DateTime>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,21 +163,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `TriggerDefinition.timing[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum TriggerDefinitionTiming {
-    /// `timingTiming` variant.
-    #[fhir("timingTiming")]
-    Timing(Box<types::Timing>),
-    /// `timingReference` variant.
-    #[fhir("timingReference")]
-    Reference(Box<types::Reference>),
-    /// `timingDate` variant.
-    #[fhir("timingDate")]
-    Date(crate::r5::choice::Primitive<types::Date>),
-    /// `timingDateTime` variant.
-    #[fhir("timingDateTime")]
-    DateTime(crate::r5::choice::Primitive<types::DateTime>),
 }

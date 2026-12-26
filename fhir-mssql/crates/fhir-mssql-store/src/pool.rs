@@ -70,9 +70,8 @@ impl ManageConnection for ConnectionManager {
 }
 
 /// Give the driver the aws-lc-rs provider, whose first group is the hybrid
-/// post-quantum `X25519MLKEM768`: `mssql` uses the process-wide provider and
-/// falls back to `ring`, which has no such group. A provider the application
-/// installed first is left in place.
+/// post-quantum `X25519MLKEM768`. A provider the application installed first is
+/// left in place.
 ///
 /// This reaches only `Encrypt=strict` (TDS 8.0). The driver limits every other
 /// encryption level to TLS 1.2, which has no post-quantum key exchange.

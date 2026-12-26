@@ -367,6 +367,21 @@ pub struct MolecularSequenceRelativeEdit {
     pub replaced_sequence_ext: Option<types::Element>,
 }
 
+/// The `MolecularSequence.relative.startingSequence.sequence[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum MolecularSequenceRelativeStartingSequenceSequence {
+    /// `sequenceCodeableConcept` variant.
+    #[fhir("sequenceCodeableConcept")]
+    CodeableConcept(Box<types::CodeableConcept>),
+    /// `sequenceString` variant.
+    #[fhir("sequenceString")]
+    String(crate::r5::choice::Primitive<types::String>),
+    /// `sequenceReference` variant.
+    #[fhir("sequenceReference")]
+    Reference(Box<types::Reference>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,18 +399,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `MolecularSequence.relative.startingSequence.sequence[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum MolecularSequenceRelativeStartingSequenceSequence {
-    /// `sequenceCodeableConcept` variant.
-    #[fhir("sequenceCodeableConcept")]
-    CodeableConcept(Box<types::CodeableConcept>),
-    /// `sequenceString` variant.
-    #[fhir("sequenceString")]
-    String(crate::r5::choice::Primitive<types::String>),
-    /// `sequenceReference` variant.
-    #[fhir("sequenceReference")]
-    Reference(Box<types::Reference>),
 }

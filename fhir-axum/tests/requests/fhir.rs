@@ -37,8 +37,13 @@ pub(super) fn bearer(subject: &str) -> String {
     use pasetors::claims::Claims;
     let mut claims = Claims::new().expect("claims");
     claims.subject(subject).expect("subject");
-    let token =
-        pasetors::public::sign(&issuer().secret, &claims, None, None).expect("sign test token");
+    let token = pasetors::version4::PublicToken::sign(
+        &issuer().secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign test token");
     format!("Bearer {token}")
 }
 
@@ -992,7 +997,13 @@ async fn every_read_without_a_valid_token_is_refused() {
             pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("kp");
         let mut claims = Claims::new().expect("claims");
         claims.subject("dr-who").expect("sub");
-        let forged = pasetors::public::sign(&attacker.secret, &claims, None, None).expect("sign");
+        let forged = pasetors::version4::PublicToken::sign(
+            &attacker.secret,
+            &claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
 
         for path in [
             "/r5/Patient/gate-1",
@@ -1494,7 +1505,13 @@ async fn a_write_without_a_token_is_refused() {
             pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("kp");
         let mut claims = Claims::new().expect("claims");
         claims.subject("dr-who").expect("sub");
-        let forged = pasetors::public::sign(&attacker.secret, &claims, None, None).expect("sign");
+        let forged = pasetors::version4::PublicToken::sign(
+            &attacker.secret,
+            &claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
         let res = request
             .post("/r5/Observation")
             .add_header("authorization", &format!("Bearer {forged}"))
@@ -1544,7 +1561,13 @@ async fn every_rejected_credential_is_a_401_operation_outcome() {
     store_ready().await;
 
     let sign = |claims: &Claims| {
-        pasetors::public::sign(&issuer().secret, claims, None, None).expect("sign test token")
+        pasetors::version4::PublicToken::sign(
+            &issuer().secret,
+            &claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign test token")
     };
 
     let expired = {

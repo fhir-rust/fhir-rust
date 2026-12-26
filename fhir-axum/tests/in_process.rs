@@ -92,7 +92,13 @@ fn mint_token(
     use pasetors::claims::Claims;
     let mut claims = Claims::new().expect("claims");
     claims.subject(subject).expect("subject");
-    let token = pasetors::public::sign(&kp.secret, &claims, None, None).expect("sign");
+    let token = pasetors::version4::PublicToken::sign(
+        &kp.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
     format!("Bearer {token}")
 }
 

@@ -5,7 +5,7 @@
 #   - Zero Docker Hub or Google registry/service dependencies.
 #   - rustup-init 1.29.4 is downloaded from static.rust-lang.org and verified
 #     against pinned SHA-256 checksums for x86_64 and aarch64.
-#   - Rust toolchain pinned to 1.100.1 (matches rust-toolchain.toml).
+#   - Rust toolchain pinned to 1.101.0 (matches rust-toolchain.toml).
 #   - Final runtime stage is `FROM scratch` holding statically linked musl
 #     binaries (`fhir_axum-cli` and `fhir_axum-init`), verified via `readelf`
 #     to have zero INTERP and zero NEEDED shared libraries.
@@ -20,7 +20,7 @@ ARG BUILDER_BASE=toolchain
 # Fedora 43 (2026-12-25), multi-arch OCI index (amd64, arm64)
 FROM registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 AS toolchain
 
-ARG RUST_VERSION=1.100.1
+ARG RUST_VERSION=1.101.0
 ARG RUSTUP_VERSION=1.29.4
 ARG RUSTUP_SHA256_X86_64=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 ARG RUSTUP_SHA256_AARCH64=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125

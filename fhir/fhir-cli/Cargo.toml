@@ -1,8 +1,8 @@
 [package]
 name = "fhir-cli"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.99"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "The `fhir` command-line tool: seeded fake (random) FHIR® resources and message Bundles, validated against the fhir crate's model, as JSON or NDJSON. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
@@ -31,8 +31,8 @@ r6 = ["fhir/r6", "fhir-fake/r6"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] } # Argument parsing, help and errors.
-fhir = { path = "..", version = "5.1.0", default-features = false }
-fhir-fake = { path = "../fhir-fake", version = "0.2.0", default-features = false }
+fhir = { path = "..", version = "5.2.0", default-features = false }
+fhir-fake = { path = "../fhir-fake", version = "0.3.0", default-features = false }
 getrandom = "0.4" # The seed of a run without --seed.
 serde = { version = "~1.0.230" }
 serde_json = { version = "~1.0.157", features = ["arbitrary_precision", "float_roundtrip"] }

@@ -55,6 +55,25 @@ pub struct Ratio {
 }
 
 #[cfg(test)]
+mod drift_tests {
+    //! Regression tests for defects found by the T35 drift audit — cases
+    //! where the hand-maintained R5 tree had fallen behind the generator and
+    //! the published example corpus happened not to exercise them.
+
+    use super::*;
+
+    /// `Ratio.denominator` is `0..1` in R5. Requiring it rejected a valid
+    /// resource outright, which is a harder failure than dropping data.
+    #[test]
+    fn a_ratio_may_omit_its_denominator() {
+        let json = r#"{"numerator":{"value":5}}"#;
+        let parsed: Ratio = ::serde_json::from_str(json).expect("0..1 means optional");
+        assert!(parsed.denominator.is_none());
+        assert_eq!(::serde_json::to_string(&parsed).expect("serialize"), json);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     type T = Ratio;
@@ -93,24 +112,5 @@ mod tests {
             let expect: ::serde_json::Value = json!({});
             assert_eq!(actual, expect);
         }
-    }
-}
-
-#[cfg(test)]
-mod drift_tests {
-    //! Regression tests for defects found by the T35 drift audit — cases
-    //! where the hand-maintained R5 tree had fallen behind the generator and
-    //! the published example corpus happened not to exercise them.
-
-    use super::*;
-
-    /// `Ratio.denominator` is `0..1` in R5. Requiring it rejected a valid
-    /// resource outright, which is a harder failure than dropping data.
-    #[test]
-    fn a_ratio_may_omit_its_denominator() {
-        let json = r#"{"numerator":{"value":5}}"#;
-        let parsed: Ratio = ::serde_json::from_str(json).expect("0..1 means optional");
-        assert!(parsed.denominator.is_none());
-        assert_eq!(::serde_json::to_string(&parsed).expect("serialize"), json);
     }
 }

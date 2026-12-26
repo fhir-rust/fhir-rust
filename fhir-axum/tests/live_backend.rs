@@ -36,8 +36,13 @@ fn bearer(subject: &str) -> String {
     use pasetors::claims::Claims;
     let mut claims = Claims::new().expect("claims");
     claims.subject(subject).expect("subject");
-    let token =
-        pasetors::public::sign(&issuer().secret, &claims, None, None).expect("sign test token");
+    let token = pasetors::version4::PublicToken::sign(
+        &issuer().secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign test token");
     format!("Bearer {token}")
 }
 
@@ -319,7 +324,7 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
         let asked = std::time::Instant::now();
         let res = admin.get("/ready").await;
         assert_eq!(res.status_code(), 503);
-        // Before the request timeout, which would answer 408 instead (SV4.2).
+        // Before the request timeout, which would answer 408/504 instead (SV4.2).
         assert!(asked.elapsed().as_secs() < 25, "{:?}", asked.elapsed());
         assert_eq!(res.text(), "FHIR store unreachable\n");
         assert_eq!(admin.get("/health").await.status_code(), 200);

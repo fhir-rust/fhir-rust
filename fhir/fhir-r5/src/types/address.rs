@@ -121,6 +121,23 @@ pub struct Address {
 }
 
 #[cfg(test)]
+mod drift_tests {
+    use super::*;
+
+    /// `Address.use` had no `_use` sibling, so a primitive extension on it
+    /// was dropped in silence (spec 09). No published example carries one,
+    /// which is why the corpus gate could not catch this and a targeted test
+    /// has to.
+    #[test]
+    fn a_primitive_extension_on_use_survives() {
+        let json = r#"{"use":"home","_use":{"extension":[{"url":"http://example.org/x","valueString":"why"}]}}"#;
+        let parsed: Address = ::serde_json::from_str(json).expect("deserialize");
+        assert!(parsed.use_ext.is_some(), "_use was dropped");
+        assert_eq!(::serde_json::to_string(&parsed).expect("serialize"), json);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     type T = Address;
@@ -167,22 +184,5 @@ mod tests {
             let expect: ::serde_json::Value = json!({});
             assert_eq!(actual, expect);
         }
-    }
-}
-
-#[cfg(test)]
-mod drift_tests {
-    use super::*;
-
-    /// `Address.use` had no `_use` sibling, so a primitive extension on it
-    /// was dropped in silence (spec 09). No published example carries one,
-    /// which is why the corpus gate could not catch this and a targeted test
-    /// has to.
-    #[test]
-    fn a_primitive_extension_on_use_survives() {
-        let json = r#"{"use":"home","_use":{"extension":[{"url":"http://example.org/x","valueString":"why"}]}}"#;
-        let parsed: Address = ::serde_json::from_str(json).expect("deserialize");
-        assert!(parsed.use_ext.is_some(), "_use was dropped");
-        assert_eq!(::serde_json::to_string(&parsed).expect("serialize"), json);
     }
 }

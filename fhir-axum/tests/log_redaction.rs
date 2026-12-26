@@ -171,7 +171,13 @@ async fn the_log_never_holds_what_was_stored_or_searched_for() {
     let key = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("key");
     let mut claims = Claims::new().expect("claims");
     claims.subject("dr-log").expect("subject");
-    let token = pasetors::public::sign(&key.secret, &claims, None, None).expect("sign");
+    let token = pasetors::version4::PublicToken::sign(
+        &key.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
     let token = format!("Bearer {token}");
     std::env::set_var(
         fhir_axum::auth::ENV_PUBLIC_KEY,

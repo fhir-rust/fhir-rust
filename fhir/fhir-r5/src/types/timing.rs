@@ -297,6 +297,21 @@ impl ::core::convert::From<TimingRepeatDe> for TimingRepeat {
     }
 }
 
+/// The `Timing.repeat.bounds[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum TimingRepeatBounds {
+    /// `boundsDuration` variant.
+    #[fhir("boundsDuration")]
+    Duration(Box<types::Duration>),
+    /// `boundsRange` variant.
+    #[fhir("boundsRange")]
+    Range(Box<types::Range>),
+    /// `boundsPeriod` variant.
+    #[fhir("boundsPeriod")]
+    Period(Box<types::Period>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,18 +329,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Timing.repeat.bounds[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum TimingRepeatBounds {
-    /// `boundsDuration` variant.
-    #[fhir("boundsDuration")]
-    Duration(Box<types::Duration>),
-    /// `boundsRange` variant.
-    #[fhir("boundsRange")]
-    Range(Box<types::Range>),
-    /// `boundsPeriod` variant.
-    #[fhir("boundsPeriod")]
-    Period(Box<types::Period>),
 }

@@ -11,7 +11,7 @@ Part of **`fhir-mssql`**, which stores FHIR R3, R4 and R5 resources in SQL Serve
 
 ```toml
 [dependencies]
-fhir-mssql-gen = "0.7"
+fhir-mssql-gen = "0.8"
 ```
 
 ## What it does

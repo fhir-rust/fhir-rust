@@ -25,7 +25,13 @@ fn mint_token(
     use pasetors::claims::Claims;
     let mut claims = Claims::new().expect("claims");
     claims.subject(subject).expect("subject");
-    let token = pasetors::public::sign(&kp.secret, &claims, None, None).expect("sign");
+    let token = pasetors::version4::PublicToken::sign(
+        &kp.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
     format!("Bearer {token}")
 }
 
@@ -74,7 +80,7 @@ impl std::io::Write for Captured {
     }
 }
 
-async fn requests_refused() -> u64 {
+async fn requests_in_class(class: &str) -> u64 {
     let res = fhir_axum::admin::router()
         .oneshot(
             Request::builder()
@@ -86,11 +92,12 @@ async fn requests_refused() -> u64 {
         .expect("metrics");
     let bytes = to_bytes(res.into_body(), 1024 * 1024).await.expect("body");
     let text = String::from_utf8(bytes.to_vec()).expect("utf8");
+    let label = format!("class=\"{class}\"");
     text.lines()
-        .find(|l| l.contains("class=\"4xx\""))
+        .find(|l| l.contains(&label))
         .and_then(|l| l.rsplit(' ').next())
         .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("no 4xx count in {text}"))
+        .unwrap_or_else(|| panic!("no {class} count in {text}"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -273,7 +280,7 @@ async fn responses_carry_the_servers_facts_and_a_busy_store_says_so() {
     let mut hasty = config(&Environment::Test).expect("config");
     hasty.http.timeout_seconds = 1;
     let hasty = router(&AppContext::new(Environment::Test, (), hasty)).expect("router");
-    let before = requests_refused().await;
+    let before = requests_in_class("5xx").await;
     let (st, _, text) = call(
         &hasty,
         Method::PUT,
@@ -282,9 +289,10 @@ async fn responses_carry_the_servers_facts_and_a_busy_store_says_so() {
         Some(body.clone()),
     )
     .await;
-    assert_eq!(st, StatusCode::REQUEST_TIMEOUT, "{text}");
+    // SV2.4a: axa 0.31 answers 504 on a timed-out write so browsers never auto-retry it.
+    assert_eq!(st, StatusCode::GATEWAY_TIMEOUT, "{text}");
     assert_eq!(json_of(&text)["issue"][0]["code"], "timeout");
-    assert_eq!(requests_refused().await, before + 1);
+    assert_eq!(requests_in_class("5xx").await, before + 1);
 
     // And once the lock is gone the same write works.
     holder.execute_batch("ROLLBACK").expect("release");

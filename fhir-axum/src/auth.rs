@@ -57,11 +57,11 @@ use std::sync::OnceLock;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response as AxumResponse;
 use fhir_sqlite_store::Audit;
-use pasetors::claims::ClaimsValidationRules;
+use pasetors::claims::{Claims, ClaimsValidationRules};
 use pasetors::keys::AsymmetricPublicKey;
 use pasetors::token::UntrustedToken;
-use pasetors::version4::V4;
-use pasetors::{public, Public};
+use pasetors::version4::{PublicToken, V4};
+use pasetors::Public;
 
 /// The environment variable holding the hex-encoded Ed25519 public key.
 pub const ENV_PUBLIC_KEY: &str = "FHIR_AXUM_PASETO_PUBLIC_KEY";
@@ -153,11 +153,13 @@ impl Verifier {
         // failures other keys report during rotation.
         let mut claims_err: Option<String> = None;
         for key in &self.keys {
-            match public::verify(key, &untrusted, &rules, None, None) {
-                Ok(trusted) => {
-                    let claims = trusted
-                        .payload_claims()
-                        .ok_or_else(|| "no claims".to_string())?;
+            let outcome = PublicToken::verify(key, &untrusted, None, None).and_then(|trusted| {
+                let claims = Claims::from_string(trusted.payload())?;
+                rules.validate_claims(&claims)?;
+                Ok(claims)
+            });
+            match outcome {
+                Ok(claims) => {
                     let sub = claims
                         .get_claim("sub")
                         .and_then(|v| v.as_str())
@@ -325,7 +327,13 @@ mod tests {
         let kp = AsymmetricKeyPair::<V4>::generate().expect("keypair");
         let mut claims = Claims::new().expect("claims");
         claims.subject(sub).expect("sub");
-        let token = public::sign(&kp.secret, &claims, None, None).expect("sign");
+        let token = PublicToken::sign(
+            &kp.secret,
+            &claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
         (kp, token)
     }
 
@@ -393,7 +401,13 @@ mod tests {
     fn a_token_without_a_subject_is_rejected() {
         let kp = AsymmetricKeyPair::<V4>::generate().expect("keypair");
         let claims = Claims::new().expect("claims"); // no subject
-        let token = public::sign(&kp.secret, &claims, None, None).expect("sign");
+        let token = PublicToken::sign(
+            &kp.secret,
+            &claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
         let e = verify_v4_public(&kp.public, &token).expect_err("must reject");
         assert!(
             e.contains("sub"),
@@ -473,13 +487,25 @@ mod tests {
             .issuer("https://idp.clinic.example")
             .expect("iss");
         good_claims.audience("fhir-axum").expect("aud");
-        let good_token = public::sign(&kp.secret, &good_claims, None, None).expect("sign");
+        let good_token = PublicToken::sign(
+            &kp.secret,
+            &good_claims.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
 
         let mut wrong_aud = Claims::new().expect("claims");
         wrong_aud.subject("practitioner/1").expect("sub");
         wrong_aud.issuer("https://idp.clinic.example").expect("iss");
         wrong_aud.audience("other-service").expect("aud");
-        let bad_token = public::sign(&kp.secret, &wrong_aud, None, None).expect("sign");
+        let bad_token = PublicToken::sign(
+            &kp.secret,
+            &wrong_aud.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
 
         let verifier = Verifier {
             keys: vec![kp.public.clone()],
@@ -492,7 +518,13 @@ mod tests {
         // Whitespace-only `sub` claim is rejected.
         let mut blank_sub = Claims::new().expect("claims");
         blank_sub.subject("   ").expect("sub");
-        let blank_token = public::sign(&kp.secret, &blank_sub, None, None).expect("sign");
+        let blank_token = PublicToken::sign(
+            &kp.secret,
+            &blank_sub.to_string().expect("claims json"),
+            None,
+            None,
+        )
+        .expect("sign");
         let simple = Verifier {
             keys: vec![kp.public],
             issuer: None,

@@ -5,6 +5,27 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.2.0 (fhir) / 3.5.0 (fhir-core) / 1.7.0 (fhir-derive-macros) / 4.4.0 (fhir-r2, r3, r4, r4b, r5, r6) / 0.3.0 (fhir-fake) / 0.3.0 (fhir-cli) / 0.0.6 (fhir-r1, r10) / 0.0.7 (fhir-r7, r8, r9) — 2026-12-26
+
+- **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
+  `RV1.6`, following Rust stable `1.101.0`) across every crate in the
+  workspace (including unpublished `fhir-codegen`).
+- **Changed** (`fhir-core`, `fhir`): upgraded `quick-xml` from `0.42` to `0.43`.
+- **Changed** (`fhir-fake`): upgraded `rand_chacha` from `0.9` to `0.10`
+  (importing `rand_core::Rng`; the pinned ChaCha8 stream for seed 0 is
+  unchanged).
+- **Changed** (`fhir`): companion features updated to database ports `0.8.0` and
+  `fhir-axum` `0.7.0`, removing `ring` from `fhir --all-features` and allowing
+  `deny.toml` to drop its `[graph]` exclusion for `fhir-mssql-store`.
+- **Fixed** (`fhir-r2`..`r6`, **F-223**): corrected README dependency examples
+  from `fhir = "2"` to `fhir = "5"` and emptied `EXEMPT` in
+  `scripts/check-readme-versions.sh`.
+- **Fixed** (`fhir/llms.json`): corrected `winget_note` package identifier from
+  `FhirRust.Fhir` to `fhir-rust.fhir` and bumped `version` to `5.2.0`.
+- Updated `fhir/README.md`, `fhir-core/README.md`, and
+  `fhir-derive-macros/README.md` dependency lines to match `5.2`, `3.5`, and
+  `1.7`, and refreshed `Cargo.lock` (`thiserror 2.0.24`, etc.).
+
 ## 5.1.1 (fhir) — 2026-12-25
 
 - **Changed:** the `server` feature uses `fhir-axum` 0.6.0, which can also serve from

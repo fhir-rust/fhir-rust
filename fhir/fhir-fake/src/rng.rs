@@ -12,7 +12,7 @@
 //! point is that anyone can reproduce it.
 
 use rand_chacha::ChaCha8Rng;
-use rand_chacha::rand_core::{RngCore, SeedableRng};
+use rand_chacha::rand_core::{Rng as _, SeedableRng};
 
 /// A seeded, reproducible stream.
 #[derive(Debug, Clone, PartialEq, Eq)]

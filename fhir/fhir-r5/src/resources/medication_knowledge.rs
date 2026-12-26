@@ -1147,24 +1147,6 @@ impl ::core::convert::From<MedicationKnowledgeDefinitionalDrugCharacteristicDe>
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    type T = MedicationKnowledge;
-
-    #[test]
-    fn test_default() {
-        let _ = T::default();
-    }
-
-    #[test]
-    fn test_serde_round_trip() {
-        let value = T::default();
-        let json = ::serde_json::to_value(&value).expect("to_value");
-        let back: T = ::serde_json::from_value(json).expect("from_value");
-        assert_eq!(value, back);
-    }
-}
 /// The `MedicationKnowledge.cost.cost[x]` choice element (see spec/11-choice-types.md).
 #[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
 #[allow(clippy::large_enum_variant)]
@@ -1253,4 +1235,23 @@ pub enum MedicationKnowledgeStorageGuidelineEnvironmentalSettingValue {
     /// `valueCodeableConcept` variant.
     #[fhir("valueCodeableConcept")]
     CodeableConcept(Box<types::CodeableConcept>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    type T = MedicationKnowledge;
+
+    #[test]
+    fn test_default() {
+        let _ = T::default();
+    }
+
+    #[test]
+    fn test_serde_round_trip() {
+        let value = T::default();
+        let json = ::serde_json::to_value(&value).expect("to_value");
+        let back: T = ::serde_json::from_value(json).expect("from_value");
+        assert_eq!(value, back);
+    }
 }

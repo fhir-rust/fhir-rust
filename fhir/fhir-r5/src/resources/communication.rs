@@ -268,6 +268,21 @@ impl ::core::convert::From<CommunicationPayloadDe> for CommunicationPayload {
     }
 }
 
+/// The `Communication.payload.content[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum CommunicationPayloadContent {
+    /// `contentAttachment` variant.
+    #[fhir("contentAttachment")]
+    Attachment(Box<types::Attachment>),
+    /// `contentReference` variant.
+    #[fhir("contentReference")]
+    Reference(Box<types::Reference>),
+    /// `contentCodeableConcept` variant.
+    #[fhir("contentCodeableConcept")]
+    CodeableConcept(Box<types::CodeableConcept>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -285,18 +300,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `Communication.payload.content[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum CommunicationPayloadContent {
-    /// `contentAttachment` variant.
-    #[fhir("contentAttachment")]
-    Attachment(Box<types::Attachment>),
-    /// `contentReference` variant.
-    #[fhir("contentReference")]
-    Reference(Box<types::Reference>),
-    /// `contentCodeableConcept` variant.
-    #[fhir("contentCodeableConcept")]
-    CodeableConcept(Box<types::CodeableConcept>),
 }

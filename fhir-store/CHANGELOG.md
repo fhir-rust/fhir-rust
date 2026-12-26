@@ -11,6 +11,13 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.5.0 — 2026-12-26
+
+- **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
+  `RV1.6`, following Rust stable `1.101.0`).
+- Updated `Cargo.lock` (`block-buffer 0.12.3`, `cc 1.16.0`, `libc 0.2.192`,
+  `proc-macro2 1.0.112`).
+
 ## 0.4.2 — 2026-12-25
 
 - One more test, of the values a date search binds at the end of the year 9999

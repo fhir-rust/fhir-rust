@@ -599,6 +599,18 @@ pub struct TestReportTeardownAction {
     pub operation: TestReportSetupActionOperation,
 }
 
+/// The `TestReport.setup.action.assert.requirement.link[x]` choice element (see spec/11-choice-types.md).
+#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
+#[allow(clippy::large_enum_variant)]
+pub enum TestReportSetupActionAssertRequirementLink {
+    /// `linkUri` variant.
+    #[fhir("linkUri")]
+    Uri(crate::r5::choice::Primitive<types::Uri>),
+    /// `linkCanonical` variant.
+    #[fhir("linkCanonical")]
+    Canonical(crate::r5::choice::Primitive<types::Canonical>),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,15 +628,4 @@ mod tests {
         let back: T = ::serde_json::from_value(json).expect("from_value");
         assert_eq!(value, back);
     }
-}
-/// The `TestReport.setup.action.assert.requirement.link[x]` choice element (see spec/11-choice-types.md).
-#[derive(Debug, Clone, PartialEq, Eq, fhir_derive_macros::FhirChoice, Validate)]
-#[allow(clippy::large_enum_variant)]
-pub enum TestReportSetupActionAssertRequirementLink {
-    /// `linkUri` variant.
-    #[fhir("linkUri")]
-    Uri(crate::r5::choice::Primitive<types::Uri>),
-    /// `linkCanonical` variant.
-    #[fhir("linkCanonical")]
-    Canonical(crate::r5::choice::Primitive<types::Canonical>),
 }

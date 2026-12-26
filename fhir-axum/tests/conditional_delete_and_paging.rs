@@ -74,7 +74,13 @@ async fn boot() -> (Router, String) {
     let kp = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("key");
     let mut claims = Claims::new().expect("claims");
     claims.subject("dr-house").expect("subject");
-    let token = pasetors::public::sign(&kp.secret, &claims, None, None).expect("sign");
+    let token = pasetors::version4::PublicToken::sign(
+        &kp.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
 
     let scratch = std::env::temp_dir().join(format!("fhir-axum-cond-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
