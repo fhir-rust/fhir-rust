@@ -1,0 +1,20 @@
+# Pinned external container image inventory (spec/containerization-with-podman/).
+#
+# Format (7 pipe-separated fields):
+#   key | registry_repo | tag | digest | human_version | role | independence_status
+#
+# Update proposals: scripts/update-container-digests.sh --check
+# Synchronize pins: scripts/update-container-digests.sh --update
+#
+# Every multi-arch image is pinned to its top-level OCI index / manifest-list
+# SHA-256 digest so amd64 and arm64 resolve from the same reference.
+
+builder-fedora | registry.fedoraproject.org/fedora | 43 | sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 | Fedora 43 (2026-12-25) | Containerfile build stage and SQLite pinned sqlite3 test container | independent
+oracle-test | ghcr.io/gvenzl/oracle-free | 23-slim-faststart | sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268 | Oracle Database Free 23 slim-faststart (2026-12-25) | Oracle live test database (db.sh and CI) | independent
+mssql-test | mcr.microsoft.com/mssql/server | 2022-latest | sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff | SQL Server 2022 Developer amd64 (2026-12-25) | SQL Server live test database (db.sh and CI) | independent
+woodpecker-release | codeberg.org/woodpecker-plugins/release | latest | sha256:1fa48e8fd7acb052309bc9d7c7270c8b7f6cb6752074ea5688fa4cb8711580d3 | Woodpecker release plugin (2026-12-25) | Codefloe/Woodpecker release upload plugin | independent
+postgres-test | docker.io/library/postgres | 19 | sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 | PostgreSQL 19 (2026-12-25) | PostgreSQL live test database (db.sh, CI, Woodpecker) | flagged:docker.io
+mysql-test | docker.io/library/mysql | 8.4 | sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea | MySQL 8.4 LTS (2026-12-25) | MySQL live test database (db.sh, CI, Woodpecker) | flagged:docker.io
+mariadb-test | docker.io/library/mariadb | 11.4 | sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0 | MariaDB 11.4 LTS (2026-12-25) | MariaDB live test database (db.sh, CI, Woodpecker) | flagged:docker.io
+woodpecker-rust | docker.io/library/rust | 1 | sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f | Rust 1.x official image (2026-12-25) | Inactive per-port Woodpecker CI mirror | flagged:docker.io
+woodpecker-debian | docker.io/library/debian | stable-slim | sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db | Debian stable-slim (2026-12-25) | Inactive per-port Woodpecker CI helper | flagged:docker.io

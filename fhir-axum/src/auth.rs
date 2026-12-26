@@ -101,15 +101,16 @@ impl Verifier {
     /// optional rotation/claim variable is set but empty/malformed. All stop
     /// the process rather than silently degrading verification (`RCA-IN-4`).
     pub fn from_env() -> Result<Self, String> {
-        let raw = crate::config::env_opt(ENV_PUBLIC_KEY)?.ok_or_else(|| {
+        let raw = crate::config::env_or_file(ENV_PUBLIC_KEY, false)?.ok_or_else(|| {
             format!(
-                "{ENV_PUBLIC_KEY} is not set. This service authenticates every request \
-                 with a PASETO v4.public token and has no unauthenticated mode; set it \
-                 to the issuer's 32-byte Ed25519 public key, hex-encoded."
+                "{ENV_PUBLIC_KEY} (or {ENV_PUBLIC_KEY}_FILE) is not set. This service \
+                 authenticates every request with a PASETO v4.public token and has no \
+                 unauthenticated mode; set it to the issuer's 32-byte Ed25519 public key, \
+                 hex-encoded."
             )
         })?;
         let mut keys = vec![parse_ed25519_public_key(ENV_PUBLIC_KEY, &raw)?];
-        if let Some(retired) = crate::config::env_opt(ENV_RETIRED_PUBLIC_KEYS)? {
+        if let Some(retired) = crate::config::env_or_file(ENV_RETIRED_PUBLIC_KEYS, false)? {
             let trimmed = retired.trim();
             if trimmed.is_empty() {
                 return Err(format!("{ENV_RETIRED_PUBLIC_KEYS} is set but empty"));

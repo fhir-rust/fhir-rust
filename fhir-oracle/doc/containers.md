@@ -3,7 +3,7 @@
 Most of this project's guarantees are database guarantees, so most of the test
 suite only means anything against a real engine. CI supplies one as a service
 container. `scripts/db.sh` supplies the same thing on a laptop, from the same
-pinned image, so a green local run and a green CI run are the same claim.
+digest-pinned image, so a green local run and a green CI run are the same claim.
 
 Podman is used by default; Docker is used instead if that is what is installed.
 Nothing is written outside the container and the repo's `target/` directory, and
@@ -13,24 +13,30 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/mysql:8.4` |
-| Host port | `13306` |
+| Image | `ghcr.io/gvenzl/oracle-free:23-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268` (Oracle Database Free 23 slim-faststart, 2026-12-25) |
+| Host bind | `127.0.0.1:11521` (override with `FHIR_ORACLE_BIND` / `FHIR_ORACLE_PORT`) |
 | Container | `fhir-oracle-db` |
 
-MySQL 8.4 specifically. This port uses MySQL-only syntax — notably the
-`utf8mb4_0900_bin` collation, which does not exist in MariaDB — so verifying
-against a MariaDB instance is not a substitute (spec M14.0a, M14.0b). The live
-tests shell out to a `mysql` or `mariadb` client on the host; install one, or
-use `scripts/db.sh client` for manual work.
+Override the image reference with `FHIR_ORACLE_IMAGE` (for example from a
+self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
+
+**Host prerequisite: Oracle Instant Client.** The `oracle` crate loads
+`libclntsh` at connection time via ODPI-C. Place the Instant Client Basic Lite
+libraries on the host linker path (or export `DYLD_LIBRARY_PATH` on macOS /
+`LD_LIBRARY_PATH` on Linux) before running `up` or `test`.
+
+On startup, `scripts/db.sh up` verifies readiness with `SELECT 1 FROM DUAL`
+using an ephemeral probe built under `target/oracle-probe`, then creates the
+uppercase `R3`, `R4`, and `R5` schema users (`M14.5`).
 
 ## Usage
 
 ```sh
-scripts/db.sh up        # start it, wait until it actually answers
-scripts/db.sh test      # up, lay out the corpus, run the live suite
+scripts/db.sh up        # start it, wait until it answers, create R3/R4/R5 users
+scripts/db.sh test      # up, lay out the corpus, run the live suite (--test-threads=1)
+scripts/db.sh provision # (re)create R3/R4/R5 users against an existing listener
 scripts/db.sh dsn       # print the exports for a manual run
 scripts/db.sh corpus    # lay out the FHIR definitions and examples
-scripts/db.sh client    # interactive client inside the container
 scripts/db.sh status    # running? accepting connections?
 scripts/db.sh logs      # follow the server log
 scripts/db.sh down      # stop and remove
@@ -43,7 +49,8 @@ scripts/db.sh test
 ```
 
 To run a subset by hand, take the environment from the script and then use
-`cargo test` directly:
+`cargo test` directly (keep `--test-threads=1` because tests share the `R5`
+schema user):
 
 ```sh
 eval "$(scripts/db.sh dsn)"
@@ -52,73 +59,43 @@ cargo test -p fhir-oracle-store --test main -- live:: --nocapture --test-threads
 
 ## Spec and example inputs
 
-Live tests need two things besides a server: the FHIR® **definitions**, to build
-a relational map, and the published **examples**, to round-trip. CI downloads
-both from hl7.org. Locally they are usually already in a sibling checkout, so
-`scripts/db.sh corpus` finds them and links them into the layout the tests
-expect — `target/test-corpus/{stu3,r4,r5}` — rather than copying tens of
-thousands of files.
+Live tests need the FHIR® **definitions** (to build a relational map) and the
+published **examples** (to round-trip). `scripts/db.sh corpus` locates them and
+links them into `target/test-corpus/{stu3,r4,r5}`.
 
 Discovery order, first hit wins:
 
 1. `FHIR_ORACLE_SPEC_DIR`, if set.
-2. `../fhir/doc/fhir-specifications` — the model family in this monorepo, which
-   is where the definitions and the example corpus actually live.
+2. `../fhir/doc/fhir-specifications` — the model family in this monorepo.
 
-Entries 2 and 3 used to name `../fhir-rust-crate/…` and a path under one
-developer's home directory, both from the layout that preceded this monorepo.
-Neither existed here, so every spec-dependent test resolved nothing and skipped
-while reporting success — **F-39** and **F-42**, 7,399 round-trips per port that
-had never run.
-
-Set `FHIR_ORACLE_SPEC_DIR` to point somewhere else. The tests resolve the same two
-candidates relative to their own crate, so they work with no environment set at
-all in a normal checkout.
-
-When the inputs really are missing the tests still skip — but they now **say so**
-rather than passing quietly, because a skip that reads as a pass is the failure
-`T11.12` exists to prevent. The habit is worth keeping either way: a live test
-that finishes in 0.00s did not run.
+When inputs are missing, tests skip loudly (`T11.12`); set
+`FHIR_ORACLE_REQUIRE_DB=1` to turn a skip into a failure.
 
 ## Environment the tests read
 
 | Variable | Meaning |
 |---|---|
-| `FHIR_ORACLE_TEST_DSN` | Set by `dsn`. Without it the live tests skip. |
+| `FHIR_ORACLE_TEST_DSN` | Set by `dsn` as the combined live-test signal. |
+| `FHIR_ORACLE_TEST_USER` | Schema user (`r5`, folded to `R5` by Oracle). |
+| `FHIR_ORACLE_TEST_PASSWORD` | Password for the schema user. |
+| `FHIR_ORACLE_TEST_CONNECT` | Connect string (`localhost:11521/FHIR`). |
+| `FHIR_ORACLE_ADMIN_PASSWORD` | `SYSTEM` password used by `provision` and DDL live tests. |
 | `FHIR_ORACLE_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_ORACLE_CORPUS_DIR` | Example corpus directory. |
 | `FHIR_ORACLE_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
 | `FHIR_ORACLE_BENCH` | Set to a row count to enable the benchmark test. |
 
-There is no `FHIR_ORACLE_CHAIN_KEY` — an earlier revision of this table
-claimed one "enabling the keyed-MAC audit tests", which was never true, and
-unlike the four other non-postgresql ports there is not even an
-unconditional keyed-MAC test to gate: this port has no per-algorithm tamper
-test yet (`T11.8` gap, see the conformance matrix). `OracleStore` does
-support an explicit `KeyRing` via `with_chain_keys` (see the [trust boundary
-chapter](../book/src/trust-boundary.md)); it is just not exercised by any
-test today. See `audit.md` **F-70**.
-
-## Why the readiness probe uses TCP
-
-The official PostgreSQL and MySQL images run a *temporary* server while they
-initialize, with networking disabled. A readiness probe that accepts a Unix
-socket therefore reports success while the port the tests connect to is still
-closed, and the first test to connect fails for no visible reason. `db.sh`
-probes over TCP inside the container specifically to avoid that false ready —
-it was an actual flake here before it was a comment.
-
 ## Troubleshooting
 
-**`podman is installed but not responding`** — the VM is not running:
+**`DPI-1047: Cannot locate a 64-bit Oracle Client library`** — install Oracle
+Instant Client Basic Lite and point `DYLD_LIBRARY_PATH` (macOS) or
+`LD_LIBRARY_PATH` (Linux) at it.
+
+**`podman is installed but not responding`** — start the VM:
 `podman machine start`.
 
-**Port already in use** — something else is on `13306`, often a
-Homebrew-installed server. Stop it, or edit `PORT` at the top of
-`scripts/db.sh`.
-
-**A live test passes in 0.00s** — it skipped. Check `scripts/db.sh status` and
-that `scripts/db.sh corpus` has been run.
+**Port already in use** — check what listens on `127.0.0.1:11521`, or set
+`FHIR_ORACLE_PORT`.
 
 ## Trademarks
 

@@ -68,7 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        image: mysql:8.4
+        # MySQL 8.4 LTS (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+        image: docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "1"
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"

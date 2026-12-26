@@ -29,9 +29,11 @@ terminates a request, so it is the only one that can turn a credential into an
   principal. This service holds only the public half and **cannot mint a token
   at all**.
 
-- **SV3.5** The verifying key is required at boot. Absent, empty, non-hex or
-  wrong-length MUST all stop the process. There MUST be no configuration under
-  which this service starts without a way to verify who is calling it.
+- **SV3.5** The verifying key is required at boot (`FHIR_AXUM_PASETO_PUBLIC_KEY`
+  or `FHIR_AXUM_PASETO_PUBLIC_KEY_FILE`; setting both stops startup). Absent,
+  empty, non-hex or wrong-length MUST all stop the process. There MUST be no
+  configuration under which this service starts without a way to verify who is
+  calling it.
 
   An earlier revision accepted a principal from a trusted header when no key was
   configured. Two modes meant the safe one had to be chosen and the unsafe one

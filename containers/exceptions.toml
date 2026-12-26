@@ -1,0 +1,17 @@
+# Vulnerability exception register for container releases
+# (spec/containerization-with-podman/).
+#
+# Fixable HIGH/CRITICAL findings and Known Exploited Vulnerabilities (KEV) can
+# NEVER be exempted here and always block a release. Unfixed HIGH/CRITICAL
+# findings require an active, non-expired entry recording all six fields below.
+# scripts/check-containers.sh enforces schema validity and expiry dates.
+#
+# Example entry:
+#
+# [[exception]]
+# id = "CVE-2026-0000"
+# package = "example-lib"
+# reason = "No upstream fix available; vulnerable code path unreachable."
+# owner = "Joel Parker Henderson"
+# mitigation = "Read-only rootfs, no shell, strict network egress policy."
+# expires = "2027-03-01"

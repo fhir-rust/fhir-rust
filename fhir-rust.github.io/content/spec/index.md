@@ -86,9 +86,13 @@ release surface as a whole, as is the layout it is released from; precedence
 rule 4 above is about family-to-family bindings and does not exempt a family
 from `AG1.x` or `RV1.x`.
 
-Thirteen further documents at this level bind the repository as a process
+Thirteen further documents — now fourteen — at this level bind the repository as a process
 rather than any family's code, and carry prose rules instead of requirement
 ids:
+[`containerization-with-podman/`](containerization-with-podman/index.md)
+(rootless Podman `Containerfile`, `FROM scratch` static runtime, SHA-256
+digest pinning, supply-chain independence from Docker and Google, secret mounts,
+SBOM/provenance/signing, and verification),
 [`professionalization/`](professionalization/index.md) (what "professional"
 means here — plans, special files, CI-enforced claims, trademark discipline,
 PHI candour, conduct, family harmonization, gated outreach),

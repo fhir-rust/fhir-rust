@@ -24,7 +24,7 @@ use axum::{
 };
 
 use crate::controllers;
-use crate::store::BackendConfig;
+use crate::store::BackendSettings;
 
 /// What this service runs with unless the environment says otherwise (`SV4.1`).
 #[must_use]
@@ -131,65 +131,10 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
         Err(e) => return Err(Error::Message(format!("authentication: {e}"))),
     }
 
-    let db = crate::config::env_or("FHIR_AXUM_DB", "fhir.sqlite").map_err(Error::Message)?;
+    let settings = BackendSettings::from_env().map_err(Error::Message)?;
+    let backend = settings.engine();
     let assets = crate::config::env_or("FHIR_AXUM_ASSETS", "assets").map_err(Error::Message)?;
-    let backend = crate::config::env_or("FHIR_AXUM_BACKEND", "sqlite").map_err(Error::Message)?;
-    let needed = |name: &str| {
-        crate::config::env_opt(name)
-            .and_then(|v| v.ok_or_else(|| format!("FHIR_AXUM_BACKEND={backend} needs {name}")))
-            .map_err(Error::Message)
-    };
-    let (dsn, passwords);
-    let cfg = match backend.as_str() {
-        "sqlite" => BackendConfig::Sqlite {
-            db_path: &db,
-            assets_dir: &assets,
-        },
-        "postgresql" => {
-            dsn = needed("FHIR_AXUM_PG_DSN")?;
-            BackendConfig::Postgres {
-                dsn: &dsn,
-                assets_dir: &assets,
-            }
-        }
-        "mysql" => {
-            dsn = needed("FHIR_AXUM_MYSQL_DSN")?;
-            BackendConfig::MySql {
-                dsn: &dsn,
-                assets_dir: &assets,
-            }
-        }
-        "mariadb" => {
-            dsn = needed("FHIR_AXUM_MARIADB_DSN")?;
-            BackendConfig::MariaDb {
-                dsn: &dsn,
-                assets_dir: &assets,
-            }
-        }
-        "mssql" => {
-            dsn = needed("FHIR_AXUM_MSSQL_DSN")?;
-            BackendConfig::MsSql {
-                dsn: &dsn,
-                assets_dir: &assets,
-            }
-        }
-        "oracle" => {
-            dsn = needed("FHIR_AXUM_ORACLE_CONNECT")?;
-            passwords = crate::config::oracle_passwords().map_err(Error::Message)?;
-            BackendConfig::Oracle {
-                connect: &dsn,
-                passwords: &passwords,
-                assets_dir: &assets,
-            }
-        }
-        other => {
-            return Err(Error::Message(format!(
-                "unknown FHIR_AXUM_BACKEND {other:?} \
-                 (sqlite | postgresql | mysql | mariadb | mssql | oracle)"
-            )));
-        }
-    };
-    match crate::store::init(cfg).await {
+    match crate::store::init(settings.as_config()).await {
         Ok(v) if v.mounted().is_empty() => tracing::warn!(
             %backend, assets = %assets,
             "no installed FHIR schemas found; serving metadata only"

@@ -73,7 +73,8 @@ jobs:
         # exist in this package — so it failed on `no test target named
         # mysql_ddl` and had never executed one assertion of the T-SQL it
         # exists to verify (spec O10.12, C0.10; audit F-06).
-        image: mcr.microsoft.com/mssql/server:2022-latest
+        # SQL Server 2022 Developer amd64 (2026-12-25)
+        image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
         env:
           ACCEPT_EULA: "Y"
           MSSQL_SA_PASSWORD: "Fhir-Mssql-CI-2026!"

@@ -20,7 +20,9 @@
 set -euo pipefail
 
 ENGINE="mysql"
-IMAGE="docker.io/library/mysql:8.4"
+# MySQL 8.4 LTS (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+IMAGE="${FHIR_MYSQL_IMAGE:-docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea}"
+BIND="${FHIR_MYSQL_BIND:-127.0.0.1}"
 PORT="13306"
 ENV_VAR="FHIR_MYSQL_TEST_DSN"
 NAME="fhir-mysql-db"
@@ -75,7 +77,7 @@ postgresql)
     # which exhausts the default lock budget. CI sets the same two knobs; a
     # local run without them fails in a way that looks like a code bug.
     -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${PORT}:5432"
+    -p "${BIND}:${PORT}:5432"
   )
   # Over TCP, deliberately. During initdb the official image runs a temporary
   # socket-only server; a probe that accepts a Unix socket therefore reports
@@ -93,7 +95,7 @@ mysql|mariadb)
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${PORT}:3306"
+    -p "${BIND}:${PORT}:3306"
   )
   # Over TCP, deliberately. Both official images run a temporary server with
   # networking disabled while initializing; a socket probe reports ready during
@@ -124,7 +126,7 @@ sqlite)
   # laptop happens to ship — SQLite's DDL features move between releases, and
   # "works on mine" is exactly the failure this project cannot afford.
   WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=(-p "${PORT}:${PORT}")
+  RUN_ARGS=()
   ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
   dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
   client_cmd() { ct exec -it "$NAME" sqlite3; }

@@ -1,0 +1,8 @@
+# Minimal Debian shared base packages for dynamic-library workloads
+# (for example glibc + Oracle Instant Client deployments under SV1.10a).
+# Passed explicitly to mmdebstrap with --variant=custom.
+# Security updates: Joel Parker Henderson (weekly Monday review; MAINTAINERS.md).
+base-files
+ca-certificates
+libc6
+tzdata

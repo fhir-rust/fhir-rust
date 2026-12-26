@@ -8,7 +8,9 @@ Enable GitHub Dependabot .github/dependabot.yml for scheduled update PRs.
 
 Both items are done. `.github/dependabot.yml` exists and registers one
 `cargo` entry per Cargo workspace (`/fhir`, `/fhir-store`, `/fhir-axum`, and
-each of the six database ports), plus a `github-actions` entry at the root —
+each of the six database ports), a `github-actions` entry at the root, and a
+`docker` entry at the root watching `Containerfile` base digests alongside
+`scripts/update-container-digests.sh` (`spec/containerization-with-podman/`) —
 because this is a nine-workspace monorepo (see `AGENTS.md`) and Dependabot
 scopes `cargo` to a single directory's own lockfile, one entry per workspace
 is required for full coverage. Alerts and automated security fixes

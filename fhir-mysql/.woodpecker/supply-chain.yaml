@@ -12,7 +12,7 @@ when:
   - event: cron
 
 variables:
-  - &rust "docker.io/library/rust:1"
+  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
   - &cargo_env
     CARGO_TERM_COLOR: always
     CARGO_HOME: /woodpecker/src/.cargo

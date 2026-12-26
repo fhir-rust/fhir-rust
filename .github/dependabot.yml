@@ -37,6 +37,11 @@ updates:
       # not exist. The MSRV job's version moves by hand too, in the change
       # that recomputes it under spec/rust-msrv-n-minus-2/.
       - dependency-name: "dtolnay/rust-toolchain"
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
   - package-ecosystem: cargo
     directory: /fhir
     schedule:

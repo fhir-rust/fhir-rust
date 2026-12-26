@@ -13,9 +13,12 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/mariadb:11.4` |
-| Host port | `13307` |
+| Image | `docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0` (MariaDB 11.4 LTS, 2026-12-25; flagged `docker.io`) |
+| Host bind | `127.0.0.1:13307` (override with `FHIR_MARIADB_BIND`) |
 | Container | `fhir-mariadb-db` |
+
+Override the image reference with `FHIR_MARIADB_IMAGE` (for example from a
+self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
 
 MariaDB 11.4 LTS. This port uses MariaDB-only syntax — `CREATE OR REPLACE
 TRIGGER`, `ADD COLUMN IF NOT EXISTS`, and the `utf8mb4_nopad_bin` collation —

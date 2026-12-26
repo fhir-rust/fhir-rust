@@ -58,9 +58,11 @@ Podman if installed, Docker otherwise. Nothing writes outside the container or
 
 `fhir-mssql/scripts/db.sh` now starts SQL Server 2022 (set
 `FHIR_MSSQL_IMAGE=mcr.microsoft.com/azure-sql-edge` on Apple silicon).
-`fhir-oracle/scripts/db.sh` starts `gvenzl/oracle-free` and runs the live
-suite (until 2026-07-31 it started a substitute engine — **F-06**, `O10.12`,
-fixed 2026-08-12).
+`fhir-oracle/scripts/db.sh` starts `ghcr.io/gvenzl/oracle-free` (digest-pinned,
+no Docker Hub dependency) and runs the live suite (until 2026-07-31 it started a
+substitute engine — **F-06**, `O10.12`, fixed 2026-08-12). All six `scripts/db.sh`
+scripts pin images by SHA-256 digest (`containers/images.lock`), prefer rootless
+Podman, and bind networked dev ports to `127.0.0.1` by default.
 
 ## Where dialect lives
 

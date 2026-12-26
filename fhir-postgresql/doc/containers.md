@@ -13,9 +13,12 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/postgres:19` |
-| Host port | `15432` |
+| Image | `docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` (PostgreSQL 19, 2026-12-25; flagged `docker.io`) |
+| Host bind | `127.0.0.1:15432` (override with `FHIR_POSTGRESQL_BIND`) |
 | Container | `fhir-postgresql-db` |
+
+Override the image reference with `FHIR_POSTGRESQL_IMAGE` (for example from a
+self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
 
 The container sets `max_locks_per_transaction=512` and
 `max_parallel_maintenance_workers=0`, matching `.woodpecker/database.yaml`.

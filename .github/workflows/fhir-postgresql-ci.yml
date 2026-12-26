@@ -68,7 +68,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:19
+        # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+        image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
         env:
           POSTGRES_USER: fhir-postgresql
           POSTGRES_PASSWORD: fhir-postgresql
@@ -218,25 +219,27 @@ jobs:
             -out pgtls/server.crt -keyout pgtls/server.key \
             -subj "/CN=localhost" \
             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
-          # The server reads these as its own uid; the image runs as 999.
-          # `sudo podman` deliberately, not rootless: rootless would map
-          # container uid 999 to a host subuid, so a host-side `chown 999`
-          # would not be the uid the server runs as and the key would be
-          # unreadable. Running podman as root reproduces Docker's uid
-          # semantics exactly, which is what this chown assumes.
-          sudo chown 999:999 pgtls/server.key pgtls/server.crt
-          sudo chmod 600 pgtls/server.key
+          # Ensure rootless Podman user namespaces work on Ubuntu 24.04 runners.
+          if ! podman unshare true >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
+          # Map container uid 999 inside the rootless user namespace (no root daemon).
+          podman unshare chown 999:999 pgtls/server.key pgtls/server.crt
+          chmod 600 pgtls/server.key
           # `hostssl` only: a plaintext TCP connection is rejected outright
           # rather than silently downgraded.
           cat > pgtls/pg_hba.conf <<'HBA'
           local all all trust
           hostssl all all all scram-sha-256
           HBA
-          sudo chown 999:999 pgtls/pg_hba.conf
-          sudo podman run -d --name pgtls --shm-size=1g \
+          podman unshare chown 999:999 pgtls/pg_hba.conf
+          # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+          podman run -d --name pgtls --shm-size=1g \
+            --security-opt=no-new-privileges:true \
             -e POSTGRES_USER=fhir-postgresql -e POSTGRES_PASSWORD=fhir-postgresql \
             -e POSTGRES_DB=fhir-postgresql \
-            -v "$PWD/pgtls:/certs" -p 5432:5432 docker.io/library/postgres:19 \
+            -v "$PWD/pgtls:/certs:Z" -p 127.0.0.1:5432:5432 \
+            docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 \
             -c ssl=on -c ssl_cert_file=/certs/server.crt \
             -c ssl_key_file=/certs/server.key \
             -c hba_file=/certs/pg_hba.conf
@@ -260,7 +263,7 @@ jobs:
           done
           if [ "$ready" != 1 ]; then
             echo "::error::server never became ready over TLS"
-            sudo podman logs pgtls | tail -50
+            podman logs pgtls | tail -50
             exit 1
           fi
       - name: Plaintext must be refused
@@ -302,13 +305,13 @@ jobs:
       - name: Offer only the post-quantum hybrid
         run: |
           set -euo pipefail
-          sql() { sudo podman exec pgtls psql -U fhir-postgresql -d fhir-postgresql -v ON_ERROR_STOP=1 -Atc "$1"; }
+          sql() { podman exec pgtls psql -U fhir-postgresql -d fhir-postgresql -v ON_ERROR_STOP=1 -Atc "$1"; }
           sql "ALTER SYSTEM SET ssl_groups = 'X25519MLKEM768'"
           sql "SELECT pg_reload_conf()"
           sleep 2
           test "$(sql 'SHOW ssl_groups')" = X25519MLKEM768
           # The restriction must bite, or the next step proves nothing.
-          if sudo podman exec pgtls sh -c 'openssl s_client -starttls postgres -connect 127.0.0.1:5432 -tls1_3 -groups X25519 </dev/null >/dev/null 2>&1'; then
+          if podman exec pgtls sh -c 'openssl s_client -starttls postgres -connect 127.0.0.1:5432 -tls1_3 -groups X25519 </dev/null >/dev/null 2>&1'; then
             echo "::error::server accepted a classical-only key exchange"
             exit 1
           fi

@@ -104,6 +104,17 @@ assert_eq "$docs" "true" "feature-support docs"
 human_out="$(printf '%s\n' "fhir-mssql/Cargo.toml" | sh "$root/bin/ci-changes" --stdin --format=human)"
 assert_contains "$human_out" "crates=fhir fhir-axum fhir-mssql" "human format crates"
 
+# 5b. Containerfile and containers/* classification
+classify "Containerfile"
+assert_eq "$rust" "true" "Containerfile rust"
+assert_eq "$crates" "fhir-axum" "Containerfile crates"
+assert_eq "$ci" "true" "Containerfile ci"
+
+classify "containers/images.lock"
+assert_eq "$rust" "false" "containers/images.lock rust"
+assert_eq "$scripts" "true" "containers/images.lock scripts"
+assert_eq "$ci" "true" "containers/images.lock ci"
+
 # 6. Unknown file fallback
 classify "unclassified-new-config.toml"
 assert_eq "$rust" "true" "catch-all rust"
@@ -143,7 +154,7 @@ cp "$root/bin/ci-changes" "$docs_repo/bin/ci-changes"
 cp "$root/bin/ci-local" "$docs_repo/bin/ci-local"
 cp "$root/.config/nextest.toml" "$docs_repo/.config/nextest.toml"
 chmod +x "$docs_repo/bin/ci-changes" "$docs_repo/bin/ci-local"
-for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-doc-links.sh check-readme-versions.sh check-site-sync.sh; do
+for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-containers.sh check-doc-links.sh check-readme-versions.sh check-site-sync.sh; do
   printf '#!/bin/sh\nexit 0\n' >"$docs_repo/scripts/$s"
   chmod +x "$docs_repo/scripts/$s"
 done

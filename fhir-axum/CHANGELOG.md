@@ -9,13 +9,28 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.6.3 — 2026-12-25
+
+- **Added:** `*_FILE` secret-mount support (`FHIR_AXUM_PG_DSN_FILE`,
+  `FHIR_AXUM_MYSQL_DSN_FILE`, `FHIR_AXUM_MARIADB_DSN_FILE`,
+  `FHIR_AXUM_MSSQL_DSN_FILE`, `FHIR_AXUM_ORACLE_CONNECT_FILE`,
+  `FHIR_AXUM_ORACLE_R{3,4,5}_PASSWORD_FILE`,
+  `FHIR_AXUM_PASETO_PUBLIC_KEY_FILE`, `FHIR_AXUM_PASETO_PUBLIC_KEYS_RETIRED_FILE`,
+  and `<PREFIX>_CHAIN_KEY_FILE` / `<PREFIX>_CHAIN_KEYS_RETIRED_FILES` across all
+  six backends, including PostgreSQL). Setting both the direct variable and its
+  `_FILE` counterpart is refused, and secret files readable by group or other
+  are refused on Unix (`SV3.5`, `SV4.1`).
+- **Added:** `fhir_axum-init [r3] [r4] [r5]` binary for idempotent schema
+  initialization using the same backend configuration, `*_FILE` secret mounts,
+  and release verification (`SV1.2a`) as `fhir_axum-cli`.
+
 ## 0.6.2 — 2026-12-25
 
 - A test that the server's log never holds what a client stored or searched for, at any
   level (`T11.7`, `O10.2`). Only the database ports had one. It found nothing.
 - A test that an export leaves out what is deleted while it runs, and that a cancelled
   one gives up its place under the limit (`SV2.15`, `SV2.15c`).
-- The database ports are at 0.7.8. Nothing changes in how the server works.
+- The database ports are at 0.7.8.
 
 ## 0.6.1 — 2026-12-25
 

@@ -230,8 +230,8 @@ Each workspace is independent; there is no root workspace spanning all four
 families.
 
 To run the tests that need a real engine, each port ships a container script
-that pins the same version CI uses, so a green local run and a green CI run mean
-the same thing:
+that pins the same digest-pinned image CI uses and binds local ports to
+`127.0.0.1`, so a green local run and a green CI run mean the same thing:
 
 ```sh
 cd fhir-postgresql
@@ -242,7 +242,9 @@ scripts/db.sh down      # stop and remove it
 ```
 
 Podman by default, Docker if that is what is installed. `fhir-sqlite` has one
-too, though it needs no server.
+too (Fedora 43 with pinned `sqlite3`), though it needs no server. To build and
+run `fhir-axum` in a rootless Podman `FROM scratch` container, see
+[`doc/containerization-with-podman.md`](doc/containerization-with-podman.md).
 
 Before touching any file that is shared across all six ports — `shred.rs`,
 `reconstruct.rs`, `fold.rs`, `canon.rs`, and everything under `gen/` — run the

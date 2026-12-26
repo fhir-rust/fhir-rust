@@ -13,9 +13,12 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/mysql:8.4` |
-| Host port | `13306` |
+| Image | `docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea` (MySQL 8.4 LTS, 2026-12-25; flagged `docker.io`) |
+| Host bind | `127.0.0.1:13306` (override with `FHIR_MYSQL_BIND`) |
 | Container | `fhir-mysql-db` |
+
+Override the image reference with `FHIR_MYSQL_IMAGE` (for example from a
+self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
 
 MySQL 8.4 specifically. This port uses MySQL-only syntax — notably the
 `utf8mb4_0900_bin` collation, which does not exist in MariaDB — so verifying

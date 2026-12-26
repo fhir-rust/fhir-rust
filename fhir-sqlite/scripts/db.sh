@@ -20,7 +20,8 @@
 set -euo pipefail
 
 ENGINE="sqlite"
-IMAGE="docker.io/library/alpine:3.21"
+# Fedora 43 (2026-12-25), multi-arch OCI index (amd64, arm64)
+IMAGE="${FHIR_SQLITE_IMAGE:-registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51}"
 PORT="19999"
 ENV_VAR="FHIR_SQLITE_SQLITE3"
 NAME="fhir-sqlite-db"
@@ -75,7 +76,7 @@ postgresql)
     # which exhausts the default lock budget. CI sets the same two knobs; a
     # local run without them fails in a way that looks like a code bug.
     -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${PORT}:5432"
+    -p "127.0.0.1:${PORT}:5432"
   )
   # Over TCP, deliberately. During initdb the official image runs a temporary
   # socket-only server; a probe that accepts a Unix socket therefore reports
@@ -93,7 +94,7 @@ mysql|mariadb)
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${PORT}:3306"
+    -p "127.0.0.1:${PORT}:3306"
   )
   # Over TCP, deliberately. Both official images run a temporary server with
   # networking disabled while initializing; a socket probe reports ready during
@@ -114,7 +115,7 @@ sqlite)
   # laptop happens to ship — SQLite's DDL features move between releases, and
   # "works on mine" is exactly the failure this project cannot afford.
   WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=(-p "${PORT}:${PORT}")
+  RUN_ARGS=()
   ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
   dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
   client_cmd() { ct exec -it "$NAME" sqlite3; }
@@ -231,7 +232,7 @@ up() {
       # mount of the repo, so tests can exec into it.
       ct run -d --name "$NAME" -v "$REPO:$REPO" -w "$REPO" \
         "${RUN_ARGS[@]}" "$IMAGE" sleep infinity >/dev/null
-      ct exec "$NAME" sh -c 'apk add --no-cache sqlite >/dev/null 2>&1' || {
+      ct exec "$NAME" sh -c 'dnf install -y -q --setopt=install_weak_deps=False sqlite >/dev/null 2>&1 || apk add --no-cache sqlite >/dev/null 2>&1' || {
         echo "error: could not install sqlite3 in the container" >&2
         exit 1
       }

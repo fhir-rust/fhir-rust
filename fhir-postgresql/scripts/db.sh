@@ -20,7 +20,9 @@
 set -euo pipefail
 
 ENGINE="postgresql"
-IMAGE="docker.io/library/postgres:19"
+# PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+IMAGE="${FHIR_POSTGRESQL_IMAGE:-docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8}"
+BIND="${FHIR_POSTGRESQL_BIND:-127.0.0.1}"
 PORT="15432"
 ENV_VAR="FHIR_POSTGRESQL_TEST_DB"
 NAME="fhir-postgresql-db"
@@ -75,7 +77,7 @@ postgresql)
     # which exhausts the default lock budget. CI sets the same two knobs; a
     # local run without them fails in a way that looks like a code bug.
     -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${PORT}:5432"
+    -p "${BIND}:${PORT}:5432"
   )
   # Over TCP, deliberately. During initdb the official image runs a temporary
   # socket-only server; a probe that accepts a Unix socket therefore reports
@@ -100,7 +102,7 @@ mysql|mariadb)
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${PORT}:3306"
+    -p "${BIND}:${PORT}:3306"
   )
   # Over TCP, deliberately. Both official images run a temporary server with
   # networking disabled while initializing; a socket probe reports ready during
@@ -121,7 +123,7 @@ sqlite)
   # laptop happens to ship — SQLite's DDL features move between releases, and
   # "works on mine" is exactly the failure this project cannot afford.
   WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=(-p "${PORT}:${PORT}")
+  RUN_ARGS=()
   ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
   dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
   client_cmd() { ct exec -it "$NAME" sqlite3; }

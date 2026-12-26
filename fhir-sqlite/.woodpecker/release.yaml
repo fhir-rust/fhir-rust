@@ -8,7 +8,7 @@ when:
     ref: refs/tags/v*
 
 variables:
-  - &rust "docker.io/library/rust:1"
+  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
 
 steps:
   # A statically linked musl binary is the one that runs anywhere, which
@@ -45,7 +45,7 @@ steps:
       - find . -name '*.cdx.json' -exec cp {} dist/ \;
 
   - name: publish
-    image: docker.io/woodpeckerci/plugin-release
+    image: codeberg.org/woodpecker-plugins/release:latest@sha256:1fa48e8fd7acb052309bc9d7c7270c8b7f6cb6752074ea5688fa4cb8711580d3
     settings:
       api_key:
         from_secret: codefloe_token

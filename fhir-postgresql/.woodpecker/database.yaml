@@ -11,11 +11,11 @@ when:
   - event: manual
 
 variables:
-  - &rust "docker.io/library/rust:1"
+  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
 
 services:
   - name: postgres
-    image: docker.io/library/postgres:19
+    image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     environment:
       POSTGRES_USER: fhir-postgresql
       POSTGRES_PASSWORD: fhir-postgresql
@@ -34,7 +34,7 @@ services:
 
 steps:
   - name: wait-for-postgres
-    image: docker.io/library/postgres:19
+    image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
     commands:
       - until pg_isready -h postgres -U fhir-postgresql -t 2; do sleep 1; done
       - echo "postgres is accepting connections"
@@ -42,7 +42,7 @@ steps:
   # The live tests need the FHIR definitions (to generate the maps) and the
   # example corpora (to gate round-tripping against real resources).
   - name: fetch-spec
-    image: docker.io/library/debian:stable-slim
+    image: docker.io/library/debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
     commands:
       - apt-get update -qq && apt-get install -y -qq curl unzip ca-certificates
       - mkdir -p spec-cache corpus

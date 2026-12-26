@@ -46,6 +46,8 @@ export function routeFor(path) {
 			return '/specs/agent-skills/';
 		case 'spec/agents-directory-name-is-lowercase/index.md':
 			return '/specs/agents-directory-name-is-lowercase/';
+		case 'spec/containerization-with-podman/index.md':
+			return '/specs/containerization-with-podman/';
 		case 'spec/dependabot/index.md':
 			return '/specs/dependabot/';
 		case 'spec/free-open-source-funding/index.md':

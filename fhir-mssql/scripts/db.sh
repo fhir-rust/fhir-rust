@@ -29,7 +29,9 @@ set -euo pipefail
 # which is a *subset* of the product — good evidence, not a conformance claim
 # (spec M14.31).
 ENGINE="mssql"
-IMAGE="${FHIR_MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest}"
+# SQL Server 2022 Developer amd64 (2026-12-25)
+IMAGE="${FHIR_MSSQL_IMAGE:-mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff}"
+BIND="${FHIR_MSSQL_BIND:-127.0.0.1}"
 PORT="${FHIR_MSSQL_PORT:-11433}"
 SA_PASSWORD="${FHIR_MSSQL_SA_PASSWORD:-Fhir-Mssql-Local-2026!}"
 ENV_VAR="FHIR_MSSQL_TEST_DSN"
@@ -89,7 +91,7 @@ postgresql)
     # which exhausts the default lock budget. CI sets the same two knobs; a
     # local run without them fails in a way that looks like a code bug.
     -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${PORT}:5432"
+    -p "${BIND}:${PORT}:5432"
   )
   # Over TCP, deliberately. During initdb the official image runs a temporary
   # socket-only server; a probe that accepts a Unix socket therefore reports
@@ -108,7 +110,7 @@ mssql)
     -e ACCEPT_EULA=Y
     -e MSSQL_SA_PASSWORD="$SA_PASSWORD"
     -e MSSQL_PID=Developer
-    -p "${PORT}:1433"
+    -p "${BIND}:${PORT}:1433"
   )
   # Azure SQL Edge ships without sqlcmd. Connect from the host using the
   # store workspace's locked driver for both readiness and interactive SQL.
@@ -161,7 +163,7 @@ mysql|mariadb)
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${PORT}:3306"
+    -p "${BIND}:${PORT}:3306"
   )
   # Over TCP, deliberately. Both official images run a temporary server with
   # networking disabled while initializing; a socket probe reports ready during
@@ -182,7 +184,7 @@ sqlite)
   # laptop happens to ship — SQLite's DDL features move between releases, and
   # "works on mine" is exactly the failure this project cannot afford.
   WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=(-p "${PORT}:${PORT}")
+  RUN_ARGS=()
   ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
   dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
   client_cmd() { ct exec -it "$NAME" sqlite3; }

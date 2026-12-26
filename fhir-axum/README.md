@@ -55,19 +55,22 @@ held never was.
 ## Running it
 
 The library owns schema installation, so a database is prepared with the
-storage crate and served from here:
+storage crate or the companion `fhir_axum-init` binary and served from here:
 
 ```sh
 export FHIR_AXUM_DB=/path/to/fhir.sqlite
 export FHIR_AXUM_ASSETS=../fhir-sqlite/crates/fhir-sqlite-map/assets
+cargo run --bin fhir_axum-init -- r5
 cargo run --bin fhir_axum-cli -- start
 ```
 
-Both variables have defaults (`fhir.sqlite` and `assets`). A FHIR version is
-mounted only if its schema is actually installed — an empty database would
-otherwise advertise a CapabilityStatement for resources that cannot be read, and
-a server lying about what it can do is worse than one admitting it serves
-nothing.
+`fhir_axum-init [r3] [r4] [r5]` is idempotent when the installed schema
+matches the asset checksum and refuses to overwrite a schema installed from a
+different map. Both variables have defaults (`fhir.sqlite` and `assets`). A FHIR
+version is mounted only if its schema is actually installed — an empty database
+would otherwise advertise a CapabilityStatement for resources that cannot be
+read, and a server lying about what it can do is worse than one admitting it
+serves nothing.
 
 Backends are selected by configuration rather than by Cargo feature, so a
 deployment can change engine without a rebuild.
@@ -107,7 +110,20 @@ ships here.
 ```sh
 # 32-byte Ed25519 public key, hex. The issuer signs; this service only verifies.
 export FHIR_AXUM_PASETO_PUBLIC_KEY=<64 hex chars>
+# Or mount it from a file (e.g. a Podman secret mount):
+# export FHIR_AXUM_PASETO_PUBLIC_KEY_FILE=/run/secrets/paseto_public_key
 ```
+
+Connection strings, Oracle passwords, PASETO public keys, and audit-chain HMAC
+keys can all be supplied via `*_FILE` secret mounts instead of environment
+variables (`FHIR_AXUM_PG_DSN_FILE`, `FHIR_AXUM_MYSQL_DSN_FILE`,
+`FHIR_AXUM_MARIADB_DSN_FILE`, `FHIR_AXUM_MSSQL_DSN_FILE`,
+`FHIR_AXUM_ORACLE_R{3,4,5}_PASSWORD_FILE`, `FHIR_AXUM_ORACLE_CONNECT_FILE`,
+`FHIR_AXUM_PASETO_PUBLIC_KEY_FILE`, `FHIR_AXUM_PASETO_PUBLIC_KEYS_RETIRED_FILE`,
+and `<PREFIX>_CHAIN_KEY_FILE` / `<PREFIX>_CHAIN_KEYS_RETIRED_FILES` with
+`id=/path` entries). Setting both an environment variable and its `_FILE`
+counterpart stops startup. On Unix, secret files readable by group or other are
+refused (`chmod 400` or `600`).
 
 The process **refuses to boot** without it — absent, empty, non-hex, or the
 wrong length all stop startup. Every request must carry `Authorization: Bearer

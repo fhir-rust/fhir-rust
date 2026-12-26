@@ -13,8 +13,8 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Default image | `mcr.microsoft.com/mssql/server:2022-latest` |
-| Host port | `11433` |
+| Default image | `mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff` (SQL Server 2022 Developer amd64, 2026-12-25) |
+| Host bind | `127.0.0.1:11433` (override with `FHIR_MSSQL_BIND` / `FHIR_MSSQL_PORT`) |
 | Container | `fhir-mssql-db` |
 
 The script creates the `fhir_mssql` database and enables snapshot isolation

@@ -1,0 +1,216 @@
+# Rootless Podman build, multi-arch smoke tests, offline rebuild, SBOM/scan/sign
+# release verification, isolated clean-runner transfer test, zot registry
+# publish test, minimal Debian shared base build, and weekly digest checks
+# (spec/containerization-with-podman/).
+name: containers CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Containerfile'
+      - '.containerignore'
+      - 'containers/**'
+      - 'scripts/*container*'
+      - 'fhir-axum/**'
+      - 'fhir-store/**'
+      - 'fhir-*/Cargo.*'
+      - 'fhir-*/crates/fhir-*-map/**'
+      - 'fhir-*/crates/fhir-*-store/**'
+      - '.github/workflows/containers-ci.yml'
+  pull_request:
+    paths:
+      - 'Containerfile'
+      - '.containerignore'
+      - 'containers/**'
+      - 'scripts/*container*'
+      - 'fhir-axum/**'
+      - 'fhir-store/**'
+      - 'fhir-*/Cargo.*'
+      - 'fhir-*/crates/fhir-*-map/**'
+      - 'fhir-*/crates/fhir-*-store/**'
+      - '.github/workflows/containers-ci.yml'
+  workflow_dispatch:
+  schedule:
+    # Weekly Monday 03:00 UTC: rescan released images and propose digest updates.
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256_AMD64: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  TRIVY_SHA256_ARM64: "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
+  ZOT_VERSION: "2.1.24"
+  ZOT_SHA256_AMD64: "915187d7bb0d122985e5225e06d652d2b6f995b45a18082e3da6f8f6a53fcc3b"
+
+jobs:
+  build-and-verify:
+    name: Build, smoke-test, scan, sign (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest, trivy_arch: 64bit }
+          - { arch: arm64, runner: ubuntu-24.04-arm, trivy_arch: ARM64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space (unused preinstalled runner bloat)
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
+            /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
+          df -h /
+      - name: Ensure rootless Podman and block Docker/Google endpoints
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq podman uidmap slirp4netns
+          fi
+          if ! podman unshare true >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
+          printf '%s\n' \
+            '0.0.0.0 docker.io index.docker.io registry-1.docker.io gcr.io mirror.gcr.io pkg.dev us-docker.pkg.dev europe-docker.pkg.dev asia-docker.pkg.dev fulcio.sigstore.dev rekor.sigstore.dev' \
+            | sudo tee -a /etc/hosts >/dev/null
+      - name: Install pinned Trivy scanner (SHA-256 verified)
+        env:
+          ARCH: ${{ matrix.arch }}
+          TRIVY_ARCH: ${{ matrix.trivy_arch }}
+        run: |
+          set -euo pipefail
+          if [ "$ARCH" = amd64 ]; then
+            want="$TRIVY_SHA256_AMD64"
+          else
+            want="$TRIVY_SHA256_ARM64"
+          fi
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" -o /tmp/trivy.tar.gz
+          echo "${want}  /tmp/trivy.tar.gz" | sha256sum -c -
+          sudo tar -C /usr/local/bin -xzf /tmp/trivy.tar.gz trivy
+          rm -f /tmp/trivy.tar.gz
+          trivy --version
+      - name: Build OCI image with rootless Podman
+        env:
+          CONTAINERS_REGISTRIES_CONF: ${{ github.workspace }}/containers/registries-independent.conf
+        run: ./scripts/container-build.sh --tag localhost/fhir-rust/fhir-axum:${{ matrix.arch }}
+      - name: Smoke-test under runtime restrictions (non-root, read-only, cap-drop=ALL, DNS+TLS)
+        run: ./scripts/container-smoke-test.sh --image localhost/fhir-rust/fhir-axum:${{ matrix.arch }} --no-pull
+      - name: Generate SBOM, scan, provenance, and sign bundle
+        run: |
+          ./scripts/container-verify-release.sh --bundle-dir target/containers --ephemeral-key
+          rm -f target/containers/ephemeral
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-bundle-${{ matrix.arch }}
+          path: |
+            target/containers/fhir-axum-oci.tar
+            target/containers/image-digest.txt
+            target/containers/fhir-axum.cdx.json
+            target/containers/provenance.json
+            target/containers/SHA256SUMS
+            target/containers/SHA256SUMS.sig
+            target/containers/ephemeral.pub
+          if-no-files-found: error
+
+  transfer-and-publish:
+    name: Clean-runner verify, load, smoke-test, and zot publish
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: container-bundle-amd64
+          path: target/containers
+      - name: Ensure rootless Podman and block Docker/Google endpoints
+        run: |
+          set -euo pipefail
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq podman uidmap slirp4netns
+          fi
+          if ! podman unshare true >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
+          printf '%s\n' \
+            '0.0.0.0 docker.io index.docker.io registry-1.docker.io gcr.io mirror.gcr.io pkg.dev us-docker.pkg.dev europe-docker.pkg.dev asia-docker.pkg.dev fulcio.sigstore.dev rekor.sigstore.dev' \
+            | sudo tee -a /etc/hosts >/dev/null
+      - name: Verify release bundle offline against trusted public key
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/trust
+          cp target/containers/ephemeral.pub /tmp/trust/trusted.pub
+          rm -f target/containers/ephemeral.pub
+          ./scripts/container-verify-release.sh \
+            --verify-only \
+            --bundle-dir target/containers \
+            --trusted-pubkey /tmp/trust/trusted.pub \
+            --signer-identity release@fhir-rust.local
+      - name: Load OCI archive and run smoke tests without registry pulls
+        run: ./scripts/container-smoke-test.sh --oci-archive target/containers/fhir-axum-oci.tar --no-pull --skip-dns-tls
+      - name: Publish to self-hosted loopback zot OCI registry (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/project-zot/zot/releases/download/v${ZOT_VERSION}/zot-linux-amd64-minimal" -o /tmp/zot
+          echo "${ZOT_SHA256_AMD64}  /tmp/zot" | sha256sum -c -
+          chmod +x /tmp/zot
+          mkdir -p /tmp/zot-data
+          sed 's|/var/lib/zot|/tmp/zot-data|' containers/zot/config.json > /tmp/zot-config.json
+          /tmp/zot serve /tmp/zot-config.json >/tmp/zot.log 2>&1 &
+          ZOT_PID=$!
+          trap 'kill "$ZOT_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 30); do
+            curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break
+            sleep 1
+          done
+          ./scripts/container-verify-release.sh \
+            --bundle-dir target/containers \
+            --publish-registry 127.0.0.1:5000/fhir-rust/fhir-axum
+
+  shared-base:
+    name: Minimal Debian shared base (mmdebstrap + Buildah)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install mmdebstrap, debian-archive-keyring, buildah
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mmdebstrap debian-archive-keyring buildah uidmap
+          if ! buildah unshare true >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
+      - name: Build and verify Debian shared base image
+        run: |
+          ./containers/base/build-debian-base.sh
+          ./containers/base/test-debian-base.sh
+
+  digest-updates:
+    name: Check upstream OCI digest updates
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check pinned digests and propose patch
+        run: |
+          set -euo pipefail
+          mkdir -p target
+          if ./scripts/update-container-digests.sh --check --write-patch target/digest-updates.patch; then
+            echo "All pinned container digests are current." >> "$GITHUB_STEP_SUMMARY"
+          else
+            code=$?
+            if [ "$code" -eq 1 ]; then
+              echo "Container digest updates available; see digest-updates.patch artifact." >> "$GITHUB_STEP_SUMMARY"
+            else
+              exit "$code"
+            fi
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: digest-updates-patch
+          path: target/digest-updates.patch
+          if-no-files-found: ignore

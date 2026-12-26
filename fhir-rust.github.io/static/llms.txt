@@ -24,6 +24,7 @@ by the file it appears in.
 - [README.md](https://fhir-rust.github.io/overview/): project overview, the four families, status table
 - [spec/index.md](https://fhir-rust.github.io/specs/): root of every normative specification; the `R4.x` collision note; precedence rules
 - [spec/post-quantum-cryptography/index.md](https://fhir-rust.github.io/specs/post-quantum-cryptography/): cross-family post-quantum cryptography standards, inventory rules, and migration order
+- [spec/containerization-with-podman/index.md](https://fhir-rust.github.io/specs/containerization-with-podman/): rootless Podman, `Containerfile`, OCI archive verification, and supply-chain independence rules
 - [spec/licenses/index.md](https://fhir-rust.github.io/specs/licenses/): seven-way SPDX license choice (including `CC-BY-SA-4.0`)
 - [spec/rust-checked-arithmetic/index.md](https://fhir-rust.github.io/specs/rust-checked-arithmetic/): checked arithmetic and no-silent-saturation rules
 - [spec/monorepo-github-pages/index.md](https://fhir-rust.github.io/specs/monorepo-github-pages/): how `fhir-rust.github.io/` lives inside the monorepo and exports to GitHub Pages
@@ -84,6 +85,7 @@ are libraries and have no command.
 - [doc/fhir-feature-support.md](https://fhir-rust.github.io/docs/fhir-feature-support/): which interactions, search features, and operations are served, limited, or refused
 - [doc/implementation-guides.md](https://fhir-rust.github.io/docs/implementation-guides/): task-oriented workflows for Patient search, history, audit/purge, and `fhir-axum`
 - [doc/post-quantum-cryptography.md](https://fhir-rust.github.io/docs/post-quantum-cryptography/): hybrid TLS (`X25519MLKEM768`) inventory and post-quantum cryptography status
+- [doc/containerization-with-podman.md](https://fhir-rust.github.io/docs/containerization-with-podman/): rootless Podman build, secret-mount runtime, `zot` publishing, image lockfile inventory, and independence test record
 - [doc/storage-model.md](https://fhir-rust.github.io/docs/storage-model/): conceptual reference for the storage model, for lookup rather than reading through
 - [doc/trust-boundary.md](https://fhir-rust.github.io/docs/trust-boundary/): what these libraries guarantee about PHI, and what a deployment must provide
 - [doc/faq.md](https://fhir-rust.github.io/docs/faq/): frequently asked questions

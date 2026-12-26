@@ -109,6 +109,11 @@
 
   The last four were added 2026-12-25. Their map files are looked for under the
   same directory and naming as the others, `fhir-<engine>-relmap-<version>.json.gz`.
+  Each connection setting (and each Oracle password in `SV1.10a`) MAY instead be
+  supplied from a file via `<NAME>_FILE` so credentials stay out of container
+  environments; setting both stops startup, and group/other-readable secret
+  files are refused on Unix. `fhir_axum-init [r3] [r4] [r5]` uses the same
+  backend configuration to install schemas idempotently.
 
 - **SV1.10a** *(added 2026-12-25)* On Oracle each FHIR version is a user of its own
   (`db:M14.5`), so each has its own password, `FHIR_AXUM_ORACLE_R3_PASSWORD`,

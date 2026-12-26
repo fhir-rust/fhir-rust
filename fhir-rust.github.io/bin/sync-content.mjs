@@ -79,6 +79,7 @@ const dirs = [
 	'spec/databases',
 	'spec/agent-skills',
 	'spec/agents-directory-name-is-lowercase',
+	'spec/containerization-with-podman',
 	'spec/dependabot',
 	'spec/free-open-source-funding',
 	'spec/git-tags-name-published-versions',

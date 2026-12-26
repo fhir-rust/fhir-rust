@@ -48,6 +48,11 @@
 					"url": "https://fhir-rust.github.io/specs/post-quantum-cryptography/"
 				},
 				{
+					"title": "spec/containerization-with-podman/index.md",
+					"description": "Rootless Podman, Containerfile, OCI archive verification, and supply-chain independence rules.",
+					"url": "https://fhir-rust.github.io/specs/containerization-with-podman/"
+				},
+				{
 					"title": "spec/licenses/index.md",
 					"description": "Seven-way SPDX license choice (including CC-BY-SA-4.0).",
 					"url": "https://fhir-rust.github.io/specs/licenses/"
@@ -246,6 +251,11 @@
 					"title": "doc/post-quantum-cryptography.md",
 					"description": "Hybrid TLS (X25519MLKEM768) inventory and post-quantum cryptography status.",
 					"url": "https://fhir-rust.github.io/docs/post-quantum-cryptography/"
+				},
+				{
+					"title": "doc/containerization-with-podman.md",
+					"description": "Rootless Podman build, secret-mount runtime, zot publishing, image lockfile inventory, and independence test record.",
+					"url": "https://fhir-rust.github.io/docs/containerization-with-podman/"
 				},
 				{
 					"title": "doc/storage-model.md",

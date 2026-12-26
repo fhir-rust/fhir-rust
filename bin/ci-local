@@ -273,6 +273,7 @@ fi
 gate check-no-saturation "$root" "./scripts/check-no-saturation.sh"
 gate check-no-input-substitution "$root" "./scripts/check-no-input-substitution.sh"
 gate check-actions-pinned "$root" "./scripts/check-actions-pinned.sh"
+gate check-containers "$root" "./scripts/check-containers.sh"
 gate check-doc-links "$root" "./scripts/check-doc-links.sh"
 gate check-readme-versions "$root" "./scripts/check-readme-versions.sh"
 
@@ -292,6 +293,7 @@ if [ "$mode" != "--smoke" ]; then
   gate test-check-shared-core "$root" "./scripts/test-check-shared-core.sh"
   gate test-check-no-saturation "$root" "./scripts/test-check-no-saturation.sh"
   gate test-check-no-input-substitution "$root" "./scripts/test-check-no-input-substitution.sh"
+  gate test-check-containers "$root" "./scripts/test-check-containers.sh"
   gate test-check-published-match "$root" "./scripts/test-check-published-match.sh"
   gate test-release-download "$root" "python3 scripts/test-release-download.py"
   gate check-llms "$root" "./fhir/bin/check-llms"

@@ -186,6 +186,18 @@ for path in $classified_lines; do
     scripts/* | bin/* | .githooks/* | Makefile | .config/nextest.toml)
       scripts=true
       ;;
+    # Containerfile and ignore rules affect fhir-axum image builds and CI gates.
+    Containerfile | .containerignore)
+      rust=true
+      c_axum=true
+      scripts=true
+      ci=true
+      ;;
+    # Container lockfiles, base recipes, registry config, and exceptions.
+    containers/*)
+      scripts=true
+      ci=true
+      ;;
     # GitHub Actions workflows and repo metadata.
     .github/*)
       ci=true

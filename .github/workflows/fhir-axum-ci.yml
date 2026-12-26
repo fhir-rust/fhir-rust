@@ -93,7 +93,8 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:19
+        # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
+        image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
         env:
           POSTGRES_USER: fhir
           POSTGRES_PASSWORD: fhir
@@ -182,11 +183,18 @@ jobs:
           sudo mkdir -p /opt/oracle
           sudo unzip -q ic.zip -d /opt/oracle
           echo "LD_LIBRARY_PATH=$(echo /opt/oracle/instantclient_*)" >> "$GITHUB_ENV"
-      # The script prefers podman, which has no default registry on this runner.
+      # Ensure rootless Podman works on hosted Ubuntu runners (all db.sh images
+      # are fully qualified and digest-pinned; spec/containerization-with-podman/).
       - name: Run the live test
         run: |
           set -euo pipefail
-          sudo rm -f "$(command -v podman || echo /nonexistent)"
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq podman uidmap slirp4netns
+          fi
+          if ! podman unshare true >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          fi
           (cd "../fhir-$FHIR_AXUM_TEST_BACKEND" && bash scripts/db.sh up) | tee db.log
           eval "$(grep '^export ' db.log)"
           cargo test --locked --test live_backend -- --ignored --nocapture

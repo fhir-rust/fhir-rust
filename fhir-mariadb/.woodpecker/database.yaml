@@ -12,11 +12,11 @@ when:
   - event: manual
 
 variables:
-  - &rust "docker.io/library/rust:1"
+  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
 
 services:
   - name: db
-    image: docker.io/library/mariadb:11.4
+    image: docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
     environment:
       MYSQL_ALLOW_EMPTY_PASSWORD: "1"
       MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
@@ -27,7 +27,7 @@ steps:
   # before the port is open and the first test to connect fails for no visible
   # reason.
   - name: wait-for-db
-    image: docker.io/library/mariadb:11.4
+    image: docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
     commands:
       - until mariadb --protocol=TCP -h db -u root -e 'select 1' >/dev/null 2>&1; do sleep 1; done
       - echo "MariaDB 11.4 is accepting connections"
@@ -35,7 +35,7 @@ steps:
   # The live tests need the FHIR definitions (to generate the maps) and the
   # example corpora (to gate round-tripping against real resources).
   - name: fetch-spec
-    image: docker.io/library/debian:stable-slim
+    image: docker.io/library/debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
     commands:
       - apt-get update -qq && apt-get install -y -qq curl unzip ca-certificates
       - mkdir -p spec-cache corpus

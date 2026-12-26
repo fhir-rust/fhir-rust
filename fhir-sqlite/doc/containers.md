@@ -13,9 +13,12 @@ no data is persisted — `down` then `up` gives a clean database every time.
 
 | | |
 |---|---|
-| Image | `docker.io/library/alpine:3.21` |
-| Host port | `19999` |
+| Image | `registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51` (Fedora 43, 2026-12-25) |
+| Host port | none (embedded file, no network listener) |
 | Container | `fhir-sqlite-db` |
+
+Override the image reference with `FHIR_SQLITE_IMAGE` (see
+`doc/containerization-with-podman.md`).
 
 SQLite has no server, so the container exists for a different reason: it holds a
 **pinned** `sqlite3`. SQLite's DDL features move between releases, so checking

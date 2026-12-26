@@ -121,3 +121,100 @@ async fn empty_assets_boot_and_invalid_admin_bind_behave_as_specified() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn init_binary_initializes_idempotently_refuses_mismatch_and_cli_accepts_file_secrets() {
+    let init_bin = env!("CARGO_BIN_EXE_fhir_axum-init");
+    let cli_bin = env!("CARGO_BIN_EXE_fhir_axum-cli");
+    let root = std::env::temp_dir().join(format!("fhir-axum-init-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let assets = root.join("assets");
+    std::fs::create_dir_all(&assets).expect("assets dir");
+
+    let mut map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled r5 map");
+    map.resources.retain(|name, _| name == "Patient");
+    let gz = map.to_gz_bytes().expect("encode map");
+    std::fs::write(assets.join("fhir-sqlite-relmap-r5.json.gz"), &gz).expect("write asset");
+
+    let db = root.join("fhir.sqlite");
+    let run_init = |args: &[&str]| {
+        Command::new(init_bin)
+            .args(args)
+            .env("FHIR_AXUM_BACKEND", "sqlite")
+            .env("FHIR_AXUM_DB", &db)
+            .env("FHIR_AXUM_ASSETS", &assets)
+            .output()
+            .expect("run fhir_axum-init")
+    };
+
+    let help = run_init(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("fhir_axum-init"));
+
+    let bad = run_init(&["r9"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("r9"));
+
+    let first = run_init(&["r5"]);
+    assert!(
+        first.status.success(),
+        "first init failed: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(String::from_utf8_lossy(&first.stdout).contains("initialized sqlite r5"));
+
+    let second = run_init(&[]);
+    assert!(
+        second.status.success(),
+        "second init failed: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(String::from_utf8_lossy(&second.stdout).contains("already initialized sqlite r5"));
+
+    // A different map asset for the same schema refuses to overwrite.
+    let mut other = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled r5 map");
+    other
+        .resources
+        .retain(|name, _| matches!(name.as_str(), "Patient" | "Observation"));
+    std::fs::write(
+        assets.join("fhir-sqlite-relmap-r5.json.gz"),
+        other.to_gz_bytes().expect("encode other"),
+    )
+    .expect("overwrite asset");
+    let mismatch = run_init(&["r5"]);
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("differs from asset checksum"));
+
+    // `fhir_axum-cli check` accepts public key and chain key via *_FILE mounts.
+    let kp = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate()
+        .expect("generate keypair");
+    let pub_file = root.join("paseto.pub");
+    let chain_file = root.join("chain.key");
+    std::fs::write(
+        &pub_file,
+        format!("{}\n", hex::encode(kp.public.as_bytes())),
+    )
+    .expect("pub");
+    std::fs::write(&chain_file, format!("{}\n", "42".repeat(32))).expect("chain");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&chain_file, std::fs::Permissions::from_mode(0o600))
+            .expect("chmod chain");
+    }
+
+    let mut cmd = Command::new(cli_bin);
+    cmd.args(["-e", "test", "check"])
+        .env_remove(fhir_axum::auth::ENV_PUBLIC_KEY)
+        .env_remove("FHIR_SQLITE_CHAIN_KEY")
+        .env("FHIR_AXUM_PASETO_PUBLIC_KEY_FILE", &pub_file)
+        .env("FHIR_SQLITE_CHAIN_KEY_FILE", &chain_file);
+    let check = cmd.output().expect("run check");
+    assert!(
+        check.status.success(),
+        "check with *_FILE failed: stderr={}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

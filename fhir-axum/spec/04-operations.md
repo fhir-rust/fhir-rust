@@ -3,7 +3,10 @@
 ## Configuration
 
 - **SV4.1** **Every environment's configuration MUST be usable.** Settings come
-  from environment variables with defaults in code, and there are no
+  from environment variables (or `*_FILE` secret mounts for connection strings,
+  passwords, PASETO verification keys, and audit-chain HMAC keys; setting both
+  direct and file forms stops startup, and secret files readable by group or
+  other are refused on Unix) with defaults in code, and there are no
   configuration files. With nothing set, production MUST start with: port 5150
   on loopback, a 32 MB body limit, a 30 second request limit, no CORS headers,
   no compression and JSON logs (`tests/config.rs`). A setting that is set and

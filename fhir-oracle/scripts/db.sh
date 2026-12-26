@@ -39,8 +39,10 @@ set -euo pipefail
 # on macOS is one such place) or export `DYLD_LIBRARY_PATH`
 # (`LD_LIBRARY_PATH` on Linux) to point at them.
 ENGINE="oracle"
-IMAGE="${FHIR_ORACLE_IMAGE:-docker.io/gvenzl/oracle-free:23-slim-faststart}"
-PORT="11521"
+# Oracle Database Free 23 slim-faststart (2026-12-25), multi-arch OCI index (amd64, arm64)
+IMAGE="${FHIR_ORACLE_IMAGE:-ghcr.io/gvenzl/oracle-free:23-slim-faststart@sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268}"
+BIND="${FHIR_ORACLE_BIND:-127.0.0.1}"
+PORT="${FHIR_ORACLE_PORT:-11521}"
 ORACLE_PASSWORD="${FHIR_ORACLE_ADMIN_PASSWORD:-Fhir-Oracle-Local-2026}"
 ENV_VAR="FHIR_ORACLE_TEST_DSN"
 NAME="fhir-oracle-db"
@@ -99,7 +101,7 @@ postgresql)
     # which exhausts the default lock budget. CI sets the same two knobs; a
     # local run without them fails in a way that looks like a code bug.
     -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${PORT}:5432"
+    -p "${BIND}:${PORT}:5432"
   )
   # Over TCP, deliberately. During initdb the official image runs a temporary
   # socket-only server; a probe that accepts a Unix socket therefore reports
@@ -117,7 +119,7 @@ mysql|mariadb)
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${PORT}:3306"
+    -p "${BIND}:${PORT}:3306"
   )
   # Over TCP, deliberately. Both official images run a temporary server with
   # networking disabled while initializing; a socket probe reports ready during
@@ -138,7 +140,7 @@ sqlite)
   # laptop happens to ship — SQLite's DDL features move between releases, and
   # "works on mine" is exactly the failure this project cannot afford.
   WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=(-p "${PORT}:${PORT}")
+  RUN_ARGS=()
   ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
   dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
   client_cmd() { ct exec -it "$NAME" sqlite3; }
@@ -147,7 +149,7 @@ oracle)
   RUN_ARGS=(
     -e ORACLE_PASSWORD="$ORACLE_PASSWORD"
     -e ORACLE_DATABASE=FHIR
-    -p "${PORT}:1521"
+    -p "${BIND}:${PORT}:1521"
   )
   # A real query, not a port check — via a tiny ephemeral probe using the
   # `oracle` crate directly (the same one `fhir-oracle-store` depends on),
@@ -463,7 +465,8 @@ run_tests() {
 case "${1:-up}" in
 up)      up ;;
 down)    down ;;
-status)  status ;;
+status)    status ;;
+provision) post_ready ;;
 dsn)     dsn_line; spec_exports ;;
 corpus)  corpus ;;
 logs)    require_runtime; ct logs -f "$NAME" ;;
