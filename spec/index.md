@@ -86,7 +86,7 @@ release surface as a whole, as is the layout it is released from; precedence
 rule 4 above is about family-to-family bindings and does not exempt a family
 from `AG1.x` or `RV1.x`.
 
-Thirteen further documents — now fourteen — at this level bind the repository as a process
+Fifteen further documents at this level bind the repository as a process
 rather than any family's code, and carry prose rules instead of requirement
 ids:
 [`containerization-with-podman/`](containerization-with-podman/index.md)
@@ -105,7 +105,7 @@ updates and `.github/dependabot.yml`'s scheduled-PR posture),
 [`agent-skills/`](agent-skills/index.md) (the two top-level agent skill
 folders — [`fhir-skill/`](../fhir-skill/SKILL.md) for end users,
 [`fhir-rust-maintainer-skill/`](../fhir-rust-maintainer-skill/SKILL.md) for
-maintainers), and
+maintainers),
 [`llms-json-and-llms-txt/`](llms-json-and-llms-txt/index.md) (the root
 `llms.txt`/`llms.json` AI-guidance files, and what a site publishing its own
 copy must do differently — repository-relative links don't resolve off a git
@@ -114,7 +114,7 @@ checkout),
 Sponsors, Open Collective, and `.github/FUNDING.yml`),
 [`serde-json-float-roundtrip-arbitrary-precision/`](serde-json-float-roundtrip-arbitrary-precision/index.md)
 (the `serde_json` feature flags that keep floats and arbitrary-precision
-numbers round-tripping losslessly through JSON), and
+numbers round-tripping losslessly through JSON),
 [`node-current-version/`](node-current-version/index.md) (the Node.js®
 version this repository's own family carries no code for, but a sibling
 site repository does — `fhir-rust.github.io`'s `deploy.yml`, `package.json`,

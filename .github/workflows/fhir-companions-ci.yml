@@ -17,9 +17,21 @@ on:
       - 'fhir-mssql/**'
       - 'fhir-oracle/**'
       - '.github/workflows/fhir-companions-ci.yml'
+      - '!fhir-store/Cargo.lock'
+      - '!fhir-axum/Cargo.lock'
+      - '!fhir-sqlite/Cargo.lock'
+      - '!fhir-postgresql/Cargo.lock'
+      - '!fhir-mysql/Cargo.lock'
+      - '!fhir-mariadb/Cargo.lock'
+      - '!fhir-mssql/Cargo.lock'
+      - '!fhir-oracle/Cargo.lock'
   pull_request:
     paths: *paths
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read

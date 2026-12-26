@@ -24,6 +24,7 @@ says which one governs which code.
 | [The storage model](doc/storage-model.md) | how a FHIR® resource becomes tables |
 | [Trust boundary](doc/trust-boundary.md) | what is guaranteed, what your deployment must add |
 | [Post-quantum cryptography](doc/post-quantum-cryptography.md) | hybrid TLS (`X25519MLKEM768`) inventory and crypto status |
+| [Containerization with Podman](doc/containerization-with-podman.md) | rootless Podman FROM scratch image, secret mounts, zot publishing, and independence test record |
 | [PHI.md](PHI.md) | the same question in plain language, for a privacy or security review |
 | [FAQ](doc/faq.md) | the questions that come up first |
 
@@ -79,6 +80,7 @@ says which one governs which code.
 | [Trusted Publishing](spec/trusted-publishing/index.md) | why not yet, checked against each forge's actual support rather than assumed |
 | [Database core](spec/databases/index.md) | the normative core, sections 0–16 |
 | [Post-quantum cryptography guidance](spec/post-quantum-cryptography/index.md) | cross-family PQC standards, inventory rules, and migration order |
+| [Containerization with Podman](spec/containerization-with-podman/index.md) | rootless Podman, Containerfile, SHA-256 digest pinning, and supply-chain independence rules |
 | [Compliance mapping](spec/databases/13-compliance-mapping.md) | regulation → requirement → evidence |
 | [Conformance matrix](spec/databases/conformance-matrix.md) | per-port status |
 
@@ -177,6 +179,7 @@ any of the six databases. The database ports carry no server of their own by des
 | [README](fhir-axum/README.md) | endpoints, running it, what belongs where |
 | [plan](fhir-axum/plan.md) | its design decisions, and the open ones (`$export`) |
 | [tasks](fhir-axum/tasks.md) | its work breakdown |
+| [Podman deployment](doc/containerization-with-podman.md) | rootless Podman FROM scratch OCI image ([Containerfile](Containerfile)), fhir_axum-init, and *_FILE secret mounts |
 | Specification | [`fhir-axum/spec/index.md`](fhir-axum/spec/index.md) — 4 sections, ids `SV1.x`–`SV4.x` |
 
 ## Reading order, if you have an hour

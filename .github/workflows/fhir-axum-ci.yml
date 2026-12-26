@@ -25,6 +25,15 @@ on:
       # Metadata is checked against this table (U11a, FerroTERM task 2).
       - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
+      - '!fhir/Cargo.lock'
+      - '!fhir/fuzz/Cargo.lock'
+      - '!fhir-store/Cargo.lock'
+      - '!fhir-sqlite/Cargo.lock'
+      - '!fhir-postgresql/Cargo.lock'
+      - '!fhir-mysql/Cargo.lock'
+      - '!fhir-mariadb/Cargo.lock'
+      - '!fhir-mssql/Cargo.lock'
+      - '!fhir-oracle/Cargo.lock'
   pull_request:
     paths:
       - 'fhir-axum/**'
@@ -40,7 +49,20 @@ on:
       # Metadata is checked against this table (U11a, FerroTERM task 2).
       - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
+      - '!fhir/Cargo.lock'
+      - '!fhir/fuzz/Cargo.lock'
+      - '!fhir-store/Cargo.lock'
+      - '!fhir-sqlite/Cargo.lock'
+      - '!fhir-postgresql/Cargo.lock'
+      - '!fhir-mysql/Cargo.lock'
+      - '!fhir-mariadb/Cargo.lock'
+      - '!fhir-mssql/Cargo.lock'
+      - '!fhir-oracle/Cargo.lock'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always

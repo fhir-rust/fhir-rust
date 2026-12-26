@@ -75,6 +75,14 @@ classify "fhir-store/src/lib.rs"
 assert_eq "$rust" "true" "fhir-store rust"
 assert_eq "$crates" "fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "fhir-store crates"
 
+classify "fhir-sqlite/Cargo.lock"
+assert_eq "$rust" "true" "sqlite Cargo.lock rust"
+assert_eq "$crates" "fhir-sqlite" "sqlite Cargo.lock isolated to fhir-sqlite"
+
+classify "fhir-store/Cargo.lock"
+assert_eq "$rust" "true" "fhir-store Cargo.lock rust"
+assert_eq "$crates" "fhir-store" "fhir-store Cargo.lock isolated to fhir-store"
+
 classify "rust-toolchain.toml"
 assert_eq "$rust" "true" "rust-toolchain rust"
 assert_eq "$crates" "fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "rust-toolchain crates"

@@ -9,6 +9,7 @@
 [![fhir-mssql](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-mssql-ci.yml)
 [![fhir-oracle](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-oracle-ci.yml)
 [![fhir-axum](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-axum-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-axum-ci.yml)
+[![containers](https://github.com/fhir-rust/fhir-rust/actions/workflows/containers-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/containers-ci.yml)
 [![gates](https://github.com/fhir-rust/fhir-rust/actions/workflows/gates.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/gates.yml)
 [![security](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-security.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-security.yml)
 

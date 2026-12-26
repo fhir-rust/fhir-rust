@@ -208,6 +208,44 @@ for path in $classified_lines; do
       mark_all_crates
       ci=true
       ;;
+    # Each workspace's Cargo.lock affects only builds rooted in that workspace;
+    # Cargo ignores path dependencies' Cargo.lock files.
+    fhir/Cargo.lock | fhir/fuzz/Cargo.lock)
+      rust=true
+      c_fhir=true
+      ;;
+    fhir-store/Cargo.lock)
+      rust=true
+      c_store=true
+      ;;
+    fhir-axum/Cargo.lock)
+      rust=true
+      c_axum=true
+      ;;
+    fhir-sqlite/Cargo.lock | fhir-sqlite/fuzz/Cargo.lock)
+      rust=true
+      c_sqlite=true
+      ;;
+    fhir-postgresql/Cargo.lock | fhir-postgresql/fuzz/Cargo.lock)
+      rust=true
+      c_postgresql=true
+      ;;
+    fhir-mysql/Cargo.lock | fhir-mysql/fuzz/Cargo.lock)
+      rust=true
+      c_mysql=true
+      ;;
+    fhir-mariadb/Cargo.lock | fhir-mariadb/fuzz/Cargo.lock)
+      rust=true
+      c_mariadb=true
+      ;;
+    fhir-mssql/Cargo.lock | fhir-mssql/fuzz/Cargo.lock)
+      rust=true
+      c_mssql=true
+      ;;
+    fhir-oracle/Cargo.lock | fhir-oracle/fuzz/Cargo.lock)
+      rust=true
+      c_oracle=true
+      ;;
     # Model workspace (fhir-axum dev-depends on ../fhir).
     fhir/*)
       rust=true

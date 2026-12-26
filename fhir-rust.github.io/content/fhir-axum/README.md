@@ -75,6 +75,11 @@ serves nothing.
 Backends are selected by configuration rather than by Cargo feature, so a
 deployment can change engine without a rebuild.
 
+For container deployments, the repository root [`Containerfile`](../Containerfile)
+builds static `musl` `fhir_axum-cli` and `fhir_axum-init` binaries into a
+non-root (`65532:65532`) `FROM scratch` OCI image with rootless Podman — see
+[`../doc/containerization-with-podman.md`](../doc/containerization-with-podman.md).
+
 ## Terminology (SNOMED CT®)
 
 Optional, and off unless configured (`SV1.11`, `SV2.20`). Point
@@ -258,8 +263,8 @@ interesting behaviour is exactly the translation between the store's
 distinctions and HTTP's, and a mock would assert that the test author
 understands those rather than that the code does.
 
-The suite needs `fhir-sqlite` checked out beside this repository, since it reads
-the relmap assets from there.
+The suite reads relmap assets from `../fhir-sqlite/crates/fhir-sqlite-map/assets`
+in the monorepo checkout.
 
 ## Settings and startup
 
