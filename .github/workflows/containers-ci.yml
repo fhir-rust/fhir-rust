@@ -70,9 +70,15 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq podman uidmap slirp4netns
           fi
-          if ! podman unshare true >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          user_name="$(id -un)"
+          if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
           fi
+          if ! grep -q "^${user_name}:" /etc/subgid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          podman system migrate >/dev/null 2>&1 || true
           printf '%s\n' \
             '0.0.0.0 docker.io index.docker.io registry-1.docker.io gcr.io mirror.gcr.io pkg.dev us-docker.pkg.dev europe-docker.pkg.dev asia-docker.pkg.dev fulcio.sigstore.dev rekor.sigstore.dev' \
             | sudo tee -a /etc/hosts >/dev/null
@@ -132,9 +138,15 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq podman uidmap slirp4netns
           fi
-          if ! podman unshare true >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          user_name="$(id -un)"
+          if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
           fi
+          if ! grep -q "^${user_name}:" /etc/subgid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          podman system migrate >/dev/null 2>&1 || true
           printf '%s\n' \
             '0.0.0.0 docker.io index.docker.io registry-1.docker.io gcr.io mirror.gcr.io pkg.dev us-docker.pkg.dev europe-docker.pkg.dev asia-docker.pkg.dev fulcio.sigstore.dev rekor.sigstore.dev' \
             | sudo tee -a /etc/hosts >/dev/null
@@ -180,9 +192,22 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq mmdebstrap debian-archive-keyring buildah uidmap
-          if ! buildah unshare true >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          user_name="$(id -un)"
+          if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
           fi
+          if ! grep -q "^${user_name}:" /etc/subgid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+      - name: Install pinned Trivy scanner (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz
+          echo "${TRIVY_SHA256_AMD64}  /tmp/trivy.tar.gz" | sha256sum -c -
+          sudo tar -C /usr/local/bin -xzf /tmp/trivy.tar.gz trivy
+          rm -f /tmp/trivy.tar.gz
+          trivy --version
       - name: Build and verify Debian shared base image
         run: |
           ./containers/base/build-debian-base.sh

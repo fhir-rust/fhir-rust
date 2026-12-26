@@ -220,19 +220,28 @@ jobs:
             -subj "/CN=localhost" \
             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
           # Ensure rootless Podman user namespaces work on Ubuntu 24.04 runners.
-          if ! podman unshare true >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          user_name="$(id -un)"
+          if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
           fi
-          # Map container uid 999 inside the rootless user namespace (no root daemon).
-          podman unshare chown 999:999 pgtls/server.key pgtls/server.crt
+          if ! grep -q "^${user_name}:" /etc/subgid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          podman system migrate >/dev/null 2>&1 || true
+          # Set permissions BEFORE podman unshare chown (on Linux, chown inside
+          # the userns shifts ownership to a subuid so host chmod fails afterwards).
           chmod 600 pgtls/server.key
+          chmod 644 pgtls/server.crt
           # `hostssl` only: a plaintext TCP connection is rejected outright
           # rather than silently downgraded.
           cat > pgtls/pg_hba.conf <<'HBA'
           local all all trust
           hostssl all all all scram-sha-256
           HBA
-          podman unshare chown 999:999 pgtls/pg_hba.conf
+          chmod 644 pgtls/pg_hba.conf
+          # Map container uid 999 inside the rootless user namespace (no root daemon).
+          podman unshare chown 999:999 pgtls/server.key pgtls/server.crt pgtls/pg_hba.conf
           # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
           podman run -d --name pgtls --shm-size=1g \
             --security-opt=no-new-privileges:true \

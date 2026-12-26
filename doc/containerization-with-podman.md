@@ -102,7 +102,6 @@ how to replace it.
 | `mysql-test` | `docker.io/library/mysql:8.4` | MySQL 8.4 LTS (2026-12-25) — MySQL live test DB (CI & `db.sh`) | **Flagged (`docker.io`)** | Use `container-registry.oracle.com/mysql/community-server` or distro packages in `mmdebstrap`, publish to `zot`, and set `FHIR_MYSQL_IMAGE` |
 | `mariadb-test` | `docker.io/library/mariadb:11.4` | MariaDB 11.4 LTS (2026-12-25) — MariaDB live test DB (CI & `db.sh`) | **Flagged (`docker.io`)** | Build MariaDB 11.4 from signed `deb.mariadb.org` Debian packages via `mmdebstrap` + Buildah, publish to `zot`, and set `FHIR_MARIADB_IMAGE` |
 | `woodpecker-rust` | `docker.io/library/rust:1` | Rust 1.x (2026-12-25) — inactive per-port Woodpecker mirror | **Flagged (`docker.io`)** | Use `localhost/fhir-rust-toolchain:cached` built from `Containerfile --target toolchain` and pushed to `zot` |
-| `woodpecker-debian` | `docker.io/library/debian:stable-slim` | Debian stable-slim (2026-12-25) — inactive per-port Woodpecker helper | **Flagged (`docker.io`)** | Use `containers/base/build-debian-base.sh` pushed to `zot` |
 
 ### Non-image dependencies
 
@@ -137,7 +136,7 @@ how to replace it.
 ## Static gate
 
 ```sh
-./scripts/test-check-containers.sh   # 11 mutation self-tests (T11.10)
+./scripts/test-check-containers.sh   # 14 mutation self-tests (T11.10)
 ./scripts/check-containers.sh        # zero-network policy check
 ```
 
@@ -163,9 +162,10 @@ report: `target/containers/independence-report.json`.
 
 **Remaining flagged `docker.io` dependencies** (all test databases or inactive
 mirrors listed in `containers/images.lock`; none are used to build or run
-`fhir-axum`): `postgres-test`, `mysql-test`, `mariadb-test`, `woodpecker-rust`,
-and `woodpecker-debian`. See the replacement table under [Dependency and
-supply-chain inventory](#dependency-and-supply-chain-inventory).
+`fhir-axum`): `postgres-test`, `mysql-test`, `mariadb-test`, and
+`woodpecker-rust` (`woodpecker-debian` was replaced by digest-pinned
+`registry.fedoraproject.org/fedora:43`). See the replacement table under
+[Dependency and supply-chain inventory](#dependency-and-supply-chain-inventory).
 
 ## Trademarks
 

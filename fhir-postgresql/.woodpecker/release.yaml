@@ -45,7 +45,7 @@ steps:
       - find . -name '*.cdx.json' -exec cp {} dist/ \;
 
   - name: publish
-    image: codeberg.org/woodpecker-plugins/release:latest@sha256:1fa48e8fd7acb052309bc9d7c7270c8b7f6cb6752074ea5688fa4cb8711580d3
+    image: codeberg.org/woodpecker-plugins/release:latest@sha256:657f33c50bcf92f610b875e83c01b5631ace93ae57e7f13cfef684281dae77b0
     settings:
       api_key:
         from_secret: codefloe_token

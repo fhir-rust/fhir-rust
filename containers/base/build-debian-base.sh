@@ -35,11 +35,7 @@ if [ ! -f /usr/share/keyrings/debian-archive-keyring.gpg ]; then
 fi
 
 WORK="$(mktemp -d)"
-CTR=""
 cleanup() {
-  if [ -n "$CTR" ]; then
-    buildah rm "$CTR" >/dev/null 2>&1 || true
-  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -72,7 +68,15 @@ mmdebstrap \
   "$DEBIAN_MIRROR"
 
 # Inject exact package version manifest after pruning /usr/share/doc.
+# Run rootless Buildah inside `buildah unshare` so tar entries owned by 0:0 and
+# 65532:65532 map cleanly into the user namespace.
+mkdir -p "$(dirname "$BASE_ARCHIVE")"
+export ROOTFS_TAR MANIFEST DEBIAN_RELEASE DEBIAN_MIRROR BASE_IMAGE_TAG BASE_ARCHIVE
+# shellcheck disable=SC2016
+BUILDAH_SCRIPT='
+set -euo pipefail
 CTR="$(buildah from scratch)"
+trap "buildah rm \"\$CTR\" >/dev/null 2>&1 || true" EXIT
 buildah add "$CTR" "$ROOTFS_TAR" /
 buildah copy --chmod 0444 "$CTR" "$MANIFEST" /usr/share/doc/base-manifest.txt
 buildah config \
@@ -84,10 +88,14 @@ buildah config \
   --label "org.opencontainers.image.source=https://github.com/fhir-rust/fhir-rust" \
   --label "io.fhir-rust.base.mirror=${DEBIAN_MIRROR}" \
   "$CTR"
-
 buildah commit --format oci "$CTR" "$BASE_IMAGE_TAG"
-mkdir -p "$(dirname "$BASE_ARCHIVE")"
 buildah push "$BASE_IMAGE_TAG" "oci-archive:${BASE_ARCHIVE}"
+'
+if [ "$(id -u)" -ne 0 ]; then
+  buildah unshare bash -c "$BUILDAH_SCRIPT"
+else
+  bash -c "$BUILDAH_SCRIPT"
+fi
 cp "$MANIFEST" "$(dirname "$BASE_ARCHIVE")/debian-base-manifest.txt"
 
 echo "built:    $BASE_IMAGE_TAG"

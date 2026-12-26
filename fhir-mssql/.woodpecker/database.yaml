@@ -51,9 +51,9 @@ steps:
   # The live tests need the FHIR definitions (to generate the maps) and the
   # example corpora (to gate round-tripping against real resources).
   - name: fetch-spec
-    image: docker.io/library/debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
+    image: registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
     commands:
-      - apt-get update -qq && apt-get install -y -qq curl unzip ca-certificates
+      - dnf install -y --setopt=install_weak_deps=False curl unzip ca-certificates
       - mkdir -p spec-cache corpus
       - |
         for pair in "r5 R5" "r4 R4" "r3 STU3"; do

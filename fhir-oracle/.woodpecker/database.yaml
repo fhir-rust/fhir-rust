@@ -33,7 +33,7 @@ when:
 
 steps:
   - name: no-live-gate
-    image: docker.io/library/debian:stable-slim@sha256:09afc6087a444deec19abd798c3329eb75ced50e45e37455e4fe638ef4bc84db
+    image: registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
     commands:
       - echo "fhir-oracle has no live-database gate yet; see this file's header."
       - echo "Port status: spec/index.md and ../spec/conformance-matrix.md"

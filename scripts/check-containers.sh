@@ -256,3 +256,12 @@ print(
     f"{len(workflow_files)} workflow file(s), images.lock, exceptions.toml, and inventory doc verified."
 )
 PY
+
+if [ -f "$ROOT/scripts/container-smoke-test.sh" ] && command -v shellcheck >/dev/null 2>&1; then
+  shellcheck \
+    "$ROOT"/scripts/*container*.sh \
+    "$ROOT/scripts/check-containers.sh" \
+    "$ROOT/scripts/test-check-containers.sh" \
+    "$ROOT/scripts/update-container-digests.sh" \
+    "$ROOT"/containers/base/*.sh
+fi

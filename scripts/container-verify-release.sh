@@ -52,6 +52,22 @@ PROVENANCE="$BUNDLE_DIR/provenance.json"
 SUMS="$BUNDLE_DIR/SHA256SUMS"
 SIG="$BUNDLE_DIR/SHA256SUMS.sig"
 
+sha256_file_list() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  else
+    shasum -a 256 "$@"
+  fi
+}
+
+sha256_check() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -c "$1"
+  else
+    shasum -a 256 -c "$1"
+  fi
+}
+
 verify_bundle() {
   [ -f "$TRUSTED_PUBKEY" ] || { echo "error: --trusted-pubkey file not found: $TRUSTED_PUBKEY" >&2; exit 1; }
   for f in "$ARCHIVE" "$DIGEST_FILE" "$SBOM" "$PROVENANCE" "$SUMS" "$SIG"; do
@@ -67,7 +83,7 @@ verify_bundle() {
     -n "$SIGN_NAMESPACE" \
     -s "$SIG" < "$SUMS"
 
-  (cd "$BUNDLE_DIR" && shasum -a 256 -c SHA256SUMS)
+  (cd "$BUNDLE_DIR" && sha256_check SHA256SUMS)
 
   python3 - "$PROVENANCE" "$DIGEST_FILE" "$ARCHIVE" <<'PY'
 import hashlib, json, sys
@@ -313,7 +329,7 @@ with open(out_path, "w", encoding="utf-8") as f:
 PY
 
 echo "4/5 computing SHA256SUMS..."
-(cd "$BUNDLE_DIR" && shasum -a 256 fhir-axum-oci.tar image-digest.txt fhir-axum.cdx.json provenance.json > SHA256SUMS)
+(cd "$BUNDLE_DIR" && sha256_file_list fhir-axum-oci.tar image-digest.txt fhir-axum.cdx.json provenance.json > SHA256SUMS)
 
 echo "5/5 signing SHA256SUMS with independent Ed25519 SSH key..."
 if [ "$EPHEMERAL_KEY" -eq 1 ]; then
