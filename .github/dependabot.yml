@@ -21,6 +21,10 @@
 # `fhir-security.yml` remains the gate that actually fails the build on a
 # known advisory.
 version: 2
+registries:
+  fedora-registry:
+    type: docker-registry
+    url: https://registry.fedoraproject.org
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -39,6 +43,8 @@ updates:
       - dependency-name: "dtolnay/rust-toolchain"
   - package-ecosystem: docker
     directory: /
+    registries:
+      - fedora-registry
     schedule:
       interval: weekly
       day: monday
