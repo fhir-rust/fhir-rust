@@ -192,9 +192,15 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq podman uidmap slirp4netns
           fi
-          if ! podman unshare true >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          user_name="$(id -un)"
+          if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
           fi
+          if ! grep -q "^${user_name}:" /etc/subgid 2>/dev/null; then
+            echo "${user_name}:100000:65536" | sudo tee -a /etc/subgid >/dev/null
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
+          podman system migrate >/dev/null 2>&1 || true
           (cd "../fhir-$FHIR_AXUM_TEST_BACKEND" && bash scripts/db.sh up) | tee db.log
           eval "$(grep '^export ' db.log)"
           cargo test --locked --test live_backend -- --ignored --nocapture

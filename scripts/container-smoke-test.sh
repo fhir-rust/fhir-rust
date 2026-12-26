@@ -352,7 +352,16 @@ if [ "$SKIP_DNS_TLS" -eq 0 ]; then
     done
   fi
   if [ -z "$FEDORA_IMG" ]; then
-    echo "SKIP: DNS/TLS check — no cached image with python3+ssl available locally"
+    for candidate in $(podman images --all --format '{{.ID}}' 2>/dev/null | awk '!seen[$0]++'); do
+      if podman run --rm --pull=never --entrypoint python3 "$candidate" -c "import ssl" >/dev/null 2>&1; then
+        FEDORA_IMG="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -z "$FEDORA_IMG" ]; then
+    echo "FAIL: DNS/TLS check requested (pass --skip-dns-tls only when loading a standalone archive without build cache) but no local image with python3+ssl was found" >&2
+    exit 1
   else
     podman network create "$NET_NAME" >/dev/null
     cat > "$WORK/leaf.ext" <<'EXT'

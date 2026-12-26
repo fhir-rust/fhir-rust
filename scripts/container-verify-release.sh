@@ -208,7 +208,13 @@ if ! command -v trivy >/dev/null 2>&1; then
   exit 1
 fi
 
-TRIVY_COMMON_FLAGS=(--quiet --format json --severity "HIGH,CRITICAL")
+TRIVY_COMMON_FLAGS=(
+  --quiet
+  --format json
+  --severity "HIGH,CRITICAL"
+  --db-repository ghcr.io/aquasecurity/trivy-db:2
+  --java-db-repository ghcr.io/aquasecurity/trivy-java-db:1
+)
 TRIVY_IMG_FLAGS=("${TRIVY_COMMON_FLAGS[@]}")
 TRIVY_SBOM_FLAGS=("${TRIVY_COMMON_FLAGS[@]}")
 if [ "$SKIP_DB_UPDATE" -eq 1 ]; then

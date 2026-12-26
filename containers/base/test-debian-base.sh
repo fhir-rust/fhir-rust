@@ -33,9 +33,9 @@ MANIFEST="${MANIFEST:-$ROOT/target/containers/debian-base-manifest.txt}"
 [ -f "$BASE_ARCHIVE" ] || { echo "error: $BASE_ARCHIVE not found" >&2; exit 1; }
 [ -f "$MANIFEST" ] || { echo "error: $MANIFEST not found" >&2; exit 1; }
 
-# Verify expected packages exist in the recorded manifest.
+# Verify expected packages exist in the recorded manifest (POSIX blank class, not GNU-unsupported \t in ERE).
 for pkg in base-files ca-certificates libc6 tzdata; do
-  grep -qE "^${pkg}\t" "$MANIFEST" || { echo "FAIL: missing $pkg in $MANIFEST" >&2; exit 1; }
+  grep -qE "^${pkg}[[:blank:]]" "$MANIFEST" || { echo "FAIL: missing $pkg in $MANIFEST" >&2; exit 1; }
 done
 
 # Inspect archive config and ALL layers without executing a shell inside the base.
@@ -72,7 +72,13 @@ elif command -v trivy >/dev/null 2>&1; then
   OCI_DIR="$(mktemp -d)"
   trap 'rm -rf "$OCI_DIR"' EXIT
   tar -xf "$BASE_ARCHIVE" -C "$OCI_DIR"
-  TRIVY_FLAGS=(--quiet --format json --severity "HIGH,CRITICAL")
+  TRIVY_FLAGS=(
+    --quiet
+    --format json
+    --severity "HIGH,CRITICAL"
+    --db-repository ghcr.io/aquasecurity/trivy-db:2
+    --java-db-repository ghcr.io/aquasecurity/trivy-java-db:1
+  )
   if [ "$SKIP_DB_UPDATE" -eq 1 ]; then
     TRIVY_FLAGS+=(--skip-db-update --skip-check-update --skip-version-check)
   fi

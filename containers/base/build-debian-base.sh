@@ -47,11 +47,13 @@ echo "packages: $PKGS"
 ROOTFS_TAR="$WORK/rootfs.tar"
 MANIFEST="$WORK/base-manifest.txt"
 
-# Verify Debian Release signatures with debian-archive-keyring and avoid
-# installing apt/dpkg/shells unless explicitly pulled by dependency closure.
+# Verify Debian Release signatures with debian-archive-keyring. Use
+# `--variant=required` (Essential + dpkg, no apt/curl/gcc) so `ca-certificates`
+# configures `/etc/ssl/certs/ca-certificates.crt` and `dpkg-query` records the
+# exact package manifest.
 mmdebstrap \
   --mode=unshare \
-  --variant=custom \
+  --variant=required \
   --include="$PKGS" \
   --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
   --customize-hook="dpkg-query --admindir=\"\$1/var/lib/dpkg\" -W -f='\${Package}\t\${Version}\t\${Architecture}\n' | sort > \"$MANIFEST\"" \
