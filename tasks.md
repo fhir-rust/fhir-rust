@@ -10,6 +10,77 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Containerization with Podman and fhir-axum 0.6.3 — 2026-12-26
+
+**Release decision, 2026-12-26** (`fhir-axum` 0.6.3, 1 crate, under the
+2026-09-02 delegation and the owner's request to publish): `agents/release.md`
+§§1–4 pass:
+
+- §1. `scripts/check-published-match.sh` matched all 35 previously published
+  crates (`0` mismatched, skipping only `fhir-axum` 0.6.3 and unpublished
+  `fhir-codegen` 0.1.0). Clean-worktree `cargo package --list --locked` without
+  `--allow-dirty` passed. `scripts/check-doc-examples.sh` passed locally and in
+  hosted `repository gates`
+  ([51933855095](https://github.com/fhir-rust/fhir-rust/actions/runs/51933855095)).
+- §2. `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  and `cargo test --locked` passed in `fhir-axum` locally and in hosted
+  `fhir-axum CI`
+  ([51933855052](https://github.com/fhir-rust/fhir-rust/actions/runs/51933855052),
+  8/8 green including live HTTP over PostgreSQL 19, MySQL, MariaDB, SQL Server,
+  and Oracle, MSRV 1.98, and `O10.11`).
+- §3. `cargo deny --all-features check` and `cargo audit` (with documented
+  `RUSTSEC-2026-0543` and `RUSTSEC-2024-0436` maintenance notices in
+  `deny.toml`) passed, plus CycloneDX SBOM and Trivy `v0.77.0` (`0` blocking
+  findings).
+- §4. `fhir-axum/CHANGELOG.md`, `CHANGELOG.md`, `NEWS.md`,
+  `fhir-axum/README.md`, and `doc/containerization-with-podman.md` match
+  `SV1.7` (`Tested` level). No open High finding in
+  `spec/databases/audit.md` and no open `P-` blocker in `spec/publishing.md`.
+
+### Done
+
+- [x] Rootless Podman `Containerfile` (`FROM scratch`, static `musl`
+      `fhir_axum-cli` + `fhir_axum-init`, `readelf` zero `PT_INTERP`/`DT_NEEDED`,
+      non-root `65532:65532`), `.containerignore`, `*_FILE` secret mounts
+      (`SV3.5`, `SV4.1`), `containers/images.lock`,
+      `scripts/container-{build,smoke-test,verify-release,test-independence}.sh`,
+      and `scripts/check-containers.sh` (`15/15` mutation assertions in
+      `scripts/test-check-containers.sh`, `T11.10`) — verified locally
+      (`Darwin` `arm64`, including `--network=none` offline rebuild) and on
+      hosted Linux `amd64` + `arm64` + clean-runner verify/load/smoke/`zot`
+      publish
+      ([run 51933855153](https://github.com/fhir-rust/fhir-rust/actions/runs/51933855153)).
+- [x] Replaced `woodpecker-debian` (`docker.io/library/debian:stable-slim`) with
+      digest-pinned `registry.fedoraproject.org/fedora:43`, allowlisted
+      `registry.fedoraproject.org` in `.github/dependabot.yml`, and isolated
+      per-workspace `Cargo.lock` fan-out plus PR concurrency cancellation across
+      `bin/ci-changes` and `.github/workflows/`.
+
+### Remaining work
+
+- [ ] Confirm hosted Linux completion of `Minimal Debian shared base (mmdebstrap + Buildah)`
+      in `.github/workflows/containers-ci.yml` (sliced `bookworm` +
+      `bookworm-updates` + `bookworm-security` runtime closure in
+      `containers/base/build-debian-base.sh`, queued behind the 2026-12-26
+      Dependabot PR burst; `--slice-only` unit-tested locally in
+      `scripts/test-check-containers.sh`).
+- [ ] Confirm the next scheduled Monday Dependabot `docker` run succeeds against
+      `registry.fedoraproject.org` via `.github/dependabot.yml`'s
+      `fedora-registry` egress allowlist (added after
+      [run 51932628581](https://github.com/fhir-rust/fhir-rust/actions/runs/51932628581)
+      reported `403 egress not allowlisted`).
+- [ ] Replace the four remaining flagged `docker.io` test/CI images in
+      `containers/images.lock` (`postgres-test`, `mysql-test`, `mariadb-test`,
+      and inactive `woodpecker-rust`) with signed distro-package `mmdebstrap` +
+      Buildah builds or upstream non-Docker-Hub registries published to
+      self-hosted `zot`.
+- [ ] Review and expire or renew the `CVE-2026-146838` (`libc6` `CP1255`/`yi_US`
+      iconv) exception in `containers/exceptions.toml` before `2027-03-26`.
+- [ ] Add an optional layered `Containerfile` / Buildah recipe installing
+      SHA-256-verified Oracle Instant Client Basic Lite over
+      `localhost/fhir-rust/debian-base:bookworm` for containerized
+      `FHIR_AXUM_BACKEND=oracle` deployments (`SV1.10a`).
+
 ## Audit of 2026-12-22
 
 Work from [the audit](docs/audits/2026-12-22.md), in order. Each item closes

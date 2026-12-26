@@ -11,6 +11,7 @@ keeps its own changelog with the detail this one summarises:
 | --- | --- |
 | Model | [`fhir/CHANGELOG.md`](fhir/CHANGELOG.md) |
 | Databases | [postgresql](fhir-postgresql/CHANGELOG.md) · [sqlite](fhir-sqlite/CHANGELOG.md) · [mysql](fhir-mysql/CHANGELOG.md) · [mariadb](fhir-mariadb/CHANGELOG.md) · [mssql](fhir-mssql/CHANGELOG.md) · [oracle](fhir-oracle/CHANGELOG.md) |
+| HTTP surface | [`fhir-axum/CHANGELOG.md`](fhir-axum/CHANGELOG.md) |
 
 **Tags and GitHub releases both exist as of 2026-08-26.** Every
 independently-versioned unit is tagged and carries a GitHub Release —
@@ -21,6 +22,22 @@ onward; everything before that date is unsigned and stays that way
 
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
+
+## 2026-12-26 — fhir-axum 0.6.3, rootless Podman containerization
+
+- **Added:** `fhir-axum` 0.6.3 supports `*_FILE` secret mounts for database connection
+  strings, Oracle per-release passwords, PASETO `v4.public` verification keys, and
+  audit-chain HMAC keys across all six backends (refusing dual direct+file settings and
+  group/other-readable secret files on Unix; `SV3.5`, `SV4.1`), and ships
+  `fhir_axum-init [r3] [r4] [r5]` for idempotent schema initialization (`SV1.2a`).
+- **Added:** rootless Podman `Containerfile` building static `musl` binaries into a
+  non-root (`65532:65532`) `FROM scratch` OCI image with SHA-256 digest-pinned
+  `containers/images.lock`, `scripts/container-{build,smoke-test,verify-release,test-independence}.sh`,
+  `scripts/check-containers.sh` (15 mutation assertions, `T11.10`), a sliced minimal
+  Debian shared base (`containers/base/`), and `.github/workflows/containers-ci.yml`
+  (`spec/containerization-with-podman/`).
+- No database `upgrade` is needed; the six database ports remain at 0.7.8 and
+  `fhir-store` at 0.4.2.
 
 ## 2026-12-25 — ports 0.7.8, fhir-axum 0.6.2
 

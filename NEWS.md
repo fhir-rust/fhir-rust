@@ -8,6 +8,17 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-26 — container image and secret files for the server
+
+`fhir-axum` 0.6.3 adds `*_FILE` secret mounts for database credentials, PASETO
+verification keys and audit-chain HMAC keys, a companion `fhir_axum-init` tool to
+install schemas idempotently, and a rootless Podman `Containerfile` producing a
+non-root `FROM scratch` static OCI image with CycloneDX SBOM, SLSA provenance and
+Ed25519 SSH signing (`doc/containerization-with-podman.md`). No database upgrade is
+needed.
+
+---
+
 ## 2026-12-25 — more tests, no change in use
 
 The six database ports move to 0.7.8 and `fhir-axum` to 0.6.2. They work as before, and

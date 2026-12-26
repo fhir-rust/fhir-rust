@@ -130,6 +130,7 @@ ports this service sits over.
   2026-12-25*. `fhir-mysql`, `fhir-mariadb`, `fhir-mssql` and `fhir-oracle` got the
   store operations this crate calls in 0.7.4 to 0.7.6. The live test is now
   `tests/live_backend.rs`, was `pg_backend.rs`, and runs once per engine in CI.
+- [x] **Rootless Podman `FROM scratch` container deployment, `*_FILE` secret mounts, and `fhir_axum-init`** (`SV1.2a`, `SV1.10`, `SV3.5`, `SV4.1`, `O10.10`, `O10.11`) — *done 2026-12-26* (`0.6.3`). Static `musl` `fhir_axum-cli` and idempotent `fhir_axum-init` (`readelf`-verified zero `PT_INTERP` and zero `DT_NEEDED`), non-root `65532:65532`, `--read-only`, `--cap-drop=ALL`, `no-new-privileges`, `*_FILE` secret mounts across all six backends and audit-chain HMAC keys (group/other-readable files and dual env+file settings refused), CycloneDX SBOM, Trivy scan, SLSA v1.0 provenance, Ed25519 SSH signature, and loopback `zot` publish (`../Containerfile`, `../doc/containerization-with-podman.md`).
 
 The [conformance matrix](../spec/databases/conformance-matrix.md) is the status
 document to trust. This file is a plan; it is not evidence (`C0.9`).

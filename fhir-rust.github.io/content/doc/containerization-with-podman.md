@@ -136,7 +136,7 @@ how to replace it.
 ## Static gate
 
 ```sh
-./scripts/test-check-containers.sh   # 14 mutation self-tests (T11.10)
+./scripts/test-check-containers.sh   # 15 mutation self-tests (T11.10)
 ./scripts/check-containers.sh        # zero-network policy check
 ```
 
@@ -150,6 +150,14 @@ report: `target/containers/independence-report.json`.
 
 - **Verified `FROM scratch` OCI image digest (`fhir-axum 0.6.3`):**
   `sha256:ade82e9c078a7e2ccf0ebb284d0eb9aa2e5745a289cfd031fc5ecd91d9a2430f`
+- **Hosted Linux verification ([GitHub Actions run 51933855153](https://github.com/fhir-rust/fhir-rust/actions/runs/51933855153), `8c4f443d`):**
+  native `amd64` and `arm64` `Build, smoke-test, scan, sign` (including full 6/6
+  DNS + `verify-full` TLS inside `FROM scratch`, 459-crate CycloneDX 1.5 SBOM,
+  `ghcr.io` Trivy `v0.77.0` image + SBOM scan with 0 blocking / 0 exempted,
+  SLSA v1.0 provenance, and Ed25519 SSH signature) and `Clean-runner verify,
+  load, smoke-test, and zot publish` **passed**. `Minimal Debian shared base
+  (mmdebstrap + Buildah)` on `d286106b` (sliced `bookworm` + updates + security
+  closure) awaits the hosted runner queue.
 
 | Check | Status | Notes |
 | --- | --- | --- |
@@ -158,7 +166,7 @@ report: `target/containers/independence-report.json`.
 | SBOM, vulnerability scan, provenance, and signing | **Passed** | CycloneDX 1.3 SBOM (`313` locked Rust components via `cargo-cyclonedx`), `cargo-deny` (`advisories ok, bans ok, licenses ok, sources ok`), Trivy `v0.77.0` image + SBOM scans (`0` blocking `HIGH`/`CRITICAL` findings, `0` exempted), SLSA v1.0 / in-toto provenance, `SHA256SUMS`, and independent Ed25519 SSH signature (`ssh-keygen -Y sign`). |
 | Isolated transfer, verify, load, and `--pull=never` smoke test | **Passed** | Copied archive + metadata + signature to an isolated directory, removed the local image tag, verified offline (`--verify-only`) against a separately trusted public key, ran `podman load`, and re-ran all 6 smoke tests with `--pull=never`. |
 | `mmdebstrap-shared-base` | **Skipped** | Host OS is `Darwin`; built and tested on Linux in `.github/workflows/containers-ci.yml` (`shared-base` job). |
-| `multi-arch-second-platform` (`amd64`) | **Skipped** | Local host architecture is `arm64`; native `amd64` + `arm64` matrix runs in `.github/workflows/containers-ci.yml` (`build-and-verify` and `transfer-and-publish` jobs). |
+| `multi-arch-second-platform` (`amd64`) | **Passed (CI)** | Skipped locally (`arm64` host); native `amd64` + `arm64` matrix and clean-runner verify/load/smoke/`zot` publish passed in [run 51933855153](https://github.com/fhir-rust/fhir-rust/actions/runs/51933855153). |
 
 **Remaining flagged `docker.io` dependencies** (all test databases or inactive
 mirrors listed in `containers/images.lock`; none are used to build or run
