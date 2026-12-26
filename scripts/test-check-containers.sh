@@ -216,4 +216,155 @@ if ! grep -qF "unexpected build/package tool usr/bin/apt" <<< "$out"; then
 fi
 echo "ok   mutation caught: debian base usr/bin/apt"
 
-echo "OK: test-check-containers passed all 14 mutation assertions."
+# 15. Sliced merged-/usr bootstrap preserves glibc + CA and strips apt/bash.
+mkdir -p "$TMP/db-slice"
+python3 - "$TMP/db-slice/bootstrap.tar" <<'PY'
+import io, tarfile
+
+bootstrap_path = __import__("sys").argv[1]
+status = """Package: base-files
+Status: install ok installed
+Architecture: amd64
+Version: 12.4+deb12u15
+Pre-Depends: awk
+
+Package: ca-certificates
+Status: install ok installed
+Architecture: amd64
+Version: 20250419~deb12u2
+Depends: openssl (>= 1.1.1), debconf (>= 0.5) | debconf-2.0
+
+Package: libc6
+Status: install ok installed
+Architecture: amd64
+Version: 2.36-9+deb12u15
+Depends: libgcc-s1
+
+Package: libgcc-s1
+Status: install ok installed
+Architecture: amd64
+Version: 12.2.0-14+deb12u1
+
+Package: tzdata
+Status: install ok installed
+Architecture: amd64
+Version: 2026f-0+deb12u1
+Depends: debconf (>= 0.5) | debconf-2.0
+
+Package: openssl
+Status: install ok installed
+Architecture: amd64
+Version: 3.0.22-1~deb12u2
+Depends: libc6 (>= 2.34)
+
+Package: apt
+Status: install ok installed
+Architecture: amd64
+Version: 2.6.1
+
+Package: bash
+Status: install ok installed
+Architecture: amd64
+Version: 5.2.15-2
+"""
+
+lists = {
+    "var/lib/dpkg/info/base-files.list": "/etc/os-release\n/etc/debian_version\n",
+    "var/lib/dpkg/info/ca-certificates.list": "/etc/ssl/certs/ca-certificates.crt\n",
+    "var/lib/dpkg/info/libc6:amd64.list": "/lib/x86_64-linux-gnu/libc.so.6\n",
+    "var/lib/dpkg/info/libgcc-s1:amd64.list": "/lib/x86_64-linux-gnu/libgcc_s.so.1\n",
+    "var/lib/dpkg/info/tzdata.list": "/usr/share/zoneinfo/UTC\n",
+    "var/lib/dpkg/info/openssl.list": "/usr/bin/openssl\n",
+    "var/lib/dpkg/info/apt.list": "/usr/bin/apt\n",
+    "var/lib/dpkg/info/bash.list": "/usr/bin/bash\n",
+}
+
+ca_pem = ("-----BEGIN CERTIFICATE-----\n" + ("A" * 64 + "\n") * 32 + "-----END CERTIFICATE-----\n").encode("utf-8")
+
+def add_file(tf, name, data, mode=0o644):
+    ti = tarfile.TarInfo(name=name)
+    ti.size = len(data)
+    ti.mode = mode
+    tf.addfile(ti, io.BytesIO(data))
+
+def add_dir(tf, name, mode=0o755):
+    ti = tarfile.TarInfo(name=name)
+    ti.type = tarfile.DIRTYPE
+    ti.mode = mode
+    tf.addfile(ti)
+
+def add_sym(tf, name, target):
+    ti = tarfile.TarInfo(name=name)
+    ti.type = tarfile.SYMTYPE
+    ti.linkname = target
+    ti.mode = 0o777
+    tf.addfile(ti)
+
+with tarfile.open(bootstrap_path, "w") as tf:
+    for d in ("etc", "etc/ssl", "etc/ssl/certs", "usr", "usr/bin", "usr/lib", "usr/lib/x86_64-linux-gnu", "usr/share", "usr/share/zoneinfo", "var", "var/lib", "var/lib/dpkg", "var/lib/dpkg/info"):
+        add_dir(tf, d)
+    add_sym(tf, "lib", "usr/lib")
+    add_file(tf, "etc/os-release", b'ID=debian\nVERSION_ID="12"\n')
+    add_file(tf, "etc/debian_version", b"12.10\n")
+    add_file(tf, "etc/ssl/certs/ca-certificates.crt", ca_pem)
+    add_file(tf, "usr/lib/x86_64-linux-gnu/libc.so.6", b"elf-libc", 0o755)
+    add_file(tf, "usr/lib/x86_64-linux-gnu/libgcc_s.so.1", b"elf-gcc", 0o644)
+    add_file(tf, "usr/share/zoneinfo/UTC", b"TZif2")
+    add_file(tf, "usr/bin/openssl", b"elf-openssl", 0o755)
+    add_file(tf, "usr/bin/apt", b"forbidden-apt", 0o755)
+    add_file(tf, "usr/bin/bash", b"forbidden-bash", 0o755)
+    add_file(tf, "var/lib/dpkg/status", status.encode("utf-8"))
+    for k, v in lists.items():
+        add_file(tf, k, v.encode("utf-8"))
+PY
+
+"$ROOT/containers/base/build-debian-base.sh" --slice-only \
+  "$TMP/db-slice/bootstrap.tar" \
+  "$TMP/db-slice/rootfs.tar" \
+  "$TMP/db-slice/debian-base-manifest.txt" >/dev/null
+
+python3 - "$TMP/db-slice/rootfs.tar" "$TMP/db-slice/debian-base-oci.tar" <<'PY'
+import hashlib, io, json, sys, tarfile
+
+rootfs_path, oci_path = sys.argv[1:3]
+layer = open(rootfs_path, "rb").read()
+with tarfile.open(fileobj=io.BytesIO(layer), mode="r:") as rf:
+    names = {n.lstrip("./") for n in rf.getnames()}
+assert "usr/lib/x86_64-linux-gnu/libc.so.6" in names, f"missing libc in {sorted(names)}"
+assert "lib" in names, f"missing lib symlink in {sorted(names)}"
+assert "usr/bin/apt" not in names, "apt leaked into sliced rootfs"
+assert "usr/bin/bash" not in names, "bash leaked into sliced rootfs"
+assert "etc/ssl/certs/ca-certificates.crt" in names, "missing CA bundle"
+
+config = json.dumps({"config": {"User": "65532:65532"}}).encode("utf-8")
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+dl, dc = sha(layer), sha(config)
+manifest = json.dumps({
+    "schemaVersion": 2,
+    "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": f"sha256:{dc}", "size": len(config)},
+    "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": f"sha256:{dl}", "size": len(layer)}],
+}).encode("utf-8")
+dm = sha(manifest)
+index = json.dumps({
+    "schemaVersion": 2,
+    "manifests": [{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": f"sha256:{dm}", "size": len(manifest)}],
+}).encode("utf-8")
+with tarfile.open(oci_path, "w") as tf:
+    for name, data in (
+        ("index.json", index),
+        (f"blobs/sha256/{dm}", manifest),
+        (f"blobs/sha256/{dc}", config),
+        (f"blobs/sha256/{dl}", layer),
+    ):
+        ti = tarfile.TarInfo(name=name)
+        ti.size = len(data)
+        ti.mode = 0o644
+        tf.addfile(ti, io.BytesIO(data))
+PY
+
+BASE_ARCHIVE="$TMP/db-slice/debian-base-oci.tar" MANIFEST="$TMP/db-slice/debian-base-manifest.txt" \
+  "$TEST_BASE" --skip-trivy >/dev/null
+echo "ok   debian base --slice-only preserves merged-/usr glibc+CA and strips apt/bash"
+
+echo "OK: test-check-containers passed all 15 mutation assertions."

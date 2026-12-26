@@ -1,6 +1,7 @@
 # Minimal Debian shared base packages for dynamic-library workloads
 # (for example glibc + Oracle Instant Client deployments under SV1.10a).
-# Passed explicitly to mmdebstrap with --variant=custom.
+# Bootstrapped from signed Debian main/updates/security via mmdebstrap, then
+# sliced to this package list's runtime dependency closure by build-debian-base.sh.
 # Security updates: Joel Parker Henderson (weekly Monday review; MAINTAINERS.md).
 base-files
 ca-certificates

@@ -8,12 +8,16 @@ Client (`SV1.10a`) or other dynamically linked libraries.
 
 ## Contents
 
-- [`packages.txt`](packages.txt) — explicit minimal package list passed to
-  `mmdebstrap --variant=custom` (`base-files`, `ca-certificates`, `libc6`,
-  `tzdata`).
-- [`build-debian-base.sh`](build-debian-base.sh) — builds an OCI image from
-  GPG-verified Debian packages via `mmdebstrap` + `buildah from scratch`, sets
-  non-root `USER 65532:65532`, records exact installed versions in
+- [`packages.txt`](packages.txt) — explicit minimal runtime package list
+  (`base-files`, `ca-certificates`, `libc6`, `tzdata`).
+- [`build-debian-base.sh`](build-debian-base.sh) — bootstraps Debian
+  `bookworm` (`main`, `bookworm-updates`, `bookworm-security`) from
+  GPG-verified packages via `mmdebstrap --mode=unshare`, slices the bootstrap
+  tarball down to the runtime dependency closure of `packages.txt` (preserving
+  merged-`/usr` paths, symlinks, CA bundle, and filtered `dpkg` status for
+  Trivy scanning while dropping `apt`, `dpkg` binaries, and shells), builds a
+  single-layer OCI image via `buildah from scratch`, sets non-root
+  `USER 65532:65532`, records exact installed versions in
   `/usr/share/doc/base-manifest.txt`, and writes
   `target/containers/debian-base-oci.tar`.
 - [`test-debian-base.sh`](test-debian-base.sh) — verifies the non-root config,

@@ -15,3 +15,11 @@
 # owner = "Joel Parker Henderson"
 # mitigation = "Read-only rootfs, no shell, strict network egress policy."
 # expires = "2027-03-01"
+
+[[exception]]
+id = "CVE-2026-146838"
+package = "libc6"
+reason = "Unfixed upstream in GNU glibc 2.0-2.44 (Debian marks minor/no-dsa): MB_CUR_MAX=1 in CP1255 (yi_US locale) and unsupported CP1258 iconv character sets; minimal base installs no yi_US locale and server payloads are UTF-8 JSON."
+owner = "Joel Parker Henderson"
+mitigation = "Minimal sliced Debian rootfs omits locale-gen and yi_US locales, runs as 65532:65532 on a read-only filesystem with cap-drop=ALL and no shell, and processes UTF-8 only."
+expires = "2027-03-26"
