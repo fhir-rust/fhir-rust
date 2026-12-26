@@ -30,7 +30,7 @@ r6 = ["dep:fhir-r6"]
 [dependencies]
 # The PRNG (ChaCha8): random generators must come from a vetted dependency,
 # not workspace code (spec/rust-checked-arithmetic RCA-EXC-3).
-rand_chacha = { version = "0.9", default-features = false }
+rand_chacha = { version = "0.10", default-features = false }
 # The model: its `meta` tables are what the generator walks, and its
 # `Validate` is what every output must pass before it is returned. The release
 # crates are used directly, not through `fhir`, which depends on this crate.
