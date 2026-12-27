@@ -137,13 +137,11 @@ async fn an_export_outlives_a_deletion_and_stops_when_cancelled() {
         })
         .collect();
     assert_eq!(output["count"], ids.len());
-    // Whichever of the deleted were read in time; every other, once.
-    let kept: Vec<String> = (0..PATIENTS - DELETED).map(id).collect();
-    assert_eq!(ids[..kept.len()], kept);
-    assert!(
-        ids.len() < PATIENTS,
-        "none was deleted while the export ran"
-    );
+    // The worker reads ascending IDs and the client deletes descending IDs.
+    // Every schedule yields a prefix, including the one where all reads win.
+    // The write_page unit test forces deletion between listing and reading.
+    assert!((PATIENTS - DELETED..=PATIENTS).contains(&ids.len()));
+    assert_eq!(ids, (0..ids.len()).map(id).collect::<Vec<_>>());
 
     // Cancelled as it runs: its files go, and so does its worker.
     let status_at = kick_off(&app, &token).await;

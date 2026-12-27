@@ -398,6 +398,48 @@ async fn kickoff(
     (StatusCode::ACCEPTED, response_headers).into_response()
 }
 
+/// Write the still-present resources from a listed page. Only cancellation
+/// returns `None`. A deleted row leaves the rest of the page readable (SV2.15).
+async fn write_page(
+    store: &crate::store::AnyStore,
+    rtype: &str,
+    ids: &[String],
+    dir: &std::path::Path,
+    file: &mut Option<std::io::BufWriter<std::fs::File>>,
+    cancelled: &AtomicBool,
+) -> Result<Option<u64>, String> {
+    use std::io::Write;
+    let mut count = 0;
+    for rid in ids {
+        if cancelled.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let Some(got) = store
+            .get_versioned(rtype, rid)
+            .await
+            .map_err(|e| format!("reading {rtype}: {e}"))?
+        else {
+            continue;
+        };
+        let mut resource = got.resource;
+        stamp_version(&mut resource, got.version_id, &got.last_updated);
+        let f = match file {
+            Some(f) => f,
+            None => {
+                let opened = create_private_file(&dir.join(format!("{rtype}.ndjson")))
+                    .map_err(|e| format!("creating {rtype} file: {e}"))?;
+                file.insert(std::io::BufWriter::new(opened))
+            }
+        };
+        serde_json::to_writer(&mut *f, &resource)
+            .map_err(std::io::Error::other)
+            .and_then(|()| f.write_all(b"\n"))
+            .map_err(|e| format!("writing {rtype} file: {e}"))?;
+        count += 1;
+    }
+    Ok(Some(count))
+}
+
 /// The worker: page every requested type through the store, one NDJSON file
 /// per type that has any resources. Each read is a store-level snapshot read;
 /// the export as a whole is **not** one snapshot, and the spec says so.
@@ -429,36 +471,10 @@ async fn run_export(
             let Some(last) = page.ids.last().cloned() else {
                 break;
             };
-            for rid in &page.ids {
-                if cancelled.load(Ordering::Relaxed) {
-                    return;
-                }
-                match store.get_versioned(rtype, rid).await {
-                    Ok(Some(got)) => {
-                        let mut resource = got.resource;
-                        stamp_version(&mut resource, got.version_id, &got.last_updated);
-                        let f = match &mut file {
-                            Some(f) => f,
-                            None => match create_private_file(&dir.join(format!("{rtype}.ndjson")))
-                            {
-                                Ok(f) => file.insert(std::io::BufWriter::new(f)),
-                                Err(e) => {
-                                    return fail(id, &format!("creating {rtype} file: {e}"));
-                                }
-                            },
-                        };
-                        if let Err(e) = serde_json::to_writer(&mut *f, &resource)
-                            .map_err(std::io::Error::other)
-                            .and_then(|()| f.write_all(b"\n"))
-                        {
-                            return fail(id, &format!("writing {rtype} file: {e}"));
-                        }
-                        count += 1;
-                    }
-                    // Deleted between listing and read: a race, not a failure.
-                    Ok(None) => {}
-                    Err(e) => return fail(id, &format!("reading {rtype}: {e}")),
-                }
+            match write_page(store, rtype, &page.ids, dir, &mut file, cancelled).await {
+                Ok(Some(written)) => count += written,
+                Ok(None) => return,
+                Err(e) => return fail(id, &e),
             }
             after = Some(last);
             if page.ids.len() < 500 {
@@ -886,6 +902,60 @@ mod tests {
         lock_jobs().remove(&failed_id);
         std::env::remove_var("FHIR_AXUM_EXPORT_TTL_SECS");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn deletion_between_listing_and_reading_skips_only_the_missing_row() {
+        use super::*;
+        use std::io::Write;
+
+        let root = std::env::temp_dir().join(format!("fhir-export-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).expect("scratch");
+        let mut map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("r5");
+        map.resources.retain(|t, _| t == "Patient");
+        let sqlite =
+            fhir_sqlite_store::sqlite::SqliteStore::open(root.join("fhir.sqlite"), Arc::new(map))
+                .await
+                .expect("open");
+        sqlite.init("sum").await.expect("init");
+        let store = crate::store::AnyStore::Sqlite(Arc::new(sqlite));
+        let audit = fhir_sqlite_store::Audit::cli();
+        for id in ["a", "b", "c"] {
+            let patient = serde_json::json!({"resourceType":"Patient", "id":id});
+            store
+                .put_audited(&patient, None, &audit)
+                .await
+                .expect("put");
+        }
+        let page = store
+            .search_page("Patient", &[], 500, 0, false, None)
+            .await
+            .expect("list");
+        assert_eq!(page.ids, ["a", "b", "c"]);
+        assert!(store
+            .delete_audited("Patient", "b", &audit)
+            .await
+            .expect("delete"));
+        let mut file = None;
+        let count = write_page(
+            &store,
+            "Patient",
+            &page.ids,
+            &root,
+            &mut file,
+            &AtomicBool::new(false),
+        )
+        .await
+        .expect("write");
+        assert_eq!(count, Some(2));
+        file.expect("output").flush().expect("flush");
+        let text = std::fs::read_to_string(root.join("Patient.ndjson")).expect("ndjson");
+        let ids: Vec<_> = text
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("row")["id"].clone())
+            .collect();
+        assert_eq!(ids, ["a", "c"]);
+        std::fs::remove_dir_all(root).expect("cleanup");
     }
 
     /// `SV2.15`: an export that cannot be finished says so and leaves no
