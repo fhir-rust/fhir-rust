@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1 — 2026-12-27
+
+- History page allocation now uses the shared implementation in
+  `fhir-store` 0.5.1. This release requires no schema upgrade.
+
 ## 0.8.0 — 2026-12-26
 
 - **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,

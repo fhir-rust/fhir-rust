@@ -23,6 +23,16 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-27 — Search completeness, startup and history
+
+- `fhir-axum` 0.7.1 counts resolved includes across both directions, rejects
+  more than 1,000, and uses each router's configured URL after startup retries.
+  Export tests cover deletion between listing and reading a page.
+- `fhir-store` 0.5.1 shares history calculations across PostgreSQL, MariaDB,
+  MySQL, SQL Server and Oracle 0.8.1. No database upgrade is needed.
+- Coverage checks now enforce both the earlier LLVM summary floors and
+  the per-source-line floors. Updated `axa` and `async-trait` lockfiles.
+
 ## 2026-12-26 — MSRV 1.99, dependency updates, ring removed (all 36 crates)
 
 - **Breaking (MSRV):** Rust stable updated to `1.101.0` (`rust-toolchain.toml`,

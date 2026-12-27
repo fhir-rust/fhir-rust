@@ -9,6 +9,15 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.7.1 — 2026-12-27
+
+- Search now pages through reverse references and enforces the 1,000
+  limit on distinct resolved resources across both directions (`SV2.16`).
+- Each router uses its own service URL after startup retries. IPv6 listener
+  URLs include brackets (`SV2.21a`).
+- Verified export behavior when a listed resource disappears before reading
+  the page (`SV2.15`).
+
 ## 0.7.0 — 2026-12-26
 
 - **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,

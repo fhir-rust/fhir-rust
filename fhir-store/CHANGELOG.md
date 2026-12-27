@@ -11,6 +11,11 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.5.1 — 2026-12-27
+
+- Added shared history page allocation and microsecond cutoff helpers
+  for the database stores (`P6.2h`, `P6.3`).
+
 ## 0.5.0 — 2026-12-26
 
 - **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,
