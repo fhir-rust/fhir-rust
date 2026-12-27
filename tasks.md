@@ -26,23 +26,53 @@ documents both directions of the search defect.
       Both P0 cases failed before the fix in `fhir-axum/tests/edge.rs`
       (`check_include_limits`). They now pass on SQLite, including the case
       where only the union exceeds the cap.
-- [ ] **P1 — Use the successful startup's base URL** (`SV2.21a`, `1a24386d`).
-      Fail startup after configuring one URL, retry in the same process
-      with another, and verify that `fullUrl` and `Location` use the latter.
-- [ ] **P2 — Share history helpers** (`P6.2h`, `P6.3`, `51570a51`, `f1c86822`).
-      Move the five identical `shares` implementations and the common
-      `since_cutoff` logic from four ports into `fhir-store`. Verify page
-      ordering and sub-microsecond cutoffs for each affected dialect.
-- [ ] **P2 — Synchronize the export test** (`SV2.15`, `c9551665`). In
-      `export_while_busy`, coordinate deletion after listing and before
-      reading the affected IDs. Verify the exact remaining IDs under
-      different worker schedules without relying on sleeps.
+- [x] **P1 — Use the successful startup's base URL** (`SV2.21a`, `1a24386d`).
+      Each router now owns its URL. `fhir-axum/tests/in_process.rs` fails
+      startup with `https://failed.example`, retries in the same process
+      and checks `https://ready.example` in both `fullUrl` and `Location`.
+      The URL tests also cover bracketed IPv6 hosts (audit finding 12).
+- [x] **P2 — Share history helpers** (`P6.2h`, `P6.3`, `51570a51`, `f1c86822`).
+      Five ports use `history_shares` and four use `history_since` from
+      `fhir-store/src/search.rs`. Unit tests cover page ordering and rounding
+      sub-microsecond cutoffs across a year boundary. All five live store
+      suites passed.
+- [x] **P2 — Synchronize the export test** (`SV2.15`, `c9551665`).
+      The controller test in `fhir-axum/src/controllers/export.rs` deletes
+      `b` between listing and reading, then checks that only `a` and `c`
+      remain. The HTTP test in `export_while_busy.rs` checks the complete
+      ordered prefix for every valid scheduling outcome.
 - [x] **P2 — Check coverage comparability** (`F-212`, `d97021fd`). Keep
       both figures in `BENCHMARKS.md`. Test the coverage gate with lines
       executed in just one build and document how to compare runs across
       the December 25 change without attributing a metric change to new tests.
       `scripts/test-coverage-gate.sh` verified the two independent thresholds,
       overlapping builds, distinct filenames and an empty report.
+
+## Release and handoff — 2026-12-27
+
+- [x] Published `fhir-store` 0.5.1, the PostgreSQL, MariaDB, MySQL,
+      SQL Server and Oracle workspaces 0.8.1, and `fhir-axum` 0.7.1.
+      [Release checks](agents/release.md#before-any-release) §§1–4 passed.
+      Verified the generated maps, clean-checkout package contents, shared
+      core, hosted store suites and [HTTP tests on all five servers](https://github.com/fhir-rust/fhir-rust/actions/runs/52040433215).
+      `cargo deny` and `cargo audit` passed with existing maintenance
+      warnings for `chrono` and `paste`. All 36 published crates matched
+      their sources, including the 17 released here. Only `fhir-codegen`
+      (`publish = false`) was skipped. Verified seven signed tags on each
+      mirror and 17 GitHub release SBOM digests.
+- [x] Updated `axa` to 0.31.1 and `async-trait` to 0.1.95. Dependabot
+      reported zero open alerts. The transitive `generic-array` remains
+      pinned to 0.14.7 by `crypto-common` 0.1.7.
+- [x] Verified the [published site](https://fhir-rust.github.io/) and
+      CLI 0.3.0 installation via [Homebrew](https://github.com/fhir-rust/homebrew-tap/actions/runs/52036773366)
+      and [APT](https://github.com/fhir-rust/apt/actions/runs/52036797129).
+      The [WinGet manifest tests](https://github.com/fhir-rust/fhir-rust/actions/runs/52032332871)
+      passed on Windows x64 and Arm64. Public catalog verification awaits
+      [Microsoft review](https://github.com/microsoft/winget-pkgs/pull/515450).
+- [ ] Address findings 2–11 in the [wider December 26 audit](docs/audits/2026-12-26.md#p1).
+      Start with PostgreSQL TLS store coverage and the six ports' corpus
+      and property checks. A green workflow alone cannot prove those tests
+      exercised the intended inputs.
 
 ## Containerization with Podman and fhir-axum 0.6.3 — 2026-12-26
 
@@ -89,15 +119,11 @@ documents both directions of the search defect.
       `registry.fedoraproject.org` in `.github/dependabot.yml`, and isolated
       per-workspace `Cargo.lock` fan-out plus PR concurrency cancellation across
       `bin/ci-changes` and `.github/workflows/`.
+- [x] The [minimal Debian shared base build](https://github.com/fhir-rust/fhir-rust/actions/runs/52040433277/job/160907633395)
+      with mmdebstrap and Buildah passed on hosted Linux on December 27.
 
 ### Remaining work
 
-- [ ] Confirm hosted Linux completion of `Minimal Debian shared base (mmdebstrap + Buildah)`
-      in `.github/workflows/containers-ci.yml` (sliced `bookworm` +
-      `bookworm-updates` + `bookworm-security` runtime closure in
-      `containers/base/build-debian-base.sh`, queued behind the 2026-12-26
-      Dependabot PR burst; `--slice-only` unit-tested locally in
-      `scripts/test-check-containers.sh`).
 - [ ] Confirm the next scheduled Monday Dependabot `docker` run succeeds against
       `registry.fedoraproject.org` via `.github/dependabot.yml`'s
       `fedora-registry` egress allowlist (added after
@@ -465,15 +491,16 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
   pushed (the binaries build from it), then `scripts/release-apt.py` and
   `scripts/release-brew.py`. The apt repository grows about 90 MB a
   release; GitHub Pages stops at 1 GB.
-- [ ] winget (`fhir-rust.fhir`): the release workflow builds the Windows zips, and
-  `fhir-cli-winget.yml`, run by dispatch, installs from the manifests of
-  `scripts/release-winget.py` on x64 and Arm64. To do for each release: a pull request with
-  them to `microsoft/winget-pkgs`. The first,
-  0.2.1, is submitted: microsoft/winget-pkgs#515450. After it is accepted, remove the
+- [ ] For each CLI release, generate the `fhir-rust.fhir` manifests with
+  `scripts/release-winget.py`, run `fhir-cli-winget.yml` on x64 and Arm64,
+  and submit them to `microsoft/winget-pkgs`.
+  [PR #515450](https://github.com/microsoft/winget-pkgs/pull/515450)
+  now submits 0.3.0. After Microsoft accepts it, verify the public catalog
+  with `winget install --id fhir-rust.fhir --exact` and remove the
   "once winget lists it" notes (`INSTALL.md`, the READMEs, `llms.*`).
-- [ ] With the next `fhir` version: `fhir/llms.json` names the winget package
-  `FhirRust.Fhir`; it is `fhir-rust.fhir`. The file is in the published 5.1.0, so
-  it cannot change before (`O10.11`).
+- [x] Verified that `fhir/llms.json` in `fhir` 5.2.0 names the WinGet
+  package `fhir-rust.fhir` (`6f7ec03e`). Update its availability note
+  with the next model release after catalog acceptance (`O10.11`).
 - [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
   --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.
 - [ ] **Owner:** decide whether to yank `fhir-random` 0.1.0 and `fhir-cli`
