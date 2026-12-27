@@ -37,10 +37,12 @@ documents both directions of the search defect.
       `export_while_busy`, coordinate deletion after listing and before
       reading the affected IDs. Verify the exact remaining IDs under
       different worker schedules without relying on sleeps.
-- [ ] **P2 — Check coverage comparability** (`F-212`, `d97021fd`). Keep
+- [x] **P2 — Check coverage comparability** (`F-212`, `d97021fd`). Keep
       both figures in `BENCHMARKS.md`. Test the coverage gate with lines
       executed in just one build and document how to compare runs across
       the December 25 change without attributing a metric change to new tests.
+      `scripts/test-coverage-gate.sh` verified the two independent thresholds,
+      overlapping builds, distinct filenames and an empty report.
 
 ## Containerization with Podman and fhir-axum 0.6.3 — 2026-12-26
 

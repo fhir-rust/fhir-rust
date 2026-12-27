@@ -95,7 +95,14 @@ The target and the floors use "Lines any test runs", since 2026-12-25. "Lines" i
 summary figure of the tool. A crate is built twice,
 with and without its unit tests, and the summary misses a line that only one of the two
 builds runs. The next column counts a line once any test has run it, from the same run's
-`cobertura.xml`.
+`cobertura.xml`. For comparisons across December 25, use the **Lines** column
+on both dates. To compare the second column, regenerate both reports with
+the same counting rule. A difference between columns within a row measures
+the effect of counting each source line once.
+
+Since December 27, `bin/test-coverage` also enforces the earlier LLVM summary
+floors independently (99 % for `fhir` and `fhir-store`, 97 % for `fhir-axum`
+and `fhir-mssql`, 98 % for the remaining ports).
 
 What is not covered is described under
 [F-212](spec/databases/audit.md#f-212).

@@ -28,6 +28,16 @@ floor() {
   esac
 }
 
+# Preserve the independent LLVM summary thresholds from before 2026-12-25.
+# Running a line in one build can mask a regression in another (F-212).
+llvm_floor() {
+  case "$1" in
+    fhir | fhir-store) echo 99 ;;
+    fhir-mssql | fhir-axum) echo 97 ;;
+    *) echo 98 ;;
+  esac
+}
+
 # hold <floor> <cobertura.xml>: fails under the floor, and on an empty report.
 hold() {
   python3 -I - "$1" "$2" <<'PY'
@@ -38,7 +48,7 @@ floor, report = int(sys.argv[1]), sys.argv[2]
 ran = collections.defaultdict(bool)
 for cls in ET.parse(report).iter("class"):
     for line in cls.iter("line"):
-        ran[cls.get("filename"), line.get("number")] |= int(line.get("hits")) > 0
+        ran[cls.attrib["filename"], int(line.attrib["number"])] |= int(line.attrib["hits"]) > 0
 total, hit = len(ran), sum(ran.values())
 if not total:
     sys.exit(f"error: {report} has no lines")
@@ -85,7 +95,7 @@ for ws in "$@"; do
     fi
     cargo llvm-cov report "${ex[@]}" --html --output-dir "$out"
     cargo llvm-cov report "${ex[@]}" --cobertura --output-path "$out/cobertura.xml"
-    cargo llvm-cov report "${ex[@]}"
+    cargo llvm-cov report "${ex[@]}" --fail-under-lines "$(llvm_floor "$ws")"
     hold "$(floor "$ws")" "$out/cobertura.xml"
   )
 done
