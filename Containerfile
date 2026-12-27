@@ -155,6 +155,7 @@ RUN set -eu; \
       cp "/src/fhir-${engine}/crates/fhir-${engine}-map/assets/"*.json.gz /rootfs/usr/share/fhir-axum/assets/; \
     done; \
     chmod 0444 /rootfs/usr/share/fhir-axum/assets/*.json.gz; \
+    install -D -m 0444 /src/fhir-axum/Cargo.lock /rootfs/usr/share/doc/fhir-axum/Cargo.lock; \
     cp /src/LICENSE.md /rootfs/LICENSE.md; \
     cp -a /src/LICENSES/. /rootfs/LICENSES/; \
     chmod 0444 /rootfs/LICENSE.md /rootfs/LICENSES/*; \

@@ -23,6 +23,11 @@ onward; everything before that date is unsigned and stays that way
 History before 2026-08-01 belongs to the separate projects this monorepo was
 assembled from, and lives in the per-family changelogs above.
 
+## 2026-12-27 — The container image lists its crates
+
+- The `fhir-axum` image includes `Cargo.lock`, so that a vulnerability scanner
+  sees its crates.
+
 ## 2026-12-27 — Search completeness, startup and history
 
 - `fhir-axum` 0.7.1 counts resolved includes across both directions, rejects
