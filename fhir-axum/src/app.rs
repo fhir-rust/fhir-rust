@@ -342,7 +342,7 @@ pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Resu
             if crate::config::env_flag("FHIR_AXUM_TLS_TERMINATED_UPSTREAM")
                 .map_err(Error::Message)?
             {
-                tracing::warn!(%base, "FHIR_AXUM_BASE_URL is unset, so Location and fullUrl name the listener behind the proxy");
+                tracing::warn!(%base, "FHIR_AXUM_BASE_URL is not set, so Location and fullUrl name the listener behind the proxy");
             }
             base
         }
