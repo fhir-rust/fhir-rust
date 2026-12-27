@@ -89,23 +89,24 @@ pub(crate) fn fhir_json(
 
 static BASE_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Set the service base, without a trailing slash, once at boot.
+/// Set the default base for standalone [`routes`] before building them.
+/// The application router uses its own listener or configured public URL.
 pub fn set_base_url(base: String) {
     let _ = BASE_URL.set(base);
 }
 
-/// The absolute URL of a path below the service base. `Bundle.entry.fullUrl`
-/// must be absolute, so a path alone will not do (SV2.21a).
-fn absolute(path: &str) -> String {
-    let base = BASE_URL
-        .get()
-        .map_or("http://127.0.0.1:5150", String::as_str);
-    format!("{base}/{path}")
-}
+#[derive(Clone)]
+struct ServiceBase(std::sync::Arc<str>);
 
 /// The `Location` of the version a write created (SV2.21a).
-fn insert_location(res: &mut AxumResponse, version: &str, rtype: &str, id: &str, version_id: i64) {
-    match absolute(&format!("{version}/{rtype}/{id}/_history/{version_id}")).parse() {
+fn insert_location(
+    res: &mut AxumResponse,
+    release_url: &str,
+    rtype: &str,
+    id: &str,
+    version_id: i64,
+) {
+    match format!("{release_url}/{rtype}/{id}/_history/{version_id}").parse() {
         Ok(location) => {
             res.headers_mut().insert(header::LOCATION, location);
         }
@@ -854,6 +855,7 @@ fn disclosure_fails_open() -> bool {
 #[debug_handler]
 async fn create(
     Path((version, rtype)): Path<(String, String)>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
     headers: HeaderMap,
     body: Bytes,
@@ -878,6 +880,7 @@ async fn create(
     // `conditional_create_audited` holds its write gate across the
     // search-then-create, so the sequence is indivisible with respect to
     // other writers.
+    let release_url = format!("{base}/{version}");
     let mut conditions = headers.get_all("if-none-exist").iter();
     if let Some(raw) = conditions.next() {
         // Checking one of two and ignoring the other could create a duplicate
@@ -890,18 +893,18 @@ async fn create(
                 "If-None-Exist must not appear more than once",
             );
         }
-        return conditional_create(store, &version, &rtype, raw, &resource, &audit).await;
+        return conditional_create(store, &release_url, &rtype, raw, &resource, &audit).await;
     }
 
     match store.put_audited(&resource, None, &audit).await {
-        Ok(out) => created_response(&version, &rtype, &out, &resource),
+        Ok(out) => created_response(&release_url, &rtype, &out, &resource),
         Err(e) => store_error_for(Some(&rtype), e),
     }
 }
 
 async fn conditional_create(
     store: &store::AnyStore,
-    version: &str,
+    release_url: &str,
     rtype: &str,
     raw: &HeaderValue,
     resource: &serde_json::Value,
@@ -929,7 +932,7 @@ async fn conditional_create(
         .await
     {
         Ok(fhir_sqlite_store::CondCreate::Created(out)) => {
-            created_response(version, rtype, &out, resource)
+            created_response(release_url, rtype, &out, resource)
         }
         // Exactly one match: FHIR says return it unchanged. The read goes
         // through the same disclosure logging as `GET` — a returned resource
@@ -977,7 +980,7 @@ async fn conditional_create(
 
 /// The `201 Created` response both the plain and conditional create share.
 fn created_response(
-    version: &str,
+    release_url: &str,
     rtype: &str,
     out: &fhir_sqlite_store::PutOutcome,
     resource: &serde_json::Value,
@@ -985,7 +988,7 @@ fn created_response(
     let mut stamped = resource.clone();
     stamp_version(&mut stamped, out.version_id, &out.last_updated);
     let mut res = fhir_json(StatusCode::CREATED, &stamped, Some(out.version_id));
-    insert_location(&mut res, version, rtype, &out.id, out.version_id);
+    insert_location(&mut res, release_url, rtype, &out.id, out.version_id);
     res
 }
 
@@ -993,6 +996,7 @@ fn created_response(
 #[debug_handler]
 async fn update(
     Path((version, rtype, id)): Path<(String, String, String)>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
     headers: HeaderMap,
     body: Bytes,
@@ -1051,7 +1055,13 @@ async fn update(
             };
             let mut res = fhir_json(status, &resource, Some(out.version_id));
             if out.created {
-                insert_location(&mut res, &version, &rtype, &out.id, out.version_id);
+                insert_location(
+                    &mut res,
+                    &format!("{base}/{version}"),
+                    &rtype,
+                    &out.id,
+                    out.version_id,
+                );
             }
             res
         }
@@ -1821,11 +1831,11 @@ async fn resolve_includes(
     Ok(included)
 }
 
-fn search_entry(version: &str, t: &str, id: &str, mode: &str, got: Got) -> serde_json::Value {
+fn search_entry(release_url: &str, t: &str, id: &str, mode: &str, got: Got) -> serde_json::Value {
     let mut resource = got.resource;
     stamp_version(&mut resource, got.version_id, &got.last_updated);
     serde_json::json!({
-        "fullUrl": absolute(&format!("{version}/{t}/{id}")),
+        "fullUrl": format!("{release_url}/{t}/{id}"),
         "resource": resource,
         "search": { "mode": mode },
     })
@@ -1846,7 +1856,7 @@ fn instant(stored: &str) -> Option<String> {
 
 /// Format one history row as a FHIR history Bundle entry, moving
 /// `entry.resource` without cloning.
-fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_json::Value {
+fn history_entry(release_url: &str, rtype: &str, id: &str, e: HistEntry) -> serde_json::Value {
     // A stamp that cannot be read is passed on as stored, and reported, rather
     // than dropped from an audit trail or replaced.
     let last_modified = instant(&e.last_updated).unwrap_or_else(|| {
@@ -1865,7 +1875,7 @@ fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_js
         _ => "PUT",
     };
     let mut entry = serde_json::json!({
-        "fullUrl": absolute(&format!("{version}/{rtype}/{id}")),
+        "fullUrl": format!("{release_url}/{rtype}/{id}"),
         "request": { "method": method, "url": format!("{rtype}/{id}") },
         "response": {
             "status": if e.resource.is_some() { "200" } else { "204" },
@@ -1885,6 +1895,7 @@ fn history_entry(version: &str, rtype: &str, id: &str, e: HistEntry) -> serde_js
 async fn search(
     Path((version, rtype)): Path<(String, String)>,
     Query(params): Query<Vec<(String, String)>>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
 ) -> AxumResponse {
     let store = match version_of(&version) {
@@ -1944,15 +1955,16 @@ async fn search(
         Ok(found) => found,
         Err(e) => return store_error(e),
     };
+    let release_url = format!("{base}/{version}");
     let mut entries = Vec::with_capacity(wanted.len() + included.len());
     for ((t, id), got) in wanted.into_iter().zip(found) {
         // A match can disappear between the search and this read.
         if let Some(got) = got {
-            entries.push(search_entry(&version, &t, &id, "match", got));
+            entries.push(search_entry(&release_url, &t, &id, "match", got));
         }
     }
     for ((t, id), got) in included {
-        entries.push(search_entry(&version, &t, &id, "include", got));
+        entries.push(search_entry(&release_url, &t, &id, "include", got));
     }
     if let Err(r) = disclose(
         store,
@@ -2054,12 +2066,14 @@ fn written_since(e: &HistEntry, since: jiff::Timestamp) -> bool {
 async fn history(
     Path((version, rtype, id)): Path<(String, String, String)>,
     Query(params): Query<Vec<(String, String)>>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
 ) -> AxumResponse {
     let store = match version_of(&version) {
         Ok(s) => s,
         Err(r) => return r,
     };
+    let release_url = format!("{base}/{version}");
     let (count, since) = match history_params(params) {
         Ok(p) => p,
         Err(r) => return r,
@@ -2097,7 +2111,7 @@ async fn history(
             let out: Vec<serde_json::Value> = entries
                 .into_iter()
                 .take(count.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX)))
-                .map(|e| history_entry(&version, &rtype, &id, e))
+                .map(|e| history_entry(&release_url, &rtype, &id, e))
                 .collect();
             if let Err(r) = disclose(
                 store,
@@ -2125,9 +2139,10 @@ async fn history(
 async fn type_history(
     Path((version, rtype)): Path<(String, String)>,
     Query(params): Query<Vec<(String, String)>>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
 ) -> AxumResponse {
-    scoped_history(version, Some(rtype), params, audit).await
+    scoped_history(base, version, Some(rtype), params, audit).await
 }
 
 /// `GET /{version}/_history` (`SV2.17`).
@@ -2135,12 +2150,14 @@ async fn type_history(
 async fn system_history(
     Path(version): Path<String>,
     Query(params): Query<Vec<(String, String)>>,
+    Extension(ServiceBase(base)): Extension<ServiceBase>,
     Extension(audit): Extension<Audit>,
 ) -> AxumResponse {
-    scoped_history(version, None, params, audit).await
+    scoped_history(base, version, None, params, audit).await
 }
 
 async fn scoped_history(
+    base: std::sync::Arc<str>,
     version: String,
     rtype: Option<String>,
     params: Vec<(String, String)>,
@@ -2150,6 +2167,7 @@ async fn scoped_history(
         Ok(s) => s,
         Err(r) => return r,
     };
+    let release_url = format!("{base}/{version}");
     let (count, since) = match history_params(params) {
         // RCA-IN-3: the default applies to an absent `_count` only (P6.3).
         Ok((count, since)) => (count.unwrap_or(DEFAULT_COUNT), since),
@@ -2164,7 +2182,7 @@ async fn scoped_history(
     };
     let out: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|(t, id, e)| history_entry(&version, &t, &id, e))
+        .map(|(t, id, e)| history_entry(&release_url, &t, &id, e))
         .collect();
     let total = i64::try_from(out.len()).ok();
     if let Err(r) = disclose(
@@ -2578,7 +2596,16 @@ pub(crate) fn guarded(mut routes: Routes) -> Routes {
 }
 
 pub fn routes() -> Routes {
-    guarded(
+    routes_with_base(
+        BASE_URL
+            .get()
+            .cloned()
+            .unwrap_or_else(|| "http://127.0.0.1:5150".into()),
+    )
+}
+
+pub(crate) fn routes_with_base(base: String) -> Routes {
+    let mut routes = guarded(
         Routes::new()
             .add("/{version}/metadata", get(metadata))
             .add("/{version}", post(system_post))
@@ -2594,7 +2621,12 @@ pub fn routes() -> Routes {
             )
             .add("/{version}/{rtype}/{id}/_history", get(history))
             .add("/{version}/{rtype}/{id}/_history/{vid}", get(vread)),
-    )
+    );
+    let base = Extension(ServiceBase(base.into()));
+    for handler in &mut routes.handlers {
+        handler.method = std::mem::take(&mut handler.method).layer(base.clone());
+    }
+    routes
 }
 
 #[cfg(test)]

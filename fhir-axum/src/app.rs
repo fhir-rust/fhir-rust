@@ -103,22 +103,7 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
         );
     }
     crate::controllers::fhir::set_disclosure_fail_open(fail_open);
-    let server = &ctx.config.server;
-    let base = match crate::config::base_url().map_err(Error::Message)? {
-        Some(base) => base,
-        None => {
-            let base = format!("http://{}:{}", server.binding, server.port);
-            if acknowledged {
-                tracing::warn!(
-                    %base,
-                    "FHIR_AXUM_BASE_URL is not set, so Location and fullUrl name this listener \
-                     and not the proxy in front of it"
-                );
-            }
-            base
-        }
-    };
-    crate::controllers::fhir::set_base_url(base);
+    crate::config::base_url().map_err(Error::Message)?;
 
     // Establish how principals are proven, before anything can be written.
     //
@@ -326,6 +311,19 @@ pub fn router(ctx: &AppContext) -> Result<Router> {
     router_with_max_in_flight(ctx, limit)
 }
 
+fn listener_url(binding: &str, port: u16) -> String {
+    match binding.parse::<std::net::Ipv6Addr>() {
+        Ok(addr) => format!("http://[{addr}]:{port}"),
+        Err(_) => format!("http://{binding}:{port}"),
+    }
+}
+
+#[test]
+fn ipv6_listener_has_a_bracketed_authority() {
+    assert_eq!(listener_url("::1", 5150), "http://[::1]:5150");
+    assert_eq!(listener_url("[::1]", 5150), "http://[::1]:5150");
+}
+
 /// Build [`router`] with an explicit in-flight concurrency limit (`SV4.2`).
 ///
 /// # Errors
@@ -336,9 +334,22 @@ pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Resu
         return Err(Error::string("FHIR_AXUM_MAX_IN_FLIGHT must be >= 1"));
     }
     let gate = InFlightGate::new(max_in_flight);
+    let server = &ctx.config.server;
+    let base = match crate::config::base_url().map_err(Error::Message)? {
+        Some(base) => base,
+        None => {
+            let base = listener_url(&server.binding, server.port);
+            if crate::config::env_flag("FHIR_AXUM_TLS_TERMINATED_UPSTREAM")
+                .map_err(Error::Message)?
+            {
+                tracing::warn!(%base, "FHIR_AXUM_BASE_URL is unset, so Location and fullUrl name the listener behind the proxy");
+            }
+            base
+        }
+    };
     AppRoutes::empty()
         .add_route(controllers::home::routes())
-        .add_route(controllers::fhir::routes())
+        .add_route(controllers::fhir::routes_with_base(base))
         .add_route(controllers::export::routes())
         .add_route(controllers::terminology::routes())
         .into_app_with(ctx.clone(), |router| {

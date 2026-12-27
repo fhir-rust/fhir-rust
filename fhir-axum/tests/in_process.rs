@@ -179,6 +179,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     drop(s);
 
     // Exercise `app::boot` -> `app::prepare` failure paths (missing key, bogus backend, PG without DSN, bad PG DSN).
+    std::env::set_var("FHIR_AXUM_BASE_URL", "https://failed.example");
     std::env::remove_var(fhir_axum::auth::ENV_PUBLIC_KEY);
     std::env::remove_var("FHIR_AXUM_ADMIN_BIND");
     assert!(boot(Environment::Test).await.is_err());
@@ -228,6 +229,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     let orphan_id = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir_all(export_dir.join(&orphan_id)).unwrap();
 
+    std::env::set_var("FHIR_AXUM_BASE_URL", "https://ready.example");
     let (ctx, app) = boot(Environment::Test).await.expect("boot");
     assert!(!export_dir.join(&orphan_id).exists());
 
@@ -459,7 +461,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     assert_eq!(st, StatusCode::CREATED);
     assert_eq!(
         hdrs.get(header::LOCATION).unwrap(),
-        "http://127.0.0.1:5150/r5/Patient/p-upsert/_history/1"
+        "https://ready.example/r5/Patient/p-upsert/_history/1"
     );
 
     // Stale If-Match -> 412 Conflict.
@@ -684,6 +686,7 @@ async fn full_in_process_server_lifecycle_and_http_surface() {
     assert!(b["total"].as_i64().unwrap() >= 2);
     for entry in b["entry"].as_array().unwrap() {
         let url = entry["fullUrl"].as_str().unwrap();
+        assert!(url.starts_with("https://ready.example/r5/"), "{url}");
         let (_, hdrs, _) = call(&app, Method::GET, url, &auth, None).await;
         let version = entry["resource"]["meta"]["versionId"].as_str();
         assert_eq!(
