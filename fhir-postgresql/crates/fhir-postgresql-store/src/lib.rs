@@ -702,17 +702,7 @@ fn since_cutoff(v: &str) -> (String, bool) {
     (format!("{whole}.{kept}{zone}"), finer)
 }
 
-/// How many of the newest `count` versions each table holds, given the time and
-/// version of the newest in each (`(last_updated, version_id, table)`).
-fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
-    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
-    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
-    let mut shares = vec![0; tables];
-    for (_, _, table) in newest {
-        shares[table] += 1;
-    }
-    shares
-}
+use fhir_store::search::history_shares as shares;
 
 /// H5.4d: a conditional operation acts on "the one resource that matches", so
 /// criteria that narrow nothing would pick whatever resource happens to be

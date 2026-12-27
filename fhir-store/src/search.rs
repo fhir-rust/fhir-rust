@@ -7,6 +7,42 @@
 //! is pure Rust with no SQL dialect assumptions; each port wraps the results in
 //! its own placeholder syntax and `StoreError`.
 
+/// Resolve a history `_since` with an explicit offset to the first stored
+/// microsecond at or after the instant (P6.2h). Invalid instants return `None`.
+#[must_use]
+pub fn history_since(v: &str, format: UtcFormat) -> Option<String> {
+    let b = v.as_bytes();
+    let whole = b.len() >= 20 && matches!(b[10], b'T' | b't') && b[16] == b':';
+    let time = v.get(19..).unwrap_or_default();
+    let fraction = time.strip_prefix('.').unwrap_or_default();
+    let finer = fraction.bytes().take_while(u8::is_ascii_digit).skip(6);
+    let finer = finer.into_iter().any(|d| d != b'0');
+    (whole && time.contains(['Z', 'z', '+', '-']))
+        .then(|| date_range_utc(&v.to_ascii_uppercase(), format))
+        .flatten()
+        .and_then(|(from, next)| if finer { next } else { Some(from) })
+}
+
+/// How many of the newest `count` versions each table holds, given the time and
+/// version of the newest in each (`(last_updated, version_id, table)`).
+///
+/// # Panics
+/// Panics if a selected row names a table outside `0..tables`.
+#[must_use]
+pub fn history_shares(
+    mut newest: Vec<(String, i64, usize)>,
+    tables: usize,
+    count: i64,
+) -> Vec<i64> {
+    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
+    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut shares = vec![0; tables];
+    for (_, _, table) in newest {
+        shares[table] += 1;
+    }
+    shares
+}
+
 /// One `_sort` key: parameter code (or `_id`/`_lastUpdated`) and direction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SortKey {
@@ -892,6 +928,26 @@ pub fn classify_reference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_cutoff_rounds_only_a_nonzero_remainder() {
+        assert_eq!(
+            history_since("2026-12-31T23:59:59.9999991Z", UtcFormat::Space).as_deref(),
+            Some("2027-01-01 00:00:00.000000")
+        );
+        assert_eq!(
+            history_since("2026-12-31T23:59:59.1234560+01:00", UtcFormat::IsoNoZ).as_deref(),
+            Some("2026-12-31T22:59:59.123456")
+        );
+        assert_eq!(history_since("2026-12-31T23:59:59", UtcFormat::Space), None);
+    }
+
+    #[test]
+    fn history_page_orders_by_time_then_version_across_tables() {
+        let rows = vec![("b".into(), 1, 0), ("a".into(), 7, 1), ("b".into(), 2, 2)];
+        assert_eq!(history_shares(rows.clone(), 3, 1), [0, 0, 1]);
+        assert_eq!(history_shares(rows, 3, 2), [1, 0, 1]);
+    }
 
     #[test]
     fn split_or_honours_escaped_commas_and_keeps_other_escapes() {

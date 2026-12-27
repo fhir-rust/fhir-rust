@@ -4431,35 +4431,14 @@ const MAX_HISTORY_PAGE: i64 = 1000;
 /// An instant without an offset is refused: whose noon it means is a guess
 /// (`P6.2h`).
 fn since_cutoff(v: &str) -> Result<String, StoreError> {
-    use fhir_store::search::{UtcFormat, date_range_utc};
-    let b = v.as_bytes();
-    let whole = b.len() >= 20 && matches!(b[10], b'T' | b't') && b[16] == b':';
-    let time = v.get(19..).unwrap_or_default();
-    let fraction = time.strip_prefix('.').unwrap_or_default();
-    let finer = fraction.bytes().take_while(u8::is_ascii_digit).skip(6);
-    let finer = finer.into_iter().any(|d| d != b'0');
-    (whole && time.contains(['Z', 'z', '+', '-']))
-        .then(|| date_range_utc(&v.to_ascii_uppercase(), UtcFormat::IsoNoZ))
-        .flatten()
-        .and_then(|(from, next)| if finer { next } else { Some(from) })
-        .ok_or_else(|| {
-            StoreError::Unsupported(
-                "history since must be an RFC 3339 instant with an offset".to_string(),
-            )
-        })
+    fhir_store::search::history_since(v, fhir_store::search::UtcFormat::IsoNoZ).ok_or_else(|| {
+        StoreError::Unsupported(
+            "history since must be an RFC 3339 instant with an offset".to_string(),
+        )
+    })
 }
 
-/// How many of the newest `count` versions each table holds, given the time and
-/// version of the newest in each (`(last_updated, version_id, table)`).
-fn shares(mut newest: Vec<(String, i64, usize)>, tables: usize, count: i64) -> Vec<i64> {
-    newest.sort_by(|a, b| (&b.0, b.1).cmp(&(&a.0, a.1)));
-    newest.truncate(usize::try_from(count).unwrap_or(usize::MAX));
-    let mut shares = vec![0; tables];
-    for (_, _, table) in newest {
-        shares[table] += 1;
-    }
-    shares
-}
+use fhir_store::search::history_shares as shares;
 
 impl MsSqlStore {
     /// Run several writes as one transaction, without saying who is responsible.
