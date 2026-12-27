@@ -13,7 +13,7 @@ use axum::extract::{Path, Query};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response as AxumResponse};
 use axum::Extension;
-use fhir_sqlite_store::{Audit, HistEntry};
+use fhir_sqlite_store::{Audit, Got, HistEntry};
 
 use crate::store;
 
@@ -1164,7 +1164,9 @@ async fn conditional_delete(
 }
 
 /// `SV2.16`: more included resources than this refuses the request.
-const INCLUDE_CAP: i64 = 1000;
+const INCLUDE_CAP: u16 = 1000;
+/// One extra result lets a single read detect the usual overflow.
+const INCLUDE_PAGE: u16 = INCLUDE_CAP + 1;
 
 /// Spec P6.3: `_count` defaults to 50 (when absent) and is at most 1000.
 // RCA-IN-3: absent only (P6.3: the default page size)
@@ -1723,17 +1725,55 @@ fn parse_search_params(params: Vec<(String, String)>) -> Result<SearchParams, Ax
     Ok(parsed)
 }
 
-#[allow(clippy::result_large_err)]
+type Included = std::collections::BTreeMap<(String, String), Got>;
+
+/// Only resolved resources count towards SV2.16. Keep the same versions for
+/// the bundle so a second read cannot change which targets counted.
+async fn add_includes(
+    store: &store::AnyStore,
+    included: &mut Included,
+    mut candidates: impl Iterator<Item = (String, String)>,
+) -> Result<(), AxumResponse> {
+    loop {
+        // A single match may have more than a page of dangling references.
+        let wanted: Vec<_> = candidates
+            .by_ref()
+            .filter(|key| !included.contains_key(key) && store.map().resources.contains_key(&key.0))
+            .take(usize::from(INCLUDE_PAGE))
+            .collect();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let found = store.get_all(&wanted).await.map_err(store_error)?;
+        for (key, got) in wanted.into_iter().zip(found) {
+            if let Some(got) = got {
+                included.insert(key, got);
+                if included.len() > usize::from(INCLUDE_CAP) {
+                    return Err(outcome(
+                        StatusCode::BAD_REQUEST,
+                        "error",
+                        "too-costly",
+                        &format!(
+                            "this search would include more than {INCLUDE_CAP} resources; \
+                             narrow it (SV2.16)"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+}
+
 async fn resolve_includes(
     store: &store::AnyStore,
     rtype: &str,
     match_ids: &[String],
     includes: &[String],
     revincludes: &[String],
-) -> Result<std::collections::BTreeSet<(String, String)>, AxumResponse> {
-    let mut included = std::collections::BTreeSet::new();
-    let cap = usize::try_from(INCLUDE_CAP).unwrap_or(usize::MAX);
+) -> Result<Included, AxumResponse> {
+    let mut included = Included::new();
     let match_set: std::collections::HashSet<&str> = match_ids.iter().map(String::as_str).collect();
+    let is_match = |t: &str, id: &str| t == rtype && match_set.contains(id);
     // Validate specs even when `match_ids` is empty so malformed include
     // parameters are always refused by name (SV2.16).
     for spec in includes {
@@ -1745,106 +1785,50 @@ async fn resolve_includes(
             .refs_of(rtype, match_ids, &param)
             .await
             .map_err(store_error)?;
-        for (t, id) in pairs {
-            if t == rtype && match_set.contains(id.as_str()) {
-                continue;
-            }
-            if target.as_deref().is_none_or(|f| f == t) {
-                included.insert((t, id));
-                if included.len() > cap {
-                    break;
-                }
-            }
-        }
-        if included.len() > cap {
-            break;
-        }
+        let candidates = pairs
+            .into_iter()
+            .filter(|(t, id)| !is_match(t, id) && target.as_deref().is_none_or(|f| f == t));
+        add_includes(store, &mut included, candidates).await?;
     }
     for spec in revincludes {
         let (src, param, _) = include_spec(store, spec, true, rtype).map_err(|r| *r)?;
-        if match_ids.is_empty() || included.len() > cap {
-            continue;
-        }
-        // One search per hundred matches, not one per match (P6.7).
         for ids in match_ids.chunks(REVINCLUDE_BATCH) {
             let any_of: Vec<String> = ids.iter().map(|id| format!("{rtype}/{id}")).collect();
-            let hits = store
-                .search(
-                    &src,
-                    &[(param.clone(), any_of.join(","))],
-                    INCLUDE_CAP + 1,
-                    0,
-                )
-                .await
-                .map_err(store_error)?;
-            for hid in hits {
-                if src == rtype && match_set.contains(hid.as_str()) {
-                    continue;
-                }
-                included.insert((src.clone(), hid));
-                if included.len() > cap {
+            let criteria = [(param.clone(), any_of.join(","))];
+            let mut offset = 0;
+            loop {
+                // Matches themselves can occupy slots in a full page. Advance
+                // by raw hits even if none of them added a new include.
+                let hits = store
+                    .search(&src, &criteria, i64::from(INCLUDE_PAGE), offset)
+                    .await
+                    .map_err(store_error)?;
+                let full = hits.len() == usize::from(INCLUDE_PAGE);
+                let candidates = hits
+                    .into_iter()
+                    .filter(|id| !is_match(&src, id))
+                    .map(|id| (src.clone(), id));
+                add_includes(store, &mut included, candidates).await?;
+                if !full {
                     break;
                 }
-            }
-            if included.len() > cap {
-                break;
+                offset = offset
+                    .checked_add(i64::from(INCLUDE_PAGE))
+                    .ok_or_else(|| server_error("fatal", "reverse include offset out of range"))?;
             }
         }
-    }
-    included.retain(|(t, id)| !(t == rtype && match_set.contains(id.as_str())));
-    if included.len() > cap {
-        // A truncated include silently returns less than it claims; refusing
-        // names the cap instead (SV2.16, C0.11's shape).
-        return Err(outcome(
-            StatusCode::BAD_REQUEST,
-            "error",
-            "too-costly",
-            &format!(
-                "this search would include more than {INCLUDE_CAP} resources; \
-                 narrow it (SV2.16)"
-            ),
-        ));
     }
     Ok(included)
 }
 
-#[allow(clippy::result_large_err)]
-async fn fetch_bundle_entries<'a>(
-    store: &store::AnyStore,
-    version: &str,
-    items: impl Iterator<Item = (&'a str, &'a str)>,
-    mode: &str,
-    entries: &mut Vec<serde_json::Value>,
-) -> Result<(), AxumResponse> {
-    // An include can name a type this release does not map: that is data, not a
-    // request error (SV2.16, SV2.7).
-    let wanted: Vec<(String, String)> = items
-        .filter(|(t, id)| {
-            let mapped = mode != "include" || store.map().resources.contains_key(*t);
-            if !mapped {
-                tracing::debug!(rtype = %t, %id, mode, "include target type is not mapped");
-            }
-            mapped
-        })
-        .map(|(t, id)| (t.to_string(), id.to_string()))
-        .collect();
-    let found = store.get_all(&wanted).await.map_err(store_error)?;
-    for ((t, id), got) in wanted.iter().zip(found) {
-        let Some(got) = got else {
-            // A vanished match is a concurrent-delete race; a dangling include
-            // reference is data.
-            tracing::debug!(rtype = %t, %id, mode, "bundle target did not resolve");
-            continue;
-        };
-        let mut resource = got.resource;
-        stamp_version(&mut resource, got.version_id, &got.last_updated);
-        entries.push(serde_json::json!({
-            "fullUrl": absolute(&format!("{version}/{t}/{id}")),
-            "resource": resource,
-            "search": { "mode": mode },
-        }));
-    }
-    Ok(())
+fn search_entry(version: &str, t: &str, id: &str, mode: &str, got: Got) -> serde_json::Value {
+    let mut resource = got.resource;
+    stamp_version(&mut resource, got.version_id, &got.last_updated);
+    serde_json::json!({
+        "fullUrl": absolute(&format!("{version}/{t}/{id}")),
+        "resource": resource,
+        "search": { "mode": mode },
+    })
 }
 
 /// A stored timestamp as an RFC 3339 instant in UTC (SV2.17).
@@ -1955,28 +1939,20 @@ async fn search(
         Err(r) => return r,
     };
 
-    let mut entries = Vec::with_capacity(page.ids.len() + included.len());
-    if let Err(r) = fetch_bundle_entries(
-        store,
-        &version,
-        page.ids.iter().map(|id| (rtype.as_str(), id.as_str())),
-        "match",
-        &mut entries,
-    )
-    .await
-    {
-        return r;
+    let wanted: Vec<_> = page.ids.into_iter().map(|id| (rtype.clone(), id)).collect();
+    let found = match store.get_all(&wanted).await {
+        Ok(found) => found,
+        Err(e) => return store_error(e),
+    };
+    let mut entries = Vec::with_capacity(wanted.len() + included.len());
+    for ((t, id), got) in wanted.into_iter().zip(found) {
+        // A match can disappear between the search and this read.
+        if let Some(got) = got {
+            entries.push(search_entry(&version, &t, &id, "match", got));
+        }
     }
-    if let Err(r) = fetch_bundle_entries(
-        store,
-        &version,
-        included.iter().map(|(t, id)| (t.as_str(), id.as_str())),
-        "include",
-        &mut entries,
-    )
-    .await
-    {
-        return r;
+    for ((t, id), got) in included {
+        entries.push(search_entry(&version, &t, &id, "include", got));
     }
     if let Err(r) = disclose(
         store,

@@ -10,6 +10,38 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Code review of December 13–26 — 2026-12-27
+
+The commits below credit Claude as a co-author. Priorities reflect the
+observed impact. The [December 26 audit](docs/audits/2026-12-26.md#p0)
+documents both directions of the search defect.
+
+- [x] **P0 — Return complete reverse includes** (`SV2.16`, `1a24386d`).
+      Exclude all primary matches and deduplicate before enforcing the limit.
+      Test two linked matches that sort before the includes. Verify every
+      eligible ID at 1,000 and HTTP 400 with `too-costly` at 1,001.
+- [x] **P0 — Skip dangling forward references** (`SV2.16`). Verify that
+      1,001 missing targets yield HTTP 200 with no includes. Count resolved
+      resources once across both directions and reject a genuine overflow.
+      Both P0 cases failed before the fix in `fhir-axum/tests/edge.rs`
+      (`check_include_limits`). They now pass on SQLite, including the case
+      where only the union exceeds the cap.
+- [ ] **P1 — Use the successful startup's base URL** (`SV2.21a`, `1a24386d`).
+      Fail startup after configuring one URL, retry in the same process
+      with another, and verify that `fullUrl` and `Location` use the latter.
+- [ ] **P2 — Share history helpers** (`P6.2h`, `P6.3`, `51570a51`, `f1c86822`).
+      Move the five identical `shares` implementations and the common
+      `since_cutoff` logic from four ports into `fhir-store`. Verify page
+      ordering and sub-microsecond cutoffs for each affected dialect.
+- [ ] **P2 — Synchronize the export test** (`SV2.15`, `c9551665`). In
+      `export_while_busy`, coordinate deletion after listing and before
+      reading the affected IDs. Verify the exact remaining IDs under
+      different worker schedules without relying on sleeps.
+- [ ] **P2 — Check coverage comparability** (`F-212`, `d97021fd`). Keep
+      both figures in `BENCHMARKS.md`. Test the coverage gate with lines
+      executed in just one build and document how to compare runs across
+      the December 25 change without attributing a metric change to new tests.
+
 ## Containerization with Podman and fhir-axum 0.6.3 — 2026-12-26
 
 **Release decision, 2026-12-26** (`fhir-axum` 0.6.3, 1 crate, under the

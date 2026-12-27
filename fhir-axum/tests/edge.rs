@@ -244,20 +244,7 @@ async fn responses_carry_the_servers_facts_and_a_busy_store_says_so() {
         "{ids:?}"
     );
 
-    // SV2.16: one resource may point at more than a response may carry. That is
-    // refused, not cut short.
-    let members: Vec<Value> = (0..=1000)
-        .map(|n| json!({"reference": format!("Observation/member-{n}")}))
-        .collect();
-    let body = json!({"resourceType": "Observation", "id": "obs-panel", "status": "final",
-                      "code": {"text": "x"}, "hasMember": members});
-    let uri = "/r5/Observation/obs-panel";
-    let (st, _, text) = call(&app, Method::PUT, uri, &auth, Some(body.to_string())).await;
-    assert_eq!(st, StatusCode::CREATED, "{text}");
-    let uri = "/r5/Observation?_id=obs-panel&_include=Observation:has-member";
-    let (st, _, text) = call(&app, Method::GET, uri, &auth, None).await;
-    assert_eq!(st, StatusCode::BAD_REQUEST, "{text}");
-    assert!(text.contains("more than 1000 resources"), "{text}");
+    check_include_limits(&app, &auth).await;
 
     // Another process holds the write lock for longer than a request may take.
     let holder = rusqlite::Connection::open(root.join("fhir-r5.sqlite")).expect("open");
@@ -299,4 +286,61 @@ async fn responses_carry_the_servers_facts_and_a_busy_store_says_so() {
     let (st, _, text) = call(&app, Method::PUT, "/r5/Patient/p-2", &auth, Some(body)).await;
     assert!(st.is_success(), "{text}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SV2.16 counts distinct resources after removing matches and dangling links.
+async fn check_include_limits(app: &Router, auth: &[(&str, &str)]) {
+    let link =
+        |id: &str| json!({"other": {"reference": format!("Patient/{id}")}, "type": "seealso"});
+    let put = async |id: &str, links: Vec<Value>| {
+        let body = json!({"resourceType": "Patient", "id": id, "link": links});
+        let uri = format!("/r5/Patient/{id}");
+        let (st, _, text) = call(app, Method::PUT, &uri, auth, Some(body.to_string())).await;
+        assert_eq!(st, StatusCode::CREATED, "{text}");
+    };
+    let ids: Vec<String> = (0..=1000).map(|n| format!("target-{n:04}")).collect();
+    put("panel", ids.iter().map(|id| link(id)).collect()).await;
+    let forward = "/r5/Patient?_id=panel&_include=Patient:link";
+    let single = "/r5/Patient?_id=root-a&_revinclude=Patient:link";
+    let batched = "/r5/Patient?_id=root-a,root-b&_revinclude=Patient:link";
+    let combined =
+        "/r5/Patient?_id=panel,root-a,root-b&_include=Patient:link&_revinclude=Patient:link";
+
+    // Both matches sort before every target and consume raw reverse search slots.
+    put("root-a", vec![link("root-a")]).await;
+    put("root-b", vec![link("root-b"), link("panel")]).await;
+    let check = async |uri: &str, expected: &[String]| {
+        let (st, _, text) = call(app, Method::GET, uri, auth, None).await;
+        assert_eq!(st, StatusCode::OK, "{uri}");
+        let bundle: Value = serde_json::from_str(&text).expect("bundle");
+        let entries = bundle["entry"].as_array().expect("entries");
+        let mut actual: Vec<_> = entries
+            .iter()
+            .filter(|e| e["search"]["mode"] == "include")
+            .map(|e| e["resource"]["id"].as_str().expect("id"))
+            .collect();
+        actual.sort_unstable();
+        assert_eq!(actual.len(), expected.len(), "{uri}");
+        assert_eq!(actual, expected, "{uri}");
+    };
+    let too_costly = async |uri: &str| {
+        let (st, _, text) = call(app, Method::GET, uri, auth, None).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{uri}");
+        let error: Value = serde_json::from_str(&text).expect("outcome");
+        assert_eq!(error["issue"][0]["code"], "too-costly", "{uri}");
+        assert!(text.contains("more than 1000 resources"), "{uri}");
+    };
+    check(forward, &[]).await;
+    for id in &ids[..1000] {
+        put(id, vec![link("root-a"), link("root-b")]).await;
+    }
+    for uri in [batched, single, forward, combined] {
+        check(uri, &ids[..1000]).await;
+    }
+    // The forward link to the panel adds one distinct resource to 1,000 reverse hits.
+    too_costly(&format!("{batched}&_include=Patient:link")).await;
+    put(&ids[1000], vec![link("root-a"), link("root-b")]).await;
+    for uri in [batched, single, forward, combined] {
+        too_costly(uri).await;
+    }
 }
