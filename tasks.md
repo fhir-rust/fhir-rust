@@ -69,10 +69,63 @@ documents both directions of the search defect.
       The [WinGet manifest tests](https://github.com/fhir-rust/fhir-rust/actions/runs/52032332871)
       passed on Windows x64 and Arm64. Public catalog verification awaits
       [Microsoft review](https://github.com/microsoft/winget-pkgs/pull/515450).
+- [ ] Once [microsoft/winget-pkgs#515450](https://github.com/microsoft/winget-pkgs/pull/515450)
+      (`fhir-rust.fhir` 0.3.0) merges, verify `winget install fhir` and remove
+      the pending-review note from `INSTALL.md`, `llms.txt`, `llms.json`, and
+      (at the next `fhir`/`fhir-cli` release per `O10.11`) `fhir/README.md`,
+      `fhir/fhir-cli/README.md`, and `fhir/llms.json`.
 - [ ] Address findings 2–11 in the [wider December 26 audit](docs/audits/2026-12-26.md#p1).
       Start with PostgreSQL TLS store coverage and the six ports' corpus
       and property checks. A green workflow alone cannot prove those tests
       exercised the intended inputs.
+
+## Rust 1.101.0 / MSRV 1.99, Dependency Refresh, and Workspace-Wide Minor Release — 2026-12-26
+
+Released from [`6f7ec03e`](https://github.com/fhir-rust/fhir-rust/commit/6f7ec03e948b07f0084ce22b135ef9ff8e165948):
+
+- [x] Toolchain moved to Rust `1.101.0` and MSRV raised to `1.99` (`RV1.1`,
+      `RV1.6`). Verified locally on `1.99` and `1.100`
+      (`make ci-minimum-supported-rust-version`) and across all 13 green hosted
+      CI workflows (`repository gates`
+      [52005852807](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852807),
+      `fhir Security Audit`
+      [52005852842](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852842),
+      `fhir-store CI`
+      [52005852882](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852882),
+      `fhir-mariadb CI`
+      [52005852711](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852711),
+      `fhir-mssql CI`
+      [52005852750](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852750),
+      `fhir-oracle CI`
+      [52005852754](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852754),
+      `fhir-sqlite CI`
+      [52005852771](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852771),
+      `fhir-postgresql CI`
+      [52005852789](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852789),
+      `fhir-mysql CI`
+      [52005852808](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852808),
+      `fhir-axum CI`
+      [52005852729](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852729),
+      `containers CI`
+      [52005852703](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852703),
+      `fhir companion features CI`
+      [52005852707](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852707),
+      and `fhir CI`
+      [52005852666](https://github.com/fhir-rust/fhir-rust/actions/runs/52005852666)).
+- [x] Upgraded dependencies across all 9 workspaces (`mssql` 4.3.1, removing
+      `ring` everywhere so `deny.toml` now bans `ring` across all 9 workspaces
+      with zero exclusions; `axa` 0.31 with `SV2.4a` amended for `504` write
+      timeouts; `snomed` 0.67.1; `pasetors` 0.9; `quick-xml` 0.43;
+      `rand_chacha` 0.10.1; website npm dependencies), superseding and closing
+      all 18 Dependabot PRs (`#188`–`#205`).
+- [x] Published all 36 publishable crates (`fhir-store` 0.5.0, six database
+      ports 0.8.0 ×18, `fhir-axum` 0.7.0, `fhir` 5.2.0, `fhir-core` 3.5.0,
+      `fhir-derive-macros` 1.7.0, `fhir-r2`–`fhir-r6` 4.4.0, `fhir-fake` 0.3.0,
+      `fhir-cli` 0.3.0, `fhir-r7`–`fhir-r9` 0.0.7, `fhir-r1`/`fhir-r10` 0.0.6),
+      verified `O10.11` (`36 matched, 0 mismatched, 1 skipped`), pushed 24
+      SSH-signed tags to GitHub, GitLab, and Codefloe, and published 24 GitHub
+      Releases with CycloneDX SBOMs (`fhir-cli-release.yml`
+      [52019750502](https://github.com/fhir-rust/fhir-rust/actions/runs/52019750502)).
 
 ## Containerization with Podman and fhir-axum 0.6.3 — 2026-12-26
 
@@ -464,9 +517,10 @@ three hosts, each with a GitHub Release.
       release.
 - [x] Coverage target: 95% as now, or 99%
       ([F-212](spec/databases/audit.md#f-212)): 99%, decided 2026-12-24.
-- [ ] At the next release of `fhir-r2` to `fhir-r6`, correct the `fhir` version in
+- [x] At the next release of `fhir-r2` to `fhir-r6`, correct the `fhir` version in
       their READMEs and empty `EXEMPT` in `scripts/check-readme-versions.sh`
-      ([F-223](spec/databases/audit.md#f-223)).
+      ([F-223](spec/databases/audit.md#f-223)). Done in 4.4.0 (`6f7ec03e`,
+      2026-12-26).
 
 ## `fhir-fake` rename and review of the 5.0.0 work — 2026-12-21
 

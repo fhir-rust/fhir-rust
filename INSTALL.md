@@ -25,7 +25,7 @@ winget install fhir
 cargo install fhir-cli
 ```
 
-**winget:** the package, `fhir-rust.fhir`, starts with `fhir-cli` 0.2.1 and is
+**winget:** the package, `fhir-rust.fhir`, starts with `fhir-cli` 0.3.0 and is
 there only once Microsoft has accepted it. If `winget install fhir` finds
 nothing, use `cargo install`, or unpack `fhir.exe` from the Windows zip (x64 or
 Arm64) on the
