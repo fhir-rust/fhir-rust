@@ -18,3 +18,10 @@ sha2.workspace = true
 # F-41: the checker decompresses a committed asset to compare map content,
 # because the gzip container depends on flate2 feature unification.
 flate2.workspace = true
+
+# The workspace root's [profile.release], repeated. Inside the workspace Cargo
+# ignores this copy and warns about it, but a published crate has no workspace
+# root, so this is what `cargo install` builds with. Keep the two the same.
+[profile.release]
+overflow-checks = true
+lto = "thin"

@@ -50,3 +50,9 @@ license-file = ["LICENSE.md", "0"]
 extended-description = """\
 Generates seeded, reproducible, fake (random) FHIR resources and message \
 Bundles that pass structural validation. Not clinically plausible records."""
+
+# The workspace root's [profile.release], repeated. Inside the workspace Cargo
+# ignores this copy and warns about it, but a published crate has no workspace
+# root, so this is what `cargo install` builds with. Keep the two the same.
+[profile.release]
+overflow-checks = true

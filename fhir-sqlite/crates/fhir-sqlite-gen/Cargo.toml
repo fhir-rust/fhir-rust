@@ -25,3 +25,10 @@ criterion.workspace = true
 [[bench]]
 name = "core"
 harness = false
+
+# The workspace root's [profile.release], repeated. Inside the workspace Cargo
+# ignores this copy and warns about it, but a published crate has no workspace
+# root, so this is what `cargo install` builds with. Keep the two the same.
+[profile.release]
+overflow-checks = true
+lto = "thin"
