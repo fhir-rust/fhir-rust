@@ -2789,3 +2789,13 @@ something.
 HL7®, and FHIR® are the registered trademarks of Health Level Seven
 International and their use of these trademarks does not constitute an
 endorsement by HL7.
+
+## Handoff from Claude (2026-12-28)
+
+- [ ] **CI is red on `9f0a57b6`:** "No version diverges from crates.io" fails for `fhir-postgresql`, because the `-gen` manifest changed without a version bump. Check the other ports, then bump and publish the six `fhir-*-gen` crates.
+- [ ] Release `fhir` 5.2.1 and `fhir-cli` 0.3.1 (queued in `fhir/CHANGELOG.md`).
+- [ ] Merge or close PR #206 (`container-crate-list`).
+- [ ] Reconcile `bin/cargo-dist-apt` with `publicprojects-io/cargo-dist-apt` `352de54`; the copies differ.
+- [ ] Take the compatible updates in the `fuzz/` lockfiles.
+
+Codex was editing this repository at handoff; its uncommitted changes were left as they were.
