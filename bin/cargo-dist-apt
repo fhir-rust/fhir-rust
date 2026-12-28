@@ -408,6 +408,25 @@ build_packages() {
     done
 
     DEB_NAME="$(dpkg-deb --field "$deb" Package)"
+
+    # Name the published files for the Debian package, not the crate
+    CRATE_NAME="$PKG_NAME"
+    if [ "$DEB_NAME" != "$CRATE_NAME" ]; then
+        for arch in amd64 arm64; do
+            mv "$APT_DIR_ABS/${CRATE_NAME}_${PKG_VERSION}_${arch}.deb" \
+                "$APT_DIR_ABS/${DEB_NAME}_${PKG_VERSION}_${arch}.deb"
+        done
+    fi
+}
+
+# A version published earlier under the crate name must not be listed twice
+drop_crate_named_debs() {
+    [ "$CRATE_NAME" != "$DEB_NAME" ] || return 0
+    for arch in amd64 arm64; do
+        old="${CRATE_NAME}_${PKG_VERSION}_${arch}.deb"
+        git rm --quiet --cached --ignore-unmatch "$old"
+        rm -f "$old"
+    done
 }
 
 verify_deb_files() {
@@ -451,6 +470,10 @@ restore_git_history() {
 generate_docs() {
     touch .nojekyll
     gpg --batch --yes --armor --export "$GPG_KEY_ID" > "${DEB_NAME}.asc"
+    if [ "$CRATE_NAME" != "$DEB_NAME" ] &&
+        git cat-file -e "HEAD:${CRATE_NAME}.asc" >/dev/null 2>&1; then
+        cp "${DEB_NAME}.asc" "${CRATE_NAME}.asc"
+    fi
     if [ "$DEB_NAME" != "fhir" ]; then
         if [ "$GIT_ORG" = "fhir-rust" ] || [ -e "fhir.asc" ] || git cat-file -e HEAD:fhir.asc >/dev/null 2>&1; then
             cp "${DEB_NAME}.asc" "fhir.asc"
@@ -653,6 +676,7 @@ main() {
     cd "$APT_DIR_ABS"
     verify_deb_files
     restore_git_history
+    drop_crate_named_debs
     generate_docs
     generate_apt_metadata
     publish_git_repo

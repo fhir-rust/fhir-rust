@@ -65,9 +65,11 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = "pull_request" ]; then
             dist plan --output-format=json > plan-dist-manifest.json
-            echo "tag=" >> "$GITHUB_OUTPUT"
-            echo "tag-flag=" >> "$GITHUB_OUTPUT"
-            echo "force-tag-flag=" >> "$GITHUB_OUTPUT"
+            {
+              echo "tag="
+              echo "tag-flag="
+              echo "force-tag-flag="
+            } >> "$GITHUB_OUTPUT"
           else
             tag="${INPUT_TAG:-$REF_NAME}"
             force_flag=""
@@ -75,9 +77,11 @@ jobs:
               force_flag="--force-tag"
             fi
             dist plan --tag="$tag" $force_flag --output-format=json > plan-dist-manifest.json
-            echo "tag=$tag" >> "$GITHUB_OUTPUT"
-            echo "tag-flag=--tag=$tag" >> "$GITHUB_OUTPUT"
-            echo "force-tag-flag=$force_flag" >> "$GITHUB_OUTPUT"
+            {
+              echo "tag=$tag"
+              echo "tag-flag=--tag=$tag"
+              echo "force-tag-flag=$force_flag"
+            } >> "$GITHUB_OUTPUT"
           fi
           cat plan-dist-manifest.json
           echo "manifest=$(jq -c '.' plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
@@ -136,7 +140,6 @@ jobs:
         shell: bash
         run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       - name: Install dist
-        shell: ${{ matrix.install_dist.shell }}
         run: ${{ matrix.install_dist.run }}
       - name: Fetch plan manifest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -158,9 +161,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
-          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
+          {
+            echo "paths<<EOF"
+            dist print-upload-files-from-manifest --manifest dist-manifest.json
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -201,9 +206,11 @@ jobs:
         run: |
           set -euo pipefail
           dist build ${{ needs.plan.outputs.tag-flag }} ${{ needs.plan.outputs.force-tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
-          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
-          jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
-          echo "EOF" >> "$GITHUB_OUTPUT"
+          {
+            echo "paths<<EOF"
+            jq --raw-output ".upload_files[]" dist-manifest.json
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           cp dist-manifest.json "$BUILD_MANIFEST_NAME"
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -245,6 +252,10 @@ jobs:
           set -euo pipefail
           rm -f artifacts/*-dist-manifest.json artifacts/plan-dist-manifest.json
           echo "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
+          create_args=(--target "$RELEASE_COMMIT" --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt")
+          if [ -n "$PRERELEASE_FLAG" ]; then
+            create_args+=("$PRERELEASE_FLAG")
+          fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${create_args[@]}"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber artifacts/*
