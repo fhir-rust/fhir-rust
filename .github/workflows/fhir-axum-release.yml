@@ -1,0 +1,208 @@
+name: fhir-axum release binaries
+
+# Builds the `fhir_axum-cli` and `fhir_axum-init` binaries from the published
+# fhir-axum crate and attaches one static Linux archive per architecture (with
+# LICENSE.md and all 18 relational map assets), an SBOM and SHA256SUMS to the
+# GitHub release fhir-axum-v<version>. scripts/release-apt.py ships these files
+# to fhir-rust/apt. Push the tag after `cargo publish`: this installs from
+# crates.io.
+#
+# The jobs that compile third-party code hold a read-only token (F-205). Only
+# `publish`, which compiles nothing, can write to the release.
+
+on:
+  push:
+    tags: ['fhir-axum-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published fhir-axum version, such as 0.7.1
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # rust-toolchain.toml pins a toolchain that lacks the musl targets, and
+  # would override the one each job installs (F-204).
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  version:
+    name: Read and check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          v=${REQUESTED:-${GITHUB_REF_NAME#fhir-axum-v}}
+          echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version: $v"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.platform }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    defaults:
+      run:
+        shell: bash
+    env:
+      V: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      # Without symbols the binaries are a fraction of the size.
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fhir-axum-v${{ needs.version.outputs.version }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      # Static musl binaries, so the Debian package depends on nothing.
+      # Clearing PKG_CONFIG_LIBDIR prevents preinstalled glibc .pc libraries
+      # (such as zlib1g-dev) from leaking into the musl link.
+      - name: Configure static musl C toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools cmake clang lld make perl linux-libc-dev binutils
+          arch="$(uname -m)"
+          musl_inc="/usr/include/${arch}-linux-musl"
+          gnu_inc="/usr/include/${arch}-linux-gnu"
+          sudo mkdir -p "$musl_inc"
+          for d in linux asm-generic mtd; do
+            if [ -e "/usr/include/${d}" ] && [ ! -e "${musl_inc}/${d}" ]; then
+              sudo ln -s "/usr/include/${d}" "${musl_inc}/${d}"
+            fi
+          done
+          if [ -e "${gnu_inc}/asm" ] && [ ! -e "${musl_inc}/asm" ]; then
+            sudo ln -s "${gnu_inc}/asm" "${musl_inc}/asm"
+          elif [ -e "/usr/include/asm" ] && [ ! -e "${musl_inc}/asm" ]; then
+            sudo ln -s "/usr/include/asm" "${musl_inc}/asm"
+          fi
+          target_upper="$(echo "$TARGET" | tr 'a-z-' 'A-Z_')"
+          target_lower="$(echo "$TARGET" | tr 'A-Z-' 'a-z_')"
+          {
+            echo "CC_${target_lower}=musl-gcc"
+            echo "CARGO_TARGET_${target_upper}_LINKER=rust-lld"
+            echo "CARGO_TARGET_${target_upper}_RUSTFLAGS=-C target-feature=+crt-static -C link-self-contained=yes"
+            echo "PKG_CONFIG_LIBDIR="
+          } >> "$GITHUB_ENV"
+      - name: Build the published crate
+        run: cargo install fhir-axum --version "$V" --locked --target "$TARGET" --root "$RUNNER_TEMP/out"
+      - name: Verify static linkage and smoke-check binaries
+        run: |
+          set -euo pipefail
+          for bin in fhir_axum-cli fhir_axum-init; do
+            path="$RUNNER_TEMP/out/bin/${bin}"
+            if readelf -l "$path" | grep -q 'INTERP'; then
+              echo "::error::${bin} is dynamically linked (has PT_INTERP)"
+              readelf -l "$path"
+              exit 1
+            fi
+            if readelf -d "$path" | grep -q '(NEEDED)'; then
+              echo "::error::${bin} has dynamic library dependencies (DT_NEEDED)"
+              readelf -d "$path"
+              exit 1
+            fi
+          done
+          "$RUNNER_TEMP/out/bin/fhir_axum-cli" --version | grep -F "$V"
+          "$RUNNER_TEMP/out/bin/fhir_axum-init" --help | grep -F "fhir_axum-init"
+      - name: Package
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/stage"
+          mkdir -p "$stage/assets"
+          install -m 0755 "$RUNNER_TEMP/out/bin/fhir_axum-cli" "$stage/fhir_axum-cli"
+          install -m 0755 "$RUNNER_TEMP/out/bin/fhir_axum-init" "$stage/fhir_axum-init"
+          install -m 0644 fhir-axum/LICENSE.md "$stage/LICENSE.md"
+          for engine in sqlite postgresql mysql mariadb mssql oracle; do
+            install -m 0644 "fhir-${engine}/crates/fhir-${engine}-map/assets/"*.json.gz "$stage/assets/"
+          done
+          [ "$(ls "$stage/assets/"*.json.gz | wc -l)" -eq 18 ]
+          tar -C "$stage" -czf "fhir-axum-$V-$PLATFORM.tar.gz" fhir_axum-cli fhir_axum-init LICENSE.md assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.platform }}
+          path: fhir-axum-*.tar.gz
+          if-no-files-found: error
+
+  sbom:
+    name: CycloneDX SBOM
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: fhir-axum-v${{ needs.version.outputs.version }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+      - name: Describe the fhir-axum crate and its dependencies
+        run: |
+          cargo install cargo-cyclonedx --locked
+          cargo cyclonedx --manifest-path fhir-axum/Cargo.toml --format json --target all
+          cp fhir-axum/fhir-axum.cdx.json "fhir-axum-$V.cdx.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: fhir-axum-*.cdx.json
+          if-no-files-found: error
+
+  publish:
+    name: Attest and publish
+    needs: [version, build, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: fhir-axum-v${{ needs.version.outputs.version }}
+      V: ${{ needs.version.outputs.version }}
+    steps:
+      # SHA256SUMS goes up last, so a release that has it is complete, and is
+      # never replaced.
+      - name: Refuse to replace a complete release
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx SHA256SUMS; then
+            echo "::error::$TAG is already complete"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          [ "$(ls fhir-axum-"$V"-*.tar.gz | wc -l)" -eq 2 ]
+          sha256sum fhir-axum-* > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - name: Upload
+        working-directory: dist
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "fhir-axum $V" --notes "The \`fhir_axum-cli\` and \`fhir_axum-init\` static Linux binaries, $V."
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber fhir-axum-*
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" SHA256SUMS

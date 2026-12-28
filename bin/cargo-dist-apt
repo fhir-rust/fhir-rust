@@ -1,0 +1,661 @@
+#!/bin/sh
+# ==============================================================================
+# cargo-dist-apt - Build a Rust project with `cargo dist`, then sign and publish
+# a multi-version Debian APT repository to a static Git host.
+#
+# Adapted from https://github.com/publicprojects-io/cargo-dist-apt for
+# multi-workspace `dist-workspace.toml` roots (such as fhir-rust).
+#
+# USAGE:
+#   bin/cargo-dist-apt [OPTIONS]
+#   cargo dist-apt [OPTIONS]        (when on your PATH)
+#
+#   Run from the root of a Rust project with `Cargo.toml` or
+#   `dist-workspace.toml`.
+#
+# OPTIONS:
+#   -h, --help          Show this help message, then exit.
+#   --gpg-key-id ID     (Required) GPG key ID, fingerprint, or email used to
+#                       sign the APT Release metadata and export <pkg>.asc
+#                       (default: $GPG_KEY_ID).
+#   --git-org ORG       Git organization or username (default: $GIT_ORG, then
+#                       $GITHUB_ORG, then parsed from Cargo.toml's
+#                       `repository` field).
+#   --pkg-name NAME     Package to publish (default: $PKG_NAME, then the only
+#                       app that `cargo dist plan` reports). Required when the
+#                       plan reports several apps.
+#   --tag TAG           Release tag passed to `cargo dist`, such as v1.2.0 or
+#                       fhir-cli-v0.3.1 (default: $DIST_TAG, then inferred from
+#                       the selected package when multiple apps exist).
+#   --no-push           Create the signed commit in $APT_DIR without pushing.
+#   --                  End of options.
+#
+#   Each option that takes a value accepts `--name value` or `--name=value`.
+#
+# ENVIRONMENT VARIABLES:
+#   GPG_KEY_ID          Fallback signing key ID if --gpg-key-id is omitted.
+#   GIT_ORG             Fallback Git organization/owner if --git-org is omitted.
+#   PKG_NAME            Fallback package name if --pkg-name is omitted.
+#   DIST_TAG            Fallback release tag if --tag is omitted.
+#   APT_DIR             Directory where `.deb` files are built and staged
+#                       (default: `target/apt`). It becomes a Git repository of
+#                       its own, so never point it at your project.
+#   GIT_HOST            Git hosting domain (default: parsed from Cargo.toml's
+#                       `repository` field, falling back to `github.com`).
+#   REPO_URL            Full Git remote URL to push the APT repository to
+#                       (default: `git@$GIT_HOST:$GIT_ORG/apt.git`).
+#   PAGES_URL           Public base URL where the APT repository is served
+#                       (default: `https://$GIT_ORG.github.io/apt`). Set this
+#                       when you don't use GitHub Pages.
+#   NO_PUSH             Set to `1` to skip `git push` (same as --no-push).
+#   GIT_COMMIT_SIGN     Set to `0` to skip `-S` on `git commit` (default: `1`).
+#   CI_KEEP_CACHE       Set to `1` to keep `kache/shims` entries on PATH.
+#
+# PREREQUISITES:
+#   - Linux, or macOS with GNU dpkg
+#   - cargo, rustc, cargo-dist, cargo-deb, jq
+#   - cargo-zigbuild and zig, to cross-compile
+#   - dpkg-deb (dpkg), dpkg-scanpackages (dpkg-dev)
+#   - sha256sum or shasum
+#   - gpg (with the private key for $GPG_KEY_ID)
+#   - git 2.28 or later, with commit signing configured
+#   - a Git repository at $REPO_URL that you can push to (it may be empty)
+#   - gzip, plus the usual awk, grep, and sed
+#
+# WHAT IT DOES:
+#   1. Checks that every prerequisite is installed, and that the GPG secret key
+#      exists, then lists everything missing before doing any work.
+#   2. Reads the package name, version, and owning workspace from
+#      `cargo dist plan` and `dist-workspace.toml` (or root `Cargo.toml`).
+#   3. Runs `cargo dist build` for amd64 and arm64 Linux, then packages those
+#      same binaries into `.deb` files in `$APT_DIR` with `cargo deb --no-build`.
+#   4. Fetches the existing `origin/main` history (if present) and restores older
+#      `.deb` files (including historical `pool/` layout) and workflows.
+#   5. Exports `<deb-name>.asc` (plus `fhir.asc` for `fhir-rust`) and generates
+#      `README.md` and `index.html` with DEB822 `.sources` (`Suites: ./`)
+#      install instructions and a list of all `.deb` files.
+#   6. Generates multi-version root `Packages`, `Packages.gz`, `Release`,
+#      `Release.gpg`, and `InRelease` files **and** matching
+#      `dists/stable/main/binary-{amd64,arm64}/Packages{,.gz}` +
+#      `dists/stable/{Release,Release.gpg,InRelease}` for legacy `stable main`
+#      APT sources, signed with `$GPG_KEY_ID`.
+#   7. Creates a signed Git commit (`git commit -S`) and pushes it to `main`
+#      (unless `--no-push` / `NO_PUSH=1`).
+#
+# EXIT STATUS:
+#   0 on success, 69 when a prerequisite is missing, and nonzero on any other
+#   error.
+# ==============================================================================
+
+set -eu
+
+EXIT_UNAVAILABLE=69
+NL='
+'
+
+err() {
+    >&2 printf '%s\n' "$*"
+}
+
+die() {
+    err "$*"
+    exit 1
+}
+
+command_exists() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+cargo_subcommand_exists() {
+    cargo --list | grep -qE "^ +$1( |\$)"
+}
+
+MISSING=""
+
+missing() {
+    MISSING="${MISSING}  - $1: $2${NL}"
+}
+
+require_command() {
+    command_exists "$1" || missing "$1" "$2"
+}
+
+help() {
+    awk 'NR > 2 { if (/^# ===/) exit; sub(/^# ?/, ""); print }' "$0"
+}
+
+# Remove stale kache compiler wrappers and ensure rustup's rustc precedes any
+# Homebrew rustc that lacks cross-compilation target stdlibs.
+normalize_path() {
+    if [ "${CI_KEEP_CACHE:-0}" != "1" ]; then
+        PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v 'kache/shims' | paste -sd: -)"
+        export PATH
+        unset RUSTC_WRAPPER CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER CC_KNOWN_WRAPPER_CUSTOM
+        case "${CC:-}" in *kache*) unset CC ;; esac
+        case "${CXX:-}" in *kache*) unset CXX ;; esac
+        case "${HOST_CC:-}" in *kache*) unset HOST_CC ;; esac
+        case "${HOST_CXX:-}" in *kache*) unset HOST_CXX ;; esac
+    fi
+
+    if [ -x "${HOME:-}/.cargo/bin/rustc" ]; then
+        if ! command_exists rustc; then
+            PATH="$HOME/.cargo/bin:$PATH"
+            export PATH
+        else
+            case "$(rustc --print sysroot 2>/dev/null || true)" in
+                */toolchains/*) ;;
+                *)
+                    PATH="$HOME/.cargo/bin:$PATH"
+                    export PATH
+                    ;;
+            esac
+        fi
+    fi
+}
+
+parse_options() {
+    GPG_KEY_ID="${GPG_KEY_ID:-}"
+    GIT_ORG="${GIT_ORG:-}"
+    PKG_NAME="${PKG_NAME:-}"
+    DIST_TAG="${DIST_TAG:-}"
+    NO_PUSH="${NO_PUSH:-0}"
+    GIT_COMMIT_SIGN="${GIT_COMMIT_SIGN:-1}"
+
+    if [ "${1:-}" = "dist-apt" ]; then
+        shift
+    fi
+
+    while :; do
+        case ${1:-} in
+            --)
+                shift
+                break
+                ;;
+            -h|--help)
+                help
+                exit
+                ;;
+            --gpg-key-id)
+                [ -n "${2:-}" ] || die "The command option --gpg-key-id requires a value"
+                GPG_KEY_ID=$2
+                shift
+                ;;
+            --gpg-key-id=?*)
+                GPG_KEY_ID=${1#*=}
+                ;;
+            --gpg-key-id=)
+                die "The command option --gpg-key-id requires a value"
+                ;;
+            --git-org)
+                [ -n "${2:-}" ] || die "The command option --git-org requires a value"
+                GIT_ORG=$2
+                shift
+                ;;
+            --git-org=?*)
+                GIT_ORG=${1#*=}
+                ;;
+            --git-org=)
+                die "The command option --git-org requires a value"
+                ;;
+            --pkg-name)
+                [ -n "${2:-}" ] || die "The command option --pkg-name requires a value"
+                PKG_NAME=$2
+                shift
+                ;;
+            --pkg-name=?*)
+                PKG_NAME=${1#*=}
+                ;;
+            --pkg-name=)
+                die "The command option --pkg-name requires a value"
+                ;;
+            --tag)
+                [ -n "${2:-}" ] || die "The command option --tag requires a value"
+                DIST_TAG=$2
+                shift
+                ;;
+            --tag=?*)
+                DIST_TAG=${1#*=}
+                ;;
+            --tag=)
+                die "The command option --tag requires a value"
+                ;;
+            --no-push)
+                NO_PUSH=1
+                ;;
+            -?*)
+                die "The command line option is unknown: $1"
+                ;;
+            *)
+                break
+                ;;
+        esac
+        shift
+    done
+
+    [ $# -eq 0 ] || die "Unexpected argument: $1"
+}
+
+preflight() {
+    if [ -f Cargo.toml ]; then
+        [ -f Cargo.lock ] || missing Cargo.lock "run cargo generate-lockfile"
+    elif [ ! -f dist-workspace.toml ]; then
+        missing "Cargo.toml or dist-workspace.toml" "run from the root of a Rust project"
+    fi
+
+    require_command cargo "see https://rustup.rs"
+    require_command rustc "see https://rustup.rs"
+    require_command git "apt install git"
+    require_command jq "apt install jq"
+    require_command gzip "apt install gzip"
+    require_command gpg "apt install gnupg"
+    require_command dpkg-deb "apt install dpkg"
+    require_command dpkg-scanpackages "apt install dpkg-dev"
+    command_exists sha256sum || require_command shasum "apt install coreutils"
+
+    if command_exists cargo; then
+        cargo_subcommand_exists dist ||
+            missing cargo-dist "cargo install cargo-dist --locked"
+        cargo_subcommand_exists deb ||
+            missing cargo-deb "cargo install cargo-deb --locked"
+        cargo_subcommand_exists zigbuild ||
+            missing cargo-zigbuild "cargo install cargo-zigbuild --locked"
+    fi
+
+    command_exists "${CARGO_ZIGBUILD_ZIG_PATH:-zig}" ||
+        python3 -m ziglang version >/dev/null 2>&1 ||
+        missing zig "see https://ziglang.org/download/"
+
+    if command_exists rustc; then
+        case "$(rustc --print sysroot)" in
+            */toolchains/*) ;;
+            *)
+                for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+                    [ -d "$(rustc --print target-libdir --target "$target")" ] ||
+                        missing "Rust std for $target" \
+                            "$(command -v rustc) lacks it; put rustup's ~/.cargo/bin first on PATH"
+                done
+                ;;
+        esac
+    fi
+
+    if [ -n "$GPG_KEY_ID" ] && command_exists gpg; then
+        gpg --list-secret-keys "$GPG_KEY_ID" >/dev/null 2>&1 ||
+            missing "GPG secret key $GPG_KEY_ID" "see gpg --list-secret-keys"
+    fi
+
+    if [ -n "$MISSING" ]; then
+        err "Missing dependencies:${NL}${MISSING%"$NL"}"
+        exit "$EXIT_UNAVAILABLE"
+    fi
+}
+
+cargo_dist() {
+    if [ -n "$DIST_TAG" ]; then
+        cargo dist "$@" --tag="$DIST_TAG"
+    else
+        cargo dist "$@"
+    fi
+}
+
+# Print workspace directories declared as `cargo:<path>` in dist-workspace.toml.
+dist_workspace_members() {
+    [ -f dist-workspace.toml ] || return 0
+    grep -oE '"cargo:[^"]+"' dist-workspace.toml | sed -E 's/^"cargo://; s/"$//'
+}
+
+# Find the Cargo workspace directory owning $PKG_NAME and set PKG_WORKSPACE_DIR
+# and METADATA.
+find_package_workspace() {
+    if [ -f Cargo.toml ]; then
+        METADATA="$(cargo metadata --no-deps --format-version 1)"
+        found="$(printf '%s\n' "$METADATA" | jq -r --arg name "$PKG_NAME" '.packages[] | select(.name == $name) | .name' | head -n 1)"
+        if [ -n "$found" ]; then
+            PKG_WORKSPACE_DIR="."
+            return 0
+        fi
+    fi
+
+    PKG_WORKSPACE_DIR=""
+    for ws in $(dist_workspace_members); do
+        [ -f "$ws/Cargo.toml" ] || continue
+        ws_meta="$(cargo metadata --no-deps --format-version 1 --manifest-path "$ws/Cargo.toml")"
+        found="$(printf '%s\n' "$ws_meta" | jq -r --arg name "$PKG_NAME" '.packages[] | select(.name == $name) | .name' | head -n 1)"
+        if [ -n "$found" ]; then
+            PKG_WORKSPACE_DIR="$ws"
+            METADATA="$ws_meta"
+            break
+        fi
+    done
+
+    [ -n "$PKG_WORKSPACE_DIR" ] ||
+        die "Could not find Cargo workspace owning package: $PKG_NAME"
+    [ -f "$PKG_WORKSPACE_DIR/Cargo.lock" ] ||
+        die "Missing $PKG_WORKSPACE_DIR/Cargo.lock; run cargo generate-lockfile"
+}
+
+detect_dist_metadata() {
+    PLAN="$(cargo_dist plan --output-format=json)"
+    RELEASE_COUNT="$(printf '%s\n' "$PLAN" | jq '.releases | length')"
+
+    if [ -z "$PKG_NAME" ]; then
+        PKG_NAME="$(printf '%s\n' "$PLAN" | jq -r '.releases[].app_name')"
+        [ -n "$PKG_NAME" ] || die "cargo dist plan reports no apps to release"
+        case $PKG_NAME in
+            *"$NL"*) die "Several apps found; pick one with --pkg-name:${NL}$PKG_NAME" ;;
+        esac
+    fi
+
+    PKG_VERSION="$(printf '%s\n' "$PLAN" | jq -r --arg name "$PKG_NAME" '.releases[] | select(.app_name == $name) | .app_version')"
+    [ -n "$PKG_VERSION" ] || die "cargo dist plan has no release for: $PKG_NAME"
+
+    if [ -z "$DIST_TAG" ] && [ "$RELEASE_COUNT" -gt 1 ]; then
+        DIST_TAG="${PKG_NAME}-v${PKG_VERSION}"
+    fi
+
+    find_package_workspace
+
+    CARGO_REPO="$(printf '%s\n' "$METADATA" | jq -r --arg name "$PKG_NAME" '.packages[] | select(.name == $name) | .repository // empty')"
+    DEFAULT_HOST="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)([^/:]+)[:/].*#\2#p')"
+    DEFAULT_ORG="$(printf '%s\n' "$CARGO_REPO" | sed -nE 's#^(https?://|ssh://git@|git@)[^/:]+[:/]([^/]+)/.*#\2#p')"
+}
+
+resolve_config() {
+    [ -n "$GPG_KEY_ID" ] || die "Missing GPG key ID; pass --gpg-key-id or set GPG_KEY_ID"
+
+    detect_dist_metadata
+
+    GIT_HOST="${GIT_HOST:-${DEFAULT_HOST:-github.com}}"
+
+    GIT_ORG="${GIT_ORG:-${GITHUB_ORG:-$DEFAULT_ORG}}"
+    [ -n "$GIT_ORG" ] || die "Could not detect GIT_ORG; pass --git-org or set GIT_ORG"
+
+    REPO_URL="${REPO_URL:-git@${GIT_HOST}:${GIT_ORG}/apt.git}"
+
+    if [ -z "${PAGES_URL:-}" ] && [ "$GIT_HOST" != "github.com" ]; then
+        err "Warning: PAGES_URL is unset, so assuming GitHub Pages, not $GIT_HOST"
+    fi
+    PAGES_URL="${PAGES_URL:-https://${GIT_ORG}.github.io/apt}"
+    PAGES_URL="${PAGES_URL%/}"
+
+    APT_DIR="${APT_DIR:-target/apt}"
+    [ ! -e "$APT_DIR/Cargo.toml" ] ||
+        die "APT_DIR must not be a Rust project directory: $APT_DIR"
+    mkdir -p "$APT_DIR"
+    APT_DIR_ABS="$(cd "$APT_DIR" && pwd)"
+}
+
+build_packages() {
+    cargo_dist build \
+        --artifacts=local \
+        --target=x86_64-unknown-linux-gnu \
+        --target=aarch64-unknown-linux-gnu
+
+    for pair in x86_64-unknown-linux-gnu:amd64 aarch64-unknown-linux-gnu:arm64; do
+        target="${pair%:*}"
+        arch="${pair#*:}"
+        deb="$APT_DIR_ABS/${PKG_NAME}_${PKG_VERSION}_${arch}.deb"
+
+        (
+            cd "$PKG_WORKSPACE_DIR"
+            cargo deb \
+                --no-build \
+                --no-strip \
+                --profile dist \
+                --package "$PKG_NAME" \
+                --target "$target" \
+                --output "$deb"
+        )
+    done
+
+    DEB_NAME="$(dpkg-deb --field "$deb" Package)"
+}
+
+verify_deb_files() {
+    found_deb="$(find . -name '*.deb' -not -path './.git/*' | head -n 1)"
+    [ -n "$found_deb" ] || die "Error: no .deb files found in $APT_DIR_ABS"
+}
+
+restore_git_history() {
+    git init -b main
+
+    if git remote get-url origin >/dev/null 2>&1; then
+        git remote set-url origin "$REPO_URL"
+    else
+        git remote add origin "$REPO_URL"
+    fi
+
+    status=0
+    git ls-remote --exit-code --heads origin main >/dev/null || status=$?
+    case $status in
+        0) ;;
+        2) return 0 ;;
+        *) die "Cannot read $REPO_URL; check that it exists and you have access" ;;
+    esac
+
+    git fetch origin main
+    git reset --soft origin/main
+
+    # Preserve all historical .deb files (root and pool/) and repository CI.
+    git ls-tree -r --name-only origin/main | while IFS= read -r entry; do
+        case $entry in
+            *.deb|.github/workflows/*)
+                [ -e "$entry" ] || git checkout origin/main -- "$entry"
+                ;;
+        esac
+    done
+
+    git reset
+}
+
+# Export the public key and generate README.md and index.html.
+generate_docs() {
+    touch .nojekyll
+    gpg --batch --yes --armor --export "$GPG_KEY_ID" > "${DEB_NAME}.asc"
+    if [ "$DEB_NAME" != "fhir" ]; then
+        if [ "$GIT_ORG" = "fhir-rust" ] || [ -e "fhir.asc" ] || git cat-file -e HEAD:fhir.asc >/dev/null 2>&1; then
+            cp "${DEB_NAME}.asc" "fhir.asc"
+        fi
+    fi
+
+    DEB_LIST_MD=""
+    DEB_LIST_HTML=""
+    for deb in $(find . -name '*.deb' -not -path './.git/*' | LC_ALL=C sort); do
+        rel="${deb#./}"
+        DEB_LIST_MD="${DEB_LIST_MD}- [${rel}](${PAGES_URL}/${rel})${NL}"
+        DEB_LIST_HTML="${DEB_LIST_HTML}<li><a href=\"${rel}\">${rel}</a></li>${NL}"
+    done
+
+    TRADEMARK_MD=""
+    TRADEMARK_HTML=""
+    case "$GIT_ORG$DEB_NAME" in
+        *fhir*)
+            TRADEMARK_MD="${NL}## Trademarks${NL}${NL}HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.${NL}"
+            TRADEMARK_HTML="${NL}<h2>Trademarks</h2>${NL}<p>HL7&reg;, and FHIR&reg; are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.</p>${NL}"
+            ;;
+    esac
+
+    cat > README.md <<EOF
+# ${DEB_NAME} APT Repository
+
+Official Debian/Ubuntu APT repository for **${DEB_NAME}** (latest: \`${PKG_VERSION}\`).
+
+## Installation
+
+\`\`\`sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL ${PAGES_URL}/${DEB_NAME}.asc | sudo tee /etc/apt/keyrings/${DEB_NAME}.asc >/dev/null
+sudo chmod 644 /etc/apt/keyrings/${DEB_NAME}.asc
+
+cat <<SOURCES | sudo tee /etc/apt/sources.list.d/${DEB_NAME}.sources >/dev/null
+Types: deb
+URIs: ${PAGES_URL}
+Suites: ./
+Signed-By: /etc/apt/keyrings/${DEB_NAME}.asc
+SOURCES
+
+sudo apt update
+sudo apt install ${DEB_NAME}
+\`\`\`
+
+## Available Packages
+
+${DEB_LIST_MD}${TRADEMARK_MD}
+EOF
+
+    cat > index.html <<EOF
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${DEB_NAME} APT Repository</title>
+<style>
+body { font-family: system-ui, -apple-system, sans-serif; max-width: 760px; margin: 2.5rem auto; padding: 0 1rem; line-height: 1.6; color: #1f2328; }
+pre { background: #f6f8fa; padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: 0.9rem; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+h1, h2 { border-bottom: 1px solid #d0d7de; padding-bottom: 0.3rem; }
+</style>
+</head>
+<body>
+<h1>${DEB_NAME} APT Repository</h1>
+<p>Latest release: <strong>${PKG_VERSION}</strong> &middot; <a href="${DEB_NAME}.asc">Download GPG Public Key</a></p>
+
+<h2>Quick Install (Debian / Ubuntu)</h2>
+<pre><code>sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL ${PAGES_URL}/${DEB_NAME}.asc | sudo tee /etc/apt/keyrings/${DEB_NAME}.asc &gt;/dev/null
+sudo chmod 644 /etc/apt/keyrings/${DEB_NAME}.asc
+
+cat &lt;&lt;SOURCES | sudo tee /etc/apt/sources.list.d/${DEB_NAME}.sources &gt;/dev/null
+Types: deb
+URIs: ${PAGES_URL}
+Suites: ./
+Signed-By: /etc/apt/keyrings/${DEB_NAME}.asc
+SOURCES
+
+sudo apt update
+sudo apt install ${DEB_NAME}</code></pre>
+
+<h2>Available Packages</h2>
+<ul>
+${DEB_LIST_HTML}</ul>${TRADEMARK_HTML}
+</body>
+</html>
+EOF
+}
+
+sha256_file() {
+    if command_exists sha256sum; then
+        sum=$(sha256sum <"$1")
+    else
+        sum=$(shasum -a 256 <"$1")
+    fi
+    printf '%s' "${sum%% *}"
+}
+
+gpg_sign() {
+    if [ -t 0 ]; then
+        GPG_TTY=$(tty)
+        export GPG_TTY
+        gpg --yes --default-key "$GPG_KEY_ID" "$@"
+    else
+        gpg --batch --yes --default-key "$GPG_KEY_ID" "$@"
+    fi
+}
+
+print_release() {
+    release_date=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
+    cat <<EOF
+Origin: ${GIT_ORG}
+Label: ${GIT_ORG}
+Suite: stable
+Codename: stable
+Date: ${release_date}
+Architectures: amd64 arm64
+Components: main
+SHA256:
+EOF
+    for index_file in "$@"; do
+        sum=$(sha256_file "$index_file")
+        size=$(wc -c <"$index_file" | tr -d ' ')
+        rel="${index_file#dists/stable/}"
+        printf ' %s %d %s\n' "$sum" "$size" "$rel"
+    done
+}
+
+# Build multi-version indexes and signatures at both the root (DEB822 `Suites: ./`)
+# and `dists/stable/main/binary-{amd64,arm64}` (legacy `stable main`).
+generate_apt_metadata() {
+    # Root flat repository index (DEB822 `Suites: ./`).
+    dpkg-scanpackages --multiversion . /dev/null > Packages
+    gzip -9nc Packages > Packages.gz
+
+    rm -f Release Release.gpg InRelease
+    print_release Packages Packages.gz > Release.tmp
+    mv Release.tmp Release
+
+    gpg_sign -abs -o Release.gpg Release
+    gpg_sign --clearsign -o InRelease Release
+
+    # Classic `dists/stable/main/binary-{amd64,arm64}` index for existing sources.
+    for arch in amd64 arm64; do
+        dir="dists/stable/main/binary-${arch}"
+        mkdir -p "$dir"
+        dpkg-scanpackages --multiversion --arch "$arch" . /dev/null > "${dir}/Packages"
+        gzip -9nc "${dir}/Packages" > "${dir}/Packages.gz"
+    done
+
+    rm -f dists/stable/Release dists/stable/Release.gpg dists/stable/InRelease
+    print_release \
+        dists/stable/main/binary-amd64/Packages \
+        dists/stable/main/binary-amd64/Packages.gz \
+        dists/stable/main/binary-arm64/Packages \
+        dists/stable/main/binary-arm64/Packages.gz > dists/stable/Release.tmp
+    mv dists/stable/Release.tmp dists/stable/Release
+
+    gpg_sign -abs -o dists/stable/Release.gpg dists/stable/Release
+    gpg_sign --clearsign -o dists/stable/InRelease dists/stable/Release
+}
+
+publish_git_repo() {
+    git add \
+        .nojekyll \
+        README.md \
+        index.html \
+        Packages \
+        Packages.gz \
+        Release \
+        InRelease \
+        Release.gpg \
+        dists/stable
+    git add -- ./*.asc
+    find . -name '*.deb' -not -path './.git/*' -exec git add -- {} +
+
+    if [ "$GIT_COMMIT_SIGN" = "1" ]; then
+        git commit -S -m "Publish ${DEB_NAME} ${PKG_VERSION} APT repository (amd64, arm64)"
+    else
+        git commit -m "Publish ${DEB_NAME} ${PKG_VERSION} APT repository (amd64, arm64)"
+    fi
+
+    if [ "$NO_PUSH" = "1" ]; then
+        printf 'NO_PUSH set: committed in %s without pushing to %s\n' "$APT_DIR_ABS" "$REPO_URL"
+    else
+        git push -u origin main
+    fi
+}
+
+main() {
+    normalize_path
+    parse_options "$@"
+    preflight
+    resolve_config
+    build_packages
+
+    cd "$APT_DIR_ABS"
+    verify_deb_files
+    restore_git_history
+    generate_docs
+    generate_apt_metadata
+    publish_git_repo
+}
+
+main "$@"

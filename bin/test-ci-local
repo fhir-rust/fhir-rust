@@ -118,6 +118,12 @@ assert_eq "$rust" "true" "Containerfile rust"
 assert_eq "$crates" "fhir-axum" "Containerfile crates"
 assert_eq "$ci" "true" "Containerfile ci"
 
+# 5c. Root cargo-dist config classification
+classify "dist-workspace.toml"
+assert_eq "$rust" "false" "dist-workspace.toml rust"
+assert_eq "$ci" "true" "dist-workspace.toml ci"
+assert_eq "$scripts" "true" "dist-workspace.toml scripts"
+
 classify "containers/images.lock"
 assert_eq "$rust" "false" "containers/images.lock rust"
 assert_eq "$scripts" "true" "containers/images.lock scripts"

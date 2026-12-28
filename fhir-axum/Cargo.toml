@@ -2,11 +2,13 @@
 
 [package]
 name = "fhir-axum"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2021"
+authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 description = "FHIR® RESTful API server: Axum, Axa, Tokio and Hyper over the fhir-* relational stores. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
+homepage = "https://fhir-rust.github.io/"
 repository = "https://github.com/fhir-rust/fhir-rust/"
 keywords = ["fhir", "healthcare", "hl7", "rest", "medical"]
 categories = ["web-programming::http-server", "science", "database"]
@@ -130,6 +132,35 @@ insta = { version = "1.49", features = ["redactions", "yaml", "filters"] }
 [profile.release]
 # RCA-ENF-4: a plain operator the lints miss panics instead of wrapping silently.
 overflow-checks = true
+
+# The profile that 'cargo dist' will build with.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+strip = "symbols"
+
+[package.metadata.deb]
+name = "fhir-axum"
+section = "web"
+priority = "optional"
+depends = "libc6"
+license-file = ["LICENSE.md", "0"]
+extended-description = """\
+HTTP server (Axum, Axa, Tokio and Hyper) serving HL7 FHIR R3, R4 and R5 \
+over SQLite, PostgreSQL, MySQL, MariaDB, SQL Server or Oracle, with PASETO \
+v4.public authentication and tamper-evident audit history. Includes \
+fhir_axum-cli, fhir_axum-init and relational map assets in \
+/usr/share/fhir-axum/assets."""
+assets = [
+    ["target/release/fhir_axum-cli", "usr/bin/", "755"],
+    ["target/release/fhir_axum-init", "usr/bin/", "755"],
+    ["../fhir-sqlite/crates/fhir-sqlite-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+    ["../fhir-postgresql/crates/fhir-postgresql-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+    ["../fhir-mysql/crates/fhir-mysql-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+    ["../fhir-mariadb/crates/fhir-mariadb-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+    ["../fhir-mssql/crates/fhir-mssql-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+    ["../fhir-oracle/crates/fhir-oracle-map/assets/*.json.gz", "usr/share/fhir-axum/assets/", "644"],
+]
 
 # cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
 # incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.

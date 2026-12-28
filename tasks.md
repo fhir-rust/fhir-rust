@@ -74,6 +74,11 @@ documents both directions of the search defect.
       the pending-review note from `INSTALL.md`, `llms.txt`, `llms.json`, and
       (at the next `fhir`/`fhir-cli` release per `O10.11`) `fhir/README.md`,
       `fhir/fhir-cli/README.md`, and `fhir/llms.json`.
+- [ ] Push `.github/workflows/fhir-axum-release.yml`, dispatch it for `0.7.1`,
+      run `scripts/release-apt.py --package fhir-axum --version 0.7.1 ../apt`
+      to add `fhir-axum 0.7.1` and re-sign `fhir-rust/apt` with
+      `82BF 111F 4470 42D1 4B08  AF68 D272 4C1A 0E31 53FD`, push
+      `fhir-rust/apt`, and verify its hosted Ubuntu `amd64`/`arm64` CI.
 - [ ] Address findings 2–11 in the [wider December 26 audit](docs/audits/2026-12-26.md#p1).
       Start with PostgreSQL TLS store coverage and the six ports' corpus
       and property checks. A green workflow alone cannot prove those tests
@@ -555,8 +560,9 @@ Merged to `main` for release; publication is recorded in `CHANGELOG.md`.
 - [x] Verified that `fhir/llms.json` in `fhir` 5.2.0 names the WinGet
   package `fhir-rust.fhir` (`6f7ec03e`). Update its availability note
   with the next model release after catalog acceptance (`O10.11`).
-- [ ] **Owner:** back up the apt signing key (`gpg --export-secret-keys
-  --armor 'fhir-rust apt repository'`); it has no passphrase and no copy.
+- [ ] **Owner:** back up the rotated apt signing key (`gpg --export-secret-keys
+  --armor 82BF111F447042D14B08AF68D2724C1A0E3153FD`; replaces the previous
+  passphraseless `'fhir-rust apt repository'` key `23EC…1DFD`).
 - [ ] **Owner:** decide whether to yank `fhir-random` 0.1.0 and `fhir-cli`
   0.1.0.
 
@@ -1775,11 +1781,17 @@ The server, port, model and supply-chain items follow.
       SHA-256. Not run on a hosted runner.
       - [x] Add a gate that refuses an unpinned `uses:`:
             `scripts/check-actions-pinned.sh`, in `gates.yml`, 2026-12-05.
-- [ ] **Delete or move `fhir/.github/workflows/release.yml`**, which GitHub never
-      runs (A-28). **Owner's decision:** F-49 kept it on purpose, and
-      `fhir/Cargo.toml` still configures cargo-dist
-      (`[workspace.metadata.dist]`, `[profile.dist]`, `wix/`). Moved to the
-      root it would publish GitHub releases on version tags.
+- [x] **Delete or move `fhir/.github/workflows/release.yml`**, which GitHub never
+      runs (A-28). Deleted the inert `0.14.1` workflow and migrated
+      `[workspace.metadata.dist]` to root `dist-workspace.toml` and SHA-pinned
+      `.github/workflows/release.yml` (`cargo-dist` `0.33.1`) covering both
+      `fhir-cli` and `fhir-axum` (bumped `fhir` `5.2.0` → `5.2.1`,
+      `fhir-cli` `0.3.0` → `0.3.1`, and `fhir-axum` `0.7.1` → `0.7.2` per
+      `O10.11`). Added `bin/cargo-dist-apt` (`make dist-apt`,
+      `[package.metadata.deb]`, `scripts/test-cargo-dist-apt.sh` in
+      `gates.yml`). Verified with `cargo dist plan`,
+      `cargo dist plan --tag=fhir-cli-v0.3.1`, and
+      `cargo dist plan --tag=fhir-axum-v0.7.2`; hosted execution pending push.
 - [ ] **Configure the lints and CI searches of `RCA-ENF-1`, `-5` and `-7`
       (A-28);** no workspace has `[workspace.lints]`. Measured 2026-12-05:
       - `RCA-ENF-4` is met: all nine workspaces set `overflow-checks`.

@@ -198,8 +198,8 @@ for path in $classified_lines; do
       scripts=true
       ci=true
       ;;
-    # GitHub Actions workflows and repo metadata.
-    .github/*)
+    # GitHub Actions workflows, cargo-dist config, and repo metadata.
+    .github/* | dist-workspace.toml)
       ci=true
       scripts=true
       ;;

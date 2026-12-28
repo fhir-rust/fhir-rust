@@ -2,7 +2,7 @@
 # (cargo covers the Rust crates; this covers cross-cutting operations on the
 # monorepo as a whole).
 
-.PHONY: github-pages ci-minimum-supported-rust-version test-benchmarks test-coverage smoke test-changed ci-fast test-ci-local install-hooks
+.PHONY: github-pages ci-minimum-supported-rust-version test-benchmarks test-coverage smoke test-changed ci-fast test-ci-local install-hooks dist-apt
 
 # Fast cheap-first local smoke checks across repo gates and Rust workspaces.
 smoke:
@@ -42,3 +42,16 @@ test-benchmarks:
 # fhir-store; `make test-coverage WORKSPACE=all` or a workspace name.
 test-coverage:
 	bin/test-coverage $(WORKSPACE)
+
+GPG_KEY_ID ?= 82BF111F447042D14B08AF68D2724C1A0E3153FD
+
+# Build Linux amd64/arm64 binaries with cargo-dist, package .deb files with
+# cargo-deb, and sign/publish the APT repository (set PKG=fhir-cli or
+# PKG=fhir-axum for one package, or NO_PUSH=1 to stage without pushing).
+dist-apt:
+	@if [ -n "$(PKG)" ]; then \
+		./bin/cargo-dist-apt --gpg-key-id "$(GPG_KEY_ID)" --pkg-name "$(PKG)"; \
+	else \
+		./bin/cargo-dist-apt --gpg-key-id "$(GPG_KEY_ID)" --pkg-name fhir-cli && \
+		./bin/cargo-dist-apt --gpg-key-id "$(GPG_KEY_ID)" --pkg-name fhir-axum; \
+	fi

@@ -9,6 +9,15 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.7.2 — Unreleased
+
+- **Changed:** added `[profile.dist]` (`lto = "thin"`, `strip = "symbols"`),
+  `[package.metadata.deb]` (`fhir_axum-cli`, `fhir_axum-init`, and 18 relmap
+  assets in `/usr/share/fhir-axum/assets`), `authors`, and `homepage` metadata
+  for root `cargo-dist` (`0.33.1`, `dist-workspace.toml` and
+  `.github/workflows/release.yml`) and `bin/cargo-dist-apt`, alongside
+  `.github/workflows/fhir-axum-release.yml`.
+
 ## 0.7.1 — 2026-12-27
 
 - Search now pages through reverse references and enforces the 1,000

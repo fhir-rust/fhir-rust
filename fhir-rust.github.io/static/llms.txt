@@ -40,6 +40,7 @@ are libraries and have no command.
 - Windows, winget: `winget install fhir` (package `fhir-rust.fhir`; from `fhir-cli` 0.3.0, once Microsoft has accepted it)
 - Anywhere with Rust: `cargo install fhir-cli`
 - Debian or Ubuntu: `apt install fhir`, after adding the repository as [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md) says
+- Cross-platform `cargo-dist` archives and shell/PowerShell installers (`fhir-cli-installer.sh`, `fhir-cli-installer.ps1`, `fhir-axum-installer.sh`, `fhir-axum-installer.ps1`): configured in `dist-workspace.toml` and `.github/workflows/release.yml` (`v0.33.1`); local `cargo-dist` + `cargo-deb` APT publisher at `bin/cargo-dist-apt` (`make dist-apt`)
 
 ## Model — FHIR® resources and datatypes as Rust types
 
@@ -68,7 +69,7 @@ are libraries and have no command.
 
 ## HTTP surface
 
-- [fhir-axum/README.md](https://fhir-rust.github.io/server/): a FHIR RESTful API server (Axum/Axa/Tokio/Hyper) mounted over `fhir-sqlite` by default, or any of the other five ports via `FHIR_AXUM_BACKEND` — the only crate in the repo that speaks HTTP
+- [fhir-axum/README.md](https://fhir-rust.github.io/server/): a FHIR RESTful API server (Axum/Axa/Tokio/Hyper) mounted over `fhir-sqlite` by default, or any of the other five ports via `FHIR_AXUM_BACKEND` — the only crate in the repo that speaks HTTP; Debian or Ubuntu install via `apt install fhir-axum` after adding the signed repository in [INSTALL.md](https://github.com/fhir-rust/fhir-rust/blob/main/INSTALL.md) (static `musl` build; Oracle requires a `glibc` build)
 - [fhir-axum/spec/index.md](https://fhir-rust.github.io/server/spec/): server specification, ids `SV1.x`–`SV4.x`
 
 ## Documentation and tutorials

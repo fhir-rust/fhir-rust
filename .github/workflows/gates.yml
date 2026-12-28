@@ -125,6 +125,8 @@ jobs:
       # Stubbed gh: no network.
       - name: Check
         run: python3 scripts/test-release-download.py
+      - name: Self-test bin/cargo-dist-apt
+        run: ./scripts/test-cargo-dist-apt.sh
 
   actions-pinned:
     name: every action is pinned to a commit SHA

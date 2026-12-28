@@ -5,6 +5,19 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 5.2.1 (fhir) / 0.3.1 (fhir-cli) — Unreleased
+
+- **Changed:** migrated `[workspace.metadata.dist]` (`cargo-dist` `0.14.1`) and
+  the inert `fhir/.github/workflows/release.yml` to the monorepo root
+  (`dist-workspace.toml` and `.github/workflows/release.yml`, `cargo-dist`
+  `0.33.1`), adding `homepage` metadata and switching `[profile.dist]` to
+  `opt-level = "s"` with `strip = "symbols"` (no LTO, avoiding runner OOM when
+  compiling five release models into `fhir-cli`).
+- **Changed** (`fhir-cli`): added `homepage` and `[package.metadata.deb]`
+  (`Package: fhir`, `depends = "libc6"`) for `bin/cargo-dist-apt`.
+- **Fixed** (`fhir/llms.json`): updated `version` to `5.2.1` and `winget_note`
+  to reference `fhir-cli` `0.3.0`.
+
 ## 5.2.0 (fhir) / 3.5.0 (fhir-core) / 1.7.0 (fhir-derive-macros) / 4.4.0 (fhir-r2, r3, r4, r4b, r5, r6) / 0.3.0 (fhir-fake) / 0.3.0 (fhir-cli) / 0.0.6 (fhir-r1, r10) / 0.0.7 (fhir-r7, r8, r9) — 2026-12-26
 
 - **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,

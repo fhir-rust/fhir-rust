@@ -1066,7 +1066,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "5.2.0"
+version = "5.2.1"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-axum"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "axa",

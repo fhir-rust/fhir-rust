@@ -561,13 +561,22 @@ other, except where an order is given.
    `fhir-<engine>-map`, then `fhir-<engine>-gen`, then `fhir-<engine>-store`,
    which dev-depends on `-gen`.
 4. **`fhir-fake`**, which needs step 2, and **`fhir-axum`**, which needs the
-   SQLite and PostgreSQL ports.
+   SQLite and PostgreSQL ports. Then its static Linux binaries
+   (`.github/workflows/fhir-axum-release.yml`), `cargo-dist` archives and
+   shell/PowerShell installers (`dist-workspace.toml` and
+   `.github/workflows/release.yml`, `v0.33.1`), and apt package via
+   `scripts/release-apt.py` or `bin/cargo-dist-apt` (`make dist-apt`).
 5. **`fhir`** — the facade. Its companion features (`R12.19`) are optional
    dependencies on the port crates, `fhir-fake` and `fhir-axum`, and an
    optional dependency must be on the registry too.
-6. **`fhir-cli`** — the `fhir` command. Then its binaries, Homebrew and apt:
+6. **`fhir-cli`** — the `fhir` command. Then its binaries
+   (`.github/workflows/fhir-cli-release.yml`), `cargo-dist` archives and
+   shell/PowerShell installers (`dist-workspace.toml` and
+   `.github/workflows/release.yml`, `v0.33.1`), Homebrew, winget, and apt:
    [`INSTALL.md`](../INSTALL.md) lists the channels, and
-   `scripts/release-brew.py` and `scripts/release-apt.py` describe their steps.
+   `scripts/release-brew.py`, `scripts/release-winget.py`,
+   `scripts/release-apt.py`, and `bin/cargo-dist-apt` (which both publish
+   `fhir` and `fhir-axum` to `fhir-rust/apt`) describe their steps.
 
 All six ports are in step 3 — **P-1** is overtaken (both former scaffolds are
 Store level now), and each port's honesty rests on `description` and README

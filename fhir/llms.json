@@ -1,6 +1,6 @@
 {
   "name": "fhir",
-  "version": "5.2.0",
+  "version": "5.2.1",
   "description": "A Rust implementation of the HL7® FHIR® data model, generated from the official FHIR specification JSON by a spec-driven code generator (the repository's unpublished `fhir-codegen` crate, not part of this package). Six releases are modelled, R6 (6.0.0-ballot3), R5 (5.0.0), R4B (4.3.0), R4 (4.0.1), R3 (3.0.2, also called STU3) and R2 (1.0.2, also called DSTU2), each as its own crate (fhir-rN) re-exported behind a cargo feature. Every resource and datatype is a serde-serializable Rust type that round-trips to and from canonical FHIR JSON, and fhir::convert::between::<S, T> converts a document between releases with a structural LossReport.",
   "repository": "https://github.com/fhir-rust/fhir-rust/",
   "trademarks": "HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7.",
@@ -10,7 +10,7 @@
     "command": "The fhir command (crate fhir-cli) writes fake FHIR data.",
     "homebrew": "brew tap fhir-rust/tap && brew install fhir",
     "winget": "winget install fhir",
-    "winget_note": "Package fhir-rust.fhir; from fhir-cli 0.2.1, once Microsoft has accepted it.",
+    "winget_note": "Package fhir-rust.fhir; from fhir-cli 0.3.0, once Microsoft has accepted it.",
     "cargo": "cargo install fhir-cli"
   },
   "modules": {

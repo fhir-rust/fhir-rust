@@ -1,10 +1,11 @@
 [package]
 name = "fhir"
-version = "5.2.0"
+version = "5.2.1"
 edition = "2024"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 description = "Fast Healthcare Interoperability Resources (FHIR®) data model for Rust: the complete FHIR R2-R6 resources, datatypes, and code systems as serde-serializable types, plus cross-release conversion and a spec-driven code generator. HL7®, and FHIR® are the registered trademarks of Health Level Seven International and their use of these trademarks does not constitute an endorsement by HL7. This project is an independent work."
 readme = "README.md"
+homepage = "https://fhir-rust.github.io/"
 repository = "https://github.com/fhir-rust/fhir-rust/"
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"
 keywords = ["medical", "healthcare", "hospital", "patient", "health"]
@@ -174,24 +175,7 @@ members = [
 # workspace: a normal `cargo build` must not require a nightly toolchain.
 exclude = ["fuzz"]
 
-# Config for 'cargo dist'
-[workspace.metadata.dist]
-# The preferred cargo-dist version to use in CI (Cargo.toml SemVer syntax)
-cargo-dist-version = "0.14.1"
-# CI backends to support
-ci = "github"
-# The installers to generate for each app
-installers = ["shell", "powershell", "npm", "homebrew", "msi"]
-# Target platforms to build apps for (Rust target-triple syntax)
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "x86_64-pc-windows-msvc"]
-# The archive format to use for windows builds (defaults .zip)
-windows-archive = ".tar.gz"
-# The archive format to use for non-windows builds (defaults .tar.xz)
-unix-archive = ".tar.gz"
-# Publish jobs to run in CI
-pr-run-mode = "plan"
-# Whether to install an updater program
-install-updater = false
+# cargo-dist configuration now lives at the monorepo root in ../dist-workspace.toml.
 
 # The examples are written against a specific release's model, so each one
 # declares the feature that provides it. Without this, `cargo build
@@ -319,10 +303,13 @@ reqwest = { version = "0.13", features = ["json", "query", "rustls-no-provider",
 # RCA-ENF-4: a plain operator the lints miss panics instead of wrapping silently.
 overflow-checks = true
 
-# The profile that 'cargo dist' will build with
+# The profile that 'cargo dist' will build with.
+# No LTO here: compiling five ~135k-line FHIR release models into fhir-cli
+# takes ~15 GB with opt-level = "s"; LTO would OOM hosted Linux runners.
 [profile.dist]
 inherits = "release"
-lto = "thin"
+opt-level = "s"
+strip = "symbols"
 
 # cargo-mutants builds every mutant once in a throwaway copy of the tree: no debug information and no
 # incremental state make each build quicker and smaller. `.cargo/mutants.toml` selects it.

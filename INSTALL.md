@@ -40,22 +40,38 @@ a time and for size, which takes about 15 GB:
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
 ```
 
-To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`, or
+To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`,
+`sudo apt update && sudo apt install --only-upgrade fhir`, or
 `cargo install fhir-cli` again.
 
-On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once:
+On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once
+(DEB822 `.sources` format written by `bin/cargo-dist-apt`):
 
 ```sh
-sudo install -d /etc/apt/keyrings
+sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://fhir-rust.github.io/apt/fhir.asc | sudo tee /etc/apt/keyrings/fhir.asc >/dev/null
-echo "deb [signed-by=/etc/apt/keyrings/fhir.asc] https://fhir-rust.github.io/apt stable main" |
-  sudo tee /etc/apt/sources.list.d/fhir.list
+sudo chmod 644 /etc/apt/keyrings/fhir.asc
+cat <<SOURCES | sudo tee /etc/apt/sources.list.d/fhir.sources >/dev/null
+Types: deb
+URIs: https://fhir-rust.github.io/apt
+Suites: ./
+Signed-By: /etc/apt/keyrings/fhir.asc
+SOURCES
 sudo apt update
 sudo apt install fhir
 ```
 
+Existing `deb [signed-by=/etc/apt/keyrings/fhir.asc] https://fhir-rust.github.io/apt stable main`
+entries in `/etc/apt/sources.list.d/fhir.list` continue to work as well.
+
 The signing key's fingerprint is
-`23EC D47D BCC0 6CD5 3B3C  1FF2 3BEF 9292 3BCE 1DFD`.
+`82BF 111F 4470 42D1 4B08  AF68 D272 4C1A 0E31 53FD`.
+
+Cross-platform archives and standalone shell / PowerShell installers are also
+configured via [`cargo-dist`](https://axodotdev.github.io/cargo-dist)
+(`dist-workspace.toml` and `.github/workflows/release.yml`, `v0.33.1`), attaching
+`fhir-cli-installer.sh` and `fhir-cli-installer.ps1` starting with the next
+`fhir-cli-v*` release (or once `release.yml` is dispatched).
 
 ## Requirements
 
@@ -209,13 +225,34 @@ against a generated relational map rather than against Rust types.
 Hyper, over any of the six databases (`FHIR_AXUM_BACKEND`, SQLite by default):
 
 ```sh
+# Debian or Ubuntu (amd64 or arm64), after adding the signed apt repository above
+sudo apt install fhir-axum
+
+# anywhere with Rust
 cargo install fhir-axum
 ```
+
+The `fhir-axum` Debian package installs `/usr/bin/fhir_axum-cli` and
+`/usr/bin/fhir_axum-init`, plus all 18 relational map files (`r3`, `r4`, and
+`r5` for all six engines) in `/usr/share/fhir-axum/assets` (set
+`FHIR_AXUM_ASSETS=/usr/share/fhir-axum/assets`). Local builds produced with
+`bin/cargo-dist-apt` link against `glibc` (`libc6`). The static `musl` archives
+from `.github/workflows/fhir-axum-release.yml` (repackaged by
+`scripts/release-apt.py`) have no dynamic library loading, so
+`FHIR_AXUM_BACKEND=oracle` (which loads Oracle Instant Client via `dlopen`)
+requires a `glibc` build — either `cargo-dist-apt`, `cargo install fhir-axum`,
+or [`containers/base/`](containers/base/README.md).
 
 Its endpoints, configuration and status-code behaviour are specified in
 [`fhir-axum/spec/`](fhir-axum/spec/index.md) (`SV1.x`–`SV4.x`). Note `SV3.11`:
 a non-loopback plaintext bind refuses to boot without an explicit
 acknowledgement from the deployment.
+
+Cross-platform archives and standalone shell / PowerShell installers
+(`fhir-axum-installer.sh`, `fhir-axum-installer.ps1`) are configured via
+`cargo-dist` (`dist-workspace.toml` and `.github/workflows/release.yml`,
+`v0.33.1`), attaching starting with the next `fhir-axum-v*` release (or once
+`release.yml` is dispatched).
 
 ## Build from source
 
