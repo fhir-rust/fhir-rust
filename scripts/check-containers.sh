@@ -45,12 +45,13 @@ def is_google_or_docker(ref: str) -> bool:
 
 # 1. Required files & no Dockerfile/docker-compose files.
 cf_path = root / "Containerfile"
+oracle_path = root / "containers" / "oracle" / "Containerfile"
 ci_path = root / ".containerignore"
 lock_path = root / "containers" / "images.lock"
 exc_path = root / "containers" / "exceptions.toml"
 doc_path = root / "doc" / "containerization-with-podman.md"
 
-for p in (cf_path, ci_path, lock_path, exc_path, doc_path):
+for p in (cf_path, oracle_path, ci_path, lock_path, exc_path, doc_path):
     if not p.is_file():
         errors.append(f"missing required file: {p.relative_to(root)}")
 
@@ -84,6 +85,8 @@ for lineno, line in enumerate(lock_path.read_text(encoding="utf-8").splitlines()
     lock_refs[key] = full_ref
     if status.startswith("flagged:"):
         flagged_keys.append((key, reg_repo, tag, status))
+    elif is_google_or_docker(full_ref):
+        errors.append(f"containers/images.lock:{lineno}: {key} must be flagged as a Docker Hub or Google dependency")
 
 if not lock_refs:
     errors.append("containers/images.lock is empty")
@@ -150,6 +153,24 @@ else:
     if not final_ep or not (final_ep.startswith("[") and final_ep.endswith("]")):
         errors.append(f"Containerfile: final stage must use exec-form JSON array ENTRYPOINT, got {final_ep!r}")
 
+# SV1.10a requires a dynamic loader and a local Debian base. Keep this
+# exception separate from the static image's FROM scratch requirement.
+oracle = oracle_path.read_text(encoding="utf-8")
+bases = re.findall(r"(?im)^\s*FROM\s+(\S+)", oracle)
+if bases != [lock_refs.get("mariadb-test"), "toolchain", "toolchain", "localhost/fhir-rust/debian-base:bookworm"]:
+    errors.append("Oracle stages must use locked AlmaLinux and the local Debian bookworm base")
+runtime = oracle.rsplit("\nFROM ", 1)[-1]
+if re.findall(r"(?im)^\s*USER\s+(\S+)", runtime) != ["65532:65532"]:
+    errors.append("Oracle runtime must run as 65532:65532")
+if re.findall(r"(?im)^\s*ENTRYPOINT\s+(.+)$", runtime) != ['["/usr/local/bin/fhir_axum-cli"]']:
+    errors.append("Oracle runtime requires the server exec-form ENTRYPOINT")
+if re.search(r"(?im)^\s*(?:ARG|ENV)\s+[^\n]*(?:SECRET|PASSWORD|TOKEN|PRIVATE_KEY|API_KEY)", oracle.replace("\\\n", " ")):
+    errors.append("Oracle build must not include secret-like ARG or ENV")
+client = oracle.partition(" AS client\n")[2].partition("\nFROM ")[0]
+if (len(set(re.findall(r"sha=([a-f0-9]{64})\b", client))) != 2
+        or not re.search(r'echo "\$sha  \$file" \| sha256sum -c -;[^;]*unzip ', client)):
+    errors.append("Oracle client requires both SHA-256 pins and verification before extraction")
+
 # 4. Validate .containerignore excludes secrets and build clutter.
 ci_lines = [l.strip() for l in ci_path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.strip().startswith("#")]
 for required_pat in (".git", "target", ".env", ".key", ".pem"):
@@ -157,6 +178,24 @@ for required_pat in (".git", "target", ".env", ".key", ".pem"):
         errors.append(f".containerignore: missing exclusion matching {required_pat!r}")
 
 # 5. Validate fhir-*/scripts/db.sh image pinning and loopback bindings.
+# db.sh builds these two images from a pinned base. The TLS job and
+# disposable volume ownership also depend on the final numeric user.
+fixtures = {
+    "fhir-postgresql": ("postgres", "postgres-test", "19", "26:26"),
+    "fhir-mariadb": ("mariadb", "mariadb-test", "11.4", "998:998"),
+}
+for port, (directory, key, version, user) in fixtures.items():
+    path = root / port / "scripts" / directory / "Containerfile"
+    if not path.is_file():
+        errors.append(f"missing {key} Containerfile")
+        continue
+    recipe = path.read_text(encoding="utf-8")
+    bases = re.findall(r"(?im)^\s*FROM\s+(\S+)", recipe)
+    if bases != [lock_refs.get(key)] or is_google_or_docker(bases[0]):
+        errors.append(f"{key} must use the locked independent base")
+    if re.findall(r"(?im)^\s*USER\s+(\S+)", recipe) != [user]:
+        errors.append(f"{key} must run as {user}")
+
 db_scripts = sorted(root.glob("fhir-*/scripts/db.sh"))
 for script in db_scripts:
     rel = script.relative_to(root)
@@ -165,11 +204,16 @@ for script in db_scripts:
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
-        m_img = re.match(r'^IMAGE="(?:\$\{[A-Z_]+:-)?([^"}]+)\}"?$', stripped)
+        m_img = re.fullmatch(r'IMAGE="\$\{[A-Z_]+:-([^"}]+)\}"', stripped)
         if not m_img:
-            m_img = re.match(r'^IMAGE="\$\{[A-Z_]+:-([^"}]+)\}"$', stripped)
+            m_img = re.fullmatch(r'IMAGE="([^$"]+)"', stripped)
         if m_img:
             ref = m_img.group(1)
+            if rel.parts[0] in fixtures and ref == "$LOCAL_IMAGE":
+                _, key, version, _ = fixtures[rel.parts[0]]
+                if f"LOCAL_IMAGE=localhost/fhir-rust/{key}:{version}" not in text.splitlines():
+                    errors.append(f"{rel}:{lineno}: unexpected local {key} image")
+                continue
             if not DIGEST_RE.match(ref):
                 errors.append(f"{rel}:{lineno}: default IMAGE must be fully qualified and @sha256-pinned: {ref}")
             else:
@@ -193,16 +237,32 @@ workflow_files = (
 for wf in workflow_files:
     rel = wf.relative_to(root)
     text = wf.read_text(encoding="utf-8")
+    if wf.parent.name == ".woodpecker":
+        port = wf.parent.parent.name
+        # A Fedora step starts with no Cargo. It must enter its own port
+        # through the shared bootstrap before executing Rust commands.
+        for step in re.split(r"(?m)^  - name: ", text)[1:]:
+            if not re.search(r"(?m)^    image: \*rust$", step):
+                continue
+            first = re.search(r"(?m)^    commands:\s*\n      - (.+)$", step)
+            if not first or first[1] != f". ./scripts/woodpecker-rust.sh {port}":
+                errors.append(f"{rel}: {step.splitlines()[0]} must bootstrap Rust for {port}")
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
-        # Catch YAML image: <ref> and anchor definitions like - &rust "docker.io/..."
+        # An unquoted ":: " in a Cargo command turns the command into a
+        # YAML mapping. Two such filters make the whole pipeline invalid.
+        if ".woodpecker" in wf.parts and stripped.startswith("- cargo test ") and ":: " in stripped:
+            errors.append(f"{rel}:{lineno}: quote the Cargo command containing Rust module filters")
+        # Catch YAML image: <ref> and anchor definitions like - &rust "registry.example/..."
         m_img = re.match(r"^image:\s*['\"]?([^'\"\s#]+)['\"]?", stripped)
         if not m_img:
             m_img = re.match(r"^-\s*&[a-zA-Z0-9_-]+\s+['\"]?([^'\"\s#]+)['\"]?", stripped)
         if m_img:
             ref = m_img.group(1)
+            if stripped.startswith("- &rust ") and ref != lock_refs.get("builder-fedora"):
+                errors.append(f"{rel}:{lineno}: Woodpecker Rust steps require the locked Fedora image")
             if ref.startswith("*"):
                 continue  # YAML alias pointing to an already-checked anchor
             if not DIGEST_RE.match(ref):
@@ -260,8 +320,15 @@ PY
 if [ -f "$ROOT/scripts/container-smoke-test.sh" ] && command -v shellcheck >/dev/null 2>&1; then
   shellcheck \
     "$ROOT"/scripts/*container*.sh \
+    "$ROOT"/scripts/woodpecker-*.sh \
+    "$ROOT"/fhir-postgresql/scripts/postgres/*.sh \
+    "$ROOT"/fhir-mariadb/scripts/mariadb/*.sh \
+    "$ROOT"/fhir-mariadb/scripts/test-tls.sh \
+    "$ROOT"/fhir-mariadb/scripts/db.sh \
+    "$ROOT"/fhir-postgresql/scripts/db.sh \
     "$ROOT/scripts/check-containers.sh" \
     "$ROOT/scripts/test-check-containers.sh" \
     "$ROOT/scripts/update-container-digests.sh" \
+    "$ROOT"/containers/oracle/*.sh \
     "$ROOT"/containers/base/*.sh
 fi

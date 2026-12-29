@@ -14,17 +14,22 @@ make_fixture() {
   local dst="$1"
   rm -rf "$dst"
   mkdir -p \
-    "$dst/containers" \
+    "$dst/containers/oracle" \
     "$dst/doc" \
-    "$dst/fhir-postgresql/scripts" \
+    "$dst/fhir-mariadb/scripts/mariadb" \
+    "$dst/fhir-postgresql/scripts/postgres" \
     "$dst/.github/workflows" \
     "$dst/fhir-postgresql/.woodpecker"
+  cp "$ROOT/containers/oracle/Containerfile" "$dst/containers/oracle/"
   cp "$ROOT/Containerfile" "$dst/Containerfile"
   cp "$ROOT/.containerignore" "$dst/.containerignore"
   cp "$ROOT/containers/images.lock" "$dst/containers/images.lock"
   cp "$ROOT/containers/exceptions.toml" "$dst/containers/exceptions.toml"
   cp "$ROOT/doc/containerization-with-podman.md" "$dst/doc/containerization-with-podman.md"
+  cp "$ROOT/fhir-mariadb/scripts/db.sh" "$dst/fhir-mariadb/scripts/db.sh"
+  cp "$ROOT/fhir-mariadb/scripts/mariadb/Containerfile" "$dst/fhir-mariadb/scripts/mariadb/"
   cp "$ROOT/fhir-postgresql/scripts/db.sh" "$dst/fhir-postgresql/scripts/db.sh"
+  cp "$ROOT/fhir-postgresql/scripts/postgres/Containerfile" "$dst/fhir-postgresql/scripts/postgres/"
 }
 
 expect_fail() {
@@ -140,6 +145,7 @@ def make_tar(entries):
     return buf.getvalue()
 
 layer0_entries = [
+    ("usr/lib/x86_64-linux-gnu/libaio.so.1", b"elf-aio"),
     ("etc/ssl/certs/ca-certificates.crt", b"cert\n"),
     ("etc/passwd", b"fhir:x:65532:65532::/var/lib/fhir-axum:/sbin/nologin\n"),
     ("etc/group", b"fhir:x:65532:\n"),
@@ -183,7 +189,7 @@ with tarfile.open(archive_path, "w") as tf:
         tf.addfile(ti, io.BytesIO(data))
 
 with open(manifest_path, "w", encoding="utf-8") as mf:
-    for pkg in ("base-files", "ca-certificates", "libc6", "tzdata"):
+    for pkg in ("base-files", "ca-certificates", "libaio1", "libc6", "tzdata"):
         mf.write(f"{pkg}\t1.0\tamd64\n")
 PY
 }
@@ -234,6 +240,12 @@ Architecture: amd64
 Version: 20250419~deb12u2
 Depends: openssl (>= 1.1.1), debconf (>= 0.5) | debconf-2.0
 
+Package: libaio1
+Status: install ok installed
+Architecture: amd64
+Version: 0.3.113-4
+Depends: libc6
+
 Package: libc6
 Status: install ok installed
 Architecture: amd64
@@ -271,6 +283,7 @@ Version: 5.2.15-2
 lists = {
     "var/lib/dpkg/info/base-files.list": "/etc/os-release\n/etc/debian_version\n",
     "var/lib/dpkg/info/ca-certificates.list": "/etc/ssl/certs/ca-certificates.crt\n",
+    "var/lib/dpkg/info/libaio1:amd64.list": "/lib/x86_64-linux-gnu/libaio.so.1\n",
     "var/lib/dpkg/info/libc6:amd64.list": "/lib/x86_64-linux-gnu/libc.so.6\n",
     "var/lib/dpkg/info/libgcc-s1:amd64.list": "/lib/x86_64-linux-gnu/libgcc_s.so.1\n",
     "var/lib/dpkg/info/tzdata.list": "/usr/share/zoneinfo/UTC\n",
@@ -307,6 +320,7 @@ with tarfile.open(bootstrap_path, "w") as tf:
     add_file(tf, "etc/os-release", b'ID=debian\nVERSION_ID="12"\n')
     add_file(tf, "etc/debian_version", b"12.10\n")
     add_file(tf, "etc/ssl/certs/ca-certificates.crt", ca_pem)
+    add_file(tf, "usr/lib/x86_64-linux-gnu/libaio.so.1", b"elf-aio")
     add_file(tf, "usr/lib/x86_64-linux-gnu/libc.so.6", b"elf-libc", 0o755)
     add_file(tf, "usr/lib/x86_64-linux-gnu/libgcc_s.so.1", b"elf-gcc", 0o644)
     add_file(tf, "usr/share/zoneinfo/UTC", b"TZif2")
@@ -367,4 +381,163 @@ BASE_ARCHIVE="$TMP/db-slice/debian-base-oci.tar" MANIFEST="$TMP/db-slice/debian-
   "$TEST_BASE" --skip-trivy >/dev/null
 echo "ok   debian base --slice-only preserves merged-/usr glibc+CA and strips apt/bash"
 
-echo "OK: test-check-containers passed all 15 mutation assertions."
+# 16. Changing a dependency's status cannot remove the registry flag.
+make_fixture "$TMP/m16"
+printf 'unflagged | docker.io/library/example | latest | sha256:%064d | fixture | test | independent\n' 0 >> "$TMP/m16/containers/images.lock"
+expect_fail "unflagged Docker Hub dependency" "$TMP/m16" "must be flagged"
+
+# 17. Plain YAML cannot represent a Rust module filter followed by a space.
+make_fixture "$TMP/m17"
+printf 'steps:\n  - commands:\n      - cargo test -- audit:: --nocapture\n' > "$TMP/m17/fhir-postgresql/.woodpecker/database.yaml"
+expect_fail "unquoted Rust module filter" "$TMP/m17" "quote the Cargo command"
+
+# 18. Even another valid pinned image may lack the Fedora bootstrap tools.
+make_fixture "$TMP/m18"
+cp fhir-postgresql/.woodpecker/ci.yaml "$TMP/m18/fhir-postgresql/.woodpecker/"
+sed -i.bak 's|registry.fedoraproject.org/fedora:43|docker.io/library/rust:1|' "$TMP/m18/fhir-postgresql/.woodpecker/ci.yaml"
+expect_fail "wrong Woodpecker Rust image" "$TMP/m18" "require the locked Fedora image"
+
+# 19. A copied port command can pass in the wrong workspace.
+make_fixture "$TMP/m19"
+cp fhir-postgresql/.woodpecker/ci.yaml "$TMP/m19/fhir-postgresql/.woodpecker/"
+sed -i.bak 's/woodpecker-rust.sh fhir-postgresql/woodpecker-rust.sh fhir-sqlite/' "$TMP/m19/fhir-postgresql/.woodpecker/ci.yaml"
+expect_fail "wrong Rust workspace" "$TMP/m19" "must bootstrap Rust for fhir-postgresql"
+
+# 20–21. The PostgreSQL fixture is built locally. Check the image it
+# actually starts from and the UID that receives the TLS test key.
+make_fixture "$TMP/m20"
+sed -i.bak 's/@sha256:.*$//' "$TMP/m20/fhir-postgresql/scripts/postgres/Containerfile"
+expect_fail "unpinned PostgreSQL base" "$TMP/m20" "locked independent base"
+make_fixture "$TMP/m21"
+sed -i.bak 's/USER 26:26/USER 0:0/' "$TMP/m21/fhir-postgresql/scripts/postgres/Containerfile"
+expect_fail "root PostgreSQL server" "$TMP/m21" "postgres-test must run as 26:26"
+
+# 22. A valid digest for a different distribution is still the wrong base.
+make_fixture "$TMP/m22"
+cp "$TMP/m22/fhir-postgresql/scripts/postgres/Containerfile" "$TMP/m22/fhir-mariadb/scripts/mariadb/"
+expect_fail "wrong MariaDB base" "$TMP/m22" "mariadb-test must use the locked independent base"
+
+# 23–26. The glibc variant keeps a local runtime and checks the client ZIP
+# before extraction on either architecture.
+make_fixture "$TMP/m23"
+sed -i.bak 's/sha256sum -c -/cat/g' "$TMP/m23/containers/oracle/Containerfile"
+expect_fail "unchecked Instant Client" "$TMP/m23" "verification before extraction"
+
+make_fixture "$TMP/m24"
+sed -i.bak 's|localhost/fhir-rust/debian-base:bookworm|scratch|' "$TMP/m24/containers/oracle/Containerfile"
+expect_fail "static Oracle base" "$TMP/m24" "local Debian bookworm base"
+
+make_fixture "$TMP/m25"
+sed -i.bak 's/USER 65532:65532/USER 0:0/' "$TMP/m25/containers/oracle/Containerfile"
+expect_fail "root Oracle runtime" "$TMP/m25" "Oracle runtime must run as 65532:65532"
+
+make_fixture "$TMP/m26"
+sed -i.bak 's/FHIR_AXUM_BACKEND=oracle/FHIR_AXUM_ORACLE_R5_PASSWORD=bad/' "$TMP/m26/containers/oracle/Containerfile"
+expect_fail "embedded Oracle password" "$TMP/m26" "secret-like ARG or ENV"
+
+# Both MySQL pins are valid lock entries. A swap would pass the digest
+# check but run the wrong CPU architecture. Exercise db.sh without a daemon.
+mkdir "$TMP/bin"
+cat > "$TMP/bin/uname" <<'SH'
+#!/usr/bin/env bash
+echo "$TEST_ARCH"
+SH
+cat > "$TMP/bin/podman" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+  info)
+    case "${3:-}" in
+      '{{.Host.Security.Rootless}}') echo true ;;
+      '{{.Host.Arch}}') echo "$TEST_ARCH" ;;
+    esac ;;
+  image) echo "$TEST_BASE_ARCH" ;;
+  pull) printf '%s\n' "$@" > "$TEST_ARGS.pull" ;;
+  ps) if [ "${TEST_RUNNING:-}" = yes ]; then echo running; fi ;;
+  exec) touch "$TEST_ARGS.probed" ;;
+  build) printf '%s\n' "$@" > "$TEST_ARGS.build" ;;
+  run) printf '%s\n' "$@" > "$TEST_ARGS" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$TMP/bin/uname" "$TMP/bin/podman"
+
+check_mysql_image() {
+  local arch="$1" key="$2" override="${3:-}" expected
+  expected="$(awk -F ' *\\| *' -v key="$key" '$1 == key {print $2 ":" $3 "@" $4}' containers/images.lock)"
+  [ -n "$expected" ]
+  TEST_ARCH="$arch" TEST_ARGS="$TMP/run-$arch" PATH="$TMP/bin:$PATH" \
+    FHIR_MYSQL_IMAGE="$override" FHIR_MYSQL_BIND="" \
+    bash fhir-mysql/scripts/db.sh up >/dev/null
+  [ "$(tail -1 "$TMP/run-$arch")" = "$expected" ] || {
+    echo "FAIL: wrong MySQL image for $arch (expected $key)" >&2
+    exit 1
+  }
+  grep -Fxq 'MYSQL_ROOT_HOST=%' "$TMP/run-$arch"
+  grep -Fxq '127.0.0.1:13306:3306' "$TMP/run-$arch"
+}
+check_mysql_image x86_64 mysql-test-amd64
+check_mysql_image arm64 mysql-test-arm64
+amd64="$(tail -1 "$TMP/run-x86_64")"
+check_mysql_image aarch64 mysql-test-amd64 "$amd64"
+echo "ok   MySQL native image selection, override and loopback TCP settings"
+
+# The host can be a different architecture from the Podman machine. Use
+# the engine's platform even if another variant is cached (T11.10).
+check_build() {
+  local port="$1" directory="$2" version="$3" binding="$4" arch args
+  local image="localhost/fhir-rust/$directory-test:$version" launcher
+  launcher="fhir-$(echo "$port" | tr '[:upper:]' '[:lower:]')/scripts/db.sh"
+  for arch in arm64 amd64; do
+    args="$TMP/$directory-$arch"
+    TEST_ARCH="$arch" TEST_ARGS="$args" PATH="$TMP/bin:$PATH" \
+      env "FHIR_${port}_BIND=" "FHIR_${port}_IMAGE=" bash "$launcher" up >/dev/null
+    grep -Fxq "linux/$arch" "$args.build"
+    grep -Fxq "scripts/$directory/Containerfile" "$args.build"
+    grep -Fxq "$image" "$args.build"
+    for arg in --read-only --cap-drop=ALL --security-opt=no-new-privileges "$binding"; do
+      grep -Fxq -- "$arg" "$args"
+    done
+    [ "$(tail -1 "$args")" = "$image" ]
+  done
+  args="$TMP/$directory-running"
+  TEST_RUNNING=yes TEST_ARGS="$args" PATH="$TMP/bin:$PATH" bash "$launcher" up >/dev/null
+  if [ ! -f "$args.probed" ] || [ -f "$args" ] || [ -f "$args.build" ]; then
+    echo "FAIL: $port up must check readiness of an existing server without restarting it" >&2
+    exit 1
+  fi
+  args="$TMP/$directory-override"
+  TEST_ARGS="$args" PATH="$TMP/bin:$PATH" \
+    env "FHIR_${port}_IMAGE=localhost/fixture:$version" bash "$launcher" up >/dev/null
+  test ! -e "$args.build"
+  [ "$(tail -1 "$args")" = "localhost/fixture:$version" ]
+}
+check_build POSTGRESQL postgres 19 127.0.0.1:15432:5432
+check_build MARIADB mariadb 11.4 127.0.0.1:13307:3306
+# The locally assembled Debian base must never be fetched from a registry.
+# The online branch may pull the pinned builder. Offline must do neither.
+check_oracle_build() {
+  local arch="$1" args="$TMP/oracle-$1" builder
+  builder="$(awk -F ' *\\| *' '$1 == "mariadb-test" {print $2 ":" $3 "@" $4}' containers/images.lock)"
+  TEST_ARCH="$arch" TEST_BASE_ARCH="$arch" TEST_ARGS="$args" PATH="$TMP/bin:$PATH" \
+    containers/oracle/build.sh
+  grep -Fxq "linux/$arch" "$args.pull"
+  grep -Fxq "$builder" "$args.pull"
+  grep -Fxq -- '--pull=never' "$args.build"
+  TEST_ARCH="$arch" TEST_BASE_ARCH="$arch" TEST_ARGS="$args-offline" PATH="$TMP/bin:$PATH" \
+    containers/oracle/build.sh --offline
+  test ! -e "$args-offline.pull"
+  for arg in "linux/$arch" --pull=never --network=none containers/oracle/Containerfile; do
+    grep -Fxq -- "$arg" "$args-offline.build"
+  done
+}
+check_oracle_build arm64
+check_oracle_build amd64
+if TEST_ARCH=arm64 TEST_BASE_ARCH=amd64 TEST_ARGS="$TMP/mismatch" PATH="$TMP/bin:$PATH" \
+    containers/oracle/build.sh >"$TMP/mismatch.log" 2>&1; then
+  echo "FAIL: Oracle accepted a base built for the wrong architecture" >&2
+  exit 1
+fi
+grep -Fq 'native Bookworm base' "$TMP/mismatch.log"
+test ! -e "$TMP/mismatch.pull"
+test ! -e "$TMP/mismatch.build"
+echo "OK: 26 mutation assertions, database launchers and Oracle image build checks passed."

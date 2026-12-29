@@ -15,8 +15,10 @@
 # Options:
 #   --image REF          Image reference to test (default: localhost/fhir-rust/fhir-axum:dev)
 #   --oci-archive PATH   Load OCI archive into Podman first before running
-#   --no-pull            Pass --pull=never (default: always enabled)
-#   --skip-dns-tls       Skip the DNS/TLS check (only if no fedora image is cached)
+#   --no-pull            Require cached fixtures (default). Never pull the application.
+#   --pull-fixtures      Allow a pull of the locked TLS helper or Oracle Free
+#   --oracle             Exercise the Oracle image with a disposable R5 database
+#   --skip-dns-tls       Skip the DNS/TLS check (for a standalone archive)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -25,15 +27,19 @@ ROOT="$PWD"
 IMAGE_REF="localhost/fhir-rust/fhir-axum:dev"
 OCI_ARCHIVE=""
 SKIP_DNS_TLS=0
+ENGINE=sqlite
+PULL=never
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) shift; IMAGE_REF="$1" ;;
     --oci-archive) shift; OCI_ARCHIVE="$1" ;;
-    --no-pull) ;; # Always enforced
+    --no-pull) PULL=never ;;
+    --pull-fixtures) PULL=missing ;;
+    --oracle) ENGINE=oracle ;;
     --skip-dns-tls) SKIP_DNS_TLS=1 ;;
     -h|--help)
-      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -56,6 +62,14 @@ if [ -n "$OCI_ARCHIVE" ]; then
   fi
 fi
 
+# Never search the host image cache by executing unrelated images.
+fixture() {
+  local ref
+  ref="$(awk -F ' *\\| *' -v key="$1" '$1 == key {print $2 ":" $3 "@" $4}' containers/images.lock)"
+  [[ "$ref" =~ @sha256:[a-f0-9]{64}$ ]] || exit 1
+  podman pull --quiet --policy="$PULL" --platform "linux/$(podman info --format '{{.Host.Arch}}')" "$ref"
+}
+
 SUFFIX="$$-$(date +%s)"
 VOL_NAME="fhir-smoke-data-${SUFFIX}"
 NET_NAME="fhir-smoke-net-${SUFFIX}"
@@ -64,6 +78,9 @@ CTR_2="fhir-smoke-app2-${SUFFIX}"
 TLS_CTR="fhir-smoke-tls-${SUFFIX}"
 SEC_PASETO="fhir-smoke-paseto-${SUFFIX}"
 SEC_CHAIN="fhir-smoke-chain-${SUFFIX}"
+ORACLE_DB="fhir-smoke-oracle-${SUFFIX}"
+SEC_PASSWORD="fhir-smoke-password-${SUFFIX}"
+SEC_ADMIN="fhir-smoke-admin-${SUFFIX}"
 mkdir -p "$ROOT/target/containers"
 WORK="$(mktemp -d "$ROOT/target/containers/smoke-work.XXXXXX")"
 VOL_RELABEL=",Z"
@@ -73,7 +90,12 @@ cleanup() {
   for c in "$CTR_1" "$CTR_2" "$TLS_CTR"; do
     podman rm -f "$c" >/dev/null 2>&1 || true
   done
-  podman volume rm -f "$VOL_NAME" >/dev/null 2>&1 || true
+  if [ "$ENGINE" = oracle ]; then
+    podman rm -fv "$ORACLE_DB" >/dev/null 2>&1 || true
+    podman secret rm "$SEC_PASSWORD" "$SEC_ADMIN" >/dev/null 2>&1 || true
+  else
+    podman volume rm -f "$VOL_NAME" >/dev/null 2>&1 || true
+  fi
   podman network rm -f "$NET_NAME" >/dev/null 2>&1 || true
   podman secret rm "$SEC_PASETO" >/dev/null 2>&1 || true
   podman secret rm "$SEC_CHAIN" >/dev/null 2>&1 || true
@@ -138,7 +160,6 @@ chmod 0600 "$WORK/paseto.pub" "$WORK/chain.key"
 
 podman secret create "$SEC_PASETO" "$WORK/paseto.pub" >/dev/null
 podman secret create "$SEC_CHAIN" "$WORK/chain.key" >/dev/null
-podman volume create "$VOL_NAME" >/dev/null
 
 # Pick free loopback host ports.
 PORTS="$(python3 - <<'PY'
@@ -151,9 +172,6 @@ PY
 )"
 FHIR_PORT="${PORTS%% *}"
 ADMIN_PORT="${PORTS#* }"
-
-# Ensure the persistent volume directory is writable by UID/GID 65532 in rootless mode.
-podman volume inspect "$VOL_NAME" >/dev/null
 
 RUN_RESTRICTED=(
   --pull=never
@@ -168,23 +186,56 @@ RUN_RESTRICTED=(
   --cpus=2
   --secret "${SEC_PASETO},type=mount,uid=65532,gid=65532,mode=0400"
   --secret "${SEC_CHAIN},type=mount,uid=65532,gid=65532,mode=0400"
-  -v "${VOL_NAME}:/var/lib/fhir-axum/data"
 )
 
-echo "1/6 initializing R5 SQLite schema via fhir_axum-init..."
-podman run --rm \
-  "${RUN_RESTRICTED[@]}" \
-  -e FHIR_AXUM_DB=/var/lib/fhir-axum/data/fhir.sqlite \
-  --entrypoint /usr/local/bin/fhir_axum-init \
-  "$IMAGE_REF" r5
+if [ "$ENGINE" = oracle ]; then
+  db_image="$(fixture oracle-test)"
+  # No published database port. The isolated test network uses plaintext.
+  podman network create --internal "$NET_NAME" >/dev/null
+  openssl rand -hex 14 | podman secret create "$SEC_ADMIN" - >/dev/null
+  password="$(openssl rand -hex 14)"
+  printf '%s\n' "$password" | podman secret create "$SEC_PASSWORD" - >/dev/null
+  podman run -d --name "$ORACLE_DB" --pull=never --network "$NET_NAME" --network-alias db \
+    --secret "$SEC_ADMIN,uid=54321,mode=0400" -e "ORACLE_PASSWORD_FILE=/run/secrets/$SEC_ADMIN" \
+    "$db_image" >/dev/null
+  for _ in {1..180}; do
+    if [ "$(podman inspect --format '{{.State.Running}}' "$ORACLE_DB")" != true ]; then
+      echo "Oracle Free exited during startup" >&2
+      exit 1
+    fi
+    if podman exec "$ORACLE_DB" healthcheck.sh >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  podman exec "$ORACLE_DB" healthcheck.sh
+  if ! podman exec -i "$ORACLE_DB" sqlplus -s / as sysdba >/dev/null <<SQL
+WHENEVER SQLERROR EXIT FAILURE
+ALTER SESSION SET CONTAINER = FREEPDB1;
+CREATE USER R5 IDENTIFIED BY "$password";
+GRANT CREATE SESSION, CREATE TABLE, CREATE TRIGGER, CREATE PROCEDURE, CREATE SEQUENCE, UNLIMITED TABLESPACE TO R5;
+SQL
+  then
+    echo "Unable to provision the disposable Oracle R5 user" >&2
+    exit 1
+  fi
+  RUN_RESTRICTED+=(--network "$NET_NAME"
+    --secret "$SEC_PASSWORD,uid=65532,gid=65532,mode=0400"
+    -e FHIR_AXUM_ORACLE_CONNECT=db:1521/FREEPDB1
+    -e "FHIR_AXUM_ORACLE_R5_PASSWORD_FILE=/run/secrets/$SEC_PASSWORD")
+  chain=FHIR_ORACLE
+else
+  podman volume create "$VOL_NAME" >/dev/null
+  RUN_RESTRICTED+=(-v "${VOL_NAME}:/var/lib/fhir-axum/data"
+    -e FHIR_AXUM_DB=/var/lib/fhir-axum/data/fhir.sqlite)
+  chain=FHIR_SQLITE
+fi
 
-# Verify idempotent second run.
-INIT_2="$(podman run --rm \
-  "${RUN_RESTRICTED[@]}" \
-  -e FHIR_AXUM_DB=/var/lib/fhir-axum/data/fhir.sqlite \
-  --entrypoint /usr/local/bin/fhir_axum-init \
-  "$IMAGE_REF" r5)"
-grep -q "already initialized sqlite r5" <<< "$INIT_2" || {
+echo "1/6 initializing R5 $ENGINE schema via fhir_axum-init..."
+initialize() {
+  podman run --rm "${RUN_RESTRICTED[@]}" --entrypoint /usr/local/bin/fhir_axum-init "$IMAGE_REF" r5
+}
+initialize
+INIT_2="$(initialize)"
+grep -q "already initialized $ENGINE r5" <<< "$INIT_2" || {
   echo "FAIL: second fhir_axum-init was not idempotent: $INIT_2" >&2
   exit 1
 }
@@ -198,10 +249,9 @@ start_server() {
     -e BINDING=0.0.0.0 \
     -e FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true \
     -e FHIR_AXUM_ADMIN_BIND=0.0.0.0:9100 \
-    -e FHIR_AXUM_DB=/var/lib/fhir-axum/data/fhir.sqlite \
     -e "FHIR_AXUM_PASETO_PUBLIC_KEY_FILE=/run/secrets/${SEC_PASETO}" \
-    -e "FHIR_SQLITE_CHAIN_KEY_FILE=/run/secrets/${SEC_CHAIN}" \
-    -e FHIR_SQLITE_CHAIN_KEY_ID=smoke-k1 \
+    -e "${chain}_CHAIN_KEY_FILE=/run/secrets/${SEC_CHAIN}" \
+    -e "${chain}_CHAIN_KEY_ID=smoke-k1" \
     "$IMAGE_REF" start >/dev/null
 }
 
@@ -236,6 +286,14 @@ LOG_DUMP="$(podman logs "$CTR_1" 2>&1)"
 if grep -qF "$CHAIN_KEY_HEX" <<< "$LOG_DUMP"; then
   echo "FAIL: chain key leaked into container logs" >&2
   exit 1
+fi
+
+if [ "$ENGINE" = oracle ]; then
+  if grep -qF "$password" <<< "$ENV_DUMP$LOG_DUMP"; then
+    echo "FAIL: Oracle password appeared in environment or logs" >&2
+    exit 1
+  fi
+  grep -qF 'M14.22' <<< "$LOG_DUMP" || { echo "FAIL: missing Oracle transport warning" >&2; exit 1; }
 fi
 
 echo "3/6 checking /health, /ready, /metrics, 401 enforcement, CRUD, and search..."
@@ -336,33 +394,14 @@ PY
 podman stop --time 15 "$CTR_2" >/dev/null
 podman rm "$CTR_2" >/dev/null
 
-if [ "$SKIP_DNS_TLS" -eq 0 ]; then
-  echo "6/6 checking DNS resolution and TLS verification inside FROM scratch runtime..."
-  # Use the already-cached Fedora image (zero docker.io dependency) to run a
-  # minimal TLS 1.3 PostgreSQL-SSLRequest responder on an internal Podman DNS network.
-  FEDORA_IMG=""
-  if podman image exists localhost/fhir-rust-toolchain:cached 2>/dev/null; then
-    FEDORA_IMG="localhost/fhir-rust-toolchain:cached"
-  else
-    for candidate in $(podman images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep -v '<none>' | awk '!seen[$0]++'); do
-      if podman run --rm --pull=never --entrypoint python3 "$candidate" -c "import ssl" >/dev/null 2>&1; then
-        FEDORA_IMG="$candidate"
-        break
-      fi
-    done
-  fi
-  if [ -z "$FEDORA_IMG" ]; then
-    for candidate in $(podman images --all --format '{{.ID}}' 2>/dev/null | awk '!seen[$0]++'); do
-      if podman run --rm --pull=never --entrypoint python3 "$candidate" -c "import ssl" >/dev/null 2>&1; then
-        FEDORA_IMG="$candidate"
-        break
-      fi
-    done
-  fi
-  if [ -z "$FEDORA_IMG" ]; then
-    echo "FAIL: DNS/TLS check requested (pass --skip-dns-tls only when loading a standalone archive without build cache) but no local image with python3+ssl was found" >&2
-    exit 1
-  else
+if [ "$ENGINE" = oracle ]; then
+  echo "6/6 Oracle used private DNS. Oracle transport TLS was not exercised."
+elif [ "$SKIP_DNS_TLS" -eq 0 ]; then
+    echo "6/6 checking DNS resolution and TLS verification inside FROM scratch runtime..."
+    # AlmaLinux 9 includes Python with OpenSSL. Mount only the TLS fixture.
+    helper="$(fixture mariadb-test)"
+    mkdir "$WORK/certs"
+    certs="$WORK/certs"
     podman network create "$NET_NAME" >/dev/null
     cat > "$WORK/leaf.ext" <<'EXT'
 basicConstraints=CA:FALSE
@@ -376,19 +415,19 @@ EXT
       -addext "basicConstraints=critical,CA:TRUE" \
       -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-      -keyout "$WORK/tls.key" -out "$WORK/tls.csr" \
+      -keyout "$certs/tls.key" -out "$WORK/tls.csr" \
       -subj "/CN=tls-db" >/dev/null 2>&1
     openssl x509 -req -in "$WORK/tls.csr" -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" \
-      -CAcreateserial -days 1 -out "$WORK/tls.crt" -extfile "$WORK/leaf.ext" >/dev/null 2>&1
+      -CAcreateserial -days 1 -out "$certs/tls.crt" -extfile "$WORK/leaf.ext" >/dev/null 2>&1
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
       -days 1 -keyout "$WORK/wrong.key" -out "$WORK/wrong.crt" \
       -subj "/CN=wrong-ca" \
       -addext "basicConstraints=critical,CA:TRUE" \
       -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
-    chmod 0644 "$WORK/ca.crt" "$WORK/tls.crt" "$WORK/wrong.crt" "$WORK/tls.key"
+    chmod 0644 "$WORK/ca.crt" "$certs/tls.crt" "$WORK/wrong.crt" "$certs/tls.key"
 
     # Minimal PostgreSQL SSLRequest ('S') -> TLS handshake server in Python.
-    cat > "$WORK/pg_tls_probe.py" <<'PY'
+    cat > "$certs/pg_tls_probe.py" <<'PY'
 import socket, ssl, struct
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -423,8 +462,9 @@ PY
       --pull=never \
       --network "$NET_NAME" \
       --network-alias tls-db \
-      -v "$WORK:/certs:ro${VOL_RELABEL}" \
-      "$FEDORA_IMG" python3 /certs/pg_tls_probe.py >/dev/null
+      --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 65532:65532 \
+      -v "$certs:/certs:ro${VOL_RELABEL}" \
+      "$helper" python3 /certs/pg_tls_probe.py >/dev/null
     sleep 1
 
     # Trusted CA must complete DNS + TLS handshake (deadpool formats the
@@ -488,7 +528,6 @@ PY
     fi
     podman rm -f "$TLS_CTR" >/dev/null 2>&1 || true
     echo "DNS + TLS verify-full (positive & negative CA checks) passed inside FROM scratch."
-  fi
 else
   echo "6/6 SKIP: DNS/TLS check skipped (--skip-dns-tls)"
 fi

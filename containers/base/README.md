@@ -4,12 +4,12 @@ The default [`Containerfile`](../../Containerfile) uses `FROM scratch` for
 static `musl` builds of `fhir-axum` and `fhir_axum-init`. This directory holds
 the version-controlled shared base recipe for workloads that genuinely need a
 minimal `glibc` filesystem — for example, deployments loading Oracle Instant
-Client (`SV1.10a`) or other dynamically linked libraries.
+Client ([optional Oracle image](../../doc/containerization-with-podman.md#oracle-backend), `SV1.10a`) or other dynamically linked libraries.
 
 ## Contents
 
 - [`packages.txt`](packages.txt) — explicit minimal runtime package list
-  (`base-files`, `ca-certificates`, `libc6`, `tzdata`).
+  (`base-files`, `ca-certificates`, `libaio1`, `libc6`, `tzdata`).
 - [`build-debian-base.sh`](build-debian-base.sh) — bootstraps Debian
   `bookworm` (`main`, `bookworm-updates`, `bookworm-security`) from
   GPG-verified packages via `mmdebstrap --mode=unshare`, slices the bootstrap

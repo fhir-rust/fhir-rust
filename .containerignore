@@ -6,6 +6,7 @@
 !LICENSES/
 !LICENSES/**
 !rust-toolchain.toml
+!Containerfile
 
 !.cargo-vendor/
 !.cargo-vendor/**

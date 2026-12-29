@@ -1,0 +1,80 @@
+# Optional SV1.10a build. Use the repository root as the context.
+# AlmaLinux 9 links against glibc 2.34, compatible with Bookworm's 2.36.
+FROM quay.io/almalinuxorg/almalinux:9@sha256:b47d8370be0b2981b257c5ecbb02ead92be6c9a248502e84de149ee51c1eaf2f AS toolchain
+RUN dnf install -y --setopt=install_weak_deps=False --setopt=gpgcheck=True \
+      ca-certificates gcc gcc-c++ make cmake perl-interpreter binutils unzip tar gzip \
+    && dnf clean all
+
+# Share the verified rustup pins with the static build.
+COPY Containerfile rust-toolchain.toml /pins/
+ENV PATH=/root/.cargo/bin:$PATH
+RUN set -eu; \
+    pin() { sed -n "s/^ARG $1=//p" /pins/Containerfile; }; \
+    arch="$(uname -m)"; \
+    case "$arch" in \
+      aarch64) sha="$(pin RUSTUP_SHA256_AARCH64)" ;; \
+      x86_64) sha="$(pin RUSTUP_SHA256_X86_64)" ;; \
+      *) exit 1 ;; \
+    esac; \
+    rust="$(pin RUST_VERSION)"; \
+    grep -Fx "channel = \"$rust\"" /pins/rust-toolchain.toml; \
+    curl -fsSL --retry 3 "https://static.rust-lang.org/rustup/archive/$(pin RUSTUP_VERSION)/${arch}-unknown-linux-gnu/rustup-init" -o /tmp/rustup-init; \
+    echo "$sha  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --profile minimal --no-modify-path --default-toolchain "$rust"
+
+FROM toolchain AS builder
+WORKDIR /src
+COPY . .
+RUN set -eu; \
+    export RUSTUP_TOOLCHAIN="$(sed -n 's/^ARG RUST_VERSION=//p' /pins/Containerfile)"; \
+    if [ -d .cargo-vendor ]; then \
+      mkdir -p .cargo; \
+      printf '%s\n' '[source.crates-io]' 'replace-with = "vendored"' \
+        '[source.vendored]' 'directory = "/src/.cargo-vendor"' '[net]' 'offline = true' > .cargo/config.toml; \
+    fi; \
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release \
+      --manifest-path fhir-axum/Cargo.toml --bin fhir_axum-cli --bin fhir_axum-init; \
+    for bin in fhir_axum-cli fhir_axum-init; do \
+      src="fhir-axum/target/release/$bin"; \
+      readelf -l "$src" | grep 'INTERP'; \
+      install -Dm0555 "$src" "/app/usr/local/bin/$bin"; \
+    done; \
+    install -d /app/usr/share/fhir-axum/assets; \
+    install -m0444 fhir-oracle/crates/fhir-oracle-map/assets/*.json.gz /app/usr/share/fhir-axum/assets/; \
+    cp -a LICENSE.md LICENSES /app/; \
+    rm -rf fhir-axum/target
+
+# Oracle Basic Light 23.26.4.0.0, Linux ZIP. Keep the vendor notices and
+# OCI libraries. Neither the Java driver nor the diagnostic tools are used.
+FROM toolchain AS client
+ARG CLIENT_MIRROR=https://download.oracle.com/otn_software/linux/instantclient/2326400
+RUN set -eu; \
+    case "$(uname -m)" in \
+      aarch64) arch=arm64; sha=61d55b028e9ba5792fbf497e9bcb8f2f14116ed81fc7a8625afc3dd5d0f28c27 ;; \
+      x86_64) arch=x64; sha=d049e593bba0041feb15c14ea894e2f1a437377462b99d9bdb6b7ab30b2dd660 ;; \
+      *) exit 1 ;; \
+    esac; \
+    file="instantclient-basiclite-linux.$arch-23.26.4.0.0.zip"; \
+    curl -fsSL --retry 3 "$CLIENT_MIRROR/$file" -o "$file"; \
+    echo "$sha  $file" | sha256sum -c -; \
+    unzip -q "$file" 'instantclient_23_26/*'; \
+    mkdir -p /opt/oracle; \
+    cd instantclient_23_26; \
+    cp -a BASIC_LITE_* libclntsh*.so* libnnz.so libociicus.so fips*.so legacy.so pkcs11.so network /opt/oracle/; \
+    test -f /opt/oracle/libclntsh.so; \
+    echo "$sha  $file" > /opt/oracle/SHA256SUMS
+
+FROM localhost/fhir-rust/debian-base:bookworm AS runtime
+COPY --from=client /opt/oracle/ /opt/oracle/
+COPY --from=builder /app/ /
+USER 65532:65532
+WORKDIR /var/lib/fhir-axum
+ENV APP_ENV=production \
+    LD_LIBRARY_PATH=/opt/oracle \
+    FHIR_AXUM_BACKEND=oracle \
+    FHIR_AXUM_ASSETS=/usr/share/fhir-axum/assets \
+    FHIR_AXUM_EXPORT_DIR=/var/lib/fhir-axum/exports
+EXPOSE 5150
+ENTRYPOINT ["/usr/local/bin/fhir_axum-cli"]
+CMD ["start"]

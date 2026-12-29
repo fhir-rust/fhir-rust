@@ -33,6 +33,11 @@ on:
       - 'fhir-*/crates/fhir-*-store/**'
       - '.github/workflows/containers-ci.yml'
   workflow_dispatch:
+    inputs:
+      oracle:
+        type: boolean
+        default: false
+        description: Build the local Oracle variant and run its disposable R5 smoke test
   schedule:
     # Weekly Monday 03:00 UTC: rescan released images and propose digest updates.
     - cron: '0 3 * * 1'
@@ -109,7 +114,7 @@ jobs:
           CONTAINERS_REGISTRIES_CONF: ${{ github.workspace }}/containers/registries-independent.conf
         run: ./scripts/container-build.sh --tag localhost/fhir-rust/fhir-axum:${{ matrix.arch }}
       - name: Smoke-test under runtime restrictions (non-root, read-only, cap-drop=ALL, DNS+TLS)
-        run: ./scripts/container-smoke-test.sh --image localhost/fhir-rust/fhir-axum:${{ matrix.arch }} --no-pull
+        run: ./scripts/container-smoke-test.sh --image localhost/fhir-rust/fhir-axum:${{ matrix.arch }} --pull-fixtures
       - name: Generate SBOM, scan, provenance, and sign bundle
         run: |
           ./scripts/container-verify-release.sh --bundle-dir target/containers --ephemeral-key
@@ -197,7 +202,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq mmdebstrap debian-archive-keyring buildah uidmap
+          sudo apt-get install -y -qq mmdebstrap debian-archive-keyring buildah uidmap podman
           user_name="$(id -un)"
           if ! grep -q "^${user_name}:" /etc/subuid 2>/dev/null; then
             echo "${user_name}:100000:65536" | sudo tee -a /etc/subuid >/dev/null
@@ -218,6 +223,11 @@ jobs:
         run: |
           ./containers/base/build-debian-base.sh
           ./containers/base/test-debian-base.sh
+      - name: Build and exercise the optional Oracle variant locally
+        if: github.event_name == 'workflow_dispatch' && inputs.oracle
+        run: |
+          ./containers/oracle/build.sh
+          ./scripts/container-smoke-test.sh --oracle --pull-fixtures --image localhost/fhir-rust/fhir-axum:oracle
 
   digest-updates:
     name: Check upstream OCI digest updates

@@ -68,7 +68,7 @@ echo "=== Step 1: Independent rootless Podman build (Docker & Google blocked) ==
 "$ROOT/scripts/container-build.sh" \
   --tag localhost/fhir-rust/fhir-axum:indep \
   --archive "$OUT_DIR/fhir-axum-oci.tar"
-"$ROOT/scripts/container-smoke-test.sh" --image localhost/fhir-rust/fhir-axum:indep --no-pull
+"$ROOT/scripts/container-smoke-test.sh" --image localhost/fhir-rust/fhir-axum:indep --pull-fixtures
 STATUS_BUILD="passed"
 
 echo "=== Step 2: Cache pinned inputs & rebuild with --network=none ==="

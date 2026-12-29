@@ -34,7 +34,7 @@ MANIFEST="${MANIFEST:-$ROOT/target/containers/debian-base-manifest.txt}"
 [ -f "$MANIFEST" ] || { echo "error: $MANIFEST not found" >&2; exit 1; }
 
 # Verify expected packages exist in the recorded manifest (POSIX blank class, not GNU-unsupported \t in ERE).
-for pkg in base-files ca-certificates libc6 tzdata; do
+for pkg in base-files ca-certificates libaio1 libc6 tzdata; do
   grep -qE "^${pkg}[[:blank:]]" "$MANIFEST" || { echo "FAIL: missing $pkg in $MANIFEST" >&2; exit 1; }
 done
 
@@ -60,6 +60,8 @@ with tarfile.open(archive, "r") as tf:
     for required in ("etc/ssl/certs/ca-certificates.crt", "etc/passwd", "etc/group", "etc/nsswitch.conf", "usr/share/doc/base-manifest.txt"):
         if required not in names and f"./{required}" not in names:
             sys.exit(f"FAIL: missing {required} in base image layers")
+    if not any(name.endswith("/libaio.so.1") for name in names):
+        sys.exit("FAIL: missing libaio.so.1 in base image layers")
     for forbidden in ("usr/bin/apt", "usr/bin/apt-get", "usr/bin/curl", "usr/bin/gcc"):
         if forbidden in names or f"./{forbidden}" in names:
             sys.exit(f"FAIL: unexpected build/package tool {forbidden} in base image")
