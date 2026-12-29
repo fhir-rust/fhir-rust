@@ -247,8 +247,6 @@ implemented: HTTP `POST /{version}` `transaction` and `batch` Bundle dispatch
 
 MySQL, MariaDB, SQL Server and Oracle can be used since 0.6.0. Oracle needs Oracle
 Instant Client, and encrypts the connection only if you configure it to.
-`tests/live_backend.rs` runs the same requests against a live server of each
-engine: `FHIR_AXUM_TEST_BACKEND=mysql cargo test --test live_backend -- --ignored`.
 
 `serde_json` is built with `arbitrary_precision`, and that is not a preference:
 without it a FHIR `decimal` of `9.60` is parsed into an `f64` and handed back as
@@ -264,7 +262,21 @@ distinctions and HTTP's, and a mock would assert that the test author
 understands those rather than that the code does.
 
 The suite reads relmap assets from `../fhir-sqlite/crates/fhir-sqlite-map/assets`
-in the monorepo checkout.
+in the monorepo checkout. SQLite and the five server backends share the R5
+requests in `tests/requests/backend_contract.rs`. They check search matches,
+reconstruction and version history, including both versions of an amended
+Observation after deletion.
+
+**Use a disposable server.** The live test drops and recreates the R5
+schema. From `fhir-axum/`, the following runs the MySQL case and checks
+that the service recovers after losing its database connection.
+
+```sh
+../fhir-mysql/scripts/db.sh up
+eval "$(../fhir-mysql/scripts/db.sh dsn)"
+FHIR_AXUM_TEST_BACKEND=mysql cargo test --locked --test live_backend -- --ignored --nocapture
+../fhir-mysql/scripts/db.sh down
+```
 
 ## Settings and startup
 
@@ -277,8 +289,11 @@ Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use, such as
 (`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or the same with your engine's name, to sign the history (`M3.16b`); the start logs a warning when no key is set.
 
 There are no configuration files. `APP_ENV` names the environment, and a release
-build without it is production. `fhir_axum-cli check` prints the settings a
-start would use. Defaults that matter: port 5150, loopback (`BINDING` changes
+build without it is production. `fhir_axum-cli check` validates listener settings,
+the authentication key, backend selection, configured chain keys, limits and
+admin address. It prints the framework settings with secrets redacted. Opening
+the database, loading terminology and binding sockets happen only at startup.
+Defaults that matter: port 5150, loopback (`BINDING` changes
 it; a non-loopback bind requires `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true`,
 `SV3.11`), a 32 MB body limit, a 30 second request limit, 512 max concurrent
 in-flight requests (`FHIR_AXUM_MAX_IN_FLIGHT`), no CORS, no compression. This

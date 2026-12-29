@@ -100,38 +100,38 @@ column is `ColTy::Bool`.
 
 `•` implemented · `~` implemented with a stated limitation · `—` absent
 
-| Operation | pg | sqlite | mysql | mariadb | mssql | oracle |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: |
-| `init` | • | • | • | • | • | • |
-| `init --upgrade` | • | • | • | • | • | • |
-| `put` | • | • | • | • | • | • |
-| `put_audited` | • | • | • | • | • | • |
-| `get` | • | • | • | • | • | • |
-| `delete` | • | • | • | • | • | • |
-| `delete_audited` | • | • | • | • | • | • |
-| `delete_expected_audited` (`H5.4c`) | • | • | • | • | • | • |
-| `history` | • | • | • | • | • | • |
+| Operation | pg | sqlite | mysql | mariadb | mssql | oracle | Notes |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | --- |
+| `init` | • | • | • | • | • | • | |
+| `init --upgrade` | • | • | • | • | • | • | |
+| `put` | • | • | • | • | • | • | |
+| `put_audited` | • | • | • | • | • | • | |
+| `get` | • | • | • | • | • | • | |
+| `delete` | • | • | • | • | • | • | |
+| `delete_audited` | • | • | • | • | • | • | |
+| `delete_expected_audited` (`H5.4c`) | • | • | • | • | • | • | |
+| `history` | • | • | • | • | • | • | |
 | `history_page` (type/system) | • | • | • | • | • | • | added 2026-08-10 for `fhir-axum`'s `SV2.17`; merged per-type history, newest first, `_since` at-or-after. pg's landed with the multi-port wiring (`SV1.10`), live-tested. sqlite's `_since` dropped same-day versions until 2026-11-26 (**F-105**) |
-| `vread` | • | • | • | • | • | • |
-| `search` / `search_full` | • | • | • | • | • | • |
-| `search_page` (cursor) | • | • | • | • | • | • |
-| search: reference target type (**F-108**) | ~ | • | ~ | ~ | ~ | ~ | landed in all six 2026-11-25 (R4, R5 maps; R3 open). sqlite `•`: end-to-end test, mutation-verified 2026-11-26. Elsewhere `~`: lib-tested, no live-engine run |
-| search: unsupported modifier refused (**F-109**) | ~ | • | ~ | ~ | ~ | ~ | refused as `Unsupported` (HTTP 400) rather than ignored; `:not` itself unimplemented. Evidence as the row above |
-| search: number/quantity `eq`/`ne` at query precision (**F-110**) | ~ | • | ~ | ~ | ~ | ~ | `5.0` means `[4.95, 5.05)`; ordering prefixes and exponent notation unchanged. Evidence as above |
+| `vread` | • | • | • | • | • | • | |
+| `search` / `search_full` | • | • | • | • | • | • | |
+| `search_page` (cursor) | • | • | • | • | • | • | |
+| search: reference target type (**F-108**) | • | • | • | • | • | • | `Observation.patient` allows Patient and Group in R3 and only Patient in R4 and R5. R5 HTTP tests and isolated mutations verified on all six engines (2026-12-29) |
+| search: unsupported modifier refused (**F-109**) | • | • | • | • | • | • | Unsupported modifiers including `:not` return HTTP 400. Same R5 HTTP and mutation coverage as F-108 |
+| search: number/quantity `eq`/`ne` at query precision (**F-110**) | • | • | • | • | • | • | `5.0` means `[4.95, 5.05)`. Ordering prefixes and exponent notation unchanged. Same R5 HTTP and mutation coverage as F-108 |
 | minimum cardinality enforced at write (V9.1, **F-111**) | • | • | • | • | • | • | shared shredder, 2026-11-27; each port's full live suite green (pg 18 only after CI caught its corpus test; mssql on `azure-sql-edge`) Contained, inline and spilled subtrees are not checked; no inventory of existing rows |
-| `transact_audited` | • | • | • | • | • | • |
-| `conditional_create` | • | • | • | • | • | • |
-| `conditional_delete` | • | • | • | • | • | • |
-| `status` (live, deleted or unknown) | • | • | • | • | • | • |
-| `get_versioned`, `get_all`, `refs_of`, `access_log_for` | • | • | • | • | • | • |
-| `log_access` | • | • | • | • | • | • |
-| `verify_audit` | • | • | • | • | • | • |
-| `purge` (erasure) | • | • | • | • | • | • |
-| `emit_checkpoint` | • | • | • | • | • | • |
-| `chain_witness` | • | • | • | • | • | • |
-| `resign_history` | • | • | • | • | • | • |
-| `backfill_norm` | • | • | • | • | • | • |
-| `export` | — | — | — | — | — | — |
+| `transact_audited` | • | • | • | • | • | • | |
+| `conditional_create` | • | • | • | • | • | • | |
+| `conditional_delete` | • | • | • | • | • | • | |
+| `status` (live, deleted or unknown) | • | • | • | • | • | • | |
+| `get_versioned`, `get_all`, `refs_of`, `access_log_for` | • | • | • | • | • | • | |
+| `log_access` | • | • | • | • | • | • | |
+| `verify_audit` | • | • | • | • | • | • | |
+| `purge` (erasure) | • | • | • | • | • | • | |
+| `emit_checkpoint` | • | • | • | • | • | • | |
+| `chain_witness` | • | • | • | • | • | • | |
+| `resign_history` | • | • | • | • | • | • | |
+| `backfill_norm` | • | • | • | • | • | • | |
+| `export` | — | — | — | — | — | — | |
 
 The `init --upgrade`/`backfill_norm` rows are complete as of 2026-08-09:
 `fhir-oracle`, the last `—`, now has both — `tests/upgrade.rs`, 9 live
@@ -244,7 +244,7 @@ chain. It allows some refusals, so `T11.6` remains partial.
 | `M3.16d` re-sign | • | • | • | • | • | • | all six ports implement transactional `resign_history` (verifies chains first, refuses breaks, appends idempotently to `fhir_<port>_countersign`), live-verified across key rotation on all six engines. Before 0.7.0 a row without a signature was signed unchecked ([F-185](audit.md#f-185)) |
 | `M3.17` append-only trigger | • | • | • | • | • | ~ | oracle: a forbidden `UPDATE` and `DELETE` were each refused on a live 26ai history table and a declared erasure then succeeded (`M14.29`) — verified by hand at first, then by `fhir-oracle-store`'s own erasure-escape path (`purge_erases_history_and_leaves_a_verifiable_hole`), and since **F-97** (2026-08-29) by a dedicated live test asserting the exact `ORA-20001`/`ORA-20002` errors and the declared-erasure escape hatch, on a synthetic table carrying the generator's real trigger (`TRUNCATE` was not refused until **F-215**, fixed in 0.7.1) — the *mechanism* is now thoroughly tested. Still `~` not `•`: that test drives the trigger directly, and no test yet drives a **store-mediated** forbidden delete (i.e. through `fhir-oracle-store`'s own API) and checks it surfaces the rejection correctly. mssql: live-verified — a raw `DELETE` on history is refused without the `SESSION_CONTEXT` erasure flag, `purge` succeeds with it. Before 0.7.0 sqlite let `INSERT OR REPLACE` through and pg `TRUNCATE` ([F-184](audit.md#f-184)) |
 | `M3.18` erasure + tombstone | • | • | • | • | • | • | mssql and oracle: both have `purge_erases_history_and_leaves_a_verifiable_hole`, live. Before 0.7.0 a purge could miss a recreated row on mssql and oracle ([F-180](audit.md#f-180)), and sqlite left the erased bytes in the file ([F-183](audit.md#f-183)) |
-| `R4.2` lossless round-trip | • | • | • | • | • | • | **F-42**: 7,399 spec examples round-trip in **every** port (r3 1664 / r4 2911 / r5 2824, 0 failures) — map layer, no store needed. **F-20** — three ports broke on bool/int (mysql/mariadb also on dates, by panic); fixed and verified live on each. mssql had the same defect class (`cell_text`, `hist_entry`, `[ords]`), found and fixed before any store code shipped, and `roundtrip_types.rs` now guards it. The **live** round-trip through PostgreSQL is separate evidence and was unrunnable until **F-55**; it now passes 1,200 examples, 400 per release. Hostile values on all six live engines, 2026-12-23: two gaps, both fixed ([F-218](audit.md#f-218), [F-219](audit.md#f-219)); pg returns `1e2` as `100` (`M14.33`) |
+| `R4.2` lossless round-trip | • | • | • | • | • | • | **F-42**: In all six ports on 2026-12-28, the map layer reconstructed 7,044 unchanged examples under normal write rules, 354 after relaxing cardinality and one after correcting its ID. The test separately asserts all 355 refusals. **F-20** — three ports broke on bool/int (mysql/mariadb also on dates, by panic); fixed and verified live on each. mssql had the same defect class (`cell_text`, `hist_entry`, `[ords]`), found and fixed before any store code shipped, and `roundtrip_types.rs` now guards it. The **live** round-trip through PostgreSQL is separate evidence and was unrunnable until **F-55**; by default it samples 400 files per release. The full PostgreSQL 19 run on 2026-12-28 reconstructed 7,039 resources, checked 357 refusals (354 cardinality, one ID and two decimals) and excluded three without IDs. Hostile values on all six live engines, 2026-12-23: two gaps, both fixed ([F-218](audit.md#f-218), [F-219](audit.md#f-219)); pg returns `1e2` as `100` (`M14.33`) |
 | `R4.5` snapshot reads | • | • | • | • | • | • | **F-21** and **F-65** record the earlier port fixes. On Oracle 26ai Free 23.26.2.0.0 (2026-11-19), `get` used one serializable transaction (`M14.19`). The R5 Observation test passed immediately after schema installation and through 80 paired reads and writes on separate connections. Without serializable isolation, the first pair returned the old root status and the new child. |
 | `R4.7` consumption audit | • | • | • | • | ~ | ~ | in shared `reconstruct.rs`; its error was flattened to a string on all three non-pg ports until **F-23**. mssql not separately re-examined this pass |
 | `H5.4` serialized `version_id` | • | • | • | • | • | • | **F-24** — mysql/mariadb had no row lock (1 of 8 writers succeeded); now `FOR UPDATE`, 8 of 8. mssql: `WITH (UPDLOCK, ROWLOCK)`, live-verified 8 of 8. oracle: `SELECT … FOR UPDATE` (`M14.20` discharged in code, native Oracle locking syntax); `racing_writers_get_distinct_versions_and_a_verifiable_chain` passed in live job 49172782606. See the limits under `T11.6` Since 2026-12-23 mysql and mariadb take a named lock per id, so a `put` and a `purge` take turns (`H5.4b`, [F-196](audit.md#f-196), live) |

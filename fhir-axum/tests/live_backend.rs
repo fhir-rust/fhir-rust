@@ -15,6 +15,9 @@
 //! fails if no database is reachable. CI does exactly that for each engine. It
 //! drops and recreates the `r5` schema.
 
+#[path = "requests/backend_contract.rs"]
+mod backend_contract;
+
 use std::sync::OnceLock;
 
 use axa::{AppContext, Environment};
@@ -63,8 +66,12 @@ struct Live {
 macro_rules! install {
     ($engine:literal, $map:ident, $schema:literal, $assets:expr, |$given:ident| $connect:expr) => {{
         let mut map = $map::model::RelMap::bundled("r5").expect("relmap");
-        map.resources
-            .retain(|k, _| k == "Patient" || k == "Practitioner");
+        map.resources.retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "Patient" | "Practitioner" | "Group" | "Observation" | "RiskAssessment"
+            )
+        });
         let name = concat!("fhir-", $engine, "-relmap-r5.json.gz");
         std::fs::write($assets.join(name), map.to_gz_bytes().expect("encode")).expect("asset");
         map.schema = $schema.to_string();
@@ -281,8 +288,7 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
             .add_header("if-match", "W/\"1\"")
             .await;
         assert_eq!(res.status_code(), 204, "{}", res.text());
-        // The backends differ on an already-deleted id with version 0
-        // (`SV2.5a`): PostgreSQL accepts it, SQLite answers 412.
+        // All six backends accept version zero on a deleted id (SV2.5a).
         for (tag, want) in [("W/\"1\"", 412), ("W/\"2\"", 412), ("W/\"0\"", 204)] {
             let res = request
                 .delete("/r5/Patient/live-1")
@@ -315,6 +321,11 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
             .add_header("authorization", &bearer("dr-live"))
             .await;
         assert_eq!(res.status_code(), 404);
+
+        let auth = bearer("dr-live");
+        backend_contract::history_and_reconstruction(&request, &auth).await;
+        backend_contract::references_and_modifiers(&request, &auth).await;
+        backend_contract::numeric_precision(&request, &auth).await;
 
         // The database goes away and comes back. A load balancer is told
         // (SV4.3), a client is asked to retry (SV2.4), and nothing needs a restart.

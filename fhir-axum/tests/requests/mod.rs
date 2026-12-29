@@ -1,6 +1,7 @@
 use axa::{AppContext, Environment};
 use axum_test::TestServer;
 
+mod backend_contract;
 mod fhir;
 mod home;
 mod surface;

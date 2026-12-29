@@ -74,8 +74,7 @@ Errors are `OperationOutcome`s that never echo a submitted value (`SV2.6`,
 
 Search is specified in `P6.1`–`P6.9` and compiled by the shared generator, so
 the *shape* is common to all six ports; the per-engine operation exists in all
-six (`search` / `search_full` are `•` in the matrix; `search_page` is `~` on
-Oracle).
+six (`search`, `search_full` and `search_page` are `•` in the matrix).
 
 | Feature | Status | Basis |
 | --- | :-: | --- |
@@ -88,6 +87,7 @@ Oracle).
 | `date` on partial-precision point values | • | `eq` uses full-span containment and sub-day queries against `DATE` columns compare against the start instant (`P6.2i`, **F-119**, **F-157**); `Period` `eq` remains overlap |
 | date prefixes `eq ne lt gt ge le sa eb` | • specified | `P6.2`; unsupported prefixes (e.g. `ap`) return `StoreError::Unsupported` / `400` |
 | token `system\|code` | • | `P6.2` |
+| number and quantity equality | • | `5.0` matches values from 4.95 inclusive to 5.05 exclusive. `ne` uses the complement. Exponent notation retains exact comparison (**F-110**) |
 | `_count` (default 50, max 1000), `_offset`, `_total` | • | `P6.3`, `SV2.12` |
 | `_id`, `_lastUpdated` | • | `P6.3`; served on every resource and declared in `CapabilityStatement.rest[0].resource[i].searchParam` (`SV2.9`) |
 | `_sort` | ~ | `P6.3`; library `search_page` `SortKey` on base-table columns; refused over HTTP by `fhir-axum` (`SV2.12a`, `SV2.13`) |
@@ -96,10 +96,16 @@ Oracle).
 | search modifiers | • / ~ | see [Search modifiers](#search-modifiers) below |
 | `_elements`, `_summary` | — | not in `SV2`; proposed in `tasks.md` |
 | `_has`, `_filter`, `_text`, `_content`, `_list` | — | not in `P6` |
-| unsupported parameter | refused by name | `SV2.13` (the HTTP layer); `P6.5` allows the library to warn instead |
+| unsupported parameter | refused by name | `P6.5` requires `StoreError::Unsupported`, mapped to HTTP 400 by `SV2.13` |
 
-Every search value is bound as a parameter, never concatenated (`P6.8`), and
-include expansion is capped with the truncation reported (`P6.7`).
+Every search value is bound as a parameter (`P6.8`). The HTTP server refuses
+expansion beyond the include limit with a `too-costly` OperationOutcome
+(`P6.7`, `SV2.16`).
+
+The bundled R4 and R5 maps restrict `Observation?patient=shared` to
+`Patient/shared`. The R3 definition allows both Patient and Group. Use
+`patient:Patient=shared` to restrict that search to Patient on R3.
+`Observation?subject=shared` accepts both types on all three releases.
 
 ### Search modifiers
 
@@ -114,8 +120,9 @@ to broaden the match set):
 | `string:exact` | • | • | • | • | • | • | Case- and accent-exact equality (`P6.2c`) |
 | `string:contains` | • | • | • | • | • | ~ | Uses folded/digest column where present; Oracle refuses bare `CLOB` without a folded column |
 | `reference:<ResourceType>` | • | • | • | • | • | • | Restricts bare ids and checks `Type/id`; refused on URL or `#fragment` values |
-| `token`, `date`, `number`, `quantity`, `uri`, `_id`, `_lastUpdated` modifiers | — | — | — | — | — | — | No modifiers served; any modifier returns `Unsupported` / `400` |
-| `:not`, `:missing`, `:above`, `:below`, `:in`, `:not-in`, `:of-type`, `:identifier` | — | — | — | — | — | — | Explicitly refused (`Unsupported` / `400`), never ignored |
+| `uri:below` | • | • | • | • | • | • | Matches the URI itself and slash-delimited descendants. An empty value is refused |
+| `token`, `date`, `number`, `quantity`, `_id`, `_lastUpdated` modifiers | — | — | — | — | — | — | No modifiers served; any modifier returns `Unsupported` / `400` |
+| `:not`, `:missing`, `:above`, `:in`, `:not-in`, `:of-type`, `:identifier` | — | — | — | — | — | — | Explicitly refused (`Unsupported` / `400`), never ignored |
 
 ## Operations
 

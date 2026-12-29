@@ -443,70 +443,7 @@ async fn a_body_that_disagrees_with_the_url_is_refused() {
 async fn history_shows_every_version_including_the_deletion() {
     store_ready().await;
     request(|request, _ctx| async move {
-        let id = "hist-1";
-        for status in ["final", "amended"] {
-            let res = request
-                .put(&format!("/r5/Observation/{id}"))
-                .add_header("authorization", &bearer("dr-who"))
-                .text(format!(
-                    r#"{{"resourceType":"Observation","id":"{id}","status":"{status}","code":{{"text":"Synthetic assay"}}}}"#
-                ))
-                .content_type(FHIR_JSON)
-                .await;
-            assert!(res.status_code().is_success());
-        }
-        assert_eq!(
-            request
-                .delete(&format!("/r5/Observation/{id}"))
-                .add_header("authorization", &bearer("dr-who"))
-                .await
-                .status_code(),
-            204
-        );
-
-        let res = request
-            .get(&format!("/r5/Observation/{id}/_history"))
-            .add_header("authorization", &bearer("dr-who"))
-            .await;
-        assert_eq!(res.status_code(), 200);
-        let body = body_of(&res.text());
-        assert_eq!(body["type"], "history");
-        let entries = body["entry"].as_array().expect("entries");
-        assert_eq!(entries.len(), 3, "expected create, update, delete");
-
-        // Newest first, and the deletion carries no resource. History that hid
-        // its deletions would not be an audit trail.
-        assert_eq!(entries[0]["request"]["method"], "DELETE");
-        assert!(entries[0].get("resource").is_none());
-        assert_eq!(entries[0]["response"]["etag"], "W/\"3\"");
-        assert_eq!(entries[2]["request"]["method"], "POST");
-        assert!(entries[2].get("resource").is_some());
-
-        // vread reaches a version the live tables no longer hold...
-        let res = request
-            .get(&format!("/r5/Observation/{id}/_history/1"))
-            .add_header("authorization", &bearer("dr-who"))
-            .await;
-        assert_eq!(res.status_code(), 200);
-        assert_eq!(body_of(&res.text())["status"], "final");
-        // ...the deletion is 410, because it is a real version with no content...
-        assert_eq!(
-            request
-                .get(&format!("/r5/Observation/{id}/_history/3"))
-                .add_header("authorization", &bearer("dr-who"))
-                .await
-                .status_code(),
-            410
-        );
-        // ...and a version never written is 404.
-        assert_eq!(
-            request
-                .get(&format!("/r5/Observation/{id}/_history/99"))
-                .add_header("authorization", &bearer("dr-who"))
-                .await
-                .status_code(),
-            404
-        );
+        super::backend_contract::history_and_reconstruction(&request, &bearer("dr-who")).await;
     })
     .await;
 }
@@ -2346,127 +2283,17 @@ async fn refusals_never_repeat_a_submitted_value() {
 async fn patient_reference_type_and_unsupported_modifiers_are_enforced_over_http() {
     store_ready().await;
     request(|request, _ctx| async move {
-        let auth = bearer("dr-who");
-        for (path, body) in [
-            (
-                "/r5/Patient/shared-subj",
-                serde_json::json!({
-                    "resourceType": "Patient",
-                    "id": "shared-subj",
-                    "name": [{"family": "Shared"}]
-                }),
-            ),
-            (
-                "/r5/Group/shared-subj",
-                serde_json::json!({
-                    "resourceType": "Group",
-                    "id": "shared-subj",
-                    "type": "person",
-                    "membership": "enumerated"
-                }),
-            ),
-            (
-                "/r5/Observation/obs-patient",
-                serde_json::json!({
-                    "resourceType": "Observation",
-                    "id": "obs-patient",
-                    "status": "entered-in-error",
-                    "code": {"text": "test"},
-                    "subject": {"reference": "Patient/shared-subj"}
-                }),
-            ),
-            (
-                "/r5/Observation/obs-group",
-                serde_json::json!({
-                    "resourceType": "Observation",
-                    "id": "obs-group",
-                    "status": "final",
-                    "code": {"text": "test"},
-                    "subject": {"reference": "Group/shared-subj"}
-                }),
-            ),
-        ] {
-            let res = request
-                .put(path)
-                .add_header("authorization", &auth)
-                .json(&body)
-                .content_type(FHIR_JSON)
-                .await;
-            assert!(res.status_code().is_success(), "{path}: {}", res.text());
-        }
+        super::backend_contract::references_and_modifiers(&request, &bearer("dr-who")).await;
+    })
+    .await;
+}
 
-        let ids_of = |text: &str| -> Vec<String> {
-            let b = body_of(text);
-            b["entry"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|e| e["resource"]["id"].as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-
-        let patient_bare = request
-            .get("/r5/Observation?patient=shared-subj")
-            .add_header("authorization", &auth)
-            .await;
-        assert_eq!(patient_bare.status_code(), 200, "{}", patient_bare.text());
-        assert_eq!(ids_of(&patient_bare.text()), vec!["obs-patient"]);
-
-        let patient_group = request
-            .get("/r5/Observation?patient=Group/shared-subj")
-            .add_header("authorization", &auth)
-            .await;
-        assert_eq!(patient_group.status_code(), 200, "{}", patient_group.text());
-        assert!(ids_of(&patient_group.text()).is_empty());
-
-        let subj_group = request
-            .get("/r5/Observation?subject=Group/shared-subj")
-            .add_header("authorization", &auth)
-            .await;
-        assert_eq!(subj_group.status_code(), 200, "{}", subj_group.text());
-        assert_eq!(ids_of(&subj_group.text()), vec!["obs-group"]);
-
-        let subj_mod_group = request
-            .get("/r5/Observation?subject:Group=shared-subj")
-            .add_header("authorization", &auth)
-            .await;
-        assert_eq!(
-            subj_mod_group.status_code(),
-            200,
-            "{}",
-            subj_mod_group.text()
-        );
-        assert_eq!(ids_of(&subj_mod_group.text()), vec!["obs-group"]);
-
-        let subj_mod_patient = request
-            .get("/r5/Observation?subject:Patient=shared-subj")
-            .add_header("authorization", &auth)
-            .await;
-        assert_eq!(
-            subj_mod_patient.status_code(),
-            200,
-            "{}",
-            subj_mod_patient.text()
-        );
-        assert_eq!(ids_of(&subj_mod_patient.text()), vec!["obs-patient"]);
-
-        for path in [
-            "/r5/Observation?status:not=entered-in-error",
-            "/r5/Observation?status:missing=false",
-            "/r5/Patient?family:above=A",
-            "/r5/Patient?birthdate:exact=2000-01-01",
-            "/r5/Observation?subject:not=Patient/shared-subj",
-            "/r5/Patient?_id:exact=shared-subj",
-            "/r5/Patient?_lastUpdated:missing=false",
-        ] {
-            let res = request.get(path).add_header("authorization", &auth).await;
-            assert_eq!(res.status_code(), 400, "{path}: {}", res.text());
-            let oo = body_of(&res.text());
-            assert_eq!(oo["resourceType"], "OperationOutcome", "{path}");
-            assert_eq!(oo["issue"][0]["code"], "not-supported", "{path}");
-        }
+#[tokio::test]
+#[serial]
+async fn numeric_search_uses_the_precision_in_the_query() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        super::backend_contract::numeric_precision(&request, &bearer("dr-who")).await;
     })
     .await;
 }
