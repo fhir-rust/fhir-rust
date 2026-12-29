@@ -59,10 +59,8 @@ Follow-up to `d739a93f`. See the [local review](#local-review) for test results.
 - [ ] Publish the six port updates in dependency order, including their
       generators. Verify registry parity again after publication.
 - [ ] Release `fhir` 5.2.1 and `fhir-cli` 0.3.1 (queued in `fhir/CHANGELOG.md`).
-- [ ] Merge or close [PR #206](https://github.com/fhir-rust/fhir-rust/pull/206).
-      Reviewed `ccf01e6e`. The patch applies cleanly and the hosted container
-      verification passed. Recommend merging. The installed lockfile lists
-      every resolved crate, including some absent from the runtime binary.
+- [x] Merged [PR #206](https://github.com/fhir-rust/fhir-rust/pull/206)
+      (`container-crate-list` at `ccf01e6e`) into `main`.
 - [x] Reconciled `bin/cargo-dist-apt` with `publicprojects-io/cargo-dist-apt`
       at `352de54`. Pass the selected workspace manifest to `cargo deb`,
       update the old public key alias and remove duplicate crate-named

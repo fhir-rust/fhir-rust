@@ -1811,18 +1811,25 @@ impl MsSqlStore {
     pub async fn backfill_norm(&self) -> Result<usize, StoreError> {
         const BATCH: i64 = 1000;
         let s = quote_ident(&self.map.schema);
-        let mut work: Vec<(&str, &str, Option<&str>, Option<&str>, Option<&str>)> = Vec::new();
+        struct BackfillCol<'a> {
+            table: &'a str,
+            src: &'a str,
+            norm: Option<&'a str>,
+            bounded: Option<&'a str>,
+            digest: Option<&'a str>,
+        }
+        let mut work: Vec<BackfillCol<'_>> = Vec::new();
         for rm in self.map.resources.values() {
             for t in &rm.tables {
                 for (src, dst) in &t.norm_cols {
                     let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
-                    work.push((
-                        &t.name,
+                    work.push(BackfillCol {
+                        table: &t.name,
                         src,
-                        Some(dst),
-                        adjunct.and_then(|a| a.bounded.as_deref()),
-                        adjunct.and_then(|a| a.digest.as_deref()),
-                    ));
+                        norm: Some(dst),
+                        bounded: adjunct.and_then(|a| a.bounded.as_deref()),
+                        digest: adjunct.and_then(|a| a.digest.as_deref()),
+                    });
                 }
                 for a in &t.adjunct_cols {
                     if t.norm_cols.iter().any(|(src, _)| src == &a.source)
@@ -1831,13 +1838,13 @@ impl MsSqlStore {
                     {
                         continue;
                     }
-                    work.push((
-                        &t.name,
-                        &a.source,
-                        None,
-                        a.bounded.as_deref(),
-                        a.digest.as_deref(),
-                    ));
+                    work.push(BackfillCol {
+                        table: &t.name,
+                        src: &a.source,
+                        norm: None,
+                        bounded: a.bounded.as_deref(),
+                        digest: a.digest.as_deref(),
+                    });
                 }
             }
         }
@@ -1846,7 +1853,14 @@ impl MsSqlStore {
         }
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let mut total = 0usize;
-        for (tn, src, norm, bounded, digest) in work {
+        for BackfillCol {
+            table: tn,
+            src,
+            norm,
+            bounded,
+            digest,
+        } in work
+        {
             let table = quote_ident(tn);
             let src_c = quote_ident(src);
             let has_folded = norm.is_some() || bounded.is_some();

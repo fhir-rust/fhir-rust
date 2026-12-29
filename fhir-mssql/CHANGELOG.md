@@ -24,8 +24,16 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.8.2 — Unreleased
+## 0.8.2 — 2026-12-29
 
+- Compiled scalar `where(col='literal')` search paths (`email`, `phone`,
+  `relatedArtifact` discriminators) with row-local `RowFilter` enforcement
+  across direct search, chained references, and `_include` (`refs_of`), and
+  refused unsupported `where(extension(...).exists())` in R5
+  `QuestionnaireResponse.item-subject` (P6.1, F-38, F-240). All three maps
+  regenerated.
+- Extended `backfill_norm` to populate standalone adjunct columns (no paired
+  `_norm`) during `upgrade` (O10.4a, U4a, F-239).
 - R4 `InsurancePlan.name` matches the name or any alias (P6.1). Run
   `upgrade` once on existing R4 databases to backfill the alias search
   keys (O10.4a). The backfill now writes the bounded key and the

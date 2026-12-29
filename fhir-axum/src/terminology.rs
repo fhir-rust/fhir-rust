@@ -200,14 +200,20 @@ pub fn load(
     })
 }
 
+/// Validated SNOMED CT environment settings.
+pub struct EnvConfig {
+    pub dir: std::path::PathBuf,
+    pub version: Option<String>,
+    pub language_refset: Option<SctId>,
+}
+
 /// Validate the SNOMED CT environment settings without loading the RF2 files.
 ///
 /// # Errors
 ///
 /// Any malformed setting, a version/refset set without `FHIR_AXUM_SNOMED_RF2`,
 /// or an RF2 path that is not an existing directory.
-pub fn validate_env() -> Result<Option<(std::path::PathBuf, Option<String>, Option<SctId>)>, String>
-{
+pub fn validate_env() -> Result<Option<EnvConfig>, String> {
     let version = crate::config::env_opt(ENV_VERSION)?
         .map(|v| parse_version(&v))
         .transpose()?;
@@ -228,17 +234,21 @@ pub fn validate_env() -> Result<Option<(std::path::PathBuf, Option<String>, Opti
             "{ENV_RF2} must be an existing directory, got {dir:?}"
         ));
     }
-    Ok(Some((path, version, language_refset)))
+    Ok(Some(EnvConfig {
+        dir: path,
+        version,
+        language_refset,
+    }))
 }
 
 /// Read the three settings and, when `FHIR_AXUM_SNOMED_RF2` is set, load
 /// and install the release. `Ok(None)` when it is unset; every malformed
 /// setting is an error naming it (RCA-IN-4), never a default.
 pub fn init_from_env() -> Result<Option<usize>, String> {
-    let Some((dir, version, language_refset)) = validate_env()? else {
+    let Some(cfg) = validate_env()? else {
         return Ok(None);
     };
-    let terminology = load(&dir, version, language_refset)?;
+    let terminology = load(&cfg.dir, cfg.version, cfg.language_refset)?;
     let concepts = terminology.store.concept_count();
     install(terminology)?;
     Ok(Some(concepts))

@@ -1377,16 +1377,21 @@ impl OracleStore {
             let mut total = 0usize;
             for rm in map.resources.values() {
                 for t in &rm.tables {
-                    let mut work: Vec<(&str, Option<&str>, Option<&str>, Option<&str>)> =
-                        Vec::new();
+                    struct BackfillCol<'a> {
+                        src: &'a str,
+                        norm: Option<&'a str>,
+                        bounded: Option<&'a str>,
+                        digest: Option<&'a str>,
+                    }
+                    let mut work: Vec<BackfillCol<'_>> = Vec::new();
                     for (src, dst) in &t.norm_cols {
                         let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
-                        work.push((
+                        work.push(BackfillCol {
                             src,
-                            Some(dst),
-                            adjunct.and_then(|a| a.bounded.as_deref()),
-                            adjunct.and_then(|a| a.digest.as_deref()),
-                        ));
+                            norm: Some(dst),
+                            bounded: adjunct.and_then(|a| a.bounded.as_deref()),
+                            digest: adjunct.and_then(|a| a.digest.as_deref()),
+                        });
                     }
                     for a in &t.adjunct_cols {
                         if t.norm_cols.iter().any(|(src, _)| src == &a.source)
@@ -1395,10 +1400,21 @@ impl OracleStore {
                         {
                             continue;
                         }
-                        work.push((&a.source, None, a.bounded.as_deref(), a.digest.as_deref()));
+                        work.push(BackfillCol {
+                            src: &a.source,
+                            norm: None,
+                            bounded: a.bounded.as_deref(),
+                            digest: a.digest.as_deref(),
+                        });
                     }
                     let table = quote_ident(&t.name);
-                    for (src, norm, bounded, digest) in work {
+                    for BackfillCol {
+                        src,
+                        norm,
+                        bounded,
+                        digest,
+                    } in work
+                    {
                         let src_c = quote_ident(src);
                         let has_folded = norm.is_some() || bounded.is_some();
                         // A new search target can add `_norm`, `_idx`, and/or `_h`
@@ -2037,12 +2053,20 @@ impl OracleStore {
             )));
         }
         let s = quote_ident(&map.schema);
+        struct RefFilterSpec {
+            col_q: String,
+            dig_q: Option<String>,
+            is_clob: bool,
+            val: String,
+            dig: Vec<u8>,
+        }
+        struct RefReadSpec {
+            sql: String,
+            types: Vec<String>,
+            filters: Vec<RefFilterSpec>,
+        }
         // No `DISTINCT`: Oracle has none for a `CLOB`.
-        let reads: Vec<(
-            String,
-            Vec<String>,
-            Vec<(String, Option<String>, bool, String, Vec<u8>)>,
-        )> = references
+        let reads: Vec<RefReadSpec> = references
             .into_iter()
             .map(|(table_idx, c_type, c_id, types, filters)| {
                 let key = if table_idx == 0 { "id" } else { "rid" };
@@ -2069,16 +2093,20 @@ impl OracleStore {
                                         | fhir_oracle_map::model::ColTy::Jsonb
                                 )
                         });
-                        (
-                            quote_ident(&f.col),
-                            dig_col.map(|h| quote_ident(&h)),
+                        RefFilterSpec {
+                            col_q: quote_ident(&f.col),
+                            dig_q: dig_col.map(|h| quote_ident(&h)),
                             is_clob,
-                            f.value.clone(),
-                            fhir_oracle_map::fold::digest(&f.value).to_vec(),
-                        )
+                            val: f.value.clone(),
+                            dig: fhir_oracle_map::fold::digest(&f.value).to_vec(),
+                        }
                     })
                     .collect();
-                (sql, types.clone(), fspecs)
+                RefReadSpec {
+                    sql,
+                    types: types.clone(),
+                    filters: fspecs,
+                }
             })
             .collect();
         let ids = ids.to_vec();
@@ -2087,11 +2115,23 @@ impl OracleStore {
             let conn = pool.get().map_err(db_err)?;
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             let mut out = std::collections::BTreeSet::new();
-            for (sql, types, fspecs) in &reads {
+            for RefReadSpec {
+                sql,
+                types,
+                filters: fspecs,
+            } in &reads
+            {
                 for some in ids.chunks(READ_AT_ONCE) {
                     let (marks, mut params) = in_list(some);
                     let mut filter_clause = String::new();
-                    for (fc, dig_col, is_clob, val, dig) in fspecs {
+                    for RefFilterSpec {
+                        col_q: fc,
+                        dig_q: dig_col,
+                        is_clob,
+                        val,
+                        dig,
+                    } in fspecs
+                    {
                         if let Some(hc) = dig_col {
                             params.push(dig as &dyn ToSql);
                             let hp = params.len();

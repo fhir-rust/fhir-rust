@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 5.2.1 (fhir) / 0.3.1 (fhir-cli) — Unreleased
+## 5.2.1 (fhir) / 0.3.1 (fhir-cli) — 2026-12-29
 
 - `fhir fake` rejects `--max-repeat 0` as a usage error. Help now explains
   how `--fill` applies to optional text, extension and id fields.

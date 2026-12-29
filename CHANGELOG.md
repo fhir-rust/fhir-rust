@@ -13,8 +13,23 @@ keeps its own changelog with the detail this one summarises:
 | Databases | [postgresql](fhir-postgresql/CHANGELOG.md) · [sqlite](fhir-sqlite/CHANGELOG.md) · [mysql](fhir-mysql/CHANGELOG.md) · [mariadb](fhir-mariadb/CHANGELOG.md) · [mssql](fhir-mssql/CHANGELOG.md) · [oracle](fhir-oracle/CHANGELOG.md) |
 | HTTP surface | [`fhir-axum/CHANGELOG.md`](fhir-axum/CHANGELOG.md) |
 
-## Unreleased
+## 2026-12-29 — restricted search paths (F-38), F-239/F-240 closed, SV4.1 check parity
 
+- Compiled scalar `where(col='literal')` search paths (`email`, `phone`,
+  `composed-of`, `depends-on`, `derived-from`, `predecessor`, `successor`)
+  with row-local `RowFilter` enforcement across all six ports (direct search,
+  chains, and `_include`), and tightened `where()` to a strict allowlist so
+  R5 `QuestionnaireResponse.item-subject` (`where(extension(...).exists())`)
+  is refused rather than silently matching all Reference-valued answers
+  (P6.1, F-38, F-240). All 18 maps regenerated: R3 1,343/1,362, R4
+  1,621/1,697, R5 1,870/1,972.
+- Closed F-239: verified Oracle live migration for R4 `InsurancePlan`
+  aliases, extended `backfill_norm` on SQL Server and Oracle to backfill
+  standalone adjunct columns (no paired `_norm`), and fixed Oracle empty-fold
+  counting and idempotency (O10.4a, U4a).
+- `fhir_axum-cli check` now also validates `FHIR_AXUM_EXPORT_DIR`,
+  `FHIR_AXUM_DB`, SNOMED CT environment settings, and non-UTF-8 `FHIR_LOCO_*`
+  names consistently with `start` (SV4.1).
 - R4 `InsurancePlan.name` now searches both the name and all aliases on
   all six ports. Run `upgrade` on existing R4 databases to backfill alias
   keys, including the exact-match keys on SQL Server and Oracle (F-239).

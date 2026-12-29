@@ -9,8 +9,13 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.7.2 — Unreleased
+## 0.7.2 — 2026-12-29
 
+- `check` now also validates `FHIR_AXUM_EXPORT_DIR`, `FHIR_AXUM_DB`,
+  SNOMED CT environment settings (without loading RF2 files), and non-UTF-8
+  `FHIR_LOCO_*` variable names consistently with `start` (SV4.1).
+- Shared R5 request contract checks same-row restricted `Patient?email` and
+  `Patient?phone` search filters (P6.1, F-38).
 - The shared R5 request suite checks `Appointment?requested-period`
   across repeated periods, gaps and open bounds (SV2.13). Existing R5
   databases need the store's `upgrade` for the new map.
