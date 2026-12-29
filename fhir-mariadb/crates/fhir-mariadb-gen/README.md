@@ -47,11 +47,11 @@ nothing is typed twice.
 | relational map | tables, columns, types, search-parameter compilation |
 | DDL | MariaDB DDL |
 
-Search-parameter compilation is partial by design: **92.4% of R5 parameters**
-compile to a column target (an earlier revision said 94.8% — **F-38** removed
-51 compilations that silently dropped a `where()` value restriction). The remainder — composites, and a handful of
-expressions using FHIRPath functions the static walker does not implement — are
-recorded as unsupported with a reason rather than guessed at.
+The generator resolves a single element such as R5 `requestedPeriod`
+against the declared base resource, here `Appointment`. The map records a
+reason for each unsupported search parameter. See the
+[compiled search inventory](../../../doc/fhir-feature-support.md#compiled-search-parameters)
+for counts by release and parameter type.
 
 This crate is identical across all six ports (`X15.1`). Only the `ddl.rs` it
 drives, over in the `map` crate, differs.

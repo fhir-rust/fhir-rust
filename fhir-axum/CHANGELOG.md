@@ -11,6 +11,9 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.7.2 — Unreleased
 
+- The shared R5 request suite checks `Appointment?requested-period`
+  across repeated periods, gaps and open bounds (SV2.13). Existing R5
+  databases need the store's `upgrade` for the new map.
 - Unsupported filters on a chain to an excluded target type now return
   HTTP 400 (SV2.13, F-238). The shared R5 suite also checks one-hop
   chains, forward and reverse includes, and page boundaries (SV2.16).

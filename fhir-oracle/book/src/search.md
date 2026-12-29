@@ -2,10 +2,10 @@
 
 The official SearchParameter definitions are compiled against the generated
 schema at asset-build time — shared, engine-independent code
-(`fhir-oracle-gen`), identical across all six ports. As of the last
-correction (`F-38`), **92.4%** of R5's search parameters resolve to concrete
+(`fhir-oracle-gen`), identical across all six ports. In the bundled
+map, **92.5%** of R5's search parameters resolve to concrete
 (table, column) targets, each eligible for a generated index; it was
-previously reported as 94.8%, but 51 of those silently dropped a `where()`
+previously reported as 94.8% (`F-38`), but 51 of those silently dropped a `where()`
 value restriction, which is a real behavioral bug, not a rounding
 difference. The remainder (composites, specials, `exists()`-style
 expressions) are recorded with the reason and reported as unsupported at

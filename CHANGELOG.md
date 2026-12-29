@@ -15,6 +15,8 @@ keeps its own changelog with the detail this one summarises:
 
 ## Unreleased
 
+- All six ports now support R5 `Appointment.requested-period` (P6.1).
+  Run `upgrade` once on existing R5 databases to add the search index.
 - The map check now verifies the search inventory across all six ports and
   lists deferred parameters by release (`scripts/check-map-sizes.py --deferred r5`).
 - All six stores now reject unsupported filters in a reference chain

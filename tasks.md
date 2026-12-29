@@ -2623,15 +2623,25 @@ says what already exists, so none is re-derived from scratch:
 - [x] **Check search inventories in CI** (`P6.1`, `W16.10`). The map check
       compares resource, parameter, kind and compilation status across the
       six ports for each release. `python3 scripts/check-map-sizes.py --deferred r5`
-      lists the 149 R5 pairs without targets, including 84 composite and
-      three special parameters. Reviewed the other 62 on 2026-12-29.
+      lists 148 R5 pairs without targets, including 84 composite and
+      three special parameters. Reviewed the other 61 on 2026-12-29.
+- [x] **Compile R5 Appointment.requested-period** (`P6.1`, `P6.2a`).
+      Resolve a single element against its declared resource. The six R5
+      maps now target the existing bounds of each requested period.
+      The shared HTTP suite checks gaps, open bounds and duplicate matches.
+      On 2026-12-29, upgraded an Appointment-only schema on each engine
+      from the previous R5 map (`O10.4`). The saved Appointment matched
+      its second period and missed the gap without a data rewrite.
+- [ ] **Compile R4 InsurancePlan.name** (`P6.1`, `O10.4a`). Resolve both
+      arms of `name | alias` together. Check the upgrade adds and backfills
+      both folded columns for existing rows before enabling this search.
 - [ ] **Compile restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38)).
       In R5, 35 related-artifact references filter on `type` and 12 email
       and phone tokens filter on `system`. Preserve the restriction on the
       same child row as the matched value. Test a resource with the right
       value on the wrong row before enabling these parameters.
-- [ ] **Resolve the other 15 R5 gaps** (`P6.1`). The map notes identify
-      four parameters without expressions, four without a path starting
+- [ ] **Resolve the other 14 R5 gaps** (`P6.1`). The map notes identify
+      four parameters without expressions, three without a path starting
       at the resource, three `deceased` expressions using `exists()`, two
       Bundle references using `entry[0]` and two Observation paths naming
       `valueCanonical`. Check the release definitions before changing the

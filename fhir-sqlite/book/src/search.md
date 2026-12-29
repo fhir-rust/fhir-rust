@@ -3,11 +3,10 @@
 fhir-sqlite compiles the official SearchParameter definitions against the
 generated schema at asset-build time — this compiler lives in
 `fhir-sqlite-gen`, byte-identical across all six ports (`X15.1`), so the
-figure below is not specific to SQLite. As of the last regeneration
-(**F-38**/**F-40**), **92.4%** of R5's 1,972 parameters resolve to a concrete
-`(table, column)` target — 1,823 of them, down from a pre-fix 94.8% (1,870)
-after the generator stopped silently dropping a `where()` value restriction
-on four colliding codes rather than mis-resolving it (`P6.1`). Every
+figure below is not specific to SQLite. In R5, 1,824 of 1,972 parameters (**92.5%**)
+resolve to a concrete `(table, column)` target (`P6.1`). This includes
+`Appointment.requested-period` and excludes expressions whose `where()`
+restriction cannot be preserved (**F-38**/**F-40**). Every
 uncompiled parameter is recorded with its reason (composites, `special`s,
 `exists()`-style expressions) rather than guessed at; a query naming one
 fails with `StoreError::Unsupported`, never a wrong answer.

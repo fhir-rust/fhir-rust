@@ -2274,6 +2274,16 @@ async fn refusals_never_repeat_a_submitted_value() {
     .await;
 }
 
+#[tokio::test]
+#[serial]
+async fn appointment_search_checks_each_requested_period() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        super::backend_contract::requested_period(&request, &bearer("dr-who")).await;
+    })
+    .await;
+}
+
 /// Clinical safety: `Observation?patient=…` keeps the target type restriction
 /// (`Patient` vs `Group`) for both bare ids and `Type/id`, and unsupported
 /// search modifiers (`:not`, `:missing`, `:above`, `:exact` on non-strings, etc.)

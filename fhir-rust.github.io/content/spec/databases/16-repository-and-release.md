@@ -68,8 +68,8 @@
   reference's status paragraph with the engine name swapped, including a
   `serve` command and figures never measured there — was **F-01**, fixed;
   the corpus round-trip has since been run in every port (**F-42**), and the
-  search-compilation figure is 92.4% since **F-38** (an earlier revision of
-  this section quoted the superseded 94.8%).
+  [search inventory](../../doc/fhir-feature-support.md#compiled-search-parameters)
+  now counts compiled targets in each port’s bundled maps (**F-38**).
 
 - **W16.9** A code example in documentation MUST be runnable against the code as
   shipped. An example that cannot run is worse than none: it costs a reader

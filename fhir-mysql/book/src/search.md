@@ -3,8 +3,8 @@
 fhir-mysql compiles the official SearchParameter definitions against the
 generated schema at asset-build time, in `fhir-mysql-gen`'s `search.rs` —
 shared code, identical across all six ports. The shipped R5 map asset compiles
-**1,823 of 1,972 SearchParameters (92.4%)**, counted in the bundled asset on
-2026-12-10. An earlier 94.8% included 51 parameters whose `where()` value
+**1,824 of 1,972 SearchParameters (92.5%)**, counted in the bundled asset on
+2026-12-29. An earlier 94.8% included 51 parameters whose `where()` value
 restriction the compiler silently dropped (**F-38**); the asset has been
 regenerated since that fix. The
 remainder — composites, specials, `exists()`-style expressions — are recorded

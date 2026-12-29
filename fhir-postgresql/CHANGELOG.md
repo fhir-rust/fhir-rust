@@ -2,6 +2,9 @@
 
 ## 0.8.2 — Unreleased
 
+- R5 `Appointment.requested-period` now searches each requested period
+  (P6.1, P6.2a). Run `upgrade` once on existing R5 databases to add the
+  index and update the map checksum. R3 and R4 maps are unchanged.
 - Chained searches now reject unsupported parameters and modifiers even
   when the reference excludes the requested target type (P6.5, F-238).
   Valid searches for an excluded type still match nothing.

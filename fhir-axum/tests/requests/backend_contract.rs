@@ -215,6 +215,48 @@ async fn includes(server: &TestServer, auth: &str) {
     }
 }
 
+/// R5 supplies a relative expression for this repeating Period (P6.1, P6.2a).
+pub async fn requested_period(server: &TestServer, auth: &str) {
+    for (id, periods) in [
+        ("appt-open", json!([{"start": "2030-03-01"}])),
+        ("appt-ended", json!([{"end": "2030-02"}])),
+        ("appt-none", Value::Null),
+        (
+            "appt-two",
+            json!([
+                {"start": "2030-01-01", "end": "2030-01-15"},
+                {"start": "2030-03-15", "end": "2030-03-24"}
+            ]),
+        ),
+    ] {
+        let mut resource = json!({
+            "resourceType": "Appointment", "id": id, "status": "proposed",
+            "participant": [{"actor": {"reference": "Patient/appt"}, "status": "needs-action"}]
+        });
+        if !periods.is_null() {
+            resource["requestedPeriod"] = periods;
+        }
+        put(server, auth, resource).await;
+    }
+
+    // A date between the two requested periods must miss both. A date
+    // inside the second must find the appointment exactly once.
+    for (term, expected) in [
+        ("2030-02-28", &["appt-ended"][..]),
+        ("2030-03-01", &["appt-open"]),
+        ("2030-03-20", &["appt-open", "appt-two"]),
+        ("2030", &["appt-ended", "appt-open", "appt-two"]),
+    ] {
+        matches(
+            server,
+            auth,
+            &format!("/r5/Appointment?requested-period={term}"),
+            expected,
+        )
+        .await;
+    }
+}
+
 pub async fn numeric_precision(server: &TestServer, auth: &str) {
     const UCUM: &str = "http://unitsofmeasure.org";
     for (id, value, system, code) in [

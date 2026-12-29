@@ -24,7 +24,7 @@ mounted over a store.
   at 150 columns (`SPLIT_WIDTH`, below MariaDB's 1017-column ceiling), cycle
   detection (type cycles spill; contentReference recursion shares tables via
   ordinal sign lanes), and the search compiler that resolves FHIRPath
-  expressions by walking the map tree — **92.4%** of R5's SearchParameters
+  expressions by walking the map tree — **92.5%** of R5's SearchParameters
   resolve to a concrete `(table, column)` target (`P6.1`, corrected under
   audit **F-38** from an earlier 94.8% that silently dropped a `where()`
   value restriction); the rest are recorded unsupported with a reason rather

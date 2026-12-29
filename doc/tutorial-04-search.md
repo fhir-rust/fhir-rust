@@ -35,8 +35,8 @@ resources; `search_page` returns a cursor-paged result.
 | uri | `url=http://example.org/fhir/ValueSet/x` | equality |
 
 Composite and special parameters may be deferred; the generated documentation
-records support per parameter (`P6.1`). For R5, 1,823 of 1,972 parameters compile
-(92.4%), counted in the map asset each of the six ports ships.
+records support per parameter (`P6.1`). For R5, 1,824 of 1,972 parameters compile
+(92.5%), counted in the map asset each of the six ports ships.
 
 A comma separates alternatives (`name=smith,jones`). To search for a value
 that contains a comma, escape it: `family:exact=Smith\, Jr` (`P6.2b`).
@@ -227,8 +227,8 @@ under load, never as a wrong answer.
 The `search` calls and the example pairs on this page were run on 2026-12-10
 against a `fhir-sqlite` 0.6.12 store, one resource per case, and the comments
 beside them are what came back. Not run for this check: `_include` and
-`_revinclude`, cursor paging, and any other engine. The 92.4% figure was
-counted the same day from the six bundled R5 maps.
+`_revinclude`, cursor paging, and any other engine. The compilation count
+comes from the six bundled R5 maps on 2026-12-29.
 
 ## Next
 

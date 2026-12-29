@@ -25,7 +25,7 @@ outside this workspace.
   (type cycles spill into a `*_deep` table; `contentReference` recursion
   shares one table via ordinal sign lanes, `model.rs`), and the search
   compiler (`gen/src/search.rs`) that resolves each SearchParameter's
-  FHIRPath expression by walking the map tree — 92.4% of R5's 1,972
+  FHIRPath expression by walking the map tree — 92.5% of R5's 1,972
   parameters resolve to a concrete target after **F-38**; the rest are
   recorded unsupported with a reason rather than guessed at. The output
   ships as a committed, compiled-in asset

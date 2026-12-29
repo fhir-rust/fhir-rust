@@ -72,7 +72,7 @@ reasoning, not by demand.
 
 ### 4. Which of the uncompiled search parameters matter?
 
-1,823 of 1,972 R5 `SearchParameter`s compile — 92.4% (down from a claimed
+1,824 of 1,972 R5 `SearchParameter`s compile — 92.5% (down from a claimed
 94.8% after **F-38** found 51 of them silently dropping a `where()` value
 restriction). The rest are composites, specials, and `exists()`-style
 expressions, and each records its reason in the map asset. We do not know

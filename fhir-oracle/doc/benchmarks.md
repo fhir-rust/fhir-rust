@@ -22,12 +22,10 @@ harness has been pointed at the store (**F-68**) yet.
 
 ## Search compilation (M3)
 
-- R5: **92.4% of SearchParameters compile** since **F-38** removed 51
-  compilations that silently dropped a `where()` value restriction (this
-  page previously carried the pre-F-38 94.8%); every uncompiled parameter
-  records its reason in the map asset (composites, specials, exists()-style
-  expressions). Shared logic (`gen/`), so this figure is identical in every
-  port.
+The [search inventory](../../doc/fhir-feature-support.md#compiled-search-parameters)
+counts compiled targets by type and release. Run
+`python3 scripts/check-map-sizes.py --deferred r5` from the repository
+root to list the remaining R5 parameters. Each has a reason in the map.
 
 ## Round-trip correctness (R4.2)
 

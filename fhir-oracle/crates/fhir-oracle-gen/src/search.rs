@@ -130,6 +130,17 @@ fn compile_param(
     let Some(expr) = expr else {
         return unsupported(code, ty, "no expression");
     };
+    // R5 Appointment.requested-period is just `requestedPeriod` (P6.1).
+    // Resolve one bare element against the declared base. Applying this
+    // to individual union arms could serve an incomplete expression.
+    let qualified;
+    let expr = expr.trim();
+    let expr = if rm.node(rm.root).elems.iter().any(|e| e.json == expr) {
+        qualified = format!("{rname}.{expr}");
+        qualified.as_str()
+    } else {
+        expr
+    };
     let mut targets = Vec::new();
     let mut notes = Vec::new();
     for alt in split_top(expr, '|') {

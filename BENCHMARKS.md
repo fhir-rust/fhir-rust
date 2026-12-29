@@ -111,7 +111,7 @@ What is not covered is described under
 
 ## Shipped relational maps
 
-Measured on 2026-12-28 with `python3 scripts/check-map-sizes.py`. The counts
+Measured on 2026-12-29 with `python3 scripts/check-map-sizes.py`. The counts
 sum the tables and columns in each resource map before dialect-specific DDL
 adds schema-wide tables. Run with `--write` to refresh after regeneration.
 
@@ -121,22 +121,22 @@ adds schema-wide tables. Run with `--write` to refresh after regeneration.
 | --- | --- | ---: | ---: | ---: | ---: |
 | fhir-postgresql | R3 | 117 | 3,866 | 31,027 | 659,774 |
 | fhir-postgresql | R4 | 146 | 5,810 | 44,730 | 957,781 |
-| fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-sqlite | R3 | 117 | 3,866 | 31,027 | 659,774 |
 | fhir-sqlite | R4 | 146 | 5,810 | 44,730 | 957,781 |
-| fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mysql | R3 | 117 | 3,866 | 31,027 | 659,774 |
 | fhir-mysql | R4 | 146 | 5,810 | 44,730 | 957,781 |
-| fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mariadb | R3 | 117 | 3,866 | 31,027 | 659,774 |
 | fhir-mariadb | R4 | 146 | 5,810 | 44,730 | 957,781 |
-| fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mssql | R3 | 117 | 3,866 | 34,424 | 705,420 |
 | fhir-mssql | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
-| fhir-mssql | R5 | 158 | 7,520 | 64,051 | 1,422,232 |
+| fhir-mssql | R5 | 158 | 7,520 | 64,051 | 1,422,236 |
 | fhir-oracle | R3 | 117 | 3,866 | 34,424 | 705,420 |
 | fhir-oracle | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
-| fhir-oracle | R5 | 158 | 7,520 | 64,051 | 1,422,232 |
+| fhir-oracle | R5 | 158 | 7,520 | 64,051 | 1,422,236 |
 
 <!-- /map-sizes -->
 
@@ -216,8 +216,8 @@ the measured throughput against the July figure.
 
 ### Search compilation
 
-- R5: **1,823 of 1,972 SearchParameters compiled (92.4%)**, counted in the
-  shipped map asset on 2026-12-10 (an earlier 94.8% included 51 that dropped a
+- R5: **1,824 of 1,972 SearchParameters compiled (92.5%)**, counted in the
+  shipped map asset on 2026-12-29 (an earlier 94.8% included 51 that dropped a
   `where()` restriction, **F-38**). Every uncompiled
   parameter records its reason in the map asset — composites, specials, and
   `exists()`-style expressions.

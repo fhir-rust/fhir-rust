@@ -22,11 +22,10 @@ The map counts exclude tables added by the database-specific DDL.
 
 ## Search compilation (M3)
 
-- R5: **1,823 of 1,972 SearchParameters compiled (92.4%)**, counted in the
-  shipped map asset on 2026-12-10 (an earlier 94.8% included 51 that dropped a
-  `where()` restriction, **F-38**); every
-  uncompiled parameter records its reason in the map asset (composites,
-  specials, exists()-style expressions).
+The [search inventory](../../doc/fhir-feature-support.md#compiled-search-parameters)
+counts compiled targets by type and release. Run
+`python3 scripts/check-map-sizes.py --deferred r5` from the repository
+root to list the remaining R5 parameters. Each has a reason in the map.
 
 ## Round-trip correctness (R4.2)
 

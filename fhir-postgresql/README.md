@@ -24,7 +24,7 @@ schemas `r5`, `r4`, `r3`.
 > original examples under normal write rules. Another 354 needed relaxed
 > cardinality and one needed a shortened ID. CI also runs 10,000 generated
 > cases and samples up to 400 files per release through the live store.
-> 92.4% of R5 search parameters compile to indexed SQL. A local PostgreSQL
+> 92.5% of R5 search parameters compile to indexed SQL. A local PostgreSQL
 > 18.4 benchmark in July 2026 measured 6,146 writes/s and 1.18 ms reads. Concurrency, audit, redaction, and upgrade
 > suites run against a live server in CI.
 >

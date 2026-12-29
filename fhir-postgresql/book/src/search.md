@@ -5,7 +5,7 @@ against the generated schema at asset-build time. Measured against R5's
 1,972 SearchParameters after **F-38** (a value-restriction bug that had
 silently over-matched on 51 of them was found and fixed;
 [`spec/databases/audit.md`](../../../spec/databases/audit.md) has the detail),
-**1,823 (92.4%)** resolve to a concrete `(table, column)` target, each backed
+**1,824 (92.5%)** resolve to a concrete `(table, column)` target, each backed
 by a plain B-tree index — this port emits no GIN, GiST, or trigram indexes.
 The remainder (composites, specials, `exists()`-style expressions, and the
 four parameters that F-38 demoted from a wrong answer to an honest "not

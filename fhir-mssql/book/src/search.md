@@ -16,13 +16,12 @@ let page: SearchOutcome = store.search_page("Patient", &params, 10, 0, &sort, tr
 
 The generator compiles the official SearchParameter definitions against the
 generated schema at asset-build time — shared code (`gen/`), so the same
-figure holds in every port: **1,823 of R5's 1,972 parameters (92.4%)**
+figure holds in every port: **1,824 of R5's 1,972 parameters (92.5%)**
 resolve to concrete `(table, column)` targets. The remainder (composites,
 specials, `exists()`-style expressions) are recorded with the reason and
 reported unsupported rather than guessed. An earlier 94.8% counted 51
 parameters that had silently dropped a `where()` value restriction
-(**F-38**). The map asset bundled with this crate has been regenerated since:
-counted on 2026-12-10, it holds 1,823 compiled parameters.
+(**F-38**).
 
 Supported semantics, checked against `target_pred` in `mssql_search.rs`:
 

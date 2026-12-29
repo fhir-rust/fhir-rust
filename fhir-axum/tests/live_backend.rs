@@ -69,7 +69,12 @@ macro_rules! install {
         map.resources.retain(|k, _| {
             matches!(
                 k.as_str(),
-                "Patient" | "Practitioner" | "Group" | "Observation" | "RiskAssessment"
+                "Patient"
+                    | "Practitioner"
+                    | "Group"
+                    | "Observation"
+                    | "RiskAssessment"
+                    | "Appointment"
             )
         });
         let name = concat!("fhir-", $engine, "-relmap-r5.json.gz");
@@ -326,6 +331,7 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
         backend_contract::history_and_reconstruction(&request, &auth).await;
         backend_contract::references_and_modifiers(&request, &auth).await;
         backend_contract::numeric_precision(&request, &auth).await;
+        backend_contract::requested_period(&request, &auth).await;
 
         // The database goes away and comes back. A load balancer is told
         // (SV4.3), a client is asked to retry (SV2.4), and nothing needs a restart.
