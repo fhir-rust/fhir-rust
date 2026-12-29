@@ -15,6 +15,9 @@ keeps its own changelog with the detail this one summarises:
 
 ## Unreleased
 
+- R4 `InsurancePlan.name` now searches both the name and all aliases on
+  all six ports. Run `upgrade` on existing R4 databases to backfill alias
+  keys, including the exact-match keys on SQL Server and Oracle (F-239).
 - All six ports now support R5 `Appointment.requested-period` (P6.1).
   Run `upgrade` once on existing R5 databases to add the search index.
 - The map check now verifies the search inventory across all six ports and

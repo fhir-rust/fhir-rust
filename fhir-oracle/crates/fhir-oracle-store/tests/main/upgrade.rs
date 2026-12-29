@@ -1129,3 +1129,86 @@ async fn a_failed_reshred_lock_stops_the_upgrade() {
     );
     moved.drop_schema().await.expect("drop");
 }
+
+/// R4 InsurancePlan used to index only the name (for `phonetic`). The
+/// `name | alias` union adds string search to existing child rows (O10.4a).
+#[tokio::test]
+async fn insurance_plan_upgrade_indexes_existing_aliases() {
+    let Some(_) = crate::live::creds() else {
+        return;
+    };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-oracle-map/assets/fhir-oracle-relmap-r4.json.gz");
+    let mut full = RelMap::from_gz_bytes(&std::fs::read(path).expect("R4 asset")).expect("R4 map");
+    full.resources.retain(|name, _| name == "InsurancePlan");
+    full.schema = "R5".into();
+    let mut old = full.clone();
+    let plan = old.resources.get_mut("InsurancePlan").expect("plan");
+    plan.search.retain(|p| p.code != "name");
+    let aliases = plan
+        .tables
+        .iter_mut()
+        .find(|t| t.path == "InsurancePlan.alias")
+        .expect("aliases");
+    aliases.cols.retain(|c| c.name == "value");
+    aliases.norm_cols.clear();
+    aliases.adjunct_cols.clear();
+
+    let store = connect(old).await.expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old").await.expect("install");
+    let doc = json!({"resourceType":"InsurancePlan","id":"plan","status":"active",
+        "name":"Étoile", "alias":["Lune", "Océan Bleu", "Océan Bleu "]});
+    store
+        .put(&doc, &fhir_oracle_store::Audit::default())
+        .await
+        .expect("write");
+    drop(store);
+
+    let store = connect(full).await.expect("connect");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    let got = store
+        .get_versioned("InsurancePlan", "plan")
+        .await
+        .expect("read")
+        .expect("plan");
+    assert_eq!(got.resource, doc);
+    assert_eq!(got.version_id, 1);
+    for (key, value) in [
+        ("name", "etoile"),
+        ("name", "ocean"),
+        ("name:contains", "bleu"),
+        ("name:exact", "Océan Bleu"),
+        ("name:exact", "Océan Bleu "),
+        ("name:exact", "Lune"),
+    ] {
+        let ids = store
+            .search("InsurancePlan", &[(key.into(), value.into())], 10, 0)
+            .await
+            .expect("search");
+        assert_eq!(ids, ["plan"], "{key}={value:?}");
+    }
+    assert!(
+        store
+            .search(
+                "InsurancePlan",
+                &[("name:exact".into(), "lune".into())],
+                10,
+                0
+            )
+            .await
+            .expect("exact")
+            .is_empty()
+    );
+    assert_eq!(
+        crate::live::scalar(
+            r#"SELECT TO_CHAR(COUNT(*)) FROM "insurance_plan_alias"
+           WHERE "value_idx" = "value_norm" AND "value_h" IS NOT NULL"#
+        ),
+        "3"
+    );
+    assert_eq!(report.folded, 3);
+    assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
+    store.drop_schema().await.expect("drop");
+}

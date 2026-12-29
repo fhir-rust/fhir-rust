@@ -1319,3 +1319,77 @@ async fn the_backfill_fits_a_long_name_outside_the_basic_plane() {
     assert_eq!(finds(&store, "Patient", "family", "𠮷𠮷").await, ["p"]);
     store.drop_schema().await.expect("drop");
 }
+
+/// R4 InsurancePlan used to index only the name (for `phonetic`). The
+/// `name | alias` union adds string search to existing child rows (O10.4a).
+#[tokio::test]
+async fn insurance_plan_upgrade_indexes_existing_aliases() {
+    let Some(dsn) = dsn() else { return };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-mssql-map/assets/fhir-mssql-relmap-r4.json.gz");
+    let mut full = RelMap::from_gz_bytes(&std::fs::read(path).expect("R4 asset")).expect("R4 map");
+    full.resources.retain(|name, _| name == "InsurancePlan");
+    full.schema = "fhir_mssql_up_plan".into();
+    let mut old = full.clone();
+    let plan = old.resources.get_mut("InsurancePlan").expect("plan");
+    plan.search.retain(|p| p.code != "name");
+    let aliases = plan
+        .tables
+        .iter_mut()
+        .find(|t| t.path == "InsurancePlan.alias")
+        .expect("aliases");
+    aliases.cols.retain(|c| c.name == "value");
+    aliases.norm_cols.clear();
+    aliases.adjunct_cols.clear();
+
+    let store = MsSqlStore::connect(&dsn, Arc::new(old))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old").await.expect("install");
+    let doc = json!({"resourceType":"InsurancePlan","id":"plan","status":"active",
+        "name":"Étoile", "alias":["Lune", "Océan Bleu", "Océan Bleu "]});
+    store
+        .put(&doc, &fhir_mssql_store::Audit::default())
+        .await
+        .expect("write");
+    drop(store);
+
+    let store = MsSqlStore::connect(&dsn, Arc::new(full))
+        .await
+        .expect("connect");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    let got = store
+        .get_versioned("InsurancePlan", "plan")
+        .await
+        .expect("read")
+        .expect("plan");
+    assert_eq!(got.resource, doc);
+    assert_eq!(got.version_id, 1);
+    for (key, value) in [
+        ("name", "etoile"),
+        ("name", "ocean"),
+        ("name:contains", "bleu"),
+        ("name:exact", "Océan Bleu"),
+        ("name:exact", "Océan Bleu "),
+        ("name:exact", "Lune"),
+    ] {
+        let ids = finds(&store, "InsurancePlan", key, value).await;
+        assert_eq!(ids, ["plan"], "{key}={value:?}");
+    }
+    assert!(
+        finds(&store, "InsurancePlan", "name:exact", "lune")
+            .await
+            .is_empty()
+    );
+    holds(
+        &store,
+        "(SELECT COUNT(*) FROM [fhir_mssql_up_plan].[insurance_plan_alias] \
+        WHERE [value_idx] = [value_norm] AND [value_h] IS NOT NULL) = 3",
+    )
+    .await;
+    assert_eq!(report.folded, 3);
+    assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
+    store.drop_schema().await.expect("drop");
+}

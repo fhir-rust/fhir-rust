@@ -2,6 +2,9 @@
 
 ## 0.8.2 — Unreleased
 
+- R4 `InsurancePlan.name` matches the name or any alias (P6.1). Run
+  `upgrade` once on existing R4 databases to backfill the alias search
+  keys (O10.4a).
 - R5 `Appointment.requested-period` now searches each requested period
   (P6.1, P6.2a). Run `upgrade` once on existing R5 databases to add the
   index and update the map checksum. R3 and R4 maps are unchanged.

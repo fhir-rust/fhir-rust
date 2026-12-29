@@ -123,16 +123,21 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 | --- | ---: | ---: | ---: |
 | Token | 509/522 | 655/668 | 795/814 |
 | Reference | 442/466 | 475/517 | 558/595 |
-| String | 172/172 | 198/199 | 214/214 |
+| String | 172/172 | 199/199 | 214/214 |
 | Date | 126/126 | 139/139 | 149/151 |
 | URI | 46/46 | 55/55 | 61/63 |
 | Quantity | 9/10 | 40/40 | 43/44 |
 | Number | 7/8 | 6/6 | 4/4 |
 | Composite | 0/12 | 0/72 | 0/84 |
 | Special | — | 0/1 | 0/3 |
-| **Total** | **1,311/1,362** | **1,568/1,697** | **1,824/1,972** |
+| **Total** | **1,311/1,362** | **1,569/1,697** | **1,824/1,972** |
 
 <!-- /search-coverage -->
+
+In R4, `InsurancePlan?name=ocean` matches a plan named `Océan Santé`
+or a plan with that alias. A plan that matches more than once appears
+only once. Use `name:exact` for the original spelling. Existing R4
+databases need an `upgrade` to index aliases already on file.
 
 In R5, `Appointment?requested-period=2030-03-20` matches an Appointment
 if any requested period overlaps that day. A gap between periods does

@@ -120,22 +120,22 @@ adds schema-wide tables. Run with `--write` to refresh after regeneration.
 | Port | Release | Resources | Map tables | Columns | Gzip bytes |
 | --- | --- | ---: | ---: | ---: | ---: |
 | fhir-postgresql | R3 | 117 | 3,866 | 31,027 | 659,774 |
-| fhir-postgresql | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-postgresql | R4 | 146 | 5,810 | 44,731 | 957,772 |
 | fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-sqlite | R3 | 117 | 3,866 | 31,027 | 659,774 |
-| fhir-sqlite | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-sqlite | R4 | 146 | 5,810 | 44,731 | 957,772 |
 | fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mysql | R3 | 117 | 3,866 | 31,027 | 659,774 |
-| fhir-mysql | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-mysql | R4 | 146 | 5,810 | 44,731 | 957,772 |
 | fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mariadb | R3 | 117 | 3,866 | 31,027 | 659,774 |
-| fhir-mariadb | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-mariadb | R4 | 146 | 5,810 | 44,731 | 957,772 |
 | fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,362,155 |
 | fhir-mssql | R3 | 117 | 3,866 | 34,424 | 705,420 |
-| fhir-mssql | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
+| fhir-mssql | R4 | 146 | 5,810 | 48,771 | 1,011,261 |
 | fhir-mssql | R5 | 158 | 7,520 | 64,051 | 1,422,236 |
 | fhir-oracle | R3 | 117 | 3,866 | 34,424 | 705,420 |
-| fhir-oracle | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
+| fhir-oracle | R4 | 146 | 5,810 | 48,771 | 1,011,261 |
 | fhir-oracle | R5 | 158 | 7,520 | 64,051 | 1,422,236 |
 
 <!-- /map-sizes -->

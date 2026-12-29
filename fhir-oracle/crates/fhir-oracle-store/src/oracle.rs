@@ -433,8 +433,8 @@ fn installed_columns(
 }
 
 /// Refold in place every stored folded value containing `marker` (`L13`): the
-/// `_norm` columns and the folded bounded adjuncts, which
-/// [`OracleStore::backfill_norm`] does not cover. Returns how many values
+/// `_norm` columns and the folded bounded adjuncts, including those
+/// without a paired string target. Returns how many values
 /// changed. Batches commit as they go; running it again finds what is left.
 fn refold_stale(conn: &Connection, map: &RelMap, marker: &str) -> Result<usize, StoreError> {
     const BATCH: usize = 500;
@@ -1381,22 +1381,45 @@ impl OracleStore {
                         let table = quote_ident(&t.name);
                         let src_c = quote_ident(src);
                         let dst_c = quote_ident(dst);
-                        let update = format!(
-                            "UPDATE {s}.{table} SET {dst_c} = :1 \
-                             WHERE ROWID = CHARTOROWID(:2)"
+                        // A new string target adds the fold and its adjuncts
+                        // together. Leaving the digest NULL would silently
+                        // exclude existing values from :exact (O10.4a, U4a).
+                        let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
+                        let mut set = format!("{dst_c} = :folded");
+                        let mut missing = format!("{dst_c} IS NULL");
+                        if let Some(idx) = adjunct.and_then(|a| a.bounded.as_deref()) {
+                            let c = quote_ident(idx);
+                            set.push_str(&format!(", {c} = :folded"));
+                            missing.push_str(&format!(" OR {c} IS NULL"));
+                        }
+                        let digest = adjunct.and_then(|a| a.digest.as_deref());
+                        if let Some(h) = digest {
+                            let c = quote_ident(h);
+                            set.push_str(&format!(", {c} = :digest"));
+                            missing.push_str(&format!(" OR {c} IS NULL"));
+                        }
+                        let mut update = format!(
+                            "UPDATE {s}.{table} SET {set} WHERE ROWID = CHARTOROWID(:rid) \
+                             AND ({missing})"
                         );
+                        // Oracle stores an empty fold as NULL. On later runs
+                        // that row still qualifies, but its digest is complete.
+                        if let Some(h) = digest {
+                            let c = quote_ident(h);
+                            update.push_str(&format!(" AND (:folded IS NOT NULL OR {c} IS NULL)"));
+                        }
                         let mut cursor: Option<String> = None;
                         loop {
                             let rows: Vec<(String, String)> = {
                                 let sql = match &cursor {
                                     None => format!(
                                         "SELECT ROWIDTOCHAR(ROWID), {src_c} FROM {s}.{table} \
-                                         WHERE {dst_c} IS NULL AND {src_c} IS NOT NULL \
+                                         WHERE ({missing}) AND {src_c} IS NOT NULL \
                                          ORDER BY ROWID FETCH FIRST {BATCH} ROWS ONLY"
                                     ),
                                     Some(_) => format!(
                                         "SELECT ROWIDTOCHAR(ROWID), {src_c} FROM {s}.{table} \
-                                         WHERE {dst_c} IS NULL AND {src_c} IS NOT NULL \
+                                         WHERE ({missing}) AND {src_c} IS NOT NULL \
                                          AND ROWID > CHARTOROWID(:1) \
                                          ORDER BY ROWID FETCH FIRST {BATCH} ROWS ONLY"
                                     ),
@@ -1424,13 +1447,27 @@ impl OracleStore {
                                 // bound the folded key so >450-char strings do not
                                 // fail with `ORA-12899`.
                                 let folded = fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS);
-                                // An empty fold stays NULL, exactly as the
-                                // write path leaves it.
-                                if !folded.is_empty() {
-                                    conn.execute(&update, &[&folded.as_str(), &rid.as_str()])
-                                        .map_err(db_err)?;
-                                    total += 1;
+                                // An empty fold stays NULL, but the original
+                                // text still has a digest for exact matches.
+                                if digest.is_some() {
+                                    let h = fhir_oracle_map::fold::digest(v);
+                                    conn.execute_named(
+                                        &update,
+                                        &[
+                                            ("folded", &folded),
+                                            ("digest", &h.as_slice()),
+                                            ("rid", rid),
+                                        ],
+                                    )
+                                    .map_err(db_err)?;
+                                } else if !folded.is_empty() {
+                                    conn.execute_named(
+                                        &update,
+                                        &[("folded", &folded), ("rid", rid)],
+                                    )
+                                    .map_err(db_err)?;
                                 }
+                                total += usize::from(!folded.is_empty());
                             }
                             conn.commit().map_err(db_err)?;
                             cursor = Some(rows.last().expect("non-empty").0.clone());

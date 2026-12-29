@@ -47,9 +47,10 @@ nothing is typed twice.
 | relational map | tables, columns, types, search-parameter compilation |
 | DDL | MySQL DDL |
 
-The generator resolves a single element such as R5 `requestedPeriod`
-against the declared base resource, here `Appointment`. The map records a
-reason for each unsupported search parameter. See the
+The generator resolves bare elements against the declared base resource.
+Examples include R5 Appointment’s `requestedPeriod` and R4 InsurancePlan’s
+`name | alias`. Each arm of a relative union must resolve and support the
+requested search type. The map records why a parameter failed. See the
 [compiled search inventory](../../../doc/fhir-feature-support.md#compiled-search-parameters)
 for counts by release and parameter type.
 

@@ -10,6 +10,43 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Search handoff — 2026-12-29
+
+- [x] Regenerated and checked all 18 maps. R4 now compiles 1,569 of
+      1,697 resource and parameter pairs, including all 199 strings.
+      Only `InsurancePlan.name` and the search columns for its alias table
+      changed. The R3 and R5 assets match `7cd60ca2` byte for byte.
+- [x] Verified migration of existing R4 plans on SQLite, PostgreSQL,
+      MySQL, MariaDB and SQL Server. The SQL Server test failed on
+      `name:exact` before [F-239](spec/databases/audit.md#f-239) and passed
+      after the fix, including aliases that differ by a trailing space.
+      All six generator search suites, regeneration checks, shared-core
+      comparisons, formatting and targeted Clippy checks passed.
+- [ ] **Resume with Oracle** ([F-239](spec/databases/audit.md#f-239)).
+      The live test compiled but connection setup stopped with
+      `ORA-24416` under load ([F-235](spec/databases/audit.md#f-235)).
+      From `fhir-oracle/`, use a disposable database. The test drops and
+      recreates the test user's schema. It loads R4 data under the R5
+      test account. Check that all three alias rows have both search keys,
+      exact matches work and the second upgrade reports zero folds.
+
+      ```sh
+      scripts/db.sh up
+      FHIR_ORACLE_REQUIRE_DB=1 cargo test --locked -p fhir-oracle-store \
+        --test main insurance_plan_upgrade_indexes_existing_aliases -- --test-threads=1
+      scripts/db.sh down
+      ```
+
+- [ ] Before release, run the full port suites and hosted CI. Existing R4
+      installations need one `upgrade` for the alias keys. The R5 upgrade
+      from `7cd60ca2` adds the requested-period index independently.
+- [ ] Next search work is the 47 restricted R5 paths listed below under
+      **Compile restricted search paths**. Start with a failing test for
+      two contact points where the system and value match on different
+      rows. Keep the filter on the same row in all six SQL builders.
+      Run `python3 scripts/check-map-sizes.py --deferred r5` to review
+      the remaining pairs.
+
 ## Handoff from Claude (2026-12-28)
 
 Follow-up to `d739a93f`. See the [local review](#local-review) for test results.
@@ -2632,9 +2669,13 @@ says what already exists, so none is re-derived from scratch:
       On 2026-12-29, upgraded an Appointment-only schema on each engine
       from the previous R5 map (`O10.4`). The saved Appointment matched
       its second period and missed the gap without a data rewrite.
-- [ ] **Compile R4 InsurancePlan.name** (`P6.1`, `O10.4a`). Resolve both
-      arms of `name | alias` together. Check the upgrade adds and backfills
-      both folded columns for existing rows before enabling this search.
+- [ ] **Compile R4 InsurancePlan.name** (`P6.1`, `O10.4a`). Both arms of
+      `name | alias` must compile. The existing `phonetic` target already
+      folds the plan name. The upgrade adds search keys to the alias
+      table, including the exact-match digest on SQL Server and Oracle
+      ([F-239](spec/databases/audit.md#f-239)). All 199 R4 string parameters
+      now have targets. Oracle live verification remains open in the
+      [search handoff](#search-handoff--2026-12-29).
 - [ ] **Compile restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38)).
       In R5, 35 related-artifact references filter on `type` and 12 email
       and phone tokens filter on `system`. Preserve the restriction on the

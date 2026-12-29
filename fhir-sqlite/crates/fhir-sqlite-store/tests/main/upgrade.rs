@@ -986,3 +986,76 @@ async fn an_upgrade_from_the_same_map_brings_indexes_and_guards_up_to_date() {
         0
     );
 }
+
+/// R4 InsurancePlan used to index only the name (for `phonetic`). The
+/// `name | alias` union adds string search to existing child rows (O10.4a).
+#[tokio::test]
+async fn insurance_plan_upgrade_indexes_existing_aliases() {
+    let db = scratch("plan").join("fhir.sqlite");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-sqlite-map/assets/fhir-sqlite-relmap-r4.json.gz");
+    let mut full = RelMap::from_gz_bytes(&std::fs::read(path).expect("R4 asset")).expect("R4 map");
+    full.resources.retain(|name, _| name == "InsurancePlan");
+    full.schema = "r4".into();
+    let mut old = full.clone();
+    let plan = old.resources.get_mut("InsurancePlan").expect("plan");
+    plan.search.retain(|p| p.code != "name");
+    let aliases = plan
+        .tables
+        .iter_mut()
+        .find(|t| t.path == "InsurancePlan.alias")
+        .expect("aliases");
+    aliases.cols.retain(|c| c.name == "value");
+    aliases.norm_cols.clear();
+    aliases.adjunct_cols.clear();
+
+    let store = SqliteStore::open(&db, Arc::new(old)).await.expect("open");
+
+    store.init("old").await.expect("install");
+    let doc = json!({"resourceType":"InsurancePlan","id":"plan","status":"active",
+        "name":"Étoile", "alias":["Lune", "Océan Bleu", "Océan Bleu "]});
+    store
+        .put(&doc, &fhir_sqlite_store::Audit::default())
+        .await
+        .expect("write");
+    drop(store);
+
+    let store = SqliteStore::open(&db, Arc::new(full)).await.expect("open");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    let got = store
+        .get_versioned("InsurancePlan", "plan")
+        .await
+        .expect("read")
+        .expect("plan");
+    assert_eq!(got.resource, doc);
+    assert_eq!(got.version_id, 1);
+    for (key, value) in [
+        ("name", "etoile"),
+        ("name", "ocean"),
+        ("name:contains", "bleu"),
+        ("name:exact", "Océan Bleu"),
+        ("name:exact", "Océan Bleu "),
+        ("name:exact", "Lune"),
+    ] {
+        let ids = store
+            .search("InsurancePlan", &[(key.into(), value.into())], 10, 0)
+            .await
+            .expect("search");
+        assert_eq!(ids, ["plan"], "{key}={value:?}");
+    }
+    assert!(
+        store
+            .search(
+                "InsurancePlan",
+                &[("name:exact".into(), "lune".into())],
+                10,
+                0
+            )
+            .await
+            .expect("exact")
+            .is_empty()
+    );
+    assert_eq!(report.folded, 3);
+    assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
+}

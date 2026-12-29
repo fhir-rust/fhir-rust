@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**, **F-236**, **F-237**.
+Still open: **F-212**, **F-221**, **F-236**, **F-237**, **F-239**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
@@ -258,6 +258,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-236](#f-236) | Medium | Store throughput comparisons lack controlled runs | **open** 2026-12-28 |
 | [F-237](#f-237) | High | Oracle Instant Client crashed during a readiness check in the live outage test | **open** 2026-12-29 |
 | [F-238](#f-238) | Medium | An excluded reference target hid unsupported chained filters | **fixed** 2026-12-29 |
+| [F-239](#f-239) | Medium | New string search targets lacked exact-match keys on existing rows | **SQL Server verified, Oracle pending** 2026-12-29 |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -9027,6 +9028,30 @@ with its R3, R4 and R5 maps. All 18 rejected `patient:Group.identifier:missing`,
 an unknown Group parameter and a second hop. The valid
 `patient:Group.identifier` produced a bound predicate on R3 and no filter
 binds on R4 or R5, consistent with the target change in [F-108](#f-108-to-f-111).
+
+## F-239
+
+**New string search targets missed existing rows on exact matches
+(`O10.4a`, `U4a`).** Medium. While enabling R4 `InsurancePlan.name`, a
+SQL Server upgrade from the previous map found the saved alias
+`Océan Bleu` with `name=ocean` but returned no result for
+`name:exact=Océan Bleu`. The upgrade filled `value_norm` and left
+`value_idx` and `value_h` null. Oracle’s backfill also updated only the
+folded column. Both engines use the digest to select candidates before
+comparing the original value.
+
+The backfill now writes the folded value and its search keys together.
+SQL Server includes the source length when selecting distinct values
+and updating them, because its equality comparison pads trailing spaces.
+The two spellings still need different digests.
+
+The store test `insurance_plan_upgrade_indexes_existing_aliases` starts
+with a plan written before alias search, checks the version and resource,
+searches both arms of the union and runs the upgrade again. On SQL Server
+and Oracle it also checks the keys on all three alias rows.
+The SQL Server test failed before the fix and passed afterwards. On
+2026-12-29 the Oracle test compiled but stopped during connection setup
+with ORA-24416 ([F-235](#f-235)). Its live migration remains unverified.
 
 ## Withheld 2026-12-22
 

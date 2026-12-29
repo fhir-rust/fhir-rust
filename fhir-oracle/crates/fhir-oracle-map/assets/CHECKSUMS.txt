@@ -1,3 +1,3 @@
 72e445b399a11fcee524ffb0834617f9a15a1d424aea12c1c56a4fcc64b05421  fhir-oracle-relmap-r3.json.gz
-f7312a5fc10c656128cb67b940e8db3d7112e5eb7effe047579eb82e2b208e06  fhir-oracle-relmap-r4.json.gz
+17a5ec0f4980c69c1f43360532a24d26b58bcd32789f68e34748c8b03af7cc55  fhir-oracle-relmap-r4.json.gz
 19224e486d6bc767c5bd8d44d62a666ebb3c5588cd646512c1125010611a1b59  fhir-oracle-relmap-r5.json.gz

@@ -1431,8 +1431,8 @@ impl MsSqlStore {
     }
 
     /// Refold in place every stored folded value containing `marker`
-    /// (`L13`): the `_norm` columns and the folded bounded adjuncts, which
-    /// [`Self::backfill_norm`] does not cover. Returns how many distinct values
+    /// (`L13`): the `_norm` columns and the folded bounded adjuncts, including
+    /// those without a paired string target. Returns how many distinct values
     /// changed.
     async fn refold_stale(
         &self,
@@ -1811,11 +1811,12 @@ impl MsSqlStore {
     pub async fn backfill_norm(&self) -> Result<usize, StoreError> {
         const BATCH: i64 = 1000;
         let s = quote_ident(&self.map.schema);
-        let mut work: Vec<(String, String, String)> = Vec::new();
+        let mut work = Vec::new();
         for rm in self.map.resources.values() {
             for t in &rm.tables {
                 for (src, dst) in &t.norm_cols {
-                    work.push((t.name.clone(), src.clone(), dst.clone()));
+                    let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
+                    work.push((&t.name, src, dst, adjunct));
                 }
             }
         }
@@ -1824,16 +1825,38 @@ impl MsSqlStore {
         }
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let mut total = 0usize;
-        for (tn, src, dst) in &work {
+        for (tn, src, dst, adjunct) in work {
             let table = quote_ident(tn);
             let src_c = quote_ident(src);
             let dst_c = quote_ident(dst);
+            // A new string target can add all three columns at once. A
+            // populated fold alone would still hide old rows from :exact
+            // (O10.4a, U4a). Write the keys together so a retry is safe.
+            let mut set = format!("{dst_c} = @P1");
+            let mut missing = format!("{dst_c} IS NULL");
+            if let Some(idx) = adjunct.and_then(|a| a.bounded.as_deref()) {
+                let c = quote_ident(idx);
+                set.push_str(&format!(", {c} = @P1"));
+                missing.push_str(&format!(" OR {c} IS NULL"));
+            }
+            let digest = adjunct.and_then(|a| a.digest.as_deref());
+            if let Some(h) = digest {
+                let c = quote_ident(h);
+                set.push_str(&format!(", {c} = @P3"));
+                missing.push_str(&format!(" OR {c} IS NULL"));
+            }
+            // SQL Server pads values for both DISTINCT and equality.
+            // Trailing spaces change the digest, so compare lengths too.
+            let sql = format!(
+                "UPDATE {s}.{table} SET {set} WHERE {src_c} = @P2 \
+                 AND DATALENGTH({src_c}) = DATALENGTH(@P2) AND ({missing})"
+            );
             loop {
                 let rows = conn
                     .query(
                         format!(
-                            "SELECT DISTINCT TOP ({BATCH}) {src_c} FROM {s}.{table} \
-                             WHERE {dst_c} IS NULL AND {src_c} IS NOT NULL"
+                            "SELECT DISTINCT TOP ({BATCH}) {src_c}, DATALENGTH({src_c}) \
+                             FROM {s}.{table} WHERE ({missing}) AND {src_c} IS NOT NULL"
                         ),
                         &[],
                     )
@@ -1846,18 +1869,17 @@ impl MsSqlStore {
                     break;
                 }
                 let n = rows.len();
-                let vals: Vec<String> = rows
-                    .iter()
-                    .filter_map(|r| r.get::<&str, _>(0).map(str::to_string))
-                    .collect();
-                let sql = format!(
-                    "UPDATE {s}.{table} SET {dst_c} = @P1 WHERE {src_c} = @P2 AND {dst_c} IS NULL"
-                );
-                for v in &vals {
+                for row in &rows {
+                    let v: &str = col(row, 0, "string search source")?;
                     let (folded, _) = folded_key(v);
-                    conn.execute(sql.as_str(), &[&folded.as_str(), &v.as_str()])
-                        .await
-                        .map_err(db_err)?;
+                    if digest.is_some() {
+                        let h = fhir_mssql_map::fold::digest(v);
+                        conn.execute(sql.as_str(), &[&folded.as_str(), &v, &h.as_slice()])
+                            .await
+                    } else {
+                        conn.execute(sql.as_str(), &[&folded.as_str(), &v]).await
+                    }
+                    .map_err(db_err)?;
                 }
                 total += n;
                 // A count that does not fit an `i64` is certainly not below BATCH.

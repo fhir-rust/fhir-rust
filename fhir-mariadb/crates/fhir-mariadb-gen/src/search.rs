@@ -130,23 +130,30 @@ fn compile_param(
     let Some(expr) = expr else {
         return unsupported(code, ty, "no expression");
     };
-    // R5 Appointment.requested-period is just `requestedPeriod` (P6.1).
-    // Resolve one bare element against the declared base. Applying this
-    // to individual union arms could serve an incomplete expression.
-    let qualified;
-    let expr = expr.trim();
-    let expr = if rm.node(rm.root).elems.iter().any(|e| e.json == expr) {
-        qualified = format!("{rname}.{expr}");
-        qualified.as_str()
-    } else {
-        expr
-    };
     let mut targets = Vec::new();
     let mut notes = Vec::new();
-    for alt in split_top(expr, '|') {
-        match compile_alt(rm, rname, alt.trim(), ty) {
-            Ok(mut t) => targets.append(&mut t),
-            Err(n) => notes.push(n),
+    let arms = split_top(expr, '|');
+    // R5 Appointment uses `requestedPeriod`, R4 InsurancePlan uses
+    // `name | alias`. Only resolve bare elements when the whole expression
+    // has that form. Losing one arm would silently omit matches (P6.1).
+    let root = &rm.node(rm.root).elems;
+    let relative: Option<Vec<_>> = arms
+        .iter()
+        .map(|arm| root.iter().find(|e| e.json == arm.trim()))
+        .collect();
+    if let Some(elems) = relative {
+        for elem in elems {
+            match targets_for(rm, 0, rm.root, elem, ty) {
+                Ok(mut t) => targets.append(&mut t),
+                Err(n) => return unsupported(code, ty, &format!("{}: {n}", elem.json)),
+            }
+        }
+    } else {
+        for alt in arms {
+            match compile_alt(rm, rname, alt.trim(), ty) {
+                Ok(mut t) => targets.append(&mut t),
+                Err(n) => notes.push(n),
+            }
         }
     }
     // Fall back to `SearchParameter.target` when the FHIRPath expression had
