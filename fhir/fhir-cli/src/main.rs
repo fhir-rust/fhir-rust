@@ -107,7 +107,8 @@ struct FakeArgs {
     #[arg(short, long)]
     seed: Option<u64>,
 
-    /// Probability (0.0–1.0) that each optional element is populated.
+    /// Base probability (0.0–1.0) for optional elements below the depth limit.
+    /// Optional text uses half this probability, extension and id one quarter.
     #[arg(long, default_value_t = Options::default().fill, value_parser = parse_fill)]
     fill: f64,
 
@@ -115,7 +116,7 @@ struct FakeArgs {
     #[arg(long, default_value_t = Options::default().max_depth, value_parser = parse_max_depth)]
     max_depth: usize,
 
-    /// Most entries a repeating element gets.
+    /// Maximum entries per repeating element (1–1000).
     #[arg(long, default_value_t = Options::default().max_repeat, value_parser = parse_max_repeat)]
     max_repeat: usize,
 
@@ -413,7 +414,10 @@ fn parse_max_depth(s: &str) -> Result<usize, String> {
 }
 
 fn parse_max_repeat(s: &str) -> Result<usize, String> {
-    parse_at_most(s, MAX_REPEAT)
+    match parse_at_most(s, MAX_REPEAT)? {
+        0 => Err("max-repeat must be at least 1".into()),
+        n => Ok(n),
+    }
 }
 
 fn parse_focus(s: &str) -> Result<usize, String> {

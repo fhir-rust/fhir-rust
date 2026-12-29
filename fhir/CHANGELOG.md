@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 5.2.1 (fhir) / 0.3.1 (fhir-cli) — Unreleased
 
+- `fhir fake` rejects `--max-repeat 0` as a usage error. Help now explains
+  how `--fill` applies to optional text, extension and id fields.
+
 - **Fixed** (`fhir-cli` and the `fhir-*-gen` tools): `cargo install` of the command builds with integer overflow checks again: the published crate now repeats the release profile, which crates.io drops from the workspace root.
 - **Changed:** migrated `[workspace.metadata.dist]` (`cargo-dist` `0.14.1`) and
   the inert `fhir/.github/workflows/release.yml` to the monorepo root

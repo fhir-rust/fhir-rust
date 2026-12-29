@@ -51,9 +51,10 @@ fn a_failed_run_leaves_the_output_file_alone() {
 }
 
 #[test]
-fn oversized_size_options_are_usage_errors() {
+fn out_of_range_size_options_are_usage_errors() {
     for args in [
         ["fake", "--max-depth", "17"].as_slice(),
+        &["fake", "--max-repeat", "0"],
         &["fake", "--max-repeat", "1001"],
         &["fake", "--message", "--focus", "1001"],
     ] {
