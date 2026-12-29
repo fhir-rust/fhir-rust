@@ -1,0 +1,9 @@
+# Disposable MariaDB 11.4 server for the store and HTTP test suites.
+FROM quay.io/almalinuxorg/almalinux:9@sha256:b47d8370be0b2981b257c5ecbb02ead92be6c9a248502e84de149ee51c1eaf2f
+COPY install.sh /usr/local/bin/
+# Discard the RPM's bootstrap database. Each run initializes its own.
+RUN sh /usr/local/bin/install.sh && dnf clean all && rm -rf /var/lib/mysql/*
+RUN test "$(id -u mysql):$(id -g mysql)" = 998:998
+COPY start.sh /usr/local/bin/
+USER 998:998
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/start.sh"]

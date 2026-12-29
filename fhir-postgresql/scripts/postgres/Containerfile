@@ -1,0 +1,9 @@
+# Disposable database for the PostgreSQL store and HTTP suites only.
+FROM registry.fedoraproject.org/fedora:45@sha256:41860454cf28c8c6a5b4196c2c828efecd5dec39ece2969a295dbb700d11895c
+COPY install.sh /usr/local/bin/
+RUN sh /usr/local/bin/install.sh && dnf clean all
+COPY start.sh /usr/local/bin/
+USER 26:26
+ENV PGHOST=/tmp
+STOPSIGNAL SIGINT
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/start.sh"]

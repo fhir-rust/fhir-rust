@@ -53,16 +53,18 @@ scripts/db.sh corpus    # lay out the FHIR spec/example corpora
 scripts/db.sh down      # stop and remove; data is not persisted
 ```
 
-Podman if installed, Docker otherwise. Nothing writes outside the container or
-`target/`.
+Podman if installed, Docker otherwise. The engine caches image layers.
+The test scripts write generated corpus links under `target/`.
 
 `fhir-mssql/scripts/db.sh` now starts SQL Server 2022 (set
 `FHIR_MSSQL_IMAGE=mcr.microsoft.com/azure-sql-edge` on Apple silicon).
 `fhir-oracle/scripts/db.sh` starts `ghcr.io/gvenzl/oracle-free` (digest-pinned,
 no Docker Hub dependency) and runs the live suite (until 2026-07-31 it started a
-substitute engine — **F-06**, `O10.12`, fixed 2026-08-12). All six `scripts/db.sh`
-scripts pin images by SHA-256 digest (`containers/images.lock`), prefer rootless
-Podman, and bind networked dev ports to `127.0.0.1` by default.
+substitute engine — **F-06**, `O10.12`, fixed 2026-08-12). All six ports
+pin external images by SHA-256 digest (`containers/images.lock`) and bind
+networked dev ports to `127.0.0.1` by default. PostgreSQL and MariaDB build
+local test images from pinned distribution bases and signed packages.
+Run `scripts/db.sh build` in either port to build without starting the server.
 
 ## Where dialect lives
 

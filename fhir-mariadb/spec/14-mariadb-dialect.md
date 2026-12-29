@@ -83,9 +83,10 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   protect — but not with the PostgreSQL original's machinery: the store reads
   `FHIR_MARIADB_SSL_MODE` in MariaDB's own `--ssl-mode` vocabulary (not
   libpq's `sslmode`/`PGSSLMODE`) via `ssl::SslMode`, defaulting to
-  `VERIFY_IDENTITY`, live-verified by `tests/ssl_live.rs`. `SslPolicy` and
-  the plaintext-refusal bind guard do not exist here — a library binds no
-  socket — and the TLS-only CI job was removed (T72).
+  `VERIFY_IDENTITY`. The [live tests](../crates/fhir-mariadb-store/tests/main/ssl_live.rs)
+  cover the untrusted certificate. The [TLS-only test](../scripts/test-tls.sh)
+  exercises the default with a trusted CA and checks that the server refuses
+  plaintext (T32, T72). The library binds no listening socket.
 
 ## Accent and case folding
 

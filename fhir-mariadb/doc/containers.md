@@ -1,26 +1,38 @@
 # Local containers
 
-Most of this project's guarantees are database guarantees, so most of the test
-suite only means anything against a real engine. CI supplies one as a service
-container. `scripts/db.sh` supplies the same thing on a laptop, from the same
-pinned image, so a green local run and a green CI run are the same claim.
-
-Podman is used by default; Docker is used instead if that is what is installed.
-Nothing is written outside the container and the repo's `target/` directory, and
-no data is persisted — `down` then `up` gives a clean database every time.
+The local launcher and the GitHub Actions database and HTTP jobs use the
+[same recipe](../scripts/mariadb/Containerfile). It installs MariaDB 11.4
+Community Server and its client from signed RPMs on AlmaLinux 9. The
+launcher prefers rootless Podman and supports Docker as a fallback.
 
 ## The engine
 
 | | |
 |---|---|
-| Image | `docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0` (MariaDB 11.4 LTS, 2026-12-25; flagged `docker.io`) |
+| Local image | `localhost/fhir-rust/mariadb-test:11.4` |
+| Build input | `quay.io/almalinuxorg/almalinux:9` pinned by digest in [images.lock](../../containers/images.lock) and the Containerfile |
 | Host bind | `127.0.0.1:13307` (override with `FHIR_MARIADB_BIND`) |
 | Container | `fhir-mariadb-db` |
 
-Override the image reference with `FHIR_MARIADB_IMAGE` (for example from a
-self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
+The [installer](../scripts/mariadb/install.sh) checks the SHA-256 digest of
+[MariaDB’s signing key](https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/installing-mariadb/binary-packages/gpg)
+before DNF verifies the packages. Check the published fingerprint when
+updating the key. The image records package versions in
+`/usr/share/mariadb-test-packages.txt`. Rebuild with
+`podman build --no-cache -t localhost/fhir-rust/mariadb-test:11.4 scripts/mariadb`
+to refresh the cached packages.
 
-MariaDB 11.4 LTS. This port uses MariaDB-only syntax — `CREATE OR REPLACE
+The server runs as UID and GID 998 with a read-only root, no capabilities
+and privilege escalation disabled. It initializes a disposable data
+directory in an anonymous volume. The local port binds to loopback because
+the test account uses an empty password. Use only isolated test networks
+and synthetic data. `scripts/db.sh down` removes the cluster and volume.
+
+To skip the build, set `FHIR_MARIADB_IMAGE` to a compatible image such as
+the digest from the [local Zot mirror](../../doc/containerization-with-podman.md#self-hosted-registry-zot).
+Overrides retain their own storage and user settings.
+
+This port uses MariaDB-only syntax — `CREATE OR REPLACE
 TRIGGER`, `ADD COLUMN IF NOT EXISTS`, and the `utf8mb4_nopad_bin` collation —
 so verifying against MySQL is not a substitute (spec M14.0a, M14.0b). The live
 tests shell out to a `mariadb` or `mysql` client on the host; install one, or
@@ -29,7 +41,8 @@ use `scripts/db.sh client` for manual work.
 ## Usage
 
 ```sh
-scripts/db.sh up        # start it, wait until it actually answers
+scripts/db.sh build     # build the image only
+scripts/db.sh up        # build and start it, wait for a TCP query
 scripts/db.sh test      # up, lay out the corpus, run the live suite
 scripts/db.sh dsn       # print the exports for a manual run
 scripts/db.sh corpus    # lay out the FHIR definitions and examples
@@ -37,6 +50,7 @@ scripts/db.sh client    # interactive client inside the container
 scripts/db.sh status    # running? accepting connections?
 scripts/db.sh logs      # follow the server log
 scripts/db.sh down      # stop and remove
+scripts/test-tls.sh     # independent TLS-only round trip (Podman and OpenSSL)
 ```
 
 The usual loop is one command:
@@ -49,49 +63,33 @@ To run a subset by hand, take the environment from the script and then use
 `cargo test` directly:
 
 ```sh
+scripts/db.sh up
 eval "$(scripts/db.sh dsn)"
-cargo test -p fhir-mariadb-store --test main -- live:: --nocapture --test-threads=1
+export FHIR_MARIADB_REQUIRE_DB=1
+cargo test -p fhir-mariadb-store --test main -- mariadb_store:: --nocapture --test-threads=1
 ```
 
 ## Spec and example inputs
 
-Live tests need two things besides a server: the FHIR® **definitions**, to build
-a relational map, and the published **examples**, to round-trip. CI downloads
-both from hl7.org. Locally they are usually already in a sibling checkout, so
-`scripts/db.sh corpus` finds them and links them into the layout the tests
-expect — `target/test-corpus/{stu3,r4,r5}` — rather than copying tens of
-thousands of files.
-
-Discovery order, first hit wins:
-
-1. `FHIR_MARIADB_SPEC_DIR`, if set.
-2. `../fhir/doc/fhir-specifications` — the model family in this monorepo, which
-   is where the definitions and the example corpus actually live.
-
-Entries 2 and 3 used to name `../fhir-rust-crate/…` and a path under one
-developer's home directory, both from the layout that preceded this monorepo.
-Neither existed here, so every spec-dependent test resolved nothing and skipped
-while reporting success — **F-39** and **F-42**, 7,399 round-trips per port that
-had never run.
-
-Set `FHIR_MARIADB_SPEC_DIR` to point somewhere else. The tests resolve the same two
-candidates relative to their own crate, so they work with no environment set at
-all in a normal checkout.
-
-When the inputs really are missing the tests still skip — but they now **say so**
-rather than passing quietly, because a skip that reads as a pass is the failure
-`T11.12` exists to prevent. The habit is worth keeping either way: a live test
-that finishes in 0.00s did not run.
+MariaDB schema and store tests use bundled maps. Generator tests need the
+FHIR® definitions and examples. CI downloads the archives from hl7.org.
+For local runs, `scripts/db.sh corpus` links the examples for STU3, R4 and
+R5 into `target/test-corpus`. It reads the model checkout at
+`../fhir/doc/fhir-specifications` unless you set `FHIR_MARIADB_SPEC_DIR`.
 
 ## Environment the tests read
 
 | Variable | Meaning |
 |---|---|
-| `FHIR_MARIADB_TEST_DSN` | Set by `dsn`. Without it the live tests skip. |
+| `FHIR_MARIADB_TEST_DSN` | Set by `dsn`. Without it the tests check port 13307 on loopback. |
+| `FHIR_MARIADB_REQUIRE_DB` | `scripts/db.sh test` sets this to `1` to require the server and a working schema client. |
+| `FHIR_MARIADB_SSL_MODE` | The local `dsn` uses `DISABLED` for the disposable server. |
+| `FHIR_MARIADB_DDL_LIMIT` | Positive number of resource types per release (default 25). |
+| `FHIR_MARIADB_DDL_FULL` | Set to `1` to install every resource type. Overrides the sample limit. |
 | `FHIR_MARIADB_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_MARIADB_CORPUS_DIR` | Example corpus directory. |
-| `FHIR_MARIADB_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
-| `FHIR_MARIADB_BENCH` | Set to a row count to enable the benchmark test. |
+| `FHIR_MARIADB_REQUIRE_CORPUS` | Set to `1` to require the example corpus. |
+| `FHIR_MARIADB_PROPTEST_CASES` | Positive property test case count (default 500 locally). |
 
 There is no `FHIR_MARIADB_CHAIN_KEY` — an earlier revision of this table
 claimed one "enabling the keyed-MAC audit tests", which was never true: this
@@ -103,12 +101,8 @@ unconditionally, not gated by any variable. See `audit.md` **F-70**.
 
 ## Why the readiness probe uses TCP
 
-The official PostgreSQL and MySQL images run a *temporary* server while they
-initialize, with networking disabled. A readiness probe that accepts a Unix
-socket therefore reports success while the port the tests connect to is still
-closed, and the first test to connect fails for no visible reason. `db.sh`
-probes over TCP inside the container specifically to avoid that false ready —
-it was an actual flake here before it was a comment.
+The readiness probe issues a TCP query after database initialization.
+It checks that the account can execute SQL before the tests start.
 
 ## Troubleshooting
 

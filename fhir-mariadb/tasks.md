@@ -244,10 +244,11 @@ guarantees, P2 items are reach.
   proving verification is not a no-op, which a succeeding connection would not.
   Mutation-verified two ways.
 
-  *Remaining:* a live test against a correctly-certificated server, which needs
-  a CA fixture rather than a stock container. `scripts/db.sh` prints
-  `FHIR_MARIADB_SSL_MODE=DISABLED` for the loopback dev container, so a
-  green local suite is **not** evidence of a verified link.
+  *Verified 2026-12-28:* `scripts/test-tls.sh` starts a dedicated server
+  with a private test CA, requires encrypted transport, checks plaintext
+  refusal, and round-trips an Observation with the store's default
+  `VERIFY_IDENTITY`. The ordinary loopback fixture still prints
+  `FHIR_MARIADB_SSL_MODE=DISABLED` for testing the other modes.
 
   The fix is `mysql_async`'s own TLS options plus a verified certificate by
   default — **not** `tokio-postgres-rustls`, and not `sslmode`/`PGSSLROOTCERT`,
@@ -510,7 +511,7 @@ implementation, not new ground.
 - [x] **T71 Local container testing (`scripts/db.sh`, `doc/containers.md`).**
   The live suite is where most of this project's guarantees are actually
   checked, and it previously needed a hand-rolled server. `scripts/db.sh` now
-  starts the same pinned image CI uses (`docker.io/library/mariadb:11.4`), waits until it genuinely
+  builds the same MariaDB 11.4 image as CI from signed RPMs, waits until it genuinely
   answers, lays out the FHIR definitions and example corpus, and runs the suite.
   Podman by default, Docker if that is what is installed.
   *Two defects found and fixed while building it:* the readiness probe accepted
@@ -526,18 +527,12 @@ implementation, not new ground.
 - [x] **T72 CI retargeted to the real engine.** The inherited pipelines still
   provisioned PostgreSQL 18 and set `PG*` variables, so the ports' "live
   database" jobs were green while testing an engine none of them ships against.
-  Both forges now run `mariadb:11.4`: `.github/workflows/ci.yml` (`database`) and
-  `.woodpecker/database.yaml`, using the same pinned image as
-  `scripts/db.sh`, so local and CI runs are the same claim.
-  The `mariadb_ddl` suite runs with `FHIR_MARIADB_DDL_FULL=1`, installing every
-  resource type rather than a sample. The TLS-only job is removed until the
-  store speaks MariaDB, since the plaintext-refusal guard is store-layer
-  behaviour; tracked rather than faked.
-  The "store not yet ported (T64), suites self-skip" sentence this entry
-  ended on is stale: the native store has since landed (T64/T74) and the
-  store suites run for real against `mariadb:11.4`. Note also that in the
-  monorepo the per-port workflow files are inert — GitHub reads only the root
-  `.github/workflows/` (**F-49**).
+  The [GitHub workflow](../.github/workflows/fhir-mariadb-ci.yml) builds
+  the same MariaDB 11.4 fixture as `scripts/db.sh`. The inactive Woodpecker
+  mirror uses the same RPM installation and startup scripts. Full DDL
+  verification sets `FHIR_MARIADB_DDL_FULL=1`. A separate GitHub step
+  exercises a TLS-only instance (T32). Verified locally. Hosted execution
+  of the new recipe is pending.
 
 - [x] **T73 Reduced to an embeddable library.** Scope correction: this project
   is a library to embed, not an HTTP server and not a command-line tool.

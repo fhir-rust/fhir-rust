@@ -9,11 +9,11 @@
 # Every multi-arch image is pinned to its top-level OCI index / manifest-list
 # SHA-256 digest so amd64 and arm64 resolve from the same reference.
 
-builder-fedora | registry.fedoraproject.org/fedora | 43 | sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 | Fedora 43 (2026-12-25) | Containerfile build stage and SQLite pinned sqlite3 test container | independent
+builder-fedora | registry.fedoraproject.org/fedora | 43 | sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51 | Fedora 43 (2026-12-25) | Containerfile build stage, SQLite tests and Woodpecker Rust bootstrap | independent
 oracle-test | ghcr.io/gvenzl/oracle-free | 23-slim-faststart | sha256:cebd977833411a42170777d8e9ccf616a028a2bb137ae96498354ab6c7510268 | Oracle Database Free 23 slim-faststart (2026-12-25) | Oracle live test database (db.sh and CI) | independent
 mssql-test | mcr.microsoft.com/mssql/server | 2022-latest | sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff | SQL Server 2022 Developer amd64 (2026-12-25) | SQL Server live test database (db.sh and CI) | independent
-woodpecker-release | codeberg.org/woodpecker-plugins/release | latest | sha256:657f33c50bcf92f610b875e83c01b5631ace93ae57e7f13cfef684281dae77b0 | Woodpecker release plugin (2026-12-25) | Codefloe/Woodpecker release upload plugin | independent
-postgres-test | docker.io/library/postgres | 19 | sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 | PostgreSQL 19 (2026-12-25) | PostgreSQL live test database (db.sh, CI, Woodpecker) | flagged:docker.io
-mysql-test | docker.io/library/mysql | 8.4 | sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea | MySQL 8.4 LTS (2026-12-25) | MySQL live test database (db.sh, CI, Woodpecker) | flagged:docker.io
-mariadb-test | docker.io/library/mariadb | 11.4 | sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0 | MariaDB 11.4 LTS (2026-12-25) | MariaDB live test database (db.sh, CI, Woodpecker) | flagged:docker.io
-woodpecker-rust | docker.io/library/rust | 1 | sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f | Rust 1.x official image (2026-12-25) | Inactive per-port Woodpecker CI mirror | flagged:docker.io
+woodpecker-release | codeberg.org/woodpecker-plugins/release | latest | sha256:80824ce932ff05341daafa2a86115162ca61d380fb3d1699fd115370a606f0f2 | Woodpecker release plugin 4758dad1 (2026-12-28) | Codefloe/Woodpecker release upload plugin | independent
+postgres-test | registry.fedoraproject.org/fedora | 45 | sha256:41860454cf28c8c6a5b4196c2c828efecd5dec39ece2969a295dbb700d11895c | Fedora 45 (2026-12-28) | PostgreSQL 19 test image base (db.sh, CI, Woodpecker) | independent
+mysql-test-amd64 | container-registry.oracle.com/mysql/community-server | 8.4 | sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c | MySQL Community Server 8.4.13 amd64 (2026-12-28) | MySQL live tests (db.sh, GitHub Actions and Woodpecker) | independent
+mysql-test-arm64 | container-registry.oracle.com/mysql/community-server | 8.4-aarch64 | sha256:c249009f6b47a8ccf7e0c21e72a559dbf74f07691efaf89c5aa8c7f61a68f07c | MySQL Community Server 8.4.13 arm64 (2026-12-28) | MySQL live tests (db.sh) | independent
+mariadb-test | quay.io/almalinuxorg/almalinux | 9 | sha256:b47d8370be0b2981b257c5ecbb02ead92be6c9a248502e84de149ee51c1eaf2f | AlmaLinux 9 (2026-12-28) | MariaDB 11.4 LTS test image base, TLS smoke helper and Oracle application builder | independent

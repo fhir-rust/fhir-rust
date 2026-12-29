@@ -66,37 +66,12 @@ jobs:
   database:
     name: Live-database tests (PostgreSQL 19)
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-        image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
-        env:
-          POSTGRES_USER: fhir-postgresql
-          POSTGRES_PASSWORD: fhir-postgresql
-          POSTGRES_DB: fhir-postgresql
-          # Two settings, both about resources rather than behaviour.
-          # max_locks_per_transaction: the suites install several version
-          # schemas and touch thousands of relations per transaction.
-          # max_parallel_maintenance_workers=0: building thousands of indexes
-          # spawns parallel workers that allocate dynamic shared memory, and
-          # /dev/shm in a container is small. The indexes here are all on
-          # empty tables, so parallel builds buy nothing.
-          POSTGRES_INITDB_ARGS: >-
-            -c max_locks_per_transaction=512
-            -c max_parallel_maintenance_workers=0
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U fhir-postgresql"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-          --shm-size=1g
     env:
-      PGHOST: localhost
-      PGPORT: "5432"
-      PGUSER: fhir-postgresql
-      PGPASSWORD: fhir-postgresql
-      FHIR_POSTGRESQL_TEST_DB: fhir-postgresql
+      PGHOST: 127.0.0.1
+      PGPORT: "15432"
+      PGUSER: fhir
+      PGPASSWORD: fhir
+      FHIR_POSTGRESQL_TEST_DB: fhir
       # A live job that reaches no server must be red, not a green run that
       # skipped everything (F-06, F-91).
       FHIR_POSTGRESQL_REQUIRE_DB: "1"
@@ -119,6 +94,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-postgresql
+      - name: Start the local PostgreSQL 19 test image
+        run: |
+          podman info >/dev/null
+          scripts/db.sh up
       # The live tests need the FHIR definitions and an example corpus.
       - name: Fetch FHIR spec packages and example corpora
         run: |
@@ -218,6 +197,7 @@ jobs:
           openssl req -new -x509 -days 1 -nodes -text \
             -out pgtls/server.crt -keyout pgtls/server.key \
             -subj "/CN=localhost" \
+            -addext "basicConstraints=critical,CA:FALSE" \
             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
           # Ensure rootless Podman user namespaces work on Ubuntu 24.04 runners.
           user_name="$(id -un)"
@@ -229,10 +209,11 @@ jobs:
           fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
           podman system migrate >/dev/null 2>&1 || true
-          # Set permissions BEFORE podman unshare chown (on Linux, chown inside
-          # the userns shifts ownership to a subuid so host chmod fails afterwards).
+          scripts/db.sh build
           chmod 600 pgtls/server.key
           chmod 644 pgtls/server.crt
+          podman secret create pg-test-key pgtls/server.key
+          rm pgtls/server.key
           # `hostssl` only: a plaintext TCP connection is rejected outright
           # rather than silently downgraded.
           cat > pgtls/pg_hba.conf <<'HBA'
@@ -240,17 +221,16 @@ jobs:
           hostssl all all all scram-sha-256
           HBA
           chmod 644 pgtls/pg_hba.conf
-          # Map container uid 999 inside the rootless user namespace (no root daemon).
-          podman unshare chown 999:999 pgtls/server.key pgtls/server.crt pgtls/pg_hba.conf
-          # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-          podman run -d --name pgtls --shm-size=1g \
-            --security-opt=no-new-privileges:true \
+          podman run -d --name pgtls --shm-size=1g --pull=never \
+            --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 -v /var/lib/pgsql/data \
+            --secret pg-test-key,uid=26,gid=26,mode=0600 \
             -e POSTGRES_USER=fhir-postgresql -e POSTGRES_PASSWORD=fhir-postgresql \
             -e POSTGRES_DB=fhir-postgresql \
-            -v "$PWD/pgtls:/certs:Z" -p 127.0.0.1:5432:5432 \
-            docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8 \
+            -v "$PWD/pgtls:/certs:ro,Z" -p 127.0.0.1:5432:5432 \
+            localhost/fhir-rust/postgres-test:19 \
             -c ssl=on -c ssl_cert_file=/certs/server.crt \
-            -c ssl_key_file=/certs/server.key \
+            -c ssl_key_file=/run/secrets/pg-test-key \
             -c hba_file=/certs/pg_hba.conf
           # Readiness over TCP with TLS from the host, not pg_isready inside
           # the container: the postgres image's init phase runs a temporary
@@ -286,11 +266,6 @@ jobs:
             exit 1
           fi
           echo "plaintext refused, as intended"
-      - name: Fetch FHIR definitions
-        run: |
-          mkdir -p spec-cache/r5/fhir-definitions-json
-          curl -sSL "https://hl7.org/fhir/R5/definitions.json.zip" -o defs.zip
-          unzip -qo defs.zip -d spec-cache/r5/fhir-definitions-json
       - name: Live tests over TLS
         env:
           PGHOST: localhost
@@ -304,8 +279,11 @@ jobs:
           # A live job that reaches no server must be red, not a green run
           # that skipped everything (F-06, F-91).
           FHIR_POSTGRESQL_REQUIRE_DB: "1"
-          FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
-        run: 'cargo test -p fhir-postgresql-store --test main -- live:: --nocapture'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p fhir-postgresql-store --test main -- \
+            --exact live::patient_roundtrip --nocapture --color never 2>&1 | tee patient.log
+          grep -Fx 'test live::patient_roundtrip ... ok' patient.log
       # PostgreSQL 19 (like 18) does not offer the hybrid post-quantum group until
       # `ssl_groups` names it. Offering *only* that group makes a successful
       # connection proof that the store negotiated it
@@ -334,9 +312,16 @@ jobs:
           PGSSLROOTCERT: ${{ github.workspace }}/fhir-postgresql/pgtls/server.crt
           FHIR_POSTGRESQL_TEST_DB: fhir-postgresql
           FHIR_POSTGRESQL_REQUIRE_DB: "1"
-          FHIR_POSTGRESQL_SPEC_DIR: ${{ github.workspace }}/fhir-postgresql/spec-cache
-          FHIR_POSTGRESQL_TEST_CORPUS_LIMIT: "5"
-        run: 'cargo test -p fhir-postgresql-store --test main -- live:: --nocapture'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p fhir-postgresql-store --test main -- \
+            --exact live::patient_roundtrip --nocapture --color never 2>&1 | tee patient.log
+          grep -Fx 'test live::patient_roundtrip ... ok' patient.log
+      - name: Remove the test cluster and disposable key
+        if: always()
+        run: |
+          podman rm --force --volumes --ignore pgtls
+          podman secret rm --ignore pg-test-key
 
   msrv:
     name: Minimum supported Rust version

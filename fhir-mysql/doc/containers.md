@@ -1,24 +1,23 @@
 # Local containers
 
-Most of this project's guarantees are database guarantees, so most of the test
-suite only means anything against a real engine. CI supplies one as a service
-container. `scripts/db.sh` supplies the same thing on a laptop, from the same
-pinned image, so a green local run and a green CI run are the same claim.
-
-Podman is used by default; Docker is used instead if that is what is installed.
-Nothing is written outside the container and the repo's `target/` directory, and
-no data is persisted — `down` then `up` gives a clean database every time.
+Run the live suite against MySQL Community Server 8.4.13. Oracle publishes
+separate Linux images for each CPU architecture. CI uses amd64 and
+`scripts/db.sh` selects the pin for the local machine. The script prefers
+Podman and falls back to Docker. Run `scripts/db.sh down` to remove the
+disposable database and its anonymous volumes.
 
 ## The engine
 
 | | |
 |---|---|
-| Image | `docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea` (MySQL 8.4 LTS, 2026-12-25; flagged `docker.io`) |
+| amd64 | `container-registry.oracle.com/mysql/community-server:8.4@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c` |
+| arm64 | `container-registry.oracle.com/mysql/community-server:8.4-aarch64@sha256:c249009f6b47a8ccf7e0c21e72a559dbf74f07691efaf89c5aa8c7f61a68f07c` |
 | Host bind | `127.0.0.1:13306` (override with `FHIR_MYSQL_BIND`) |
 | Container | `fhir-mysql-db` |
 
-Override the image reference with `FHIR_MYSQL_IMAGE` (for example from a
-self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
+Set `FHIR_MYSQL_IMAGE` to use a compatible mirror or another architecture.
+Keep the default loopback binding. This disposable server allows passwordless
+root connections from the host so the tests can create and drop schemas.
 
 MySQL 8.4 specifically. This port uses MySQL-only syntax — notably the
 `utf8mb4_0900_bin` collation, which does not exist in MariaDB — so verifying
@@ -49,49 +48,33 @@ To run a subset by hand, take the environment from the script and then use
 `cargo test` directly:
 
 ```sh
+scripts/db.sh up
 eval "$(scripts/db.sh dsn)"
-cargo test -p fhir-mysql-store --test main -- live:: --nocapture --test-threads=1
+export FHIR_MYSQL_REQUIRE_DB=1
+cargo test -p fhir-mysql-store --test main -- mysql_store:: --nocapture --test-threads=1
 ```
 
 ## Spec and example inputs
 
-Live tests need two things besides a server: the FHIR® **definitions**, to build
-a relational map, and the published **examples**, to round-trip. CI downloads
-both from hl7.org. Locally they are usually already in a sibling checkout, so
-`scripts/db.sh corpus` finds them and links them into the layout the tests
-expect — `target/test-corpus/{stu3,r4,r5}` — rather than copying tens of
-thousands of files.
-
-Discovery order, first hit wins:
-
-1. `FHIR_MYSQL_SPEC_DIR`, if set.
-2. `../fhir/doc/fhir-specifications` — the model family in this monorepo, which
-   is where the definitions and the example corpus actually live.
-
-Entries 2 and 3 used to name `../fhir-rust-crate/…` and a path under one
-developer's home directory, both from the layout that preceded this monorepo.
-Neither existed here, so every spec-dependent test resolved nothing and skipped
-while reporting success — **F-39** and **F-42**, 7,399 round-trips per port that
-had never run.
-
-Set `FHIR_MYSQL_SPEC_DIR` to point somewhere else. The tests resolve the same two
-candidates relative to their own crate, so they work with no environment set at
-all in a normal checkout.
-
-When the inputs really are missing the tests still skip — but they now **say so**
-rather than passing quietly, because a skip that reads as a pass is the failure
-`T11.12` exists to prevent. The habit is worth keeping either way: a live test
-that finishes in 0.00s did not run.
+The schema and store tests use the bundled maps. The generator tests also
+need FHIR® definitions and published examples. CI downloads these from
+hl7.org. Locally, `scripts/db.sh corpus` looks in `FHIR_MYSQL_SPEC_DIR` and
+then `../fhir/doc/fhir-specifications`. It links the example directories under
+`target/test-corpus/{stu3,r4,r5}`.
 
 ## Environment the tests read
 
 | Variable | Meaning |
 |---|---|
-| `FHIR_MYSQL_TEST_DSN` | Set by `dsn`. Without it the live tests skip. |
+| `FHIR_MYSQL_TEST_DSN` | Set by `dsn`. Otherwise the tests probe the local server on port 13306. |
+| `FHIR_MYSQL_REQUIRE_DB` | Set to `1` to fail if the server or required schema client is missing. Enabled by `scripts/db.sh test`. |
+| `FHIR_MYSQL_SSL_MODE` | `dsn` selects `DISABLED` for the local self-signed test server. |
+| `FHIR_MYSQL_DDL_LIMIT` | Positive number of resource types to install per release (default 25). |
+| `FHIR_MYSQL_DDL_FULL` | Set to `1` to install all resource types, ignoring the sample limit. |
 | `FHIR_MYSQL_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_MYSQL_CORPUS_DIR` | Example corpus directory. |
-| `FHIR_MYSQL_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
-| `FHIR_MYSQL_BENCH` | Set to a row count to enable the benchmark test. |
+| `FHIR_MYSQL_REQUIRE_CORPUS` | Set to `1` to require the example corpus. |
+| `FHIR_MYSQL_PROPTEST_CASES` | Positive property test case count (default 500 locally). |
 
 There is no `FHIR_MYSQL_CHAIN_KEY` — an earlier revision of this table
 claimed one "enabling the keyed-MAC audit tests", which was never true: this

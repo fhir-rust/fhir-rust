@@ -181,12 +181,13 @@ def parse_lock(path: pathlib.Path):
 
 def sync_targets(root: pathlib.Path):
     targets = []
-    for rel in ["Containerfile"]:
+    for rel in ["Containerfile", "containers/oracle/Containerfile"]:
         p = root / rel
         if p.is_file():
             targets.append(p)
     for pattern in [
         "fhir-*/scripts/db.sh",
+        "fhir-*/scripts/*/Containerfile",
         "fhir-*/doc/containers.md",
         "fhir-*/.woodpecker/*.yaml",
         ".github/workflows/*.yml",

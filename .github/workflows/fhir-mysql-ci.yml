@@ -68,19 +68,15 @@ jobs:
     runs-on: ubuntu-latest
     services:
       db:
-        # MySQL 8.4 LTS (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-        image: docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+        # MySQL Community Server 8.4.13, amd64 (2026-12-28)
+        image: container-registry.oracle.com/mysql/community-server:8.4@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "1"
-          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
-        ports: ["3306:3306"]
-        # Probed over TCP on purpose. Both official images run a temporary
-        # server with networking disabled while initializing, so a probe that
-        # accepts a local socket reports healthy before the mapped port is
-        # open — and the first test to connect then fails for no visible
-        # reason. This bit us locally before it was a comment.
+          MYSQL_ROOT_HOST: "%"
+        ports: ["127.0.0.1:3306:3306"]
+        # Wait for an authenticated TCP query after the temporary server exits.
         options: >-
-          --health-cmd "mariadb-admin --protocol=TCP -h 127.0.0.1 -u root ping || mysqladmin --protocol=TCP -h 127.0.0.1 -u root ping"
+          --health-cmd "mysql --protocol=TCP -h 127.0.0.1 -u root -e 'SELECT 1'"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
@@ -136,7 +132,7 @@ jobs:
           done
       # Installs the generated schema on a real server and proves the
       # append-only triggers refuse writes. This is the job's core claim today
-      # and does not depend on the store port (T64). FHIR_FHIR_MYSQL_DDL_FULL
+      # and does not depend on the store port (T64). FHIR_MYSQL_DDL_FULL
       # installs every resource type rather than a sample; it is slow here
       # because creating thousands of InnoDB tables is slow.
       - name: Generated DDL installs on a live server
@@ -147,7 +143,6 @@ jobs:
         env:
           FHIR_MYSQL_SPEC_DIR: ${{ github.workspace }}/fhir-mysql/spec-cache
           FHIR_MYSQL_CORPUS_DIR: ${{ github.workspace }}/fhir-mysql/corpus
-          FHIR_MYSQL_TEST_CORPUS_LIMIT: "400"
           FHIR_MYSQL_PROPTEST_CASES: "10000"
           FHIR_MYSQL_REQUIRE_CORPUS: "1"
         run: |

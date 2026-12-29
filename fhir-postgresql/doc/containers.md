@@ -1,24 +1,37 @@
 # Local containers
 
-Most of this project's guarantees are database guarantees, so most of the test
-suite only means anything against a real engine. CI supplies one as a service
-container. `scripts/db.sh` supplies the same thing on a laptop, from the same
-pinned image, so a green local run and a green CI run are the same claim.
-
-Podman is used by default; Docker is used instead if that is what is installed.
-Nothing is written outside the container and the repo's `target/` directory, and
-no data is persisted — `down` then `up` gives a clean database every time.
+The PostgreSQL store, TLS and HTTP jobs use the same
+[Containerfile](../scripts/postgres/Containerfile) as local tests.
+The build installs signed Fedora 45 packages for PostgreSQL 19, the client
+and OpenSSL. Podman runs rootless by default. The launcher also supports
+Docker if Podman is absent.
 
 ## The engine
 
 | | |
 |---|---|
-| Image | `docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8` (PostgreSQL 19, 2026-12-25; flagged `docker.io`) |
+| Local image | `localhost/fhir-rust/postgres-test:19` |
+| Build input | `registry.fedoraproject.org/fedora:45` pinned by digest in [images.lock](../../containers/images.lock) and the Containerfile |
 | Host bind | `127.0.0.1:15432` (override with `FHIR_POSTGRESQL_BIND`) |
 | Container | `fhir-postgresql-db` |
 
-Override the image reference with `FHIR_POSTGRESQL_IMAGE` (for example from a
-self-hosted `zot` registry; see `doc/containerization-with-podman.md`).
+On the first start, allow access to the Fedora registry and signed RPM
+repositories. The recipe checks the server major version. Package revisions
+can change on a rebuild. Inspect `/usr/share/postgres-test-packages.txt`
+inside the image for exact versions. To refresh the cached package layer,
+run `podman build --no-cache -t localhost/fhir-rust/postgres-test:19 scripts/postgres`
+from this port, then restart the fixture.
+
+The default server runs as UID and GID 26 with a read-only root, all
+capabilities dropped and privilege escalation disabled. It uses temporary
+storage for `/tmp` and an anonymous volume for the cluster. The volume
+keeps full corpus runs out of RAM and is removed by `scripts/db.sh down`.
+The fixed test credentials are for disposable, loopback-only use.
+
+To skip the build, set `FHIR_POSTGRESQL_IMAGE` to a compatible image, such
+as the digest returned by the [local Zot mirror](../../doc/containerization-with-podman.md#self-hosted-registry-zot).
+An override uses its own storage and user settings to support images with
+different layouts.
 
 The container sets `max_locks_per_transaction=512` and
 `max_parallel_maintenance_workers=0`, matching `.woodpecker/database.yaml`.
@@ -29,7 +42,8 @@ that reads like a code bug.
 ## Usage
 
 ```sh
-scripts/db.sh up        # start it, wait until it actually answers
+scripts/db.sh build     # build the local image only
+scripts/db.sh up        # build and start it, wait for TCP
 scripts/db.sh test      # up, lay out the corpus, run the live suite
 scripts/db.sh dsn       # print the exports for a manual run
 scripts/db.sh corpus    # lay out the FHIR definitions and examples
@@ -87,7 +101,8 @@ that finishes in 0.00s did not run.
 
 | Variable | Meaning |
 |---|---|
-| `FHIR_POSTGRESQL_TEST_DB` | Set by `dsn`. Without it the live tests skip. |
+| `FHIR_POSTGRESQL_TEST_DB` | Set by `dsn`. Otherwise the tests look for the local fixture. |
+| `FHIR_POSTGRESQL_REQUIRE_DB` | `scripts/db.sh test` sets this to require the live database. |
 | `FHIR_POSTGRESQL_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_POSTGRESQL_CORPUS_DIR` | Example corpus directory. |
 | `FHIR_POSTGRESQL_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
@@ -96,8 +111,7 @@ that finishes in 0.00s did not run.
 
 ## Why the readiness probe uses TCP
 
-The official PostgreSQL and MySQL images run a *temporary* server while they
-initialize, with networking disabled. A readiness probe that accepts a Unix
+The entrypoint starts a temporary socket-only server to create the database. A readiness probe that accepts a Unix
 socket therefore reports success while the port the tests connect to is still
 closed, and the first test to connect fails for no visible reason. `db.sh`
 probes over TCP inside the container specifically to avoid that false ready —

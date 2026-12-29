@@ -66,26 +66,8 @@ jobs:
   database:
     name: Live-database tests (MariaDB 11.4)
     runs-on: ubuntu-latest
-    services:
-      db:
-        # MariaDB 11.4 LTS (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-        image: docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: "1"
-          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
-        ports: ["3306:3306"]
-        # Probed over TCP on purpose. Both official images run a temporary
-        # server with networking disabled while initializing, so a probe that
-        # accepts a local socket reports healthy before the mapped port is
-        # open — and the first test to connect then fails for no visible
-        # reason. This bit us locally before it was a comment.
-        options: >-
-          --health-cmd "mariadb-admin --protocol=TCP -h 127.0.0.1 -u root ping || mysqladmin --protocol=TCP -h 127.0.0.1 -u root ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 30
     env:
-      FHIR_MARIADB_TEST_DSN: mysql://root@127.0.0.1:3306
+      FHIR_MARIADB_TEST_DSN: mysql://root@127.0.0.1:13307
       # A live job that reaches no server must be red, not a green run
       # that skipped everything (T11.12, T11.13, F-06).
       FHIR_MARIADB_REQUIRE_DB: "1"
@@ -113,6 +95,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fhir-mariadb
+      - name: Start the local MariaDB 11.4 test image
+        run: |
+          podman info >/dev/null
+          scripts/db.sh up
       - name: Install a client
         run: |
           if ! command -v mariadb >/dev/null 2>&1; then
@@ -136,7 +122,7 @@ jobs:
           done
       # Installs the generated schema on a real server and proves the
       # append-only triggers refuse writes. This is the job's core claim today
-      # and does not depend on the store port (T64). FHIR_FHIR_MARIADB_DDL_FULL
+      # and does not depend on the store port (T64). FHIR_MARIADB_DDL_FULL
       # installs every resource type rather than a sample; it is slow here
       # because creating thousands of InnoDB tables is slow.
       - name: Generated DDL installs on a live server
@@ -147,7 +133,6 @@ jobs:
         env:
           FHIR_MARIADB_SPEC_DIR: ${{ github.workspace }}/fhir-mariadb/spec-cache
           FHIR_MARIADB_CORPUS_DIR: ${{ github.workspace }}/fhir-mariadb/corpus
-          FHIR_MARIADB_TEST_CORPUS_LIMIT: "400"
           FHIR_MARIADB_PROPTEST_CASES: "10000"
           FHIR_MARIADB_REQUIRE_CORPUS: "1"
         run: |
@@ -163,15 +148,10 @@ jobs:
           FHIR_MARIADB_CORPUS_DIR: ${{ github.workspace }}/fhir-mariadb/corpus
         run: cargo test --release -p fhir-mariadb-store -- --nocapture --test-threads=1
 
-  # The TLS-only database job from the PostgreSQL original is removed here, not
-  # ported. MariaDB is a network server, so transport security does
-  # apply and this job should come back. The old reason given here — "cannot
-  # be written honestly until the store speaks MariaDB (T64)" — is obsolete:
-  # the store speaks MariaDB and `ssl_live.rs` exercises TLS against the
-  # plain job's server. What is still missing is a server configured with
-  # `require_secure_transport=ON`, so the plaintext-refusal half of the
-  # guarantee gets exercised too. Tracked as an open task rather than left
-  # as a PostgreSQL job pretending to cover this port.
+      # A separate server is required because the stock-certificate tests
+      # deliberately exercise plaintext and untrusted connections.
+      - name: Refuse plaintext and round-trip an Observation with a trusted CA
+        run: scripts/test-tls.sh --release
 
   msrv:
     name: Minimum supported Rust version

@@ -113,27 +113,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    services:
-      postgres:
-        # PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-        image: docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8
-        env:
-          POSTGRES_USER: fhir
-          POSTGRES_PASSWORD: fhir
-          POSTGRES_DB: fhir
-          POSTGRES_INITDB_ARGS: >-
-            -c max_locks_per_transaction=512
-            -c max_parallel_maintenance_workers=0
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U fhir"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-          --shm-size=1g
     env:
-      PGHOST: localhost
-      PGPORT: "5432"
+      PGHOST: 127.0.0.1
+      PGPORT: "15432"
       PGUSER: fhir
       PGPASSWORD: fhir
       PGDATABASE: fhir
@@ -153,6 +135,10 @@ jobs:
         with:
           workspaces: fhir-axum
           key: pg-backend
+      - name: Start the same PostgreSQL 19 image as the store suite
+        run: |
+          podman info >/dev/null
+          ../fhir-postgresql/scripts/db.sh up
       # The test is #[ignore]d so a plain `cargo test` cannot pass it
       # vacuously; --ignored makes it run, and fail without a database. It
       # drops and recreates its schema, so the database must be disposable.

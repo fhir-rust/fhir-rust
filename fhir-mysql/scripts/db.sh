@@ -20,8 +20,18 @@
 set -euo pipefail
 
 ENGINE="mysql"
-# MySQL 8.4 LTS (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-IMAGE="${FHIR_MYSQL_IMAGE:-docker.io/library/mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea}"
+# Oracle publishes separate Linux manifests for MySQL 8.4.13.
+case "$(uname -m)" in
+  x86_64|amd64)
+    IMAGE="${FHIR_MYSQL_IMAGE:-container-registry.oracle.com/mysql/community-server:8.4@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c}"
+    ;;
+  arm64|aarch64)
+    IMAGE="${FHIR_MYSQL_IMAGE:-container-registry.oracle.com/mysql/community-server:8.4-aarch64@sha256:c249009f6b47a8ccf7e0c21e72a559dbf74f07691efaf89c5aa8c7f61a68f07c}"
+    ;;
+  *)
+    IMAGE="${FHIR_MYSQL_IMAGE:?No pinned MySQL image for this architecture. Set FHIR_MYSQL_IMAGE.}"
+    ;;
+esac
 BIND="${FHIR_MYSQL_BIND:-127.0.0.1}"
 PORT="13306"
 ENV_VAR="FHIR_MYSQL_TEST_DSN"
@@ -91,19 +101,16 @@ EOF
   }
   client_cmd() { ct exec -it "$NAME" psql -U fhir -d fhir; }
   ;;
-mysql|mariadb)
+mysql)
+  # The test client connects from outside the container. Oracle's entrypoint
+  # creates only a socket-local root account unless MYSQL_ROOT_HOST is set.
   RUN_ARGS=(
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
-    -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
+    -e MYSQL_ROOT_HOST=%
     -p "${BIND}:${PORT}:3306"
   )
-  # Over TCP, deliberately. Both official images run a temporary server with
-  # networking disabled while initializing; a socket probe reports ready during
-  # that window, and the first test to connect then fails for no visible reason.
   ready() {
-    ct exec "$NAME" sh -c \
-      'mariadb --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e "select 1" >/dev/null 2>&1 \
-       || mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e "select 1" >/dev/null 2>&1'
+    ct exec "$NAME" mysql --protocol=TCP -h 127.0.0.1 -u root -e 'select 1' >/dev/null 2>&1
   }
   # The container's certificate is auto-generated and self-signed, so the
   # verifying default (`O10.7`, F-54) correctly refuses it. A loopback dev
@@ -116,9 +123,7 @@ export ${ENV_VAR}=mysql://root@127.0.0.1:${PORT}
 export FHIR_MYSQL_SSL_MODE=DISABLED   # loopback dev container only; see O10.7 / F-54
 EOF
   }
-  client_cmd() {
-    ct exec -it "$NAME" sh -c 'mariadb -u root 2>/dev/null || mysql -u root'
-  }
+  client_cmd() { ct exec -it "$NAME" mysql -u root; }
   ;;
 sqlite)
   # SQLite has no server. What a container buys here is a *pinned* sqlite3, so
@@ -149,31 +154,10 @@ SPEC_ENV="${ENV_VAR%_TEST_*}_SPEC_DIR"
 CORPUS_ENV="${ENV_VAR%_TEST_*}_CORPUS_DIR"
 CORPUS_DIR="$REPO/target/test-corpus"
 
-# Locate the FHIR specification packages.
-#
-# The monorepo path comes first (F-55). The two that follow it are the ancestor
-# project's layout and one developer's home directory: neither exists here, so
-# before this fix `spec_exports` emitted nothing, the corpus environment
-# variables were never set, and following the documented workflow — `db.sh up`
-# then `db.sh test` — produced a live suite whose corpus tests could not run.
-#
-# That is F-39's defect in the shell script. F-39 and F-42 fixed the candidate
-# lists inside the Rust tests and did not look here.
+# Resolve relative overrides before linking the example directories (F-55).
 find_spec() {
-  # An explicit override always wins.
-  local from_env="${!SPEC_ENV:-}"
-  if [ -n "$from_env" ] && [ -d "$from_env" ]; then
-    echo "$from_env"
-    return 0
-  fi
-  for c in \
-    "$REPO/../fhir/doc/fhir-specifications" \
-    "$REPO/../fhir-rust-crate/doc/fhir-specifications" \
-    "$HOME/git/joelparkerhenderson/fhir-rust-crate/doc/fhir-specifications"
-  do
-    [ -d "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  local spec="${!SPEC_ENV:-$REPO/../fhir/doc/fhir-specifications}"
+  [ -d "$spec" ] && (cd "$spec" && pwd -P)
 }
 
 # The tests expect `<corpus>/{stu3,r4,r5}/*.json`, while a spec checkout stores
@@ -194,7 +178,9 @@ corpus() {
     local src="$spec/$have/fhir-examples-json"
     if [ -d "$src" ]; then
       ln -s "$src" "$CORPUS_DIR/$want"
-      printf '  %-5s -> %s (%s files)\n' "$want" "$src" "$(ls "$src"/*.json 2>/dev/null | wc -l | tr -d " ")"
+      local examples=("$src"/*.json)
+      [ -f "${examples[0]:-}" ] || examples=()
+      printf '  %-5s -> %s (%s files)\n' "$want" "$src" "${#examples[@]}"
       made=$((made+1))
     fi
   done
@@ -207,8 +193,8 @@ corpus() {
 spec_exports() {
   local spec
   if spec="$(find_spec)"; then
-    echo "export $SPEC_ENV=$spec"
-    [ -d "$CORPUS_DIR" ] && echo "export $CORPUS_ENV=$CORPUS_DIR"
+    printf 'export %s=%q\n' "$SPEC_ENV" "$spec"
+    [ -d "$CORPUS_DIR" ] && printf 'export %s=%q\n' "$CORPUS_ENV" "$CORPUS_DIR"
   fi
   return 0
 }
@@ -236,7 +222,7 @@ up() {
   if running; then
     echo "$NAME already running"
   else
-    exists && ct rm -f "$NAME" >/dev/null
+    exists && ct rm -f -v "$NAME" >/dev/null
     echo "starting $NAME from $IMAGE"
     if [ "$ENGINE" = sqlite ]; then
       # Idle forever; the container exists only to hold a pinned sqlite3 and a
@@ -270,7 +256,12 @@ EOF
 
 down() {
   require_runtime
-  exists && ct rm -f "$NAME" >/dev/null && echo "$NAME removed" || echo "$NAME not present"
+  if exists; then
+    ct rm -f -v "$NAME" >/dev/null
+    echo "$NAME removed"
+  else
+    echo "$NAME not present"
+  fi
   [ "$ENGINE" = sqlite ] && rm -f "$REPO/target/sqlite3-container" || true
 }
 
@@ -300,10 +291,12 @@ run_tests() {
     done
     [ "$any" = 1 ]
   }
-  corpus_ok || corpus >/dev/null 2>&1 || true
+  corpus_ok || corpus
   eval "$(dsn_line)"
   eval "$(spec_exports)"
-  cargo test --workspace "$@"
+  export FHIR_MYSQL_REQUIRE_DB=1
+  # Some live tests reuse a schema within a module. Match live CI by default.
+  RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo test --workspace "$@"
 }
 
 case "${1:-up}" in

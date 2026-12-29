@@ -2,11 +2,11 @@
 # Local database container for the live test suite.
 #
 # Most of this project's guarantees are database guarantees, so most of the test
-# suite only means anything against a real engine. CI supplies one as a service
-# container; this script supplies the same thing on a laptop, with the same
-# pinned version, so a green local run and a green CI run mean the same thing.
+# suite only means anything against a real engine. CI and local runs use the same
+# recipe and the same PostgreSQL major version.
 #
-#   scripts/db.sh up        start the container and wait until it answers
+#   scripts/db.sh up        build, start the container and wait for TCP
+#   scripts/db.sh build     build the local test image only
 #   scripts/db.sh test      up, then run the live suite against it
 #   scripts/db.sh dsn       print the export line for a manual run
 #   scripts/db.sh client    open an interactive client inside the container
@@ -15,13 +15,13 @@
 #   scripts/db.sh corpus    lay out the FHIR spec/example corpus the tests need
 #   scripts/db.sh down      stop and remove it (data is not persisted)
 #
-# Podman by default, Docker if that is what is installed. Nothing here writes
-# outside the container or the repo's target/ directory.
+# Podman by default, Docker if that is what is installed. The engine caches
+# image layers and owns the disposable database volume.
 set -euo pipefail
 
 ENGINE="postgresql"
-# PostgreSQL 19 (2026-12-25), multi-arch OCI index (amd64, arm64) — flagged:docker.io
-IMAGE="${FHIR_POSTGRESQL_IMAGE:-docker.io/library/postgres:19@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8}"
+LOCAL_IMAGE=localhost/fhir-rust/postgres-test:19
+IMAGE="${FHIR_POSTGRESQL_IMAGE:-$LOCAL_IMAGE}"
 BIND="${FHIR_POSTGRESQL_BIND:-127.0.0.1}"
 PORT="15432"
 ENV_VAR="FHIR_POSTGRESQL_TEST_DB"
@@ -60,79 +60,49 @@ exists()  { [ -n "$(ct ps -aq --filter "name=^${NAME}$" 2>/dev/null)" ]; }
 
 # ------------------------------------------------------------------ per engine
 
-case "$ENGINE" in
-postgresql)
-  RUN_ARGS=(
-    # PostgreSQL puts parallel-query and hash-join workspace in /dev/shm, and a
-    # container's default 64 MB is not enough for this schema: a full-corpus run
-    # dies with `could not resize shared memory segment … No space left on
-    # device`, which reads like a disk problem and is not one. CI already passes
-    # this; without it here a local run fails where CI passes, which is the one
-    # thing this script exists to prevent.
-    --shm-size=1g
-    -e POSTGRES_PASSWORD=fhir
-    -e POSTGRES_USER=fhir
-    -e POSTGRES_DB=fhir
-    # Installing a full FHIR schema is thousands of tables in one transaction,
-    # which exhausts the default lock budget. CI sets the same two knobs; a
-    # local run without them fails in a way that looks like a code bug.
-    -e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0"
-    -p "${BIND}:${PORT}:5432"
-  )
-  # Over TCP, deliberately. During initdb the official image runs a temporary
-  # socket-only server; a probe that accepts a Unix socket therefore reports
-  # ready while the port the tests connect to is still closed.
-  ready() { ct exec "$NAME" pg_isready -h 127.0.0.1 -p 5432 -U fhir -q >/dev/null 2>&1; }
-  # This container serves plaintext only, and since F-17 the default is
-  # `require`, which verifies — so the suite cannot connect without saying so.
-  # A loopback dev container is the one place a plaintext link is defensible,
-  # and the opt-out is **explicit** for the same reason as in the MySQL and
-  # MariaDB scripts: nobody reading a green local suite should think it
-  # exercised a verified connection.
-  dsn_line() {
-    cat <<EOF
+build() {
+  # Podman can cache multiple variants of the same index on a build host.
+  # Select the engine's architecture explicitly, including on a remote VM.
+  local platform
+  if [ "$CT" = podman ]; then
+    platform="$(ct info --format '{{.Host.Arch}}')"
+  else
+    platform="$(ct version --format '{{.Server.Arch}}')"
+  fi
+  ct build --platform "linux/$platform" -f scripts/postgres/Containerfile -t "$LOCAL_IMAGE" scripts/postgres
+}
+
+RUN_ARGS=(
+  # PostgreSQL puts parallel-query and hash-join workspace in /dev/shm, and a
+  # container's default 64 MB is not enough for this schema: a full-corpus run
+  # dies with `could not resize shared memory segment … No space left on
+  # device`, which reads like a disk problem and is not one. CI already passes
+  # this; without it here a local run fails where CI passes, which is the one
+  # thing this script exists to prevent.
+  --shm-size=1g
+  -e POSTGRES_PASSWORD=fhir
+  -e POSTGRES_USER=fhir
+  -e POSTGRES_DB=fhir
+  -p "${BIND}:${PORT}:5432"
+)
+# Over TCP, deliberately. During initdb the image runs a temporary
+# socket-only server; a probe that accepts a Unix socket therefore reports
+# ready while the port the tests connect to is still closed.
+ready() { ct exec "$NAME" pg_isready -h 127.0.0.1 -p 5432 -U fhir -q >/dev/null 2>&1; }
+# This container serves plaintext only, and since F-17 the default is
+# `require`, which verifies — so the suite cannot connect without saying so.
+# A loopback dev container is the one place a plaintext link is defensible,
+# and the opt-out is **explicit** for the same reason as in the MySQL and
+# MariaDB scripts: nobody reading a green local suite should think it
+# exercised a verified connection.
+dsn_line() {
+  cat <<EOF
 export PGHOST=127.0.0.1 PGPORT=${PORT} PGUSER=fhir PGPASSWORD=fhir
 export ${ENV_VAR}=fhir
 export PGSSLMODE=disable   # loopback dev container only; see O10.7 / F-17
 EOF
-  }
-  client_cmd() { ct exec -it "$NAME" psql -U fhir -d fhir; }
-  ;;
-mysql|mariadb)
-  RUN_ARGS=(
-    -e MYSQL_ALLOW_EMPTY_PASSWORD=1
-    -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
-    -p "${BIND}:${PORT}:3306"
-  )
-  # Over TCP, deliberately. Both official images run a temporary server with
-  # networking disabled while initializing; a socket probe reports ready during
-  # that window, and the first test to connect then fails for no visible reason.
-  ready() {
-    ct exec "$NAME" sh -c \
-      'mariadb --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e "select 1" >/dev/null 2>&1 \
-       || mysql --protocol=TCP -h 127.0.0.1 -P 3306 -u root -e "select 1" >/dev/null 2>&1'
-  }
-  dsn_line() { echo "export ${ENV_VAR}=mysql://root@127.0.0.1:${PORT}"; }
-  client_cmd() {
-    ct exec -it "$NAME" sh -c 'mariadb -u root 2>/dev/null || mysql -u root'
-  }
-  ;;
-sqlite)
-  # SQLite has no server. What a container buys here is a *pinned* sqlite3, so
-  # the DDL can be checked against a known version rather than whatever the
-  # laptop happens to ship — SQLite's DDL features move between releases, and
-  # "works on mine" is exactly the failure this project cannot afford.
-  WRAPPER="$REPO/target/sqlite3-container"
-  RUN_ARGS=()
-  ready() { ct exec "$NAME" sqlite3 --version >/dev/null 2>&1; }
-  dsn_line() { echo "export ${ENV_VAR}=$WRAPPER"; }
-  client_cmd() { ct exec -it "$NAME" sqlite3; }
-  ;;
-*)
-  echo "error: unknown engine $ENGINE" >&2
-  exit 1
-  ;;
-esac
+}
+client_cmd() { ct exec -it "$NAME" psql -U fhir -d fhir; }
 
 # ------------------------------------------------------------- spec and corpus
 #
@@ -146,31 +116,10 @@ SPEC_ENV="${ENV_VAR%_TEST_*}_SPEC_DIR"
 CORPUS_ENV="${ENV_VAR%_TEST_*}_CORPUS_DIR"
 CORPUS_DIR="$REPO/target/test-corpus"
 
-# Locate the FHIR specification packages.
-#
-# The monorepo path comes first (F-55). The two that follow it are the ancestor
-# project's layout and one developer's home directory: neither exists here, so
-# before this fix `spec_exports` emitted nothing, the corpus environment
-# variables were never set, and following the documented workflow — `db.sh up`
-# then `db.sh test` — produced a live suite whose corpus tests could not run.
-#
-# That is F-39's defect in the shell script. F-39 and F-42 fixed the candidate
-# lists inside the Rust tests and did not look here.
+# Resolve relative overrides before linking the example directories (F-55).
 find_spec() {
-  # An explicit override always wins.
-  local from_env="${!SPEC_ENV:-}"
-  if [ -n "$from_env" ] && [ -d "$from_env" ]; then
-    echo "$from_env"
-    return 0
-  fi
-  for c in \
-    "$REPO/../fhir/doc/fhir-specifications" \
-    "$REPO/../fhir-rust-crate/doc/fhir-specifications" \
-    "$HOME/git/joelparkerhenderson/fhir-rust-crate/doc/fhir-specifications"
-  do
-    [ -d "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  local spec="${!SPEC_ENV:-$REPO/../fhir/doc/fhir-specifications}"
+  [ -d "$spec" ] && (cd "$spec" && pwd -P)
 }
 
 # The tests expect `<corpus>/{stu3,r4,r5}/*.json`, while a spec checkout stores
@@ -191,7 +140,9 @@ corpus() {
     local src="$spec/$have/fhir-examples-json"
     if [ -d "$src" ]; then
       ln -s "$src" "$CORPUS_DIR/$want"
-      printf '  %-5s -> %s (%s files)\n' "$want" "$src" "$(ls "$src"/*.json 2>/dev/null | wc -l | tr -d " ")"
+      local examples=("$src"/*.json)
+      [ -f "${examples[0]:-}" ] || examples=()
+      printf '  %-5s -> %s (%s files)\n' "$want" "$src" "${#examples[@]}"
       made=$((made+1))
     fi
   done
@@ -204,8 +155,8 @@ corpus() {
 spec_exports() {
   local spec
   if spec="$(find_spec)"; then
-    echo "export $SPEC_ENV=$spec"
-    [ -d "$CORPUS_DIR" ] && echo "export $CORPUS_ENV=$CORPUS_DIR"
+    printf 'export %s=%q\n' "$SPEC_ENV" "$spec"
+    [ -d "$CORPUS_DIR" ] && printf 'export %s=%q\n' "$CORPUS_ENV" "$CORPUS_DIR"
   fi
   return 0
 }
@@ -233,32 +184,21 @@ up() {
   if running; then
     echo "$NAME already running"
   else
-    exists && ct rm -f "$NAME" >/dev/null
-    echo "starting $NAME from $IMAGE"
-    if [ "$ENGINE" = sqlite ]; then
-      # Idle forever; the container exists only to hold a pinned sqlite3 and a
-      # mount of the repo, so tests can exec into it.
-      ct run -d --name "$NAME" -v "$REPO:$REPO" -w "$REPO" \
-        "${RUN_ARGS[@]}" "$IMAGE" sleep infinity >/dev/null
-      ct exec "$NAME" sh -c 'apk add --no-cache sqlite >/dev/null 2>&1' || {
-        echo "error: could not install sqlite3 in the container" >&2
-        exit 1
-      }
-      mkdir -p "$(dirname "$WRAPPER")"
-      cat >"$WRAPPER" <<EOF
-#!/usr/bin/env bash
-# Generated by scripts/db.sh — runs the container's pinned sqlite3.
-# Paths pass through unchanged because the repo is mounted at the same path
-# inside the container, which is why the tests keep their scratch files under
-# target/ rather than in TMPDIR.
-exec $CT exec -i $NAME sqlite3 "\$@"
-EOF
-      chmod +x "$WRAPPER"
+    exists && ct rm -fv "$NAME" >/dev/null
+    if [ -z "${FHIR_POSTGRESQL_IMAGE:-}" ]; then
+      build
+      # Keep the data off tmpfs. The full corpus can exceed available RAM.
+      RUN_ARGS+=(--read-only --cap-drop=ALL --security-opt=no-new-privileges
+        --tmpfs "/tmp:rw,nosuid,nodev,mode=1777" -v /var/lib/pgsql/data)
     else
-      ct run -d --name "$NAME" "${RUN_ARGS[@]}" "$IMAGE" >/dev/null
+      # Preserve compatibility with upstream-style entrypoints. The local
+      # recipe applies these two settings directly at server startup.
+      RUN_ARGS+=(-e POSTGRES_INITDB_ARGS="-c max_locks_per_transaction=512 -c max_parallel_maintenance_workers=0")
     fi
-    wait_ready
+    echo "starting $NAME from $IMAGE"
+    ct run -d --name "$NAME" "${RUN_ARGS[@]}" "$IMAGE" >/dev/null
   fi
+  wait_ready
   echo
   echo "to use it in this shell:"
   dsn_line
@@ -267,8 +207,13 @@ EOF
 
 down() {
   require_runtime
-  exists && ct rm -f "$NAME" >/dev/null && echo "$NAME removed" || echo "$NAME not present"
-  [ "$ENGINE" = sqlite ] && rm -f "$REPO/target/sqlite3-container" || true
+  if exists; then
+    if running; then ct stop "$NAME" >/dev/null; fi
+    ct rm -v "$NAME" >/dev/null
+    echo "$NAME removed"
+  else
+    echo "$NAME not present"
+  fi
 }
 
 status() {
@@ -297,13 +242,15 @@ run_tests() {
     done
     [ "$any" = 1 ]
   }
-  corpus_ok || corpus >/dev/null 2>&1 || true
+  corpus_ok || corpus
   eval "$(dsn_line)"
   eval "$(spec_exports)"
-  cargo test --workspace "$@"
+  export FHIR_POSTGRESQL_REQUIRE_DB=1
+  RUST_TEST_THREADS="${RUST_TEST_THREADS:-1}" cargo test --workspace "$@"
 }
 
 case "${1:-up}" in
+build)   require_runtime; build ;;
 up)      up ;;
 down)    down ;;
 status)  status ;;
