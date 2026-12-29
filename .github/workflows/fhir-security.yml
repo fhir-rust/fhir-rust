@@ -56,14 +56,8 @@ concurrency:
 permissions:
   contents: read
 
-# Every job below that builds Rust starts by removing preinstalled tooling
-# this repository never uses — Android SDK/NDK, .NET, GHC, Swift — which
-# otherwise leaves only ~14 GB free on a stock ubuntu-latest runner before
-# anything is built. Not a hypothetical: this repository has already hit a
-# hosted-runner ceiling once (see the comment above the fhir/ build matrix —
-# a combined build was SIGTERM-killed at 12.9 GB peak RSS on a 7 GB runner),
-# and every crate this monorepo adds makes the margin thinner, not wider.
-#
+# These jobs install cargo-deny and inspect dependency graphs. They do
+# not build the workspace crates or need the build matrix's disk cleanup.
 jobs:
   cargo-deny:
     name: cargo deny (advisories + licenses + bans + sources)
@@ -83,12 +77,6 @@ jobs:
           - fhir-oracle
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space (unused preinstalled runner bloat)
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
-            /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL \
-            /opt/az "$AGENT_TOOLSDIRECTORY" 2>/dev/null || true
-          df -h /
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: stable
