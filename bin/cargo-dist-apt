@@ -3,8 +3,9 @@
 # cargo-dist-apt - Build a Rust project with `cargo dist`, then sign and publish
 # a multi-version Debian APT repository to a static Git host.
 #
-# Adapted from https://github.com/publicprojects-io/cargo-dist-apt for
-# multi-workspace `dist-workspace.toml` roots (such as fhir-rust).
+# Based on https://github.com/publicprojects-io/cargo-dist-apt at 352de54.
+# This copy selects the owning Cargo workspace, maintains both flat and
+# stable APT indexes, and supports a local rehearsal with --no-push.
 #
 # USAGE:
 #   bin/cargo-dist-apt [OPTIONS]
@@ -16,7 +17,7 @@
 # OPTIONS:
 #   -h, --help          Show this help message, then exit.
 #   --gpg-key-id ID     (Required) GPG key ID, fingerprint, or email used to
-#                       sign the APT Release metadata and export <pkg>.asc
+#                       sign the APT Release metadata and export <deb-name>.asc
 #                       (default: $GPG_KEY_ID).
 #   --git-org ORG       Git organization or username (default: $GIT_ORG, then
 #                       $GITHUB_ORG, then parsed from Cargo.toml's
@@ -378,7 +379,7 @@ resolve_config() {
     PAGES_URL="${PAGES_URL%/}"
 
     APT_DIR="${APT_DIR:-target/apt}"
-    [ ! -e "$APT_DIR/Cargo.toml" ] ||
+    [ ! -e "$APT_DIR/Cargo.toml" ] && [ ! -e "$APT_DIR/dist-workspace.toml" ] ||
         die "APT_DIR must not be a Rust project directory: $APT_DIR"
     mkdir -p "$APT_DIR"
     APT_DIR_ABS="$(cd "$APT_DIR" && pwd)"
@@ -395,16 +396,14 @@ build_packages() {
         arch="${pair#*:}"
         deb="$APT_DIR_ABS/${PKG_NAME}_${PKG_VERSION}_${arch}.deb"
 
-        (
-            cd "$PKG_WORKSPACE_DIR"
-            cargo deb \
-                --no-build \
-                --no-strip \
-                --profile dist \
-                --package "$PKG_NAME" \
-                --target "$target" \
-                --output "$deb"
-        )
+        cargo deb \
+            --no-build \
+            --no-strip \
+            --profile dist \
+            --manifest-path "$PKG_WORKSPACE_DIR/Cargo.toml" \
+            --package "$PKG_NAME" \
+            --target "$target" \
+            --output "$deb"
     done
 
     DEB_NAME="$(dpkg-deb --field "$deb" Package)"
@@ -473,10 +472,12 @@ generate_docs() {
     if [ "$CRATE_NAME" != "$DEB_NAME" ] &&
         git cat-file -e "HEAD:${CRATE_NAME}.asc" >/dev/null 2>&1; then
         cp "${DEB_NAME}.asc" "${CRATE_NAME}.asc"
+        git add -- "${CRATE_NAME}.asc"
     fi
     if [ "$DEB_NAME" != "fhir" ]; then
         if [ "$GIT_ORG" = "fhir-rust" ] || [ -e "fhir.asc" ] || git cat-file -e HEAD:fhir.asc >/dev/null 2>&1; then
             cp "${DEB_NAME}.asc" "fhir.asc"
+            git add -- fhir.asc
         fi
     fi
 
@@ -650,7 +651,7 @@ publish_git_repo() {
         InRelease \
         Release.gpg \
         dists/stable
-    git add -- ./*.asc
+    git add -- "${DEB_NAME}.asc"
     find . -name '*.deb' -not -path './.git/*' -exec git add -- {} +
 
     if [ "$GIT_COMMIT_SIGN" = "1" ]; then

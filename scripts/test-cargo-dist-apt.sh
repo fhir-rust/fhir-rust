@@ -95,6 +95,8 @@ git -C "$TMP/seed" init -b main >/dev/null
 mkdir -p "$TMP/seed/pool/main/f/fhir" "$TMP/seed/.github/workflows"
 make_deb "$TMP/seed/pool/main/f/fhir/fhir_0.2.0-1_amd64.deb" "fhir" "0.2.0-1" "amd64"
 printf 'name: test\n' > "$TMP/seed/.github/workflows/test.yml"
+printf 'old key\n' > "$TMP/seed/fhir-cli.asc"
+make_deb "$TMP/seed/fhir-cli_0.3.1_amd64.deb" "fhir" "0.3.1-1" "amd64"
 git -C "$TMP/seed" add -A
 git -C "$TMP/seed" commit -m "seed legacy repo" >/dev/null
 git -C "$TMP/seed" remote add origin "file://$TMP/remote-apt.git"
@@ -166,11 +168,13 @@ JSON
     ;;
   deb)
     shift
+    manifest=""
     pkg=""
     target=""
     out=""
     while [ $# -gt 0 ]; do
       case "$1" in
+        --manifest-path) manifest="$2"; shift ;;
         --package) pkg="$2"; shift ;;
         --target) target="$2"; shift ;;
         --output) out="$2"; shift ;;
@@ -182,6 +186,7 @@ JSON
       fhir-axum) deb_name="fhir-axum"; ver="0.7.2-1" ;;
       *) exit 65 ;;
     esac
+    echo "$pkg $manifest" >> "$STUB_LOG"
     case "$target" in
       x86_64-unknown-linux-gnu) arch="amd64" ;;
       aarch64-unknown-linux-gnu) arch="arm64" ;;
@@ -317,8 +322,24 @@ fi
 grep -q 'Several apps found' <<< "$out" || fail "unexpected multi-app error: $out"
 echo "ok    multi-app workspace requires --pkg-name"
 
+# A dist-only root has no Cargo.toml. Never use it as an APT staging area.
+if (cd "$TMP/project" && APT_DIR=. "$SCRIPT" --no-push --gpg-key-id "$FPR" --pkg-name fhir-cli >/dev/null 2>&1); then
+  fail "accepted project root as APT_DIR"
+fi
+[ ! -e "$TMP/project/.git" ] || fail "initialized Git in project root"
+
 # 6. Publish fhir-cli -> Package: fhir (infers --tag=fhir-cli-v0.3.1)
+mkdir "$TMP/apt"
+printf 'unrelated file\n' > "$TMP/apt/unrelated.asc"
 (cd "$TMP/project" && APT_DIR="$TMP/apt" "$SCRIPT" --gpg-key-id "$FPR" --pkg-name fhir-cli >/dev/null)
+grep -qx 'fhir-cli fhir/Cargo.toml' "$STUB_LOG" || fail "wrong CLI workspace"
+cmp "$TMP/apt/fhir.asc" "$TMP/apt/fhir-cli.asc" || fail "stale crate key alias"
+if git -C "$TMP/apt" cat-file -e HEAD:unrelated.asc 2>/dev/null; then
+  fail "included unrelated .asc file"
+fi
+if git -C "$TMP/apt" cat-file -e HEAD:fhir-cli_0.3.1_amd64.deb 2>/dev/null; then
+  fail "published duplicate package under old crate name"
+fi
 grep -q -- '--tag=fhir-cli-v0.3.1' "$STUB_LOG" || fail "did not infer --tag=fhir-cli-v0.3.1"
 [ -f "$TMP/apt/pool/main/f/fhir/fhir_0.2.0-1_amd64.deb" ] || fail "legacy pool/ .deb not restored"
 [ -f "$TMP/apt/.github/workflows/test.yml" ] || fail "legacy workflow not restored"
@@ -337,6 +358,7 @@ echo "ok    fhir-cli built, restored legacy .deb, indexed root+stable, signed, a
 # 7. Second pass: publish fhir-axum -> Package: fhir-axum into the same repo
 rm -rf "$TMP/apt2"
 (cd "$TMP/project" && APT_DIR="$TMP/apt2" "$SCRIPT" --gpg-key-id "$FPR" --pkg-name fhir-axum >/dev/null)
+grep -qx 'fhir-axum fhir-axum/Cargo.toml' "$STUB_LOG" || fail "wrong server workspace"
 grep -q -- '--tag=fhir-axum-v0.7.2' "$STUB_LOG" || fail "did not infer --tag=fhir-axum-v0.7.2"
 [ -f "$TMP/apt2/fhir-axum.asc" ] || fail "fhir-axum.asc missing"
 [ -f "$TMP/apt2/fhir.asc" ] || fail "fhir.asc missing after publishing fhir-axum"
