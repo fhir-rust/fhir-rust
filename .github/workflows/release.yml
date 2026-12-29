@@ -39,15 +39,24 @@ jobs:
       val: ${{ steps.plan.outputs.manifest }}
       tag: ${{ steps.plan.outputs.tag }}
       tag-flag: ${{ steps.plan.outputs.tag-flag }}
-      force-tag-flag: ${{ steps.plan.outputs.force-tag-flag }}
+      commit: ${{ steps.checkout.outputs.commit }}
       publishing: ${{ github.event_name != 'pull_request' }}
     env:
       EVENT_NAME: ${{ github.event_name }}
       INPUT_TAG: ${{ inputs.tag }}
       REF_NAME: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A dispatch runs on the selected branch. Resolve the existing release
+      # tag once, then build that same commit in every job (TG1.4).
+      - name: Validate the release tag
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          [[ "${INPUT_TAG:-$REF_NAME}" =~ ^fhir-(cli|axum)-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.sha }}
           persist-credentials: false
       - name: Install dist
         shell: bash
@@ -68,19 +77,17 @@ jobs:
             {
               echo "tag="
               echo "tag-flag="
-              echo "force-tag-flag="
             } >> "$GITHUB_OUTPUT"
           else
             tag="${INPUT_TAG:-$REF_NAME}"
-            force_flag=""
-            if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
-              force_flag="--force-tag"
-            fi
-            dist plan --tag="$tag" $force_flag --output-format=json > plan-dist-manifest.json
+            dist plan --tag="$tag" --output-format=json > plan-dist-manifest.json
+            jq -e --arg tag "$tag" '
+              .announcement_tag == $tag and
+              ([.releases[] | .app_name + "-v" + .app_version] == [$tag])
+            ' plan-dist-manifest.json >/dev/null
             {
               echo "tag=$tag"
               echo "tag-flag=--tag=$tag"
-              echo "force-tag-flag=$force_flag"
             } >> "$GITHUB_OUTPUT"
           fi
           cat plan-dist-manifest.json
@@ -116,6 +123,7 @@ jobs:
         run: git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
@@ -151,7 +159,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dist build ${{ needs.plan.outputs.tag-flag }} ${{ needs.plan.outputs.force-tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
       - name: Attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -188,6 +196,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - name: Install cached dist
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -205,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dist build ${{ needs.plan.outputs.tag-flag }} ${{ needs.plan.outputs.force-tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
+          dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           {
             echo "paths<<EOF"
             jq --raw-output ".upload_files[]" dist-manifest.json
@@ -227,7 +236,7 @@ jobs:
       - plan
       - build-local-artifacts
       - build-global-artifacts
-    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
+    if: needs.plan.outputs.publishing == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -247,15 +256,15 @@ jobs:
           PRERELEASE_FLAG: "${{ fromJson(needs.plan.outputs.val).announcement_is_prerelease && '--prerelease' || '' }}"
           ANNOUNCEMENT_TITLE: "${{ fromJson(needs.plan.outputs.val).announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(needs.plan.outputs.val).announcement_github_body }}"
-          RELEASE_COMMIT: "${{ github.sha }}"
         run: |
           set -euo pipefail
           rm -f artifacts/*-dist-manifest.json artifacts/plan-dist-manifest.json
           echo "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
-          create_args=(--target "$RELEASE_COMMIT" --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt")
+          create_args=(--verify-tag --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt")
           if [ -n "$PRERELEASE_FLAG" ]; then
             create_args+=("$PRERELEASE_FLAG")
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${create_args[@]}"
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${create_args[@]}" ||
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber artifacts/*
