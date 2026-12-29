@@ -257,6 +257,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-235](#f-235) | Medium | Oracle intermittently rejects a newly created session pool | **fixed** 2026-12-25 |
 | [F-236](#f-236) | Medium | Store throughput comparisons lack controlled runs | **open** 2026-12-28 |
 | [F-237](#f-237) | High | Oracle Instant Client crashed during a readiness check in the live outage test | **open** 2026-12-29 |
+| [F-238](#f-238) | Medium | An excluded reference target hid unsupported chained filters | **fixed** 2026-12-29 |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -8996,6 +8997,36 @@ recovery check with [Instant Client Basic Light 23.26.3.0.0](https://www.oracle.
 in a process-local library directory. The dynamic loader confirmed the
 library path. One pass under different host load cannot establish a
 client fix. The finding stays open.
+
+A later R5 search run on 2026-12-29 with 23.26.3.0.0 completed the data
+checks, then also returned 503 on the first readiness check after
+reconnecting (`tests/live_backend.rs`). Both clients exhausted the pool
+startup budget with ORA-24416 on separate attempts under heavy load,
+before the requests ran. Neither failure identifies the cause of the
+native crash.
+
+## F-238
+
+**An excluded target hid unsupported chained filters (`P6.5`, `SV2.13`).**
+Medium. In R5 the `patient` parameter of Observation excludes Group.
+All six SQL builders skipped the rest of the chain when every reference
+target excluded the requested type. As a result,
+`Observation?patient:Group.name:missing=false` returned an empty searchset
+with HTTP 200. A client could mistake an unsupported filter for a valid
+negative result.
+
+Fixed 2026-12-29. In this branch the builder checks the remaining parameter
+using the target map and discards its SQL and bound values. A valid
+`patient:Group.name` query still matches nothing. An unknown parameter,
+an unsupported modifier or a second hop now produces `Unsupported` and
+HTTP 400. The [shared R5 requests](../../fhir-axum/tests/requests/backend_contract.rs)
+use `subject:Group.name` as a positive control on the same data.
+
+A separate local check on 2026-12-29 called each port's `build_search_sql`
+with its R3, R4 and R5 maps. All 18 rejected `patient:Group.identifier:missing`,
+an unknown Group parameter and a second hop. The valid
+`patient:Group.identifier` produced a bound predicate on R3 and no filter
+binds on R4 or R5, consistent with the target change in [F-108](#f-108-to-f-111).
 
 ## Withheld 2026-12-22
 

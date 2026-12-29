@@ -10,9 +10,9 @@ page is the defect:
 - the database ports' [conformance matrix](../spec/databases/conformance-matrix.md)
   and [search section](../spec/databases/06-search.md) (`P6.x`).
 
-Compiled 2026-11-17 (updated 2026-12-08). It is a statement about **what the
-specifications say is served**, not a fresh test run — see [What this page is
-not](#what-this-page-is-not).
+Compiled 2026-11-17 (updated 2026-12-29). This page summarizes the
+specifications and identifies the tests and map counts behind the search
+inventory. See [What this page is not](#what-this-page-is-not).
 For a running server the authoritative, machine-readable answer is
 `GET /{version}/metadata`, which `SV2.8`–`SV2.10` require to declare every
 interaction the router serves and no others, and a test
@@ -92,7 +92,7 @@ six (`search`, `search_full` and `search_page` are `•` in the matrix).
 | `_id`, `_lastUpdated` | • | `P6.3`; served on every resource and declared in `CapabilityStatement.rest[0].resource[i].searchParam` (`SV2.9`) |
 | `_sort` | ~ | `P6.3`; library `search_page` `SortKey` on base-table columns; refused over HTTP by `fhir-axum` (`SV2.12a`, `SV2.13`) |
 | `_include` / `_revinclude`, one hop | • | `SV2.16`; `:iterate` refused; relative references only; more than 1,000 included resources refused `400` |
-| chained reference search | ~ | works on mssql and was found broken once and fixed (**F-65**); the matrix lists deeper chained coverage as open |
+| chained reference search | ~ | All six stores serve one hop with an explicit type, e.g. `Observation?subject:Patient.family=Smith`. An untyped chain or a second hop returns `400` |
 | search modifiers | • / ~ | see [Search modifiers](#search-modifiers) below |
 | `_elements`, `_summary` | — | not in `SV2`; proposed in `tasks.md` |
 | `_has`, `_filter`, `_text`, `_content`, `_list` | — | not in `P6` |
@@ -106,6 +106,36 @@ The bundled R4 and R5 maps restrict `Observation?patient=shared` to
 `Patient/shared`. The R3 definition allows both Patient and Group. Use
 `patient:Patient=shared` to restrict that search to Patient on R3.
 `Observation?subject=shared` accepts both types on all three releases.
+
+### Compiled search parameters
+
+Each cell counts resource and parameter pairs with at least one compiled
+target, out of all pairs of that kind in the bundled map. On 2026-12-29
+the parameter names, kinds and compilation status agreed across PostgreSQL,
+SQLite, MySQL, MariaDB, SQL Server and Oracle for each release. The
+server adds `_id` and `_lastUpdated` separately (`SV2.9`).
+
+| Kind | R3 | R4 | R5 |
+| --- | ---: | ---: | ---: |
+| Token | 509/522 | 655/668 | 795/814 |
+| Reference | 442/466 | 475/517 | 558/595 |
+| String | 172/172 | 198/199 | 214/214 |
+| Date | 126/126 | 139/139 | 148/151 |
+| URI | 46/46 | 55/55 | 61/63 |
+| Quantity | 9/10 | 40/40 | 43/44 |
+| Number | 7/8 | 6/6 | 4/4 |
+| Composite | 0/12 | 0/72 | 0/84 |
+| Special | — | 0/1 | 0/3 |
+| **Total** | **1,311/1,362** | **1,568/1,697** | **1,823/1,972** |
+
+The [shared R5 HTTP tests](../fhir-axum/tests/requests/backend_contract.rs)
+exercise chains from both base and child tables. In R5 a valid chain to an
+excluded type, such as `Observation?patient:Group.name=Smith`, matches
+nothing. An unsupported modifier on that same chain returns `400`. R4
+does not define a `name` search parameter on Group, so the first query
+also returns `400` there.
+The tests also check forward and reverse includes, type filters, duplicate
+references, page boundaries and match totals (`SV2.16`).
 
 ### Search modifiers
 
@@ -164,9 +194,9 @@ claim about what has been verified, not about what the code contains (`C0.8`).
 
 ## What this page is not
 
-- **Not a test result.** Nothing on this page was re-run when it was written.
-  `•` means a requirement says it is served and the matrix or a named test
-  backs it; `?` means nobody has inventoried it.
+- **Not a full test report.** The map counts measure compilation. The
+  shared requests exercise selected parameters on R5. See the conformance
+  matrix for the evidence behind each port's other claims.
 - **Not a clinical or regulatory compliance statement.** Mapping to regulatory
   controls is [`13-compliance-mapping.md`](../spec/databases/13-compliance-mapping.md).
   Nothing here is endorsed by HL7®.

@@ -42,8 +42,18 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         server,
         auth,
         json!({
+            "resourceType": "Practitioner", "id": "shared-gp",
+            "name": [{"family": "Cohort-GP"}]
+        }),
+    )
+    .await;
+    put(
+        server,
+        auth,
+        json!({
             "resourceType": "Patient", "id": "shared-subj",
-            "name": [{"family": "Ærø-Shared"}]
+            "name": [{"family": "Ærø-Shared"}],
+            "generalPractitioner": [{"reference": "Practitioner/shared-gp"}]
         }),
     )
     .await;
@@ -52,7 +62,7 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         auth,
         json!({
             "resourceType": "Group", "id": "shared-subj",
-            "type": "person", "membership": "enumerated"
+            "type": "person", "membership": "enumerated", "name": "Shared cohort"
         }),
     )
     .await;
@@ -82,6 +92,15 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         .await;
     }
 
+    // Both ends of this chain live in child tables.
+    matches(
+        server,
+        auth,
+        "/r5/Patient?general-practitioner:Practitioner.family:contains=hort-gp",
+        &["shared-subj"],
+    )
+    .await;
+
     // A shared logical id must not erase the resource type. The generic
     // subject parameter is the positive control for the Group observation.
     let patient = &["obs-patient"][..];
@@ -95,12 +114,22 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         ("subject=Group/shared-subj", group),
         ("subject:Group=shared-subj", group),
         ("subject:Patient=shared-subj", patient),
+        ("subject:Patient.family=aero-shared", patient),
+        ("subject:Group.name:exact=shared%20cohort", &[]),
+        ("subject:Group.name=shared%20cohort", group),
+        ("patient:Group.name=shared%20cohort", &[]),
     ] {
         matches(server, auth, &format!("/r5/Observation?{query}"), ids).await;
     }
 
     // SV2.13, P6.5. Dropping :not would return an entered-in-error result.
     for path in [
+        // Even when the type makes a match impossible, the suffix must be valid.
+        "/r5/Observation?patient:Group.name:missing=false",
+        "/r5/Observation?patient:Group.unknown=x",
+        "/r5/Observation?patient:Group.member:Patient.family=x",
+        "/r5/Observation?subject.family=x",
+        "/r5/Observation?subject:Patient.general-practitioner:Practitioner.family=x",
         "/r5/Observation?status:not=entered-in-error",
         "/r5/Observation?status:missing=false",
         "/r5/Patient?family:above=A",
@@ -116,6 +145,73 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         let oo = res.json::<Value>();
         assert_eq!(oo["resourceType"], "OperationOutcome", "{path}");
         assert_eq!(oo["issue"][0]["code"], "not-supported", "{path}");
+    }
+    includes(server, auth).await;
+}
+
+// SV2.16. Count only matches in total. Compare type and id, keeping duplicates
+// visible without depending on the order in which the store finds references.
+async fn includes(server: &TestServer, auth: &str) {
+    let both = &["Observation/obs-group", "Observation/obs-patient"][..];
+    let patient = &["Patient/shared-subj"][..];
+    for (query, total, matched, included) in [
+        (
+            "Observation?subject=shared-subj&_include=Observation:subject&_include=Observation:patient",
+            2,
+            both,
+            &["Group/shared-subj", "Patient/shared-subj"][..],
+        ),
+        (
+            "Observation?subject=shared-subj&_include=Observation:subject:Patient",
+            2,
+            both,
+            patient,
+        ),
+        (
+            "Observation?subject=shared-subj&_include=Observation:patient",
+            2,
+            both,
+            patient,
+        ),
+        (
+            "Observation?subject=shared-subj&_count=1&_include=Observation:subject",
+            2,
+            &["Observation/obs-group"],
+            &["Group/shared-subj"],
+        ),
+        (
+            "Patient?_id=shared-subj&_revinclude=Observation:subject:Patient",
+            1,
+            patient,
+            &["Observation/obs-patient"],
+        ),
+    ] {
+        let res = server
+            .get(&format!("/r5/{query}&_total=accurate"))
+            .add_header("authorization", auth)
+            .await;
+        assert_eq!(res.status_code(), 200, "{query}: {}", res.text());
+        let bundle = res.json::<Value>();
+        assert_eq!(bundle["total"], total, "{query}");
+        let mut matches = Vec::new();
+        let mut includes = Vec::new();
+        for entry in bundle["entry"].as_array().expect("search entries") {
+            let resource = &entry["resource"];
+            let key = format!(
+                "{}/{}",
+                resource["resourceType"].as_str().expect("type"),
+                resource["id"].as_str().expect("id")
+            );
+            match entry["search"]["mode"].as_str() {
+                Some("match") => matches.push(key),
+                Some("include") => includes.push(key),
+                mode => panic!("{query}: unexpected search mode {mode:?}"),
+            }
+        }
+        matches.sort_unstable();
+        includes.sort_unstable();
+        assert_eq!(matches, matched, "{query}");
+        assert_eq!(includes, included, "{query}");
     }
 }
 

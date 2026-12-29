@@ -14,6 +14,10 @@
 
 ## 0.8.2 — Unreleased
 
+- Chained searches now reject unsupported parameters and modifiers even
+  when the reference excludes the requested target type (P6.5, F-238).
+  Valid searches for an excluded type still match nothing.
+
 - A separate TLS-only test checks plaintext refusal and round-trips an
   Observation with a private test CA and the verifying default (O10.7).
 - Required schema tests fail if the client is missing. Live tests check cleanup

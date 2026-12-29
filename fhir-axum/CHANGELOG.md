@@ -11,6 +11,10 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.7.2 — Unreleased
 
+- Unsupported filters on a chain to an excluded target type now return
+  HTTP 400 (SV2.13, F-238). The shared R5 suite also checks one-hop
+  chains, forward and reverse includes, and page boundaries (SV2.16).
+
 - SQLite and the five live server tests now share R5 checks for search,
   reconstruction and version history (SV1.10, SV2.13, SV2.17a, SV2.21).
   The outage test waits for the relay to close pooled connections before

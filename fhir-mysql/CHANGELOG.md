@@ -14,6 +14,10 @@
 
 ## 0.8.2 — Unreleased
 
+- Chained searches now reject unsupported parameters and modifiers even
+  when the reference excludes the requested target type (P6.5, F-238).
+  Valid searches for an excluded type still match nothing.
+
 - Required schema tests fail if the client is missing. Live tests check cleanup
   and the exact table and trigger counts for every installed map (T11.13, T11.15).
 - Local tests use architecture-specific MySQL Community Server 8.4.13 images.

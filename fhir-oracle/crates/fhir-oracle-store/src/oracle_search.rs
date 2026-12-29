@@ -425,6 +425,10 @@ fn param_predicate(
             )));
         }
         if ors.is_empty() {
+            // P6.5 still applies when the reference excludes this target type.
+            // Validate the suffix without adding binds to a constant predicate.
+            let mut unused = Vec::new();
+            param_predicate(map, target_rm, alias, rest, value, &mut unused, depth + 1)?;
             return Ok("1 = 0".to_string());
         }
         return Ok(format!("({})", ors.join(" OR ")));

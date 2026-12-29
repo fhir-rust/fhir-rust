@@ -15,6 +15,8 @@ keeps its own changelog with the detail this one summarises:
 
 ## Unreleased
 
+- All six stores now reject unsupported filters in a reference chain
+  even when its target type cannot match (P6.5, F-238).
 - Added shared R5 HTTP regression tests for reconstruction, history,
   name folding, reference target types, refused modifiers and numeric
   precision on all six backends (F-108 to F-110, SV1.10).

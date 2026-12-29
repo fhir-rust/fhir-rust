@@ -652,8 +652,9 @@ three hosts, each with a GitHub Release.
 - [~] Isolate the Oracle Instant Client crash during the HTTP outage test
       ([F-237](spec/databases/audit.md#f-237)). The synchronized relay
       localized the crash to readiness during disconnection on macOS arm64
-      with 23.3.0.23.9. A run with 23.26.3.0.0 passed. Repeat with comparable
-      host load before attributing the difference to the client (`SV4.3`).
+      with 23.3.0.23.9. With 23.26.3.0.0 one run passed and a later run
+      returned 503 after reconnecting. Isolate the native crash separately
+      from the recovery failure (`SV4.3`).
 
 ### Owner decisions
 
@@ -2613,12 +2614,15 @@ says what already exists, so none is re-derived from scratch:
       log honest — a cached read still has to be logged, and a stale read after
       `put`/`delete`/`purge` is a correctness bug. Conditional read (Tier 1)
       gives most of the client-side benefit with none of that risk.
-- [ ] **Complex FHIR search parameters.** Search is already specified
-      (`spec/databases/06-search.md`); the matrix records chained-reference
-      search as only partly tested. The work is to enumerate which parameter
-      types, modifiers, `_include`/`_revinclude` and chained forms are `•`
-      per port, then close the gaps — feeds the compliance documentation item
-      above.
+- [x] **Complex FHIR search inventory and reference tests** (`P6.1`, `P6.5`,
+      `SV2.13`, `SV2.16`). Compared the 18 bundled maps on 2026-12-29 and
+      recorded [parameter counts and supported forms](doc/fhir-feature-support.md#search).
+      Shared R5 requests check one-hop chains, refused filters, forward and
+      reverse includes, deduplication and paging. Fixed [F-238](spec/databases/audit.md#f-238)
+      in all six stores.
+- [ ] **Remaining search compilation gaps** (`P6.1`). Review the uncompiled
+      parameters outside the deferred composite and special kinds. R5 has
+      62 such resource and parameter pairs, including 37 references.
 - [x] **Cross-database integration tests** (`SV1.10`, `T11.10`, `L16`).
       On 2026-12-29 the SQLite request suite and five live server runs
       passed the same R5 cases in `fhir-axum/tests/requests/backend_contract.rs`.

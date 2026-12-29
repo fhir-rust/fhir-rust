@@ -26,6 +26,10 @@
 
 ## 0.8.2 — Unreleased
 
+- Chained searches now reject unsupported parameters and modifiers even
+  when the reference excludes the requested target type (P6.5, F-238).
+  Valid searches for an excluded type still match nothing.
+
 - `cargo install fhir-mssql-gen` retains release overflow checks (RCA-ENF-4).
 - Generator tests check corpus membership and report validation exceptions
   separately from strict round trips (T11.1, T11.11). No schema upgrade is needed.
