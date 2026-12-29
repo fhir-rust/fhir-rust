@@ -1,5 +1,23 @@
 #!/usr/bin/env bash
-# Criterion micro-benchmarks for the audit chain (fhir-store).
+# Default: Criterion audit-chain microbenchmarks. Explicit port: T11.5 on
+# comparable hardware, with a disposable test database for PostgreSQL.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")/../fhir-store"
-cargo bench --bench chain
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+case "${1:-chain}" in
+  chain)
+    cd fhir-store
+    exec cargo bench --bench chain
+    ;;
+  postgresql)
+    export FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_REQUIRE_DB=1
+    test_name=bench::bench_bulk_load_and_index_audit
+    ;;
+  sqlite)
+    export FHIR_SQLITE_BENCH=10000
+    test_name=bench::bench_full_r5_install_load_reads_and_jsonb_comparison
+    ;;
+  *) echo "usage: $0 [chain|postgresql|sqlite]" >&2; exit 2 ;;
+esac
+cargo test --manifest-path "fhir-$1/Cargo.toml" --release --locked \
+  -p "fhir-$1-store" --test main -- --exact "$test_name" --nocapture |
+  python3 scripts/check-store-throughput.py "$1"

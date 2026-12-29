@@ -53,17 +53,17 @@ fn observation(i: usize) -> serde_json::Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn bench_bulk_load_and_index_audit() {
-    let (Some(_db), Ok(n)) = (
-        common::test_db(),
-        std::env::var("FHIR_POSTGRESQL_BENCH").map(|v| v.parse::<usize>().unwrap_or(0)),
-    ) else {
+    let Some(raw) = std::env::var_os("FHIR_POSTGRESQL_BENCH") else {
         eprintln!("skipping: set FHIR_POSTGRESQL_BENCH=<n>");
         return;
     };
-    let Some(defs) = spec_defs() else {
-        eprintln!("skipping: no spec dir");
-        return;
-    };
+    let n = raw
+        .to_str()
+        .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+        .expect("FHIR_POSTGRESQL_BENCH must be a positive integer")
+        .get();
+    common::test_db().expect("benchmark requires a live test database");
+    let defs = spec_defs().expect("benchmark requires R5 definitions");
     let map = Arc::new(fhir_postgresql_gen::generate(&defs, "benchtest").expect("generate"));
     let cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
     let store = Arc::new(Store::connect(cfg, map).await.expect("connect"));
@@ -115,7 +115,8 @@ async fn bench_bulk_load_and_index_audit() {
         store
             .get("Patient", &format!("bench-p{}", i * 7 % (n / 4).max(1)))
             .await
-            .expect("get");
+            .expect("get")
+            .expect("benchmark must read a stored Patient");
     }
     println!(
         "BENCH read: {reads} reads, {:.2} ms avg",

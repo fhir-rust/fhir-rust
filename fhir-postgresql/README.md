@@ -20,11 +20,12 @@ schemas `r5`, `r4`, `r3`.
 > numbers below.
 >
 > The generator, the shred/reconstruct engine, the PostgreSQL store, and search
-> all work. All **7,399 official FHIR example resources** (R3 + R4 + R5)
-> round-trip **losslessly** through the fully normalized schema — in memory,
-> through live PostgreSQL 18, and 10,000 generated property-test cases besides.
-> 92.4% of R5 search parameters compile to indexed SQL. Bulk load runs at 6,146
-> resources/sec with 1.18 ms reads. Concurrency, audit, redaction, and upgrade
+> all work. The [in-memory test](doc/benchmarks.md) reconstructed 7,044
+> original examples under normal write rules. Another 354 needed relaxed
+> cardinality and one needed a shortened ID. CI also runs 10,000 generated
+> cases and samples up to 400 files per release through the live store.
+> 92.4% of R5 search parameters compile to indexed SQL. A local PostgreSQL
+> 18.4 benchmark in July 2026 measured 6,146 writes/s and 1.18 ms reads. Concurrency, audit, redaction, and upgrade
 > suites run against a live server in CI.
 >
 > **This is a library.** There is no CLI crate and no server crate in this
@@ -89,13 +90,13 @@ use fhir_postgresql_store::{Store, pg_config};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The relational map ships as a committed asset — no FHIR packages needed.
-        let map = Arc::new(RelMap::bundled("r5")?);   // compiled in (feature `r5`)
+    let map = Arc::new(RelMap::bundled("r5")?);   // compiled in (feature `r5`)
 
     // TLS verifies by default (PGSSLMODE=require). Set PGSSLROOTCERT if
     // your server uses a private CA.
     let cfg = pg_config(Some("host=localhost user=you dbname=clinic"))?;
     let store = Store::connect(cfg, map).await?;
-    store.init("r5-baseline").await?;   // 7,355 tables, staged and renamed in
+    store.init("r5-baseline").await?;   // staged install
 
     let patient = serde_json::json!({
         "resourceType": "Patient",
@@ -203,8 +204,7 @@ environment variable (`M3.16b`).
 - [`plan.md`](plan.md) — design decisions, risks, milestones.
 - [`tasks.md`](tasks.md) — the implementation work breakdown.
 - [`doc/benchmarks.md`](doc/benchmarks.md) — measured performance.
-- [`doc/ci.md`](doc/ci.md) — the gates on GitHub and Codefloe, and how
-  releases are cut.
+- [`doc/ci.md`](doc/ci.md) — GitHub gates and library release checks.
 - [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License

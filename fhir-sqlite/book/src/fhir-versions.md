@@ -29,9 +29,9 @@ There is no cross-version translation. A resource shreds against whichever
 map its store was opened with, and the shredder rejects any element that
 map's version does not define — reporting the JSON path it failed at
 (`ShredError::At { path, msg }`, e.g. `"foo.bar: unknown element"`), not a
-generic failure. The whole official example corpus of each version round-trips
-losslessly in memory, independent of any store (`R4.2`, audit **F-42**):
-7,399 examples total, 1,664 for R3, 2,911 for R4, 2,824 for R5, 0 failures.
+generic failure. The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specifications
 themselves — R5's `integer64` maps to `ColTy::BigInt`/`INTEGER` (a JSON

@@ -10,9 +10,9 @@ If you only have five minutes, skip to [the one question](#the-one-question).
 
 **Does the round trip hold on *your* data?**
 
-Every round-trip result this project publishes comes from the example resources
-shipped inside the official FHIR® specification packages — 7,399 of them, all
-lossless. That corpus is a modelling artifact. It is clean, it is small, and it
+The [in-memory corpus tests](BENCHMARKS.md#in-memory-example-results) use
+7,399 example resources from the official FHIR® specification packages.
+Of these, 355 require a retry with relaxed cardinality or a corrected ID. That corpus is a modelling artifact. It is clean, it is small, and it
 was written by the same people who wrote the specification.
 
 Your data is not like that. It has extensions nobody documented, profiles from a

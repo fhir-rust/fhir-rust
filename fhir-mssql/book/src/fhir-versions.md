@@ -13,10 +13,9 @@ names its schema), not a CLI flag.
 
 There is no cross-version translation: a resource shreds against whichever
 map the `MsSqlStore` was built with, and the shredder rejects elements the
-selected version does not define, naming the offending path. The whole
-official example corpus of each version round-trips losslessly — 7,399
-resources (R3 1,664 / R4 2,911 / R5 2,824), 0 failures, map layer, no
-database needed (`R4.2`, **F-42**).
+selected version does not define, naming the offending path. The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specs themselves —
 R5's `integer64` maps to `BigInt`/`BIGINT` (a JSON string on the wire per R5

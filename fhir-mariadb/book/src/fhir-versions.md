@@ -13,9 +13,9 @@ no CLI at all (`C0.17`). A caller picks the version by which map it loads,
 `RelMap::bundled("r5")` (or `"r4"`, `"r3"`, each behind its own Cargo
 feature) or a map read from an asset file, and connects a `MariaDbStore` to
 the matching database. The engine rejects elements the selected version does
-not define, naming the offending path. The whole official example corpus of
-each version round-trips losslessly (7,399 resources: r3 1,664 / r4 2,911 /
-r5 2,824 — `R4.2`, audit **F-42**).
+not define, naming the offending path. The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specs themselves — R5's
 `integer64` maps to `BIGINT` (a JSON string on the wire, per R5's own rule),

@@ -66,8 +66,10 @@ The `ColTy` bindings, which is where the engines actually differ:
 **The reference.** Everything is implemented and the test suite proves it:
 `concurrency.rs`, `audit.rs`, `redaction.rs`, `upgrade.rs`, `live.rs`,
 `m2_semantics.rs`, `search_semantics.rs`, `bench.rs`, against live PostgreSQL 19
-in CI. Measured: 7,399 example resources round-trip losslessly, 92.4% of R5
-search parameters compile, 6,146 resources/sec bulk load, 1.18 ms reads.
+in CI. The map test reconstructed 7,044 examples without relaxing validation
+or editing the input on 2026-12-28. The shipped map compiles 92.4% of R5
+search parameters. In July 2026, local PostgreSQL 18.4 sustained 6,146
+writes per second and averaged 1.18 ms per read.
 
 The only engine with a **native array type**, so `ords` is `smallint[]` and
 PostgreSQL-only subscript idioms (`ords[1] = 1`) work here and nowhere else.
@@ -97,7 +99,7 @@ Concurrency is SQLite's, so WAL mode and a single writer.
 
 ### MySQL and MariaDB
 
-Native stores with search, live CI gates on `mysql:8.4` and `mariadb:11.4`.
+Native stores with search, live CI gates on MySQL Community Server 8.4 and MariaDB 11.4.
 Deliberately **independent** despite the shared ancestry (`M14.0a`–`M14.0c`) —
 neither must read the other's schema, and neither holds back syntax the other
 lacks.

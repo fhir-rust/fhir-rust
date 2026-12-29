@@ -17,10 +17,8 @@ Two claims define the project, and both are enforced by tests:
 
 1. **Losslessness.** Any valid FHIR resource that goes in comes back
    semantically identical — array order, decimal precision, partial dates,
-   extensions, and all. The entire official example corpus for R3, R4, and
-   R5 (7,399 resources) round-trips through the shred/reconstruct engine —
-   shared, engine-independent Rust, correct here as in every other port —
-   with zero failures.
+   extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures.
 2. **Relational honesty.** Live data lives in typed columns you can query,
    join, index, and constrain with ordinary SQL. The only `CLOB` in the
    system holds write-once history snapshots, unbounded text search columns

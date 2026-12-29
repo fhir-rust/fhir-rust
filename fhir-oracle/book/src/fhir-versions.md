@@ -14,9 +14,9 @@ There is no cross-version translation: a resource loads into whichever
 `RelMap` you constructed the store with (`RelMap::bundled("r5")`, for
 example — see [Getting started](getting-started.md)), and the shred engine
 rejects elements the selected version does not define, naming the offending
-path. The whole official example corpus of each version round-trips
-losslessly through the map layer — 1,664 R3, 2,911 R4, 2,824 R5 resources,
-0 failures.
+path. The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specs themselves —
 R5's `integer64` maps to `NUMBER(19)` (a JSON string on the wire, per R5's

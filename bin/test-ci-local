@@ -162,6 +162,8 @@ assert_contains "$scoped_list" "test-smoke-fhir-mssql" "scoped list mssql"
 assert_not_contains "$scoped_list" "test-smoke-fhir-sqlite" "scoped list omits sqlite"
 
 # 8. Docs-only zero-Cargo skip in isolated repo with failing cargo stub
+# Keep personal signing keys and hooks out of the disposable Git fixtures.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 docs_repo="$tmpdir/docs-repo"
 mkdir -p "$docs_repo/bin" "$docs_repo/scripts" "$docs_repo/.config" "$tmpdir/stub-bin"
 cp "$root/bin/ci-changes" "$docs_repo/bin/ci-changes"
@@ -172,6 +174,7 @@ for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh ch
   printf '#!/bin/sh\nexit 0\n' >"$docs_repo/scripts/$s"
   chmod +x "$docs_repo/scripts/$s"
 done
+touch "$docs_repo/scripts/check-map-sizes.py" "$docs_repo/scripts/check-store-throughput.py"
 printf '#!/bin/sh\necho "UNEXPECTED CARGO CALL" >&2\nexit 99\n' >"$tmpdir/stub-bin/cargo"
 chmod +x "$tmpdir/stub-bin/cargo"
 

@@ -23,11 +23,8 @@ Two claims define the project:
 
 1. **Losslessness**, enforced by tests. Any valid FHIR resource that goes in
    comes back semantically identical — array order, decimal precision,
-   partial dates, extensions, and all. The entire official example corpus for
-   R3, R4, and R5 (7,399 resources) round-trips in memory, and 7,396 of them
-   (three lack ids and are skipped) round-trip through live PostgreSQL 18 —
-   see [`doc/benchmarks.md`](../../doc/benchmarks.md) for how that was
-   measured.
+   partial dates, extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures.
 2. **Relational honesty.** Live data lives in typed columns you can query,
    join, index, and constrain with ordinary SQL. The only JSONB in the
    system holds write-once history snapshots and anonymous contained
@@ -35,7 +32,7 @@ Two claims define the project:
    one place this crate still binds `jsonb` against the core spec's
    preference for `text`).
 
-The trade fhir-postgresql makes is generation over convention: the schema (7,355
+The trade fhir-postgresql makes is generation over convention: the schema (7,520
 tables for R5) is generated from the FHIR specification itself, and a
 single generic engine shreds and reconstructs every resource type by
 walking the generated map. Nothing about a specific resource is

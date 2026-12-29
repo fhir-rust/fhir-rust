@@ -1,11 +1,11 @@
 # Benchmarks
 
-Measured on the development machine (Apple Silicon, PostgreSQL 18.4 local,
-release builds), 2026-07-24. These are working numbers for the plan's risk
-tracking, not tuned results; the regression-gate methodology lands with task
-T28.
+The historical timings below come from release builds on an Apple Silicon
+development machine running local PostgreSQL 18.4 on 2026-07-24.
 
-## Schema scale (risk R1)
+## Historical schema scale (2026-07-24)
+
+See the [shipped map sizes](../../BENCHMARKS.md#shipped-relational-maps) for current counts.
 
 | Version | Resources | Tables | Data columns | Map asset (gz) |
 | --- | --- | --- | --- | --- |
@@ -30,10 +30,16 @@ T28.
 
 ## Round-trip correctness (R4.2)
 
-- In-memory shred→reconstruct, all official spec examples
-  (examples-json.zip): **7,399/7,399 lossless** across R3 (1,664),
-  R4 (2,911), R5 (2,824). ~5.6 s total in release mode.
-- Live PostgreSQL put→get round trip of the same corpus:
+- In memory, `corpus::roundtrip_full_corpus` on 2026-12-28 reconstructed
+  7,044 original resources under normal write rules. It checked 354 more
+  with minimum cardinality disabled and one with a shortened ID after
+  verifying each refusal. [Breakdown by release](../../BENCHMARKS.md#in-memory-example-results).
+- On 2026-12-28, PostgreSQL 19 over hybrid-only TLS reconstructed 7,039
+  original resources. The [full live run](../../BENCHMARKS.md#live-postgresql-example-results)
+  also confirmed 357 expected refusals and identified three resources without IDs.
+  Set `FHIR_POSTGRESQL_TEST_CORPUS_LIMIT=0` and `FHIR_POSTGRESQL_REQUIRE_CORPUS=1`
+  with the three downloaded example sets to exercise the full corpus.
+- Historical PostgreSQL 18.4 put→get run on 2026-07-24, before stricter write validation:
   **7,396/7,396 lossless** (3 examples lack ids and are skipped),
   **101 s** total including three full schema installs — roughly
   **13 ms per resource** for write + read + reconstruct, unindexed and
@@ -41,8 +47,10 @@ T28.
 
 ## Bulk load, reads, and index audit (T15/T28)
 
-Gated benchmark: `FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… cargo test
---release -p fhir-postgresql-store --test main -- bench:: --nocapture`.
+Run `bin/test-benchmarks postgresql` from the repository root on comparable
+hardware with a disposable database. The benchmark replaces the `benchtest`
+schema. The command requires all 100,000 writes, 500 successful reads, the
+index checks and at least 6,146 writes/s (`T11.5`).
 
 - **Load: 100,000 resources (50k Patient + 50k Observation) in 16.3 s —
   6,146 resources/s** through full shredding, transactional put with

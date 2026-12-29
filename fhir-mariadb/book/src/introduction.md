@@ -28,15 +28,14 @@ Two claims define the project, and both are enforced by tests:
 
 1. **Losslessness.** Any valid FHIR resource that goes in comes back
    semantically identical — array order, decimal precision, partial dates,
-   extensions, and all. The entire official example corpus for R3, R4, and
-   R5 (7,399 resources) round-trips through the shred/reconstruct engine,
-   and ten thousand generated property-test cases besides.
+   extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures.
 2. **Relational honesty.** Live data lives in typed columns you can query,
    join, index, and constrain with ordinary SQL. The only JSON in the
    system holds write-once history snapshots and anonymous contained
    resources — never data the schema claims to model.
 
-The trade fhir-mariadb makes is generation over convention: the schema (7,355
+The trade fhir-mariadb makes is generation over convention: the schema (7,520
 tables for R5) is generated from the FHIR specification itself, and a
 single generic engine shreds and reconstructs every resource type by
 walking the generated map. Nothing about a specific resource is
@@ -60,7 +59,7 @@ gate runs them in CI — 102 tests, green (measured 2026-08-03; see the
 Conditional create and delete, and `transact_audited`, exist since 0.7.5. So do `upgrade` and `backfill_norm`, since earlier (**F-15**).
 
 `doc/benchmarks.md` states plainly what is and is not measured for this
-engine specifically: schema scale (7,355 tables for R5) and search-parameter
+engine specifically: schema scale (7,520 tables for R5) and search-parameter
 compilation (**92.4%** of R5 resolve, `P6.1`, corrected under audit **F-38**
 from an earlier 94.8%) come from the generator, which is
 byte-identical across all six ports, so those figures apply here too. Install

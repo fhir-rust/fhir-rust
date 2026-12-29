@@ -28,10 +28,8 @@ Two claims define the project, and both are enforced by tests:
 
 1. **Losslessness.** Any valid FHIR resource that goes in comes back
    semantically identical — array order, decimal precision, partial dates,
-   extensions, and all. The entire official example corpus for R3, R4, and
-   R5 — **7,399 resources** (R3 1,664 / R4 2,911 / R5 2,824) — round-trips
-   through the shred/reconstruct engine with 0 failures (`R4.2`, **F-42**).
-   That result is in-memory, map-layer, and needs no database. This port hit
+   extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures. This port hit
    the same defect class as the other non-reference ports (`cell_text`,
    `hist_entry`, `[ords]`) and fixed it before any store code shipped;
    `roundtrip_types.rs` now also guards it live against `azure-sql-edge`, 6
@@ -41,7 +39,7 @@ Two claims define the project, and both are enforced by tests:
    JSON text is write-once history snapshots and anonymous contained
    resources — never data the schema claims to model.
 
-The trade fhir-mssql makes is generation over convention: the schema (7,355
+The trade fhir-mssql makes is generation over convention: the schema (7,520
 tables for R5) is generated from the FHIR specification itself, and a
 single generic engine shreds and reconstructs every resource type by
 walking the generated map. Nothing about a specific resource is

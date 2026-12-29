@@ -7,21 +7,14 @@ real store since 2026-08-04 (**F-68**, live-verified against
 `gvenzl/oracle-free`), but **no benchmark has been run against it** — the
 `bench.rs` test and load benchmark remain `fhir-postgresql`'s alone.
 
-What is genuinely shared — the schema scale and search-compilation figures,
-which come from the generator that is byte-identical across all six ports
-(`X15.1`) — is kept.
+## Schema scale
 
-## Schema scale (risk R1)
+See the [counts from the shipped map assets](../../BENCHMARKS.md#shipped-relational-maps).
+The map counts exclude tables added by the database-specific DDL.
 
-| Version | Resources | Tables | Data columns | Map asset (gz) |
-| --- | --- | --- | --- | --- |
-| R3 3.0.2 | 117 | 3,827 | 30,246 | 503 KB |
-| R4 4.0.1 | 146 | 5,672 | 43,777 | 734 KB |
-| R5 5.0.0 | 158 | 7,355 | 58,405 | 984 KB |
-
-The DDL emitter is real (**F-08**): the full R5 schema — 158 resources, 9,636
+In the historical **F-08** check, the full R5 schema — 158 resources, 9,636
 statements — installed on Oracle AI Database 26ai Free with **0 invalid
-objects**: 7,358 tables (the 7,355 above, plus 3 fixed schema-wide tables:
+objects**: 7,358 tables (7,355 at the time, plus 3 fixed schema-wide tables:
 `fhir_oracle_meta`, the access log, the countersign table), 9,479 indexes, 158
 triggers, 21,540 check constraints, 7,039 foreign keys. That install has not
 been timed — it was verified for correctness, not for speed, and no timing
@@ -38,10 +31,10 @@ harness has been pointed at the store (**F-68**) yet.
 
 ## Round-trip correctness (R4.2)
 
-- In-memory shred→reconstruct, all official spec examples
-  (examples-json.zip): **7,399/7,399 lossless** across R3 (1,664),
-  R4 (2,911), R5 (2,824). Shared shred/reconstruct engine (`X15.1`); this
-  needs no database and has been run.
+- In memory, `corpus::roundtrip_full_corpus` on 2026-12-28 reconstructed
+  7,044 original resources under normal write rules. It checked 354 more
+  with minimum cardinality disabled and one with a shortened ID after
+  verifying each refusal. [Breakdown by release](../../BENCHMARKS.md#in-memory-example-results).
 - **There is no timed live put→get round trip for this port.** The 101s/13ms
   figure this page carried, and the "Live PostgreSQL" label on it, were
   `fhir-postgresql`'s own `live.rs` result. `fhir-oracle`'s store does

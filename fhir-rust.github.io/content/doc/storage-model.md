@@ -156,12 +156,13 @@ add an indexable derived column rather than drop the index (`P6.4a`).
 
 | | R5 | R4 | R3 |
 | --- | --- | --- | --- |
-| Tables | 7,355 | ~6,000 | ~4,700 |
+| Map tables | 7,520 | 5,810 | 3,866 |
 | Recursive-table resource types | 23 | 18 | 13 |
 | Max non-recursive nesting depth | 6 | 6 | 6 |
 
-Example corpus: 7,399 resources across all three versions, all round-tripping
-losslessly — measured on `fhir-postgresql`.
+The in-memory tests reconstructed 7,044 original resources with normal write
+rules on 2026-12-28. The remaining 355 required relaxed cardinality or a
+corrected ID.
 
 ## Trademarks
 

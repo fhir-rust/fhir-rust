@@ -26,17 +26,15 @@ Two claims define the project, and both are enforced by tests:
 
 1. **Losslessness.** Any valid FHIR resource that goes in comes back
    semantically identical — array order, decimal precision, partial dates,
-   extensions, and all. The entire official example corpus for R3, R4, and R5
-   (7,399 resources: 1,664 + 2,911 + 2,824) round-trips through the
-   shred/reconstruct engine (`R4.2`, audit **F-42**), in memory, with no store
-   involved.
+   extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures.
 2. **Relational honesty.** Data lives in typed columns you can query, join,
    index, and constrain with ordinary SQL. The only text-as-document storage
    in the system is write-once history snapshots and anonymous contained
    resources — never data the schema claims to model as columns.
 
-The trade fhir-sqlite makes is generation over convention: the schema (7,355
-tables for R5, 5,672 for R4, 3,827 for R3 — the same figures for every port,
+The trade fhir-sqlite makes is generation over convention: the schema (7,520
+tables for R5, 5,810 for R4, 3,866 for R3 — the same figures for every port,
 since the generator is byte-identical across all six, `X15.1`) is generated
 from the FHIR specification itself, and one generic engine shreds and
 reconstructs every resource type by walking the generated map. Nothing about

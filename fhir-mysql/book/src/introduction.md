@@ -28,15 +28,14 @@ Two claims define the project, and both are enforced by tests:
 
 1. **Losslessness.** Any valid FHIR resource that goes in comes back
    semantically identical — array order, decimal precision, partial dates,
-   extensions, and all. The entire official example corpus for R3, R4, and
-   R5 (7,399 resources) round-trips through the shred/reconstruct engine,
-   and ten thousand generated property-test cases besides.
+   extensions, and all. The [in-memory results](fhir-versions.md) distinguish
+   resources accepted unchanged from retries after validation failures.
 2. **Relational honesty.** Live data lives in typed columns you can query,
    join, index, and constrain with ordinary SQL. The only JSON in the
    system holds write-once history snapshots and anonymous contained
    resources — never data the schema claims to model.
 
-The trade fhir-mysql makes is generation over convention: the schema (7,355
+The trade fhir-mysql makes is generation over convention: the schema (7,520
 tables for R5) is generated from the FHIR specification itself, and a
 single generic engine shreds and reconstructs every resource type by
 walking the generated map. Nothing about a specific resource is
@@ -66,10 +65,9 @@ actually been measured on this engine versus what that page still owes
 (**F-64**): install throughput and bulk-load numbers have not been measured
 here — the previous version of this page carried `fhir-postgresql`'s own
 figures with the crate name substituted, including a `bench.rs` harness this
-port does not have. What *is* measured: schema scale (7,355 tables for R5),
+port does not have. What *is* measured: schema scale (7,520 tables for R5),
 search-parameter compilation (92.4% of R5's SearchParameters, 1,823 of 1,972
-in the shipped asset — see [Search](search.md)), and full-corpus
-round-trip (7,399/7,399 official examples, lossless, at the map layer).
+in the shipped asset — see [Search](search.md)), and [in-memory example results](fhir-versions.md).
 
 ## Trademarks
 

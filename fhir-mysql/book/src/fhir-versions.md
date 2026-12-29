@@ -20,10 +20,9 @@ let map = Arc::new(RelMap::bundled("r4")?);   // needs the `r4` Cargo feature
 
 There is no cross-version translation: a resource shreds against whichever
 map you loaded, and the engine rejects elements that map's version does not
-define, naming the offending path (`R4.1`). The whole official example corpus
-of each version round-trips losslessly in the map layer with no store
-involved — 1,664 (R3) + 2,911 (R4) + 2,824 (R5) = 7,399/7,399, 0 failures
-(`R4.2`, **F-42**).
+define, naming the offending path (`R4.1`). The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specs themselves — R5's
 `integer64` shreds from a JSON string (per R5's own rule for 64-bit integers)

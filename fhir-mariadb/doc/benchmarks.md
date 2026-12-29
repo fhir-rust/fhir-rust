@@ -7,20 +7,12 @@ including a `bench.rs` gated benchmark this port does not have, and a claim of
 "staged-schema install" this port does not do (**F-27** already found the
 second half of that same substitution, in `tasks.md`).
 
-What is corrected below is stated as corrected; what is genuinely shared — the
-schema scale and search-compilation figures, which come from the generator
-that is byte-identical across all six ports (`X15.1`) — is kept.
+## Schema scale
 
-## Schema scale (risk R1)
+See the [counts from the shipped map assets](../../BENCHMARKS.md#shipped-relational-maps).
+The map counts exclude tables added by the database-specific DDL.
 
-| Version | Resources | Tables | Data columns | Map asset (gz) |
-| --- | --- | --- | --- | --- |
-| R3 3.0.2 | 117 | 3,827 | 30,246 | 503 KB |
-| R4 4.0.1 | 146 | 5,672 | 43,777 | 734 KB |
-| R5 5.0.0 | 158 | 7,355 | 58,405 | 984 KB |
-
-- Install time for full R5 (7,355 tables + 9,168 indexes, of which 1,813 are
-  generated search indexes) has **not been measured for this port**. The
+- Install time for full R5 has **not been measured for this port**. The
   5.8–9.5s figure this page carried was `fhir-postgresql`'s, install strategy
   and all: this port installs via a direct statement-by-statement install, not
   atomic — MariaDB has no transactional DDL, so the staged-schema-then-rename
@@ -38,11 +30,10 @@ that is byte-identical across all six ports (`X15.1`) — is kept.
 
 ## Round-trip correctness (R4.2)
 
-- In-memory shred→reconstruct, all official spec examples
-  (examples-json.zip): **7,399/7,399 lossless** across R3 (1,664),
-  R4 (2,911), R5 (2,824). Verified this session (**F-64**); wall-clock time
-  depends on the machine running it and is not restated here as a number
-  belonging to a specific release build.
+- In memory, `corpus::roundtrip_full_corpus` on 2026-12-28 reconstructed
+  7,044 original resources under normal write rules. It checked 354 more
+  with minimum cardinality disabled and one with a shortened ID after
+  verifying each refusal. [Breakdown by release](../../BENCHMARKS.md#in-memory-example-results).
 - **No live corpus round-trip benchmark exists for this port.** The 101s/13ms
   figure this page carried was `fhir-postgresql`'s own `live.rs` result.
   `fhir-mariadb` has no equivalent harness — its live suite tests correctness

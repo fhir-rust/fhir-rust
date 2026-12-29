@@ -12,8 +12,9 @@ is no `serve` — see the [introduction](introduction.md).
 There is no cross-version translation: a resource loads into whichever
 version's `Store` you constructed it against, and the engine rejects
 elements the selected version does not define, naming the offending path.
-The whole official example corpus of each version round-trips losslessly —
-7,399 resources across all three (`R4.2`).
+The in-memory test on 2026-12-28 reconstructed 1,508 R3, 2,712 R4 and
+2,824 R5 examples under normal write rules. A further 354 needed relaxed
+cardinality and one needed a corrected ID (`db:R4.2`, **F-42**).
 
 Version-specific storage differences fall out of the specs themselves —
 R5's `integer64` maps to `bigint` (JSON string per R5 rules), R3 lacks

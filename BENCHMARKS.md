@@ -3,12 +3,9 @@
 **Read this section before any number below.**
 
 Two ports have been measured: `fhir-postgresql`, on a development machine, on
-2026-07-24, and `fhir-sqlite`, on 2026-12-09. The other four have not. Numbers
-derived from the *generator* —
-schema scale and search-parameter compilation — are legitimately shared across
-all six, because the generator is byte-identical in all of them (`X15.1`);
-numbers derived from a *store* are not, and are not presented here for any port
-that has not produced them.
+2026-07-24, and `fhir-sqlite`, on 2026-12-09. The other four have not. The shipped maps differ in
+column count and compressed size. Each store timing applies only to the engine
+and configuration measured.
 
 This distinction is written down because the project got it wrong once, at
 scale. Every non-PostgreSQL port's benchmark page used to carry
@@ -36,8 +33,13 @@ Not produced by hosted CI. Reproduce with `make test-benchmarks`.
 | SHA-256 + SHA3-256 link, one row | 529.3 ns (`587.3 MiB/s`) | 5.87 µs (`676.5 MiB/s`) | 92.1 µs (`679.1 MiB/s`) |
 | HMAC-SHA-256 tag, one row | 331.3 ns (`938.5 MiB/s`) | 1.88 µs (`2.07 GiB/s`) | 26.5 µs (`2.30 GiB/s`) |
 
-Verifying a history runs at ~410,500 rows/s (1,000 rows in `2.44 ms`; 10 rows
-in `23.3 µs`) — far below any store's own per-row cost.
+The column headings give the repeated note length. Criterion uses the entire
+input for throughput, respectively 326, 4,166 and 65,606 bytes.
+
+The Criterion group named `verify_history` computes links and tags from
+prepared inputs at about 410,500 rows/s (1,000 rows in 2.44 ms, 10 in
+23.3 µs). It discards the tags and never compares a stored row. Measuring
+end-to-end history verification requires a separate run of the verifier.
 
 ## Measured — `fhir-axum` SNOMED CT® expansion paging
 
@@ -107,6 +109,64 @@ and `fhir-mssql`, 98 % for the remaining ports).
 What is not covered is described under
 [F-212](spec/databases/audit.md#f-212).
 
+## Shipped relational maps
+
+Measured on 2026-12-28 with `python3 scripts/check-map-sizes.py`. The counts
+sum the tables and columns in each resource map before dialect-specific DDL
+adds schema-wide tables. Run with `--write` to refresh after regeneration.
+
+<!-- map-sizes -->
+
+| Port | Release | Resources | Map tables | Columns | Gzip bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| fhir-postgresql | R3 | 117 | 3,866 | 31,027 | 659,774 |
+| fhir-postgresql | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-sqlite | R3 | 117 | 3,866 | 31,027 | 659,774 |
+| fhir-sqlite | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-mysql | R3 | 117 | 3,866 | 31,027 | 659,774 |
+| fhir-mysql | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-mariadb | R3 | 117 | 3,866 | 31,027 | 659,774 |
+| fhir-mariadb | R4 | 146 | 5,810 | 44,730 | 957,781 |
+| fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,362,117 |
+| fhir-mssql | R3 | 117 | 3,866 | 34,424 | 705,420 |
+| fhir-mssql | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
+| fhir-mssql | R5 | 158 | 7,520 | 64,051 | 1,422,232 |
+| fhir-oracle | R3 | 117 | 3,866 | 34,424 | 705,420 |
+| fhir-oracle | R4 | 146 | 5,810 | 48,768 | 1,011,292 |
+| fhir-oracle | R5 | 158 | 7,520 | 64,051 | 1,422,232 |
+
+<!-- /map-sizes -->
+
+## In-memory example results
+
+Each port's `corpus::roundtrip_full_corpus` checks the filenames and contents
+of the three example archives. R4 also contains one package metadata file.
+The 2026-12-28 run separated successful reconstruction under normal write
+rules from two kinds of retry after a required refusal.
+
+| Release | Original resources | Strict success | Retried without minimum cardinality | Retried with corrected ID |
+| --- | ---: | ---: | ---: | ---: |
+| R3 | 1,664 | 1,508 | 156 | 0 |
+| R4 | 2,911 | 2,712 | 198 | 1 |
+| R5 | 2,824 | 2,824 | 0 | 0 |
+| Total | 7,399 | 7,044 | 354 | 1 |
+
+The 354 retries preserve the original JSON. The other retry shortens a
+67-character ID to 64 characters and checks only that modified resource.
+The separate 10,000 generated cases per port exercise reconstruction with
+cardinality and required bindings disabled.
+
+## Live PostgreSQL example results
+
+On 2026-12-28 the full PostgreSQL 19 test over hybrid-only TLS reconstructed
+7,039 original resources (1,508 R3, 2,709 R4, 2,822 R5). The store refused
+354 cardinality violations, one overlong ID and two decimals outside the
+port's exponent expansion limit (`M14.33`). Three resources had no ID.
+This accounts for all 7,399 resources without retrying an altered input.
+
 ## Measured — `fhir-postgresql`
 
 **Apple Silicon development machine, PostgreSQL 18.4 local, release builds,
@@ -128,28 +188,22 @@ green pipeline.
   design avoids requiring any server configuration.
 - Chunked `drop_schema` of the same: **~5 s**.
 
-*The table above is generator-derived and holds for all six ports. The install
-timings are PostgreSQL's alone.*
+*This table and the timings describe the July PostgreSQL build. See the
+[shipped maps](#shipped-relational-maps) for current sizes.*
 
 ### Round-trip correctness and cost
 
-- In-memory shred → reconstruct over all official specification examples:
-  **7,399 / 7,399 lossless** across R3 (1,664), R4 (2,911), R5 (2,824), in
-  **~5.6 s** in release mode.
-- Live PostgreSQL `put` → `get` of the same corpus: **7,396 / 7,396 lossless**
+- In July 2026 the in-memory run took about 5.6 s. The [current test](#in-memory-example-results) reports refusals separately.
+- Historical PostgreSQL 18.4 `put` → `get` before stricter write validation: **7,396 / 7,396 lossless**
   (three examples lack ids and are skipped) in **101 s**, including three full
   schema installs — roughly **13 ms per resource** for write + read +
   reconstruct, unindexed and before any batching of the read path.
 
 ### Bulk load and reads
 
-Gated benchmark, `fhir-postgresql` only — this is the test target that does not
-exist in the other five ports:
-
-```sh
-FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… \
-  cargo test --release -p fhir-postgresql-store --test bench -- --nocapture
-```
+From the repository root, run `bin/test-benchmarks postgresql` against
+a disposable test database. It replaces the `benchtest` schema and compares
+the measured throughput against the July figure.
 
 - **Load: 100,000 resources** (50k `Patient` + 50k `Observation`) in **16.3 s** —
   **6,146 resources/s** — through full shredding and transactional `put` with
@@ -157,8 +211,8 @@ FHIR_POSTGRESQL_BENCH=100000 FHIR_POSTGRESQL_TEST_DB=… \
 - **Read: 1.18 ms average** for a full multi-table reconstruction, over a
   500-read sample.
 - **`EXPLAIN` audit:** canonical token, reference and date-range searches all
-  plan index scans. The test fails on any sequential scan, which makes this the
-  one performance property that is actually gated rather than reported.
+  plan index scans. The Rust test checks the plans and the benchmark
+  wrapper checks the load rate.
 
 ### Search compilation
 
@@ -181,7 +235,7 @@ FHIR_SQLITE_BENCH=10000 cargo test --manifest-path fhir-sqlite/Cargo.toml \
   --release --locked -p fhir-sqlite-store --test main bench:: -- --nocapture
 ```
 
-- **Full R5 install / drop (`158` resources, `7,520` tables):** **`6.174 s`**
+- **Full R5 install / drop (`158` resources, `7,520` map tables):** **`6.174 s`**
   `init`, **`0.015 s`** `drop_schema`.
 - **Bulk load (WAL + `synchronous=FULL` + dual-hash chain):** `1,000` single
   `store.put` commits in **`0.221 s`** (**`4,533.1 resources/s`**, `median 0.18 ms`,
@@ -221,9 +275,13 @@ Stated as a list rather than left for a reader to infer:
   not mixed-concurrency read/write contention throughput or PostgreSQL percentiles.
 - **Any number from hosted CI.** Every figure on this page comes from one
   developer machine.
-- **`T11.5`'s throughput regression gate** is unmet in five ports (`fhir-sqlite`
-  now gates `EXPLAIN QUERY PLAN` without scans and records a `2026-12-09`
-  baseline, without a CI wall-clock threshold).
+- **Controlled throughput runs (`T11.5`).** Run `bin/test-benchmarks postgresql`
+  on a comparable development machine with a disposable test database, or
+  `bin/test-benchmarks sqlite` for the SQLite workload. These commands check
+  the exact write counts and require the recorded rates above, at the printed
+  precision. PostgreSQL recreates the `benchtest` schema. Hosted CI tests
+  the comparison logic only. A controlled runner and comparable measurements
+  for the four remaining engines are still outstanding.
 
 ## Methodology, if you want to reproduce or extend this
 
