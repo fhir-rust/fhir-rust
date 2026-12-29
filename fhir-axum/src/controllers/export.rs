@@ -627,6 +627,32 @@ async fn cancel(Path((version, id)): Path<(String, String)>) -> AxumResponse {
     StatusCode::ACCEPTED.into_response()
 }
 
+fn opened_output<T>(
+    result: Result<std::io::Result<T>, tokio::task::JoinError>,
+) -> Result<T, AxumResponse> {
+    match result {
+        Ok(Ok(value)) => Ok(value),
+        // Retention can remove the file between the registry lookup and open.
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Err(outcome(
+            StatusCode::NOT_FOUND,
+            "error",
+            "not-found",
+            "no such export output",
+        )),
+        Ok(Err(e)) => {
+            tracing::error!(kind = ?e.kind(), "cannot open or inspect export output");
+            Err(server_error("error", "internal error"))
+        }
+        Err(e) => {
+            tracing::error!(
+                cancelled = e.is_cancelled(),
+                "export download worker failed"
+            );
+            Err(server_error("error", "internal error"))
+        }
+    }
+}
+
 /// `GET /{version}/$export-file/{job}/{rtype}` — one NDJSON output.
 #[debug_handler]
 async fn file(
@@ -673,13 +699,9 @@ async fn file(
         Ok::<_, std::io::Error>((file, length))
     })
     .await;
-    let Ok(Ok((opened, length))) = opened else {
-        return outcome(
-            StatusCode::NOT_FOUND,
-            "error",
-            "not-found",
-            "no such export output",
-        );
+    let (opened, length) = match opened_output(opened) {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     // The whole file is a disclosure — count says how large a one. `None`
     // (unknown) when the count has no `i64`, never a wrong number.
@@ -723,6 +745,27 @@ pub fn routes() -> Routes {
 mod tests {
     use super::{remove_orphans, Slot};
     use std::sync::atomic::AtomicUsize;
+
+    #[tokio::test]
+    async fn download_distinguishes_absence_from_io_and_worker_failures() {
+        use super::{opened_output, StatusCode};
+        use std::io::{Error, ErrorKind};
+        let missing = opened_output::<()>(Ok(Err(ErrorKind::NotFound.into()))).unwrap_err();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let worker = tokio::spawn(std::future::pending::<std::io::Result<()>>());
+        worker.abort();
+        let denied = Error::new(ErrorKind::PermissionDenied, "private-path-marker");
+        for failure in [Ok(Err(denied)), worker.await] {
+            let response = opened_output(failure).unwrap_err();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(outcome["issue"][0]["code"], "exception");
+            assert!(!outcome.to_string().contains("private-path-marker"));
+        }
+    }
 
     /// `SV2.15c`: the limit is held while a job runs and freed when it ends.
     #[test]
