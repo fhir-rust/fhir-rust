@@ -48,14 +48,24 @@ pub fn defaults() -> Defaults {
     }
 }
 
-/// The environment variables, with loopback as the default listening address.
-///
-/// `axa` binds every interface in production. A FHIR API carrying PHI must not
-/// appear there unless whoever deploys it says so with `BINDING`.
-fn setting(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .or_else(|| (name == "BINDING").then(|| "127.0.0.1".to_string()))
+// Axa accepts an Option-only lookup. Retain decoding errors until its
+// parser returns so an unreadable value cannot select a default (SV4.1).
+fn with_settings<T>(read: impl FnOnce(&dyn Fn(&str) -> Option<String>) -> Result<T>) -> Result<T> {
+    let error = std::cell::OnceCell::new();
+    let result = read(&|name| match crate::config::env_opt(name) {
+        Ok(Some(value)) => Some(value),
+        // Axa defaults to all interfaces in production. Require an explicit
+        // BINDING to expose this listener beyond loopback.
+        Ok(None) => (name == "BINDING").then(|| "127.0.0.1".to_string()),
+        Err(e) => {
+            error.get_or_init(|| e);
+            None
+        }
+    });
+    match error.into_inner() {
+        Some(e) => Err(Error::Message(e)),
+        None => result,
+    }
 }
 
 /// The settings for `environment`, as [`run`] reads them.
@@ -64,7 +74,38 @@ fn setting(name: &str) -> Option<String> {
 ///
 /// A setting that is refused, as in production an unreadable one is.
 pub fn config(environment: &Environment) -> Result<Config> {
-    Config::from_lookup(environment, &defaults(), setting)
+    with_settings(|lookup| Config::from_lookup(environment, &defaults(), lookup))
+}
+
+// Shared by check and start. No database, listener or process-global state.
+fn validate_settings(config: &Config) -> Result<(BackendSettings, bool)> {
+    // A setting under its old name would be ignored without a word, and the
+    // default used in its place: an empty database among them.
+    crate::config::refuse_old_names(std::env::vars_os().map(|(name, _)| name))
+        .map_err(Error::Message)?;
+    // The listener's transport posture first (SV3.11): a non-loopback bind of
+    // this plain-HTTP listener needs the deployment's explicit acknowledgement
+    // that TLS terminates upstream. Refusing here, before anything is served,
+    // is the point — the same decide-deliberately-or-not-at-all shape as
+    // O10.7's database rule.
+    let acknowledged =
+        crate::config::env_flag("FHIR_AXUM_TLS_TERMINATED_UPSTREAM").map_err(Error::Message)?;
+    crate::auth::listener_posture(&config.server.binding, acknowledged).map_err(Error::Message)?;
+    // PR12.5: a read whose disclosure cannot be recorded is refused,
+    // unless the deployment has chosen otherwise, out loud.
+    let fail_open = crate::config::disclosure_fail_open().map_err(Error::Message)?;
+    crate::config::base_url().map_err(Error::Message)?;
+    // Validate the export lifetime, job limit, and in-flight cap now, so a bad setting stops startup.
+    crate::config::export_ttl_secs().map_err(Error::Message)?;
+    crate::config::export_max_jobs().map_err(Error::Message)?;
+    crate::config::max_in_flight().map_err(Error::Message)?;
+    crate::admin::configured_bind().map_err(Error::Message)?;
+    let settings = BackendSettings::from_env().map_err(Error::Message)?;
+    let prefix = format!("FHIR_{}", settings.engine().to_ascii_uppercase());
+    crate::config::chain_keys(&prefix).map_err(|e| {
+        Error::Message(format!("{prefix}_CHAIN_KEY / {prefix}_CHAIN_KEY_FILE: {e}"))
+    })?;
+    Ok((settings, fail_open))
 }
 
 /// Check the deployment and open everything a request needs, before the server
@@ -80,22 +121,7 @@ pub fn config(environment: &Environment) -> Result<Config> {
 ///
 /// Any setting, key, store or terminology release that cannot be used.
 pub async fn prepare(ctx: &AppContext) -> Result<()> {
-    // A setting under its old name would be ignored without a word, and the
-    // default used in its place: an empty database among them.
-    crate::config::refuse_old_names(std::env::vars_os().map(|(name, _)| name))
-        .map_err(Error::Message)?;
-    // The listener's transport posture first (SV3.11): a non-loopback bind of
-    // this plain-HTTP listener needs the deployment's explicit acknowledgement
-    // that TLS terminates upstream. Refusing here, before anything is served,
-    // is the point — the same decide-deliberately-or-not-at-all shape as
-    // O10.7's database rule.
-    let acknowledged =
-        crate::config::env_flag("FHIR_AXUM_TLS_TERMINATED_UPSTREAM").map_err(Error::Message)?;
-    crate::auth::listener_posture(&ctx.config.server.binding, acknowledged)
-        .map_err(Error::Message)?;
-    // PR12.5: a read whose disclosure cannot be recorded is refused,
-    // unless the deployment has chosen otherwise, out loud.
-    let fail_open = crate::config::disclosure_fail_open().map_err(Error::Message)?;
+    let (settings, fail_open) = validate_settings(&ctx.config)?;
     if fail_open {
         tracing::warn!(
             "FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true: content will be served even when its \
@@ -103,7 +129,6 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
         );
     }
     crate::controllers::fhir::set_disclosure_fail_open(fail_open);
-    crate::config::base_url().map_err(Error::Message)?;
 
     // Establish how principals are proven, before anything can be written.
     //
@@ -116,7 +141,6 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
         Err(e) => return Err(Error::Message(format!("authentication: {e}"))),
     }
 
-    let settings = BackendSettings::from_env().map_err(Error::Message)?;
     let backend = settings.engine();
     let assets = crate::config::env_or("FHIR_AXUM_ASSETS", "assets").map_err(Error::Message)?;
     match crate::store::init(settings.as_config()).await {
@@ -153,10 +177,6 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
     // (SV4.3): operational endpoints must be exposable to an operations
     // network without exposing the FHIR API's PHI to it. Off unless
     // FHIR_AXUM_ADMIN_BIND is set.
-    // Validate the export lifetime, job limit, and in-flight cap now, so a bad setting stops startup.
-    crate::config::export_ttl_secs().map_err(Error::Message)?;
-    crate::config::export_max_jobs().map_err(Error::Message)?;
-    crate::config::max_in_flight().map_err(Error::Message)?;
     // Exported PHI has a lifetime across restarts too: remove what a
     // previous process orphaned, then expire on a timer.
     crate::controllers::export::start_retention().map_err(Error::Message)?;
@@ -397,11 +417,15 @@ pub async fn run(cli: Cli) -> Result<()> {
             "health is served by the admin listener (FHIR_AXUM_ADMIN_BIND), at /health and /ready",
         ));
     }
-    // `check` opens nothing, so it works with the store missing.
-    if let Some(answered) = axa::cli::answer_from(&cli, &environment, &defaults(), setting).await {
-        return answered;
+    let config = with_settings(|lookup| cli.config_from_lookup(&environment, &defaults(), lookup))?;
+    if matches!(cli.command, Command::Check) {
+        validate_settings(&config)?;
+        crate::auth::Verifier::from_env().map_err(Error::Message)?;
+        let report =
+            with_settings(|lookup| axa::cli::check_report(&environment, &defaults(), lookup))?;
+        print!("{report}");
+        return Ok(());
     }
-    let config = cli.config_from_lookup(&environment, &defaults(), setting)?;
     axa::logger::init(env!("CARGO_CRATE_NAME"), &config.logger);
     let ctx = AppContext::new(environment, (), config);
     match cli.command {

@@ -214,10 +214,9 @@ async fn metrics() -> Response {
 /// cannot be bound: startup stops rather than running without the admin plane
 /// (RCA-IN-4, SV4.3).
 pub async fn spawn_if_configured() -> Result<(), String> {
-    let Some(bind) = crate::config::env_opt("FHIR_AXUM_ADMIN_BIND")? else {
+    let Some(addr) = configured_bind()? else {
         return Ok(()); // RCA-IN-3: absent only (the admin plane is off unless set)
     };
-    let addr = parse_bind(&bind)?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(|e| format!("admin listener could not bind {addr}: {e}"))?;
@@ -228,6 +227,13 @@ pub async fn spawn_if_configured() -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+pub(crate) fn configured_bind() -> Result<Option<SocketAddr>, String> {
+    crate::config::env_opt("FHIR_AXUM_ADMIN_BIND")?
+        .as_deref()
+        .map(parse_bind)
+        .transpose()
 }
 
 /// A socket address from `FHIR_AXUM_ADMIN_BIND`, or an error naming it.

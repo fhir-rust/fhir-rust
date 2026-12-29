@@ -277,8 +277,11 @@ Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use, such as
 (`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or the same with your engine's name, to sign the history (`M3.16b`); the start logs a warning when no key is set.
 
 There are no configuration files. `APP_ENV` names the environment, and a release
-build without it is production. `fhir_axum-cli check` prints the settings a
-start would use. Defaults that matter: port 5150, loopback (`BINDING` changes
+build without it is production. `fhir_axum-cli check` validates listener settings,
+the authentication key, backend selection, configured chain keys, limits and
+admin address. It prints the framework settings with secrets redacted. Opening
+the database, loading terminology and binding sockets happen only at startup.
+Defaults that matter: port 5150, loopback (`BINDING` changes
 it; a non-loopback bind requires `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true`,
 `SV3.11`), a 32 MB body limit, a 30 second request limit, 512 max concurrent
 in-flight requests (`FHIR_AXUM_MAX_IN_FLIGHT`), no CORS, no compression. This

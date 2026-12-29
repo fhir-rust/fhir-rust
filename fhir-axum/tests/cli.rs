@@ -55,6 +55,7 @@ fn cli_check_succeeds_and_unsupported_or_health_subcommands_fail_loudly() {
 
     let check = Command::new(bin)
         .args(["-e", "test", "check"])
+        .env_clear()
         .env(fhir_axum::auth::ENV_PUBLIC_KEY, &pub_hex)
         .output()
         .expect("run check");
@@ -205,8 +206,7 @@ fn init_binary_initializes_idempotently_refuses_mismatch_and_cli_accepts_file_se
 
     let mut cmd = Command::new(cli_bin);
     cmd.args(["-e", "test", "check"])
-        .env_remove(fhir_axum::auth::ENV_PUBLIC_KEY)
-        .env_remove("FHIR_SQLITE_CHAIN_KEY")
+        .env_clear()
         .env("FHIR_AXUM_PASETO_PUBLIC_KEY_FILE", &pub_file)
         .env("FHIR_SQLITE_CHAIN_KEY_FILE", &chain_file);
     let check = cmd.output().expect("run check");
@@ -217,4 +217,85 @@ fn init_binary_initializes_idempotently_refuses_mismatch_and_cli_accepts_file_se
     );
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn check_validates_service_settings_without_opening_a_store() {
+    let kp = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fhir_axum-cli"));
+    cmd.args(["-e", "production", "check"])
+        .env_clear()
+        .env("FHIR_AXUM_DB", "/nonexistent/no/fhir.sqlite")
+        .env(
+            fhir_axum::auth::ENV_PUBLIC_KEY,
+            hex::encode(kp.public.as_bytes()),
+        );
+    let valid = cmd.output().unwrap();
+    assert!(valid.status.success(), "{valid:?}");
+    assert!(String::from_utf8_lossy(&valid.stdout).contains("PORT=5150"));
+    for (name, value) in [
+        ("FHIR_LOCO_DB", "old"),
+        ("FHIR_AXUM_MAX_IN_FLIGHT", "0"),
+        ("FHIR_AXUM_BACKEND", "unknown"),
+        ("FHIR_AXUM_ADMIN_BIND", "bad"),
+        ("FHIR_SQLITE_CHAIN_KEY_FILE", "/nonexistent/chain"),
+        ("FHIR_AXUM_PASETO_PUBLIC_KEY_FILE", "/nonexistent/public"),
+    ] {
+        if name == "FHIR_AXUM_PASETO_PUBLIC_KEY_FILE" {
+            cmd.env_remove(fhir_axum::auth::ENV_PUBLIC_KEY);
+        }
+        let out = cmd.env(name, value).output().unwrap();
+        assert!(!out.status.success(), "{name} was accepted");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(name),
+            "{name}: {out:?}"
+        );
+        assert!(out.stdout.is_empty(), "{name}: printed a successful report");
+        cmd.env_remove(name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn check_and_start_refuse_non_unicode_listener_settings() {
+    use std::os::unix::ffi::OsStrExt;
+    for name in axa::config::LISTENER_ONLY {
+        for command in ["check", "start"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_fhir_axum-cli"))
+                .args(["-e", "production", command])
+                .env_clear()
+                .env(name, std::ffi::OsStr::from_bytes(&[0xff]))
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{command} accepted {name}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains(name) && err.contains("Unicode"),
+                "{command} {name}: {err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn help_lists_only_supported_service_commands() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fhir_axum-cli"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    let commands: Vec<_> = help
+        .split_once("Commands:")
+        .unwrap()
+        .1
+        .split_once("Options:")
+        .unwrap()
+        .0
+        .lines()
+        .filter_map(|line| line.strip_prefix("  "))
+        .filter(|line| !line.starts_with(' '))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(commands, ["start", "check", "help"]);
 }

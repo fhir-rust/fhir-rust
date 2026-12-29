@@ -1019,6 +1019,7 @@ dependencies = [
  "async-trait",
  "axa",
  "axum",
+ "clap",
  "fhir-mariadb-map",
  "fhir-mariadb-store",
  "fhir-mssql-map",

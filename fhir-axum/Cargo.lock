@@ -1099,6 +1099,7 @@ dependencies = [
  "axa",
  "axum",
  "axum-test",
+ "clap",
  "fhir",
  "fhir-mariadb-map",
  "fhir-mariadb-store",
