@@ -65,7 +65,7 @@
 				url: `${SITE_URL}/`,
 				codeRepository: REPOSITORY,
 				programmingLanguage: 'Rust',
-				runtimePlatform: 'Rust 1.98+',
+				runtimePlatform: 'Rust 1.99+',
 				license: 'https://spdx.org/licenses/MIT.html',
 				maintainer: {
 					'@type': 'Person',
