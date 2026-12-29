@@ -10,6 +10,7 @@ use fhir_oracle_map::error::ShredError;
 use fhir_oracle_map::reconstruct::{InRow, ReconIn, reconstruct};
 use fhir_oracle_map::shred::{MISSING_REQUIRED, SqlVal, is_fhir_id, shred, without_required};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// Where the FHIR example corpus lives, if it has been fetched.
 ///
@@ -17,14 +18,8 @@ use serde_json::Value;
 /// the same name and layout the CI fetch step creates, so a local run and a
 /// CI run look for it in the same place.
 ///
-/// The previous fallback was an absolute path into one machine's temporary
-/// scratchpad. It resolved nowhere in CI, so this test silently skipped
-/// there, and on the one machine where the directory survived it resolved to
-/// an *empty* corpus — which failed the `total > 1000` assertion with
-/// "expected a real corpus" rather than skipping. A hardcoded absolute path
-/// makes a test pass, fail, or vanish depending on whose disk it runs on.
 fn corpus_root() -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("FHIR_ORACLE_CORPUS_DIR") {
+    if let Some(dir) = std::env::var_os("FHIR_ORACLE_CORPUS_DIR") {
         // Explicit intent: exists-but-empty fails loudly below.
         return Some(PathBuf::from(dir));
     }
@@ -64,10 +59,10 @@ fn workspace_root() -> PathBuf {
 /// match the CI fetch step. The previous fallback pointed into a sibling
 /// checkout in one developer's home directory.
 fn spec_root() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("FHIR_ORACLE_SPEC_DIR") {
+        return Some(dir.into());
+    }
     let candidates = [
-        std::env::var("FHIR_ORACLE_SPEC_DIR")
-            .ok()
-            .map(PathBuf::from),
         Some(workspace_root().join("spec-cache")),
         // This monorepo: the model family ships the definitions and the full
         // example corpus under `<ver>/`. Without this candidate the test
@@ -183,6 +178,7 @@ const KNOWN_BAD_ID: &[(&str, &str)] = &[(
 /// Set in CI, where a corpus that was not fetched is a failure and not a skip.
 fn corpus_required() -> bool {
     std::env::var_os("FHIR_ORACLE_REQUIRE_CORPUS").is_some()
+        || std::env::var_os("FHIR_ORACLE_CORPUS_DIR").is_some()
 }
 
 #[test]
@@ -193,10 +189,32 @@ fn roundtrip_full_corpus() {
         return;
     };
     let mut all_failures: Vec<String> = Vec::new();
-    let mut total = 0usize;
     let mut rule_hits = vec![0usize; KNOWN_INVALID.len()];
     let mut bad_id_hits = vec![0usize; KNOWN_BAD_ID.len()];
-    for (cdir, sdir, schema) in [("stu3", "r3", "r3"), ("r4", "r4", "r4"), ("r5", "r5", "r5")] {
+    // T11.11: snapshot of the STU3, R4 and R5 examples-json.zip archives
+    // checked 2026-12-28. Review changes against the upstream files before
+    // updating. Hash each sorted JSON basename, NUL and raw SHA-256 of its
+    // bytes so a same-size substitution cannot pass a count check.
+    for (cdir, sdir, expected, digest) in [
+        (
+            "stu3",
+            "r3",
+            [1508, 156, 0],
+            "933dbded51897c639a8e470706d4c163af670edd4219b930a68086fd7f4c382d",
+        ),
+        (
+            "r4",
+            "r4",
+            [2712, 198, 1],
+            "0b636cefe0bb22b1f7b417939aa5b09bf2389f9ca826ca092eef6c3fe9f19ab8",
+        ),
+        (
+            "r5",
+            "r5",
+            [2824, 0, 0],
+            "cead1cf64a4a41503ca8a4809b782937847b6ec2ec9564d726793d276756ecf4",
+        ),
+    ] {
         // Two layouts. A fetched corpus uses `stu3/`, `r4/`, `r5/` holding raw
         // JSON; this monorepo nests them as `<ver>/fhir-examples-json`. The
         // nested form is checked FIRST because the outer names collide: in the
@@ -210,42 +228,42 @@ fn roundtrip_full_corpus() {
             corpus.join(cdir)
         };
         let defs = spec.join(sdir).join("fhir-definitions-json");
-        if !ex.exists() || !defs.exists() {
-            assert!(
-                !corpus_required(),
-                "{sdir}: its examples or its definitions are missing"
-            );
-            continue;
-        }
-        let map = fhir_oracle_gen::generate(&defs, schema).expect("generate");
+        assert!(
+            ex.is_dir() && defs.is_dir(),
+            "{sdir}: examples or definitions missing"
+        );
+        let map = fhir_oracle_gen::generate(&defs, sdir).expect("generate");
         let mut entries: Vec<_> = std::fs::read_dir(&ex)
             .expect("dir")
             .map(|e| e.expect("entry").path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
             .collect();
         entries.sort();
-        let mut count = 0usize;
+        let mut snapshot = Sha256::new();
+        let (mut strict, mut relaxed_count, mut transformed) = (0, 0, 0);
         let mut failures: Vec<String> = Vec::new();
         for path in entries {
-            let bytes = std::fs::read(&path).expect("read");
-            let Ok(mut v): Result<Value, _> = serde_json::from_slice(&bytes) else {
+            let name = path.file_name().expect("name").to_str().expect("UTF-8");
+            let bytes = std::fs::read(&path).expect(name);
+            snapshot.update(name.as_bytes());
+            snapshot.update([0]);
+            snapshot.update(Sha256::digest(&bytes));
+            let original: Value = serde_json::from_slice(&bytes).expect(name);
+            if sdir == "r4" && name == "package-min-ver.json" {
+                assert!(
+                    original.get("resourceType").is_none(),
+                    "{name}: expected package metadata"
+                );
                 continue;
-            };
-            let Some(rt) = v.get("resourceType").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(rm) = map.resources.get(rt) else {
-                // Conformance/abstract artifacts not in the concrete set.
-                continue;
-            };
-            count += 1;
-            let name = path
-                .file_name()
-                .expect("name")
-                .to_string_lossy()
-                .to_string();
-            if let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_string)
-                && !is_fhir_id(&id)
+            }
+            let rt = original["resourceType"].as_str().expect(name);
+            let rm = map
+                .resources
+                .get(rt)
+                .unwrap_or_else(|| panic!("{name}: unmapped {rt}"));
+            let mut corrected;
+            let v = if let Some(id) = original["id"].as_str()
+                && !is_fhir_id(id)
             {
                 let Some(known) = KNOWN_BAD_ID
                     .iter()
@@ -255,18 +273,22 @@ fn roundtrip_full_corpus() {
                     continue;
                 };
                 bad_id_hits[known] += 1;
-                match shred(rm, &v) {
+                match shred(rm, &original) {
                     Err(ShredError::At { path, msg }) if path == "id" && msg.contains("R4.6") => {}
                     other => {
                         failures.push(format!("{name}: a bad id was not refused: {other:?}"));
                         continue;
                     }
                 }
-                v["id"] = Value::String(id.chars().take(64).collect());
-            }
+                corrected = original.clone();
+                corrected["id"] = Value::String(id.chars().take(64).collect());
+                &corrected
+            } else {
+                &original
+            };
             let relaxed;
-            let (rm, out) = match shred(rm, &v) {
-                Ok(o) => (rm, o),
+            let (rm, out, relaxed_rules) = match shred(rm, v) {
+                Ok(o) => (rm, o, false),
                 Err(ShredError::At { path, msg }) if msg == MISSING_REQUIRED => {
                     let rule = KNOWN_INVALID
                         .iter()
@@ -279,8 +301,8 @@ fn roundtrip_full_corpus() {
                     };
                     rule_hits[rule] += 1;
                     relaxed = without_required(rm);
-                    match shred(&relaxed, &v) {
-                        Ok(o) => (&relaxed, o),
+                    match shred(&relaxed, v) {
+                        Ok(o) => (&relaxed, o, true),
                         Err(e) => {
                             failures.push(format!("{name}: shred (cardinality relaxed): {e}"));
                             continue;
@@ -301,17 +323,34 @@ fn roundtrip_full_corpus() {
                 }
             };
             let mut diffs = Vec::new();
-            sem_eq(&v, &back, "$", &mut diffs);
+            sem_eq(v, &back, "$", &mut diffs);
             if !diffs.is_empty() {
                 diffs.truncate(3);
                 failures.push(format!("{name}: {}", diffs.join(" | ")));
+            } else if v != &original {
+                transformed += 1;
+            } else if relaxed_rules {
+                relaxed_count += 1;
+            } else {
+                strict += 1;
             }
         }
         eprintln!(
-            "{sdir}: {count} corpus examples, {} failures",
+            "{sdir}: {strict} strict, {relaxed_count} cardinality relaxed, {transformed} corrected id, {} failures",
             failures.len()
         );
-        total += count;
+        assert_eq!(
+            snapshot
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            digest,
+            "{sdir}: corpus filenames or contents changed"
+        );
+        if failures.is_empty() {
+            assert_eq!([strict, relaxed_count, transformed], expected, "{sdir}");
+        }
         for f in failures.iter().take(40) {
             all_failures.push(format!("[{sdir}] {f}"));
         }
@@ -319,47 +358,13 @@ fn roundtrip_full_corpus() {
             all_failures.push(format!("[{sdir}] … and {} more", failures.len() - 40));
         }
     }
-    // A present-but-empty corpus directory is a fetch that did not happen,
-    // not a round-trip failure. Say which, so the next person does not read
-    // this as a data-fidelity bug.
-    assert!(
-        total > 1000,
-        "{}",
-        if total == 0 {
-            "the corpus directory exists but holds no stu3/r4/r5 examples: \
-             the fetch did not happen. Fetch it, or unset FHIR_ORACLE_CORPUS_DIR \
-             to skip this test."
-                .to_string()
-        } else {
-            // A partial corpus is the dangerous case: it runs, it passes its
-            // per-file checks, and it looks like coverage. The threshold is
-            // what stops 150 examples from standing in for 4,000.
-            format!(
-                "ran only {total} examples, expected the full corpus (>1000). \
-                 A partial corpus passes every file it does have and proves \
-                 much less than it appears to."
-            )
-        }
-    );
     assert!(
         all_failures.is_empty(),
         "round-trip failures:\n{}",
         all_failures.join("\n")
     );
-    for (entry, hits) in KNOWN_BAD_ID.iter().zip(&bad_id_hits) {
-        eprintln!("known-bad id {entry:?}: {hits} example(s)");
-        assert!(
-            *hits > 0,
-            "KNOWN_BAD_ID entry {entry:?} matched nothing: the example is gone or fixed, so remove it"
-        );
-    }
-    for (rule, hits) in KNOWN_INVALID.iter().zip(&rule_hits) {
-        eprintln!("known-invalid {rule:?}: {hits} example(s)");
-        assert!(
-            *hits > 0,
-            "KNOWN_INVALID rule {rule:?} matched nothing: the examples it excused are gone or fixed, so remove it"
-        );
-    }
+    assert_eq!(bad_id_hits, [1], "db:R4.6 refusals");
+    assert_eq!(rule_hits, [144, 188, 12, 10], "V9.1 refusals");
 }
 
 /// JSON that breaks a rule, or that a typed column could change: none of it is
@@ -483,10 +488,10 @@ fn accepted_mutations_round_trip() {
             corpus.join(cdir)
         };
         let defs = spec.join(sdir).join("fhir-definitions-json");
-        if !ex.exists() || !defs.exists() {
-            assert!(!corpus_required(), "{sdir}: examples or definitions");
-            continue;
-        }
+        assert!(
+            ex.is_dir() && defs.is_dir(),
+            "{sdir}: examples or definitions missing"
+        );
         let map = fhir_oracle_gen::generate(&defs, sdir).expect("generate");
         let mut files: Vec<PathBuf> = std::fs::read_dir(&ex)
             .expect("dir")

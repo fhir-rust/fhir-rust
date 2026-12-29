@@ -426,23 +426,28 @@ fn sem_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
 
 #[test]
 fn property_roundtrip_random_resources() {
-    let spec = std::env::var("FHIR_MSSQL_SPEC_DIR")
+    let cases = match std::env::var("FHIR_MSSQL_PROPTEST_CASES") {
+        Ok(raw) => raw
+            .parse::<std::num::NonZeroU64>()
+            .expect("FHIR_MSSQL_PROPTEST_CASES must be a positive integer")
+            .get(),
+        Err(std::env::VarError::NotPresent) => 500,
+        Err(e) => panic!("FHIR_MSSQL_PROPTEST_CASES: {e}"),
+    };
+    let spec = std::env::var_os("FHIR_MSSQL_SPEC_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| {
+        .unwrap_or_else(|| {
             std::path::PathBuf::from(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../fhir/doc/fhir-specifications"
             ))
         });
     let defs = spec.join("r5").join("fhir-definitions-json");
-    if !defs.exists() {
-        eprintln!("skipping: no spec dir");
-        return;
-    }
-    let cases: u64 = std::env::var("FHIR_MSSQL_PROPTEST_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(500);
+    assert!(
+        defs.is_dir(),
+        "missing R5 definitions at {}",
+        defs.display()
+    );
     let map = fhir_mssql_gen::generate(&defs, "r5").expect("generate");
     // Recursion, wide choices, references, contained, narratives, and the
     // Bundle inline-resource path all get coverage from this set.
@@ -457,6 +462,7 @@ fn property_roundtrip_random_resources() {
         "MedicationRequest",
     ];
     let mut failures = Vec::new();
+    let mut completed = 0;
     for seed in 0..cases {
         let rt = types[(seed % types.len() as u64) as usize];
         // Fidelity of arbitrary shapes, not validation: the generator picks
@@ -489,6 +495,7 @@ fn property_roundtrip_random_resources() {
             diffs.truncate(3);
             failures.push(format!("seed {seed} ({rt}): {}", diffs.join(" | ")));
         }
+        completed += 1;
         if failures.len() > 10 {
             break;
         }
@@ -498,4 +505,6 @@ fn property_roundtrip_random_resources() {
         "property round-trip failures:\n{}",
         failures.join("\n")
     );
+    assert_eq!(completed, cases);
+    eprintln!("{completed} generated R5 examples round-tripped");
 }

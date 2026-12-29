@@ -10,6 +10,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use fhir_postgresql_map::ShredError;
+use fhir_postgresql_store::StoreError;
 use serde_json::Value;
 
 use crate::common;
@@ -125,27 +127,70 @@ const KNOWN_INVALID: &[(&str, &str, &str)] = &[
     ("r4", "-extensions-", "base"),
 ];
 
+/// The TLS-only job has no downloaded corpus. Use the packaged R5 map and
+/// require a real write and read on each server configuration (T11.12).
+#[tokio::test]
+async fn patient_roundtrip() {
+    if common::test_db().is_none() {
+        return;
+    }
+    let asset = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-postgresql-map/assets/fhir-postgresql-relmap-r5.json.gz");
+    let bytes = std::fs::read(asset).expect("read R5 map");
+    let mut map = fhir_postgresql_map::RelMap::from_gz_bytes(&bytes).expect("R5 map");
+    map.schema = "live_patient".into();
+    map.resources.retain(|name, _| name == "Patient");
+    let store = crate::support::connect(map).await;
+    store.drop_schema().await.expect("drop");
+    assert!(store.init("patient-checksum").await.expect("init"));
+    let patient = serde_json::json!({
+        "resourceType": "Patient", "id": "roundtrip", "active": true,
+        "name": [{"family": "Synthetic"}]
+    });
+    store.put(&patient).await.expect("put");
+    let got = store
+        .get("Patient", "roundtrip")
+        .await
+        .expect("get")
+        .expect("stored Patient");
+    assert_eq!(got.resource, patient);
+}
+
 #[tokio::test]
 async fn live_roundtrip_corpus() {
     let Some(_db) = common::test_db() else {
         return;
     };
     let (Some(spec), Some(corpus)) = (spec_root(), corpus_root()) else {
+        assert!(
+            std::env::var_os("FHIR_POSTGRESQL_REQUIRE_CORPUS").is_none(),
+            "spec or corpus missing"
+        );
         eprintln!("skipping: spec or corpus missing");
         return;
     };
-    let limit: usize = std::env::var("FHIR_POSTGRESQL_TEST_CORPUS_LIMIT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(400);
+    let limit = match std::env::var("FHIR_POSTGRESQL_TEST_CORPUS_LIMIT") {
+        Ok(raw) => raw
+            .parse::<usize>()
+            .expect("invalid FHIR_POSTGRESQL_TEST_CORPUS_LIMIT"),
+        Err(std::env::VarError::NotPresent) => 400,
+        Err(e) => panic!("FHIR_POSTGRESQL_TEST_CORPUS_LIMIT: {e}"),
+    };
 
     let mut failures: Vec<String> = Vec::new();
     let mut total = 0usize;
+    let mut bad_ids = 0;
+    let mut oversized_decimals = 0;
+    let mut missing_ids = 0;
     let mut rule_hits = vec![0usize; KNOWN_INVALID.len()];
     for (cdir, sdir) in [("stu3", "r3"), ("r4", "r4"), ("r5", "r5")] {
         let defs = spec.join(sdir).join("fhir-definitions-json");
         let ex = corpus.join(cdir);
         if !defs.exists() || !ex.exists() {
+            assert!(
+                std::env::var_os("FHIR_POSTGRESQL_REQUIRE_CORPUS").is_none(),
+                "{sdir}: spec or corpus missing"
+            );
             continue;
         }
         let map = Arc::new(fhir_postgresql_gen::generate(&defs, sdir).expect("generate"));
@@ -169,17 +214,53 @@ async fn live_roundtrip_corpus() {
         let mut count = 0usize;
         for path in entries {
             let bytes = std::fs::read(&path).expect("read");
-            let Ok(v): Result<Value, _> = serde_json::from_slice(&bytes) else {
-                continue;
-            };
-            let Some(rt) = v.get("resourceType").and_then(Value::as_str) else {
-                continue;
-            };
-            if !map.resources.contains_key(rt) || v.get("id").and_then(Value::as_str).is_none() {
+            let name = path.file_name().expect("name").to_str().expect("UTF-8");
+            let v: Value = serde_json::from_slice(&bytes).expect(name);
+            if sdir == "r4" && name == "package-min-ver.json" {
+                assert!(v.get("resourceType").is_none());
                 continue;
             }
-            let name = path.file_name().expect("n").to_string_lossy().to_string();
-            count += 1;
+            let rt = v["resourceType"].as_str().expect(name);
+            assert!(map.resources.contains_key(rt), "{name}: unmapped {rt}");
+            if v["id"].as_str().is_none() {
+                assert!(
+                    matches!(
+                        (sdir, name),
+                        ("r4" | "r5", "json-edge-cases.json") | ("r4", "parameters-example.json")
+                    ),
+                    "{name}: missing id"
+                );
+                missing_ids += 1;
+                continue;
+            }
+            // M14.33 caps the expanded form at 100 digits. The examples
+            // include an exponent of -245 in R4 and +245 in R5.
+            if matches!(sdir, "r4" | "r5") && name == "observation-decimal.json" {
+                assert!(
+                    matches!(store.put(&v).await,
+                        Err(StoreError::Shred(ShredError::At {path, msg}))
+                        if path == "component.valueQuantity.value"
+                            && msg == "the number has too many digits when written without an exponent (M14.33)"
+                    ),
+                    "{sdir}: expected M14.33 refusal of {name}"
+                );
+                oversized_decimals += 1;
+                continue;
+            }
+            if sdir == "r4"
+                && name
+                    == "questionnaireresponse-extensions-QuestionnaireResponse-item-subject.json"
+            {
+                assert!(
+                    matches!(store.put(&v).await,
+                        Err(StoreError::Shred(ShredError::At {path, msg}))
+                        if path == "id" && msg.contains("R4.6")
+                    ),
+                    "{name}: expected refusal of overlong id"
+                );
+                bad_ids += 1;
+                continue;
+            }
             let put = match store.put(&v).await {
                 Ok(p) => p,
                 Err(e) => {
@@ -194,7 +275,6 @@ async fn live_roundtrip_corpus() {
                     });
                     if let Some(rule) = rule {
                         rule_hits[rule] += 1;
-                        count -= 1;
                     } else {
                         failures.push(format!("[{sdir}] {name}: put: {e}"));
                     }
@@ -217,6 +297,8 @@ async fn live_roundtrip_corpus() {
             if !diffs.is_empty() {
                 diffs.truncate(3);
                 failures.push(format!("[{sdir}] {name}: {}", diffs.join(" | ")));
+            } else {
+                count += 1;
             }
         }
         eprintln!("{sdir}: {count} live round trips");
@@ -228,15 +310,8 @@ async fn live_roundtrip_corpus() {
     assert!(total > 0, "no examples ran");
     // A rule that matched nothing excuses nothing; the limit can hide the
     // files a rule names, so only check when the whole corpus ran.
-    if limit == 0 {
-        for (rule, hits) in KNOWN_INVALID.iter().zip(&rule_hits) {
-            assert!(
-                *hits > 0,
-                "KNOWN_INVALID rule {rule:?} matched nothing: remove it"
-            );
-        }
-    }
-    eprintln!("known-invalid examples skipped: {rule_hits:?}");
+    eprintln!("cardinality refusals: {rule_hits:?}, invalid id refusals: {bad_ids}");
+    eprintln!("M14.33 decimal refusals: {oversized_decimals}, missing ids: {missing_ids}");
     let shown: Vec<_> = failures.iter().take(60).cloned().collect();
     assert!(
         failures.is_empty(),
@@ -244,4 +319,11 @@ async fn live_roundtrip_corpus() {
         failures.len(),
         shown.join("\n")
     );
+    if limit == 0 {
+        assert_eq!(rule_hits, [144, 188, 12, 10]);
+        assert_eq!(bad_ids, 1);
+        assert_eq!(oversized_decimals, 2);
+        assert_eq!(missing_ids, 3);
+        assert_eq!(total, 7039);
+    }
 }
