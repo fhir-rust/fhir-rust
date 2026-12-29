@@ -146,6 +146,17 @@ pub enum SearchTy {
     Special,
 }
 
+/// A literal column equality filter scoped to the same row as a
+/// [`SearchTarget`], compiled from a `where(col = 'literal')` FHIRPath
+/// restriction (`P6.1`, F-38).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowFilter {
+    /// Column name on [`SearchTarget::table`].
+    pub col: String,
+    /// Literal value the column must equal on the matching row.
+    pub value: String,
+}
+
 /// One concrete place a search parameter matches: a table plus the columns
 /// the predicate tests.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -153,6 +164,10 @@ pub struct SearchTarget {
     /// Index into `ResourceMap.tables`; 0 = base table (no join needed).
     pub table: u32,
     pub kind: TargetKind,
+    /// Row-local equality filters that must hold on the same row as `kind`
+    /// (`where(type='composed-of')`, `where(system='email')`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filter: Vec<RowFilter>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

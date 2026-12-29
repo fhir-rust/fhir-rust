@@ -3194,16 +3194,23 @@ impl Store {
                 continue;
             };
             let table = &rm.tables[fhir_postgresql_map::model::index(t.table)].name;
-            let (id_col, filter) = if t.table == 0 {
-                ("\"id\"", "")
-            } else {
-                ("\"rid\"", "")
-            };
-            let _ = filter;
+            let id_col = if t.table == 0 { "\"id\"" } else { "\"rid\"" };
+            let mut filter_clause = String::new();
+            for (idx, f) in t.filter.iter().enumerate() {
+                let param_no = idx.checked_add(2).ok_or_else(|| {
+                    StoreError::Other("too many row filters in refs_of".to_string())
+                })?;
+                filter_clause.push_str(&format!(" AND \"{}\" = ${param_no}", f.col));
+            }
             let sql = format!(
-                "SELECT DISTINCT \"{c_type}\", \"{c_id}\" FROM \"{s}\".\"{table}\"                  WHERE {id_col} = ANY($1) AND \"{c_type}\" IS NOT NULL AND \"{c_id}\" IS NOT NULL"
+                "SELECT DISTINCT \"{c_type}\", \"{c_id}\" FROM \"{s}\".\"{table}\" \
+                 WHERE {id_col} = ANY($1) AND \"{c_type}\" IS NOT NULL AND \"{c_id}\" IS NOT NULL{filter_clause}"
             );
-            let rows = client.query(&sql, &[&ids]).await?;
+            let mut params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![&ids];
+            for f in &t.filter {
+                params.push(&f.value);
+            }
+            let rows = client.query(&sql, &params).await?;
             for r in rows {
                 let rt: String = r.get(0);
                 let rid: String = r.get(1);

@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**, **F-236**, **F-237**, **F-239**.
+Still open: **F-212**, **F-221**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
@@ -258,7 +258,8 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-236](#f-236) | Medium | Store throughput comparisons lack controlled runs | **open** 2026-12-28 |
 | [F-237](#f-237) | High | Oracle Instant Client crashed during a readiness check in the live outage test | **open** 2026-12-29 |
 | [F-238](#f-238) | Medium | An excluded reference target hid unsupported chained filters | **fixed** 2026-12-29 |
-| [F-239](#f-239) | Medium | New string search targets lacked exact-match keys on existing rows | **SQL Server verified, Oracle pending** 2026-12-29 |
+| [F-239](#f-239) | Medium | New search targets lacked exact-match/standalone adjunct keys on existing rows | **fixed** 2026-12-29; verified live on SQL Server and Oracle (incl. standalone adjuncts and empty-fold digests) |
+| [F-240](#f-240) | **High** | `compile_alt` silently dropped `where(extension(...).exists())`, compiling R5 `QuestionnaireResponse.item-subject` to match every Reference-valued answer | **fixed** 2026-12-29; `where()` now uses a strict allowlist (`resolve() is T` and scalar `col = 'lit'`), all 18 maps regenerated |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -9050,8 +9051,34 @@ with a plan written before alias search, checks the version and resource,
 searches both arms of the union and runs the upgrade again. On SQL Server
 and Oracle it also checks the keys on all three alias rows.
 The SQL Server test failed before the fix and passed afterwards. On
-2026-12-29 the Oracle test compiled but stopped during connection setup
-with ORA-24416 ([F-235](#f-235)). Its live migration remains unverified.
+2026-12-29 the Oracle test passed live against `gvenzl/oracle-free:23-slim-faststart`
+(`107.77s`), confirming all three alias rows receive both search keys, exact
+matches succeed, and a second upgrade reports zero folds. Follow-up review
+also extended `backfill_norm` in both SQL Server and Oracle to backfill
+standalone adjunct columns (no paired `_norm`, e.g. `Token`, `Uri`,
+`Reference`, and row-filter discriminators) and fixed Oracle's count and
+idempotency when a non-empty value folds to empty (`"\u{0301}"`); verified
+live on Oracle (`upgrade_backfills_standalone_adjuncts_and_empty_fold_digests`,
+`ok`).
+
+## F-240
+
+**`where(extension(...).exists())` was silently dropped in R5
+`QuestionnaireResponse.item-subject` (`P6.1`, `C0.11`).** High. In
+`gen/src/search.rs`, `compile_alt` only refused `where(...)` arguments
+matching `<ident> = '<lit>'` and fell through to `continue` for any other
+`where(...)` clause. Because R5 `QuestionnaireResponse.item-subject` uses
+`where(extension('http://hl7.org/fhir/StructureDefinition/questionnaireresponse-isSubject').exists())`,
+which contains no `=`, all six bundled R5 maps silently compiled
+`item-subject` to match every Reference-valued `item.answer` regardless of
+the `isSubject` extension.
+
+`compile_alt` now enforces a strict allowlist for `where(...)`: only
+`resolve() is <Type>` and scalar primitive column equality
+`<col> = '<literal>'` on the current group's own table (`RowFilter`,
+compiled in all six SQL builders and `refs_of` for `_include`) are accepted;
+every other `where(...)` restriction is refused. All 18 maps were regenerated
+and `questionnaire_response_item_subject_is_unsupported` verifies the refusal.
 
 ## Withheld 2026-12-22
 

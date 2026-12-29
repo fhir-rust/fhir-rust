@@ -64,7 +64,11 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
-    let Some(t) = def.targets.iter().find(|t| t.table == 0) else {
+    let Some(t) = def
+        .targets
+        .iter()
+        .find(|t| t.table == 0 && t.filter.is_empty())
+    else {
         return Err(StoreError::Unsupported(format!(
             "cannot sort by {:?}: not a base-table parameter",
             key.code
@@ -264,13 +268,18 @@ fn param_predicate(
                     )),
                 )
             };
+            let filter_sql = row_filter_sql(rm, t.table, &ref_alias, &t.filter, binds);
             let type_eq = exact_eq(&format!("{ref_alias}.`{c_type}`"), binds, target_type);
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
+            let prefix = match filter_sql {
+                Some(f) => format!("{f} AND "),
+                None => String::new(),
+            };
             // The join needs no cast: `id` is `utf8mb4_0900_bin`, and the binary
             // collation wins over the reference column's default one.
             let core = format!(
-                "({type_eq} AND EXISTS (SELECT 1 FROM                  `{schema}`.`{tbase}` {t_alias} WHERE {t_alias}.`id` =                  {ref_alias}.`{c_id}` AND {inner}))"
+                "({prefix}{type_eq} AND EXISTS (SELECT 1 FROM                  `{schema}`.`{tbase}` {t_alias} WHERE {t_alias}.`id` =                  {ref_alias}.`{c_id}` AND {inner}))"
             );
             match wrap {
                 Some(w) => ors.push(format!("{w}{core})")),
@@ -312,14 +321,19 @@ fn param_predicate(
     for v in split_or_escaped(value) {
         for t in &def.targets {
             let pred = target_pred(rm, def, t, v, modifier, binds)?;
+            let filter_sql = row_filter_sql(rm, t.table, "«c»", &t.filter, binds);
+            let combined = match filter_sql {
+                Some(f) => format!("({pred} AND {f})"),
+                None => pred,
+            };
             let tname = &rm.tables[fhir_mysql_map::model::index(t.table)].name;
             if t.table == 0 {
-                ors.push(pred.replace("«c»", alias));
+                ors.push(combined.replace("«c»", alias));
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
                     "EXISTS (SELECT 1 FROM `{schema}`.`{tname}` {ca} WHERE {ca}.`rid` = {alias}.`id` AND {})",
-                    pred.replace("«c»", &ca)
+                    combined.replace("«c»", &ca)
                 ));
             }
         }
@@ -338,6 +352,34 @@ fn exact_eq(col: &str, binds: &mut Vec<String>, value: &str) -> String {
     binds.push(value.to_string());
     binds.push(value.to_string());
     format!("({col} = ? AND CAST({col} AS BINARY) = CAST(? AS BINARY))")
+}
+
+fn row_filter_sql(
+    rm: &ResourceMap,
+    table: u32,
+    alias: &str,
+    filters: &[fhir_mysql_map::model::RowFilter],
+    binds: &mut Vec<String>,
+) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|f| {
+            let col = format!("{alias}.`{}`", f.col);
+            if col_is_bool(rm, table, &f.col) {
+                match f.value.as_str() {
+                    "true" => format!("{col} = 1"),
+                    "false" => format!("{col} = 0"),
+                    _ => "FALSE".to_string(),
+                }
+            } else {
+                exact_eq(&col, binds, &f.value)
+            }
+        })
+        .collect();
+    Some(parts.join(" AND "))
 }
 
 fn col_is_bool(rm: &ResourceMap, table: u32, col: &str) -> bool {

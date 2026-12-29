@@ -1811,12 +1811,33 @@ impl MsSqlStore {
     pub async fn backfill_norm(&self) -> Result<usize, StoreError> {
         const BATCH: i64 = 1000;
         let s = quote_ident(&self.map.schema);
-        let mut work = Vec::new();
+        let mut work: Vec<(&str, &str, Option<&str>, Option<&str>, Option<&str>)> = Vec::new();
         for rm in self.map.resources.values() {
             for t in &rm.tables {
                 for (src, dst) in &t.norm_cols {
                     let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
-                    work.push((&t.name, src, dst, adjunct));
+                    work.push((
+                        &t.name,
+                        src,
+                        Some(dst),
+                        adjunct.and_then(|a| a.bounded.as_deref()),
+                        adjunct.and_then(|a| a.digest.as_deref()),
+                    ));
+                }
+                for a in &t.adjunct_cols {
+                    if t.norm_cols.iter().any(|(src, _)| src == &a.source)
+                        || (a.bounded.is_none() && a.digest.is_none())
+                        || !t.cols.iter().any(|c| c.name == a.source)
+                    {
+                        continue;
+                    }
+                    work.push((
+                        &t.name,
+                        &a.source,
+                        None,
+                        a.bounded.as_deref(),
+                        a.digest.as_deref(),
+                    ));
                 }
             }
         }
@@ -1825,26 +1846,35 @@ impl MsSqlStore {
         }
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let mut total = 0usize;
-        for (tn, src, dst, adjunct) in work {
+        for (tn, src, norm, bounded, digest) in work {
             let table = quote_ident(tn);
             let src_c = quote_ident(src);
-            let dst_c = quote_ident(dst);
-            // A new string target can add all three columns at once. A
-            // populated fold alone would still hide old rows from :exact
-            // (O10.4a, U4a). Write the keys together so a retry is safe.
-            let mut set = format!("{dst_c} = @P1");
-            let mut missing = format!("{dst_c} IS NULL");
-            if let Some(idx) = adjunct.and_then(|a| a.bounded.as_deref()) {
-                let c = quote_ident(idx);
-                set.push_str(&format!(", {c} = @P1"));
-                missing.push_str(&format!(" OR {c} IS NULL"));
+            let has_folded = norm.is_some() || bounded.is_some();
+            // A new search target can add `_norm`, `_idx`, and/or `_h` at once
+            // (or `_idx`/`_h` alone for URI, token, reference, or filter
+            // columns). Write all missing keys for the source column together
+            // so retries are safe and existing rows remain searchable (O10.4a,
+            // U1a, U4a).
+            let mut sets = Vec::new();
+            let mut missings = Vec::new();
+            if let Some(dst) = norm {
+                let c = quote_ident(dst);
+                sets.push(format!("{c} = @P1"));
+                missings.push(format!("{c} IS NULL"));
             }
-            let digest = adjunct.and_then(|a| a.digest.as_deref());
+            if let Some(idx) = bounded {
+                let c = quote_ident(idx);
+                sets.push(format!("{c} = @P1"));
+                missings.push(format!("{c} IS NULL"));
+            }
             if let Some(h) = digest {
                 let c = quote_ident(h);
-                set.push_str(&format!(", {c} = @P3"));
-                missing.push_str(&format!(" OR {c} IS NULL"));
+                let param = if has_folded { "@P3" } else { "@P1" };
+                sets.push(format!("{c} = {param}"));
+                missings.push(format!("{c} IS NULL"));
             }
+            let set = sets.join(", ");
+            let missing = missings.join(" OR ");
             // SQL Server pads values for both DISTINCT and equality.
             // Trailing spaces change the digest, so compare lengths too.
             let sql = format!(
@@ -1870,18 +1900,29 @@ impl MsSqlStore {
                 }
                 let n = rows.len();
                 for row in &rows {
-                    let v: &str = col(row, 0, "string search source")?;
-                    let (folded, _) = folded_key(v);
-                    if digest.is_some() {
-                        let h = fhir_mssql_map::fold::digest(v);
-                        conn.execute(sql.as_str(), &[&folded.as_str(), &v, &h.as_slice()])
-                            .await
-                    } else {
-                        conn.execute(sql.as_str(), &[&folded.as_str(), &v]).await
+                    let v: &str = col(row, 0, "search source")?;
+                    match (has_folded, digest.is_some()) {
+                        (true, true) => {
+                            let (folded, _) = folded_key(v);
+                            let h = fhir_mssql_map::fold::digest(v);
+                            conn.execute(sql.as_str(), &[&folded.as_str(), &v, &h.as_slice()])
+                                .await
+                        }
+                        (true, false) => {
+                            let (folded, _) = folded_key(v);
+                            conn.execute(sql.as_str(), &[&folded.as_str(), &v]).await
+                        }
+                        (false, true) => {
+                            let h = fhir_mssql_map::fold::digest(v);
+                            conn.execute(sql.as_str(), &[&h.as_slice(), &v]).await
+                        }
+                        (false, false) => continue,
                     }
                     .map_err(db_err)?;
                 }
-                total += n;
+                total = total
+                    .checked_add(n)
+                    .ok_or_else(|| StoreError::Other("backfill count overflowed".to_string()))?;
                 // A count that does not fit an `i64` is certainly not below BATCH.
                 if i64::try_from(n).is_ok_and(|n| n < BATCH) {
                     break;
@@ -2198,7 +2239,7 @@ impl MsSqlStore {
                 ..
             } = &t.kind
             {
-                references.push((t.table, c_type, c_id, types));
+                references.push((t.table, c_type, c_id, types, &t.filter));
             }
         }
         if references.is_empty() {
@@ -2214,18 +2255,54 @@ impl MsSqlStore {
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let mut out = std::collections::BTreeSet::new();
-        for (table, c_type, c_id, types) in references {
-            let key = if table == 0 { "id" } else { "rid" };
-            let table = quote_ident(&rm.tables[fhir_mssql_map::model::index(table)].name);
+        for (table_idx, c_type, c_id, types, filters) in references {
+            let key = if table_idx == 0 { "id" } else { "rid" };
+            let tmeta = &rm.tables[fhir_mssql_map::model::index(table_idx)];
+            let table = quote_ident(&tmeta.name);
             let (c_type, c_id) = (quote_ident(c_type), quote_ident(c_id));
+            let digests: Vec<Option<(Vec<u8>, String)>> = filters
+                .iter()
+                .map(|f| {
+                    tmeta
+                        .adjunct_cols
+                        .iter()
+                        .find(|a| a.source == f.col)
+                        .and_then(|a| a.digest.as_ref())
+                        .map(|h| {
+                            (
+                                fhir_mssql_map::fold::digest(&f.value).to_vec(),
+                                quote_ident(h),
+                            )
+                        })
+                })
+                .collect();
             for some in ids.chunks(READ_AT_ONCE) {
-                let (marks, params) = in_list(some);
+                let (marks, mut params) = in_list(some);
+                let mut filter_clause = String::new();
+                for (f, dig) in filters.iter().zip(&digests) {
+                    let fc = quote_ident(&f.col);
+                    if let Some((h, hc)) = dig {
+                        params.push(h as &dyn mssql_driver::ToSql);
+                        let hp = params.len();
+                        params.push(&f.value as &dyn mssql_driver::ToSql);
+                        let vp = params.len();
+                        filter_clause.push_str(&format!(
+                            " AND ({hc} = @P{hp} AND {fc} = @P{vp} AND DATALENGTH({fc}) = DATALENGTH(@P{vp}))"
+                        ));
+                    } else {
+                        params.push(&f.value as &dyn mssql_driver::ToSql);
+                        let vp = params.len();
+                        filter_clause.push_str(&format!(
+                            " AND ({fc} = @P{vp} AND DATALENGTH({fc}) = DATALENGTH(@P{vp}))"
+                        ));
+                    }
+                }
                 let rows = conn
                     .query(
                         format!(
                             "SELECT DISTINCT {c_type}, {c_id} FROM {s}.{table} \
                              WHERE [{key}] IN ({marks}) \
-                               AND {c_type} IS NOT NULL AND {c_id} IS NOT NULL"
+                               AND {c_type} IS NOT NULL AND {c_id} IS NOT NULL{filter_clause}"
                         ),
                         &params,
                     )

@@ -44,7 +44,11 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
-    let Some(t) = def.targets.iter().find(|t| t.table == 0) else {
+    let Some(t) = def
+        .targets
+        .iter()
+        .find(|t| t.table == 0 && t.filter.is_empty())
+    else {
         return Err(StoreError::Unsupported(format!(
             "cannot sort by {:?}: not a base-table parameter",
             key.code
@@ -250,10 +254,11 @@ fn param_predicate(
                 continue;
             }
             let d = depth;
+            let ref_table = &rm.tables[fhir_postgresql_map::model::index(t.table)];
             let (ref_alias, wrap) = if t.table == 0 {
                 (alias.to_string(), None)
             } else {
-                let tname = &rm.tables[fhir_postgresql_map::model::index(t.table)].name;
+                let tname = &ref_table.name;
                 (
                     format!("c{d}"),
                     Some(format!(
@@ -261,13 +266,18 @@ fn param_predicate(
                     )),
                 )
             };
+            let filter_sql = row_filter_sql(&ref_alias, &t.filter, ref_table, binds);
             let ty_eq = text_eq(&format!("{ref_alias}.\"{c_type}\""), target_type, binds);
             // A resource id is at most 64 characters, so its prefix is all of it.
             let ref_id = index_prefix(&format!("{ref_alias}.\"{c_id}\""));
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
+            let prefix = match filter_sql {
+                Some(f) => format!("{f} AND "),
+                None => String::new(),
+            };
             let core = format!(
-                "({ty_eq} AND EXISTS (SELECT 1 FROM \"{schema}\".\"{tbase}\" {t_alias} \
+                "({prefix}{ty_eq} AND EXISTS (SELECT 1 FROM \"{schema}\".\"{tbase}\" {t_alias} \
                  WHERE {t_alias}.\"id\" = {ref_id} AND {inner}))"
             );
             match wrap {
@@ -311,19 +321,55 @@ fn param_predicate(
         for t in &def.targets {
             let table = &rm.tables[fhir_postgresql_map::model::index(t.table)];
             let pred = target_pred(def, table, t, v, modifier, binds)?;
+            let filter_sql = row_filter_sql("«c»", &t.filter, table, binds);
+            let combined = match filter_sql {
+                Some(f) => format!("({pred} AND {f})"),
+                None => pred,
+            };
             let tname = &table.name;
             if t.table == 0 {
-                ors.push(pred.replace("«c»", alias));
+                ors.push(combined.replace("«c»", alias));
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
                     "EXISTS (SELECT 1 FROM \"{schema}\".\"{tname}\" {ca} WHERE {ca}.\"rid\" = {alias}.\"id\" AND {})",
-                    pred.replace("«c»", &ca)
+                    combined.replace("«c»", &ca)
                 ));
             }
         }
     }
     Ok(format!("({})", ors.join(" OR ")))
+}
+
+fn row_filter_sql(
+    alias: &str,
+    filters: &[fhir_postgresql_map::model::RowFilter],
+    table: &Table,
+    binds: &mut Vec<String>,
+) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|f| {
+            let col_ref = format!("{alias}.\"{}\"", f.col);
+            if is_text_col(table, &f.col) {
+                text_eq(&col_ref, &f.value, binds)
+            } else if table
+                .cols
+                .iter()
+                .any(|c| c.name == f.col && matches!(c.ty, ColTy::Bool))
+            {
+                binds.push(f.value.clone());
+                format!("{col_ref} = (${}::text)::boolean", binds.len())
+            } else {
+                binds.push(f.value.clone());
+                format!("{col_ref} = ${}", binds.len())
+            }
+        })
+        .collect();
+    Some(parts.join(" AND "))
 }
 
 /// `col = value` on a text column, through the index over the column's prefix

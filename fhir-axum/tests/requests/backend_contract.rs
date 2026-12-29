@@ -53,7 +53,23 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         json!({
             "resourceType": "Patient", "id": "shared-subj",
             "name": [{"family": "Ærø-Shared"}],
+            "telecom": [
+                {"system": "email", "value": "shared@example.org"},
+                {"system": "phone", "value": "+1-555-0199"}
+            ],
             "generalPractitioner": [{"reference": "Practitioner/shared-gp"}]
+        }),
+    )
+    .await;
+    put(
+        server,
+        auth,
+        json!({
+            "resourceType": "Patient", "id": "shared-cross-telecom",
+            "telecom": [
+                {"system": "email", "value": "other@example.org"},
+                {"system": "phone", "value": "shared@example.org"}
+            ]
         }),
     )
     .await;
@@ -91,6 +107,29 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         )
         .await;
     }
+
+    // P6.1, F-38. Restricted telecom filters must stay on the same row.
+    matches(
+        server,
+        auth,
+        "/r5/Patient?email=shared@example.org",
+        &["shared-subj"],
+    )
+    .await;
+    matches(
+        server,
+        auth,
+        "/r5/Patient?phone=shared@example.org",
+        &["shared-cross-telecom"],
+    )
+    .await;
+    matches(
+        server,
+        auth,
+        "/r5/Patient?phone=%2B1-555-0199",
+        &["shared-subj"],
+    )
+    .await;
 
     // Both ends of this chain live in child tables.
     matches(

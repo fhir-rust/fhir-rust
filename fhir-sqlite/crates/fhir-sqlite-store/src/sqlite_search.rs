@@ -71,7 +71,11 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
-    let Some(t) = def.targets.iter().find(|t| t.table == 0) else {
+    let Some(t) = def
+        .targets
+        .iter()
+        .find(|t| t.table == 0 && t.filter.is_empty())
+    else {
         return Err(StoreError::Unsupported(format!(
             "cannot sort by {:?}: not a base-table parameter",
             key.code
@@ -292,20 +296,31 @@ fn param_predicate(
                 continue;
             }
             let d = depth;
+            let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
+            let ref_alias = if t.table == 0 {
+                alias.to_string()
+            } else {
+                format!("c{d}")
+            };
+            let filter_sql = row_filter_sql(&ref_alias, &t.filter, cols, binds);
             binds.push(target_type.to_string());
             let ty_bind = binds.len();
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
+            let prefix = match filter_sql {
+                Some(f) => format!("{f} AND "),
+                None => String::new(),
+            };
             if t.table == 0 {
                 ors.push(format!(
-                    "({alias}.\"{c_type}\" = ?{ty_bind} AND {alias}.\"{c_id}\" IN \
+                    "({prefix}{alias}.\"{c_type}\" = ?{ty_bind} AND {alias}.\"{c_id}\" IN \
                      (SELECT {t_alias}.\"id\" FROM \"{schema}\".\"{tbase}\" {t_alias} WHERE {inner}))"
                 ));
             } else {
                 let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
                 ors.push(format!(
                     "{alias}.\"id\" IN (SELECT c{d}.\"rid\" FROM \"{schema}\".\"{tname}\" c{d} \
-                     WHERE c{d}.\"{c_type}\" = ?{ty_bind} AND c{d}.\"{c_id}\" IN \
+                     WHERE {prefix}c{d}.\"{c_type}\" = ?{ty_bind} AND c{d}.\"{c_id}\" IN \
                      (SELECT {t_alias}.\"id\" FROM \"{schema}\".\"{tbase}\" {t_alias} WHERE {inner}))"
                 ));
             }
@@ -346,14 +361,19 @@ fn param_predicate(
         for t in &def.targets {
             let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
             let pred = target_pred(def, t, v, modifier, cols, binds)?;
+            let filter_sql = row_filter_sql("«c»", &t.filter, cols, binds);
+            let combined = match filter_sql {
+                Some(f) => format!("({pred} AND {f})"),
+                None => pred,
+            };
             let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
             if t.table == 0 {
-                ors.push(pred.replace("«c»", alias));
+                ors.push(combined.replace("«c»", alias));
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
                     "{alias}.\"id\" IN (SELECT {ca}.\"rid\" FROM \"{schema}\".\"{tname}\" {ca} WHERE {})",
-                    pred.replace("«c»", &ca)
+                    combined.replace("«c»", &ca)
                 ));
             }
         }
@@ -379,6 +399,30 @@ fn bool_token_as_bind(v: &str) -> &str {
         "false" => "0",
         other => other,
     }
+}
+
+fn row_filter_sql(
+    alias: &str,
+    filters: &[fhir_sqlite_map::model::RowFilter],
+    cols: &[fhir_sqlite_map::model::Column],
+    binds: &mut Vec<String>,
+) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|f| {
+            let v = if col_is_bool(cols, &f.col) {
+                bool_token_as_bind(&f.value)
+            } else {
+                f.value.as_str()
+            };
+            binds.push(v.to_string());
+            format!("{alias}.\"{}\" = ?{}", f.col, binds.len())
+        })
+        .collect();
+    Some(parts.join(" AND "))
 }
 
 /// One predicate for one target and one value. Column references use the
@@ -925,7 +969,11 @@ mod tests {
         modifier: Option<&str>,
         cols: &[Column],
     ) -> Result<(String, Vec<String>), StoreError> {
-        let target = SearchTarget { table: 0, kind };
+        let target = SearchTarget {
+            table: 0,
+            kind,
+            filter: Vec::new(),
+        };
         let mut binds = Vec::new();
         let sql = target_pred(
             &def("test", SearchTy::Special),
@@ -1485,7 +1533,11 @@ mod tests {
             sortable.search.push(SearchDef {
                 code: code.into(),
                 ty: SearchTy::Special,
-                targets: vec![SearchTarget { table: 0, kind }],
+                targets: vec![SearchTarget {
+                    table: 0,
+                    kind,
+                    filter: Vec::new(),
+                }],
                 note: None,
             });
             assert_eq!(

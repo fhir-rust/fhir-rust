@@ -1212,3 +1212,103 @@ async fn insurance_plan_upgrade_indexes_existing_aliases() {
     assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
     store.drop_schema().await.expect("drop");
 }
+
+/// Upgrading a schema that adds standalone adjunct columns (no `_norm` pair,
+/// such as `Token` digest-only or `Uri` bounded+digest) and an empty-folding
+/// string (`"\u{0301}"`) must backfill them so pre-existing rows match and
+/// rerunning reports zero work (`O10.4a`, `U1a`, `U4a`).
+#[tokio::test]
+async fn upgrade_backfills_standalone_adjuncts_and_empty_fold_digests() {
+    let Some(_) = crate::live::creds() else {
+        return;
+    };
+    let mut full = sampled(&["Patient"]);
+    let mut old = full.clone();
+    let pat = old.resources.get_mut("Patient").expect("Patient");
+    // Strip `gender` digest adjunct (standalone Token, no `_norm`) and
+    // `name.family` norm + adjuncts to simulate pre-existing rows.
+    let base = &mut pat.tables[0];
+    let removed_base: Vec<String> = base
+        .adjunct_cols
+        .iter()
+        .filter(|a| a.source == "gender")
+        .flat_map(|a| a.bounded.iter().chain(a.digest.iter()).cloned())
+        .collect();
+    assert!(
+        !removed_base.is_empty(),
+        "Patient.gender must have digest adjunct"
+    );
+    base.cols.retain(|c| !removed_base.contains(&c.name));
+    base.adjunct_cols.retain(|a| a.source != "gender");
+    let name_t = pat
+        .tables
+        .iter_mut()
+        .find(|t| t.path == "Patient.name")
+        .expect("Patient.name");
+    let removed_name: Vec<String> = name_t
+        .norm_cols
+        .iter()
+        .filter(|(s, _)| s == "family")
+        .map(|(_, d)| d.clone())
+        .chain(
+            name_t
+                .adjunct_cols
+                .iter()
+                .filter(|a| a.source == "family")
+                .flat_map(|a| a.bounded.iter().chain(a.digest.iter()).cloned()),
+        )
+        .collect();
+    name_t.cols.retain(|c| !removed_name.contains(&c.name));
+    name_t.norm_cols.retain(|(s, _)| s != "family");
+    name_t.adjunct_cols.retain(|a| a.source != "family");
+    pat.search
+        .retain(|s| !matches!(s.code.as_str(), "gender" | "family" | "name" | "phonetic"));
+
+    let store = connect(old).await.expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old").await.expect("install");
+    store
+        .put(
+            &json!({
+                "resourceType": "Patient",
+                "id": "p-adj",
+                "gender": "female",
+                "name": [{"family": "\u{0301}"}]
+            }),
+            &fhir_oracle_store::Audit::default(),
+        )
+        .await
+        .expect("put");
+    drop(store);
+
+    full.resources.retain(|k, _| k == "Patient");
+    let store = connect(full).await.expect("connect full");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    // 1 standalone `gender` digest + 1 empty-fold `family` digest = 2.
+    assert_eq!(
+        report.folded, 2,
+        "expected both gender and empty-fold family digests backfilled"
+    );
+    assert_eq!(
+        store
+            .search("Patient", &[("gender".into(), "female".into())], 10, 0)
+            .await
+            .expect("search gender"),
+        ["p-adj"]
+    );
+    assert_eq!(
+        store
+            .search(
+                "Patient",
+                &[("family:exact".into(), "\u{0301}".into())],
+                10,
+                0
+            )
+            .await
+            .expect("search exact combining mark"),
+        ["p-adj"]
+    );
+    assert_eq!(store.backfill_norm().await.expect("rerun backfill"), 0);
+    store.drop_schema().await.expect("drop");
+}

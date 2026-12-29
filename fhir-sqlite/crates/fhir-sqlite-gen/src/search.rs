@@ -9,7 +9,8 @@ use std::path::Path;
 
 use fhir_sqlite_map::model::index;
 use fhir_sqlite_map::model::{
-    ColTy, Elem, ElemKind, Prim, RelMap, ResourceMap, SearchDef, SearchTarget, SearchTy, TargetKind,
+    ColTy, Elem, ElemKind, Prim, RelMap, ResourceMap, RowFilter, SearchDef, SearchTarget, SearchTy,
+    TargetKind,
 };
 use serde_json::Value;
 
@@ -247,46 +248,72 @@ fn compile_alt(
     let mut node = rm.root;
     let mut leaf: Option<&Elem> = None;
     let mut ref_types: Vec<String> = Vec::new();
+    let mut row_filters: Vec<(u32, RowFilter)> = Vec::new();
     let mut i = 0usize;
     while i < segs.len() {
         let seg = &segs[i];
         i += 1;
-        // Ignorable / unsupported function segments.
+        // Supported `where(...)` forms only:
+        // - `resolve() is <Type>`: recorded on `TargetKind::Reference::types`.
+        // - `<col> = '<literal>'`: compiled into a row-local `RowFilter` on the
+        //   current group's own table when `<col>` is a scalar primitive column
+        //   there (`P6.1`, F-38).
+        // Every other `where(...)` (e.g. `extension(...).exists()`, non-scalar
+        // `CodeableConcept` discriminators) is refused rather than silently
+        // dropped (`C0.11`, `T11.12`).
         if let Some(arg) = seg.strip_prefix("where(").and_then(|s| s.strip_suffix(')')) {
-            // Not all `where()` clauses are alike, and the difference decides
-            // whether dropping one is lenient or wrong.
-            //
-            // `where(resolve() is Patient)` restricts a reference by *target
-            // type*. The reference column already stores the type beside the
-            // id, so a query can re-apply the restriction and dropping it here
-            // only widens the compile-time target, not the answer.
-            //
-            // `where(type='derived-from')` restricts by *value*, and there is
-            // nothing downstream that knows to re-apply it. Dropping it makes
-            // the parameter match every sibling regardless of the discriminator
-            // — F-38, where ActivityDefinition's `composed-of`, `derived-from`,
-            // `predecessor` and `successor` all compiled to one identical
-            // target and could not return different rows.
-            //
-            // A search that answers a question it was not asked is worse than
-            // one that says it cannot (C0.11, T11.12), so this refuses.
             let a = arg.trim();
-            if is_value_restriction(a) {
-                return Err(format!(
-                    "where() value restriction cannot be dropped: {seg:?}"
-                ));
-            }
-            // Record `resolve() is T` so the target keeps it: the stored
-            // reference type can re-apply it, but only if the query is told
-            // to (clinical-safety audit 2026-11-25: `patient=x` matched
-            // `Group/x`). Other lenient forms record nothing.
             if let Some(t) = a.strip_prefix("resolve() is ")
                 && !t.is_empty()
                 && t.chars().all(|c| c.is_ascii_alphanumeric())
             {
                 ref_types.push(t.to_string());
+                continue;
             }
-            continue; // typed-reference restriction — genuinely lenient
+            if let Some((lhs, val)) = parse_value_restriction(a) {
+                let (gtable, gnode) = match leaf {
+                    None => (table, node),
+                    Some(elem) => match &elem.kind {
+                        ElemKind::Group(n) => (elem.table.unwrap_or(table), *n),
+                        _ => {
+                            return Err(format!(
+                                "where() restriction {seg:?} cannot apply to {:?}",
+                                elem.json
+                            ));
+                        }
+                    },
+                };
+                let Some(felem) = rm.node(gnode).elems.iter().find(|e| e.json == lhs) else {
+                    return Err(format!(
+                        "where() restriction {seg:?} names unknown element {lhs:?}"
+                    ));
+                };
+                if felem.table.is_some() {
+                    return Err(format!(
+                        "where() restriction {seg:?} targets a child table for {lhs:?}"
+                    ));
+                }
+                let ElemKind::Prim(pc) = &felem.kind else {
+                    return Err(format!(
+                        "where() restriction {seg:?} requires a scalar primitive column, not {:?}",
+                        felem.json
+                    ));
+                };
+                if matches!(pc.prim, Prim::Decimal) {
+                    return Err(format!(
+                        "where() restriction {seg:?} on decimal column is not supported"
+                    ));
+                }
+                row_filters.push((
+                    gtable,
+                    RowFilter {
+                        col: pc.col.clone(),
+                        value: val.to_string(),
+                    },
+                ));
+                continue;
+            }
+            return Err(format!("unsupported where() restriction: {seg:?}"));
         }
         if seg == "first()" || seg == "exists()" {
             continue;
@@ -354,6 +381,19 @@ fn compile_alt(
             }
         }
     }
+    if !row_filters.is_empty() {
+        for t in &mut targets {
+            for (ftable, rf) in &row_filters {
+                if t.table != *ftable {
+                    return Err(format!(
+                        "where() filter on table {ftable} cannot attach to target table {}",
+                        t.table
+                    ));
+                }
+                t.filter.push(rf.clone());
+            }
+        }
+    }
     Ok(targets)
 }
 
@@ -370,7 +410,13 @@ fn targets_for(
         ElemKind::Group(n) => (elem.table.unwrap_or(table), *n),
         _ => (elem.table.unwrap_or(table), u32::MAX),
     };
-    let one = |t: u32, kind: TargetKind| Ok(vec![SearchTarget { table: t, kind }]);
+    let one = |t: u32, kind: TargetKind| {
+        Ok(vec![SearchTarget {
+            table: t,
+            kind,
+            filter: Vec::new(),
+        }])
+    };
 
     match (&elem.kind, ty) {
         (ElemKind::Choice(variants), _) => {
@@ -491,6 +537,7 @@ fn group_targets(
                         system: Some(sys),
                         code,
                     },
+                    filter: Vec::new(),
                 }]);
             }
             if let (Some((st, sys, _)), Some((vt, value, _))) =
@@ -503,6 +550,7 @@ fn group_targets(
                         system: Some(sys),
                         code: value,
                     },
+                    filter: Vec::new(),
                 }]);
             }
             Err(format!("no token shape in {:?}", elem.json))
@@ -523,6 +571,7 @@ fn group_targets(
                     out.push(SearchTarget {
                         table: t,
                         kind: TargetKind::Str { col, norm: None },
+                        filter: Vec::new(),
                     });
                 }
             }
@@ -538,6 +587,7 @@ fn group_targets(
                             col: pc.col.clone(),
                             norm: None,
                         },
+                        filter: Vec::new(),
                     });
                 }
             }
@@ -556,6 +606,7 @@ fn group_targets(
                 return Ok(vec![SearchTarget {
                     table: t1,
                     kind: TargetKind::Date { lo, hi: Some(hi) },
+                    filter: Vec::new(),
                 }]);
             }
             Err(format!("no date shape in {:?}", elem.json))
@@ -578,6 +629,7 @@ fn group_targets(
                         system,
                         code,
                     },
+                    filter: Vec::new(),
                 }]);
             }
             Err(format!("no quantity shape in {:?}", elem.json))
@@ -596,6 +648,7 @@ fn group_targets(
                         c_url: r.c_url,
                         types: Vec::new(),
                     },
+                    filter: Vec::new(),
                 }]);
             }
             if let Some(inner) = find("reference")
@@ -773,6 +826,12 @@ fn add_adjuncts_where(map: &mut RelMap, needs_adjunct: fn(ColTy) -> bool) {
                     e.0 |= need.0;
                     e.1 |= need.1;
                 }
+                for f in &t.filter {
+                    let e = want
+                        .entry((t.table, f.col.clone()))
+                        .or_insert((false, false));
+                    e.1 = true;
+                }
             }
         }
 
@@ -856,73 +915,162 @@ fn add_adjuncts_where(map: &mut RelMap, needs_adjunct: fn(ColTy) -> bool) {
     }
 }
 
-/// True when a `where(...)` argument restricts by a literal value (e.g.
-/// `type='derived-from'`) rather than a reference target type (`resolve() is Patient`).
+/// Parse a simple `col = 'literal'` restriction from a `where(...)` argument.
 /// Used by `compile_alt` and tested directly (`T11.10`).
-fn is_value_restriction(arg: &str) -> bool {
-    let a = arg.trim();
-    a.split_once('=').is_some_and(|(lhs, rhs)| {
-        !lhs.contains('(')
-            && !lhs.trim().is_empty()
-            && lhs.trim().chars().all(|c| c.is_alphanumeric() || c == '_')
-            && rhs.trim().starts_with('\'')
-    })
+fn parse_value_restriction(arg: &str) -> Option<(&str, &str)> {
+    let (lhs, rhs) = arg.trim().split_once('=')?;
+    let lhs = lhs.trim();
+    let rhs = rhs.trim();
+    if lhs.is_empty() || !lhs.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let val = rhs.strip_prefix('\'')?.strip_suffix('\'')?;
+    if val.contains('\'') || val.contains('\\') {
+        return None;
+    }
+    Some((lhs, val))
 }
 
 #[cfg(test)]
 mod where_restriction_tests {
-    use super::{compile_alt, is_value_restriction};
-    use fhir_sqlite_map::model::{Node, ResourceMap, SearchTy};
+    use super::{compile_alt, parse_value_restriction};
+    use fhir_sqlite_map::model::{
+        Elem, ElemKind, Node, Prim, PrimCol, ResourceMap, RowFilter, SearchTy, TargetKind,
+    };
 
-    // F-38: `where()` is not one thing. A type restriction on a reference may
-    // be dropped, because the reference column keeps the target type; a value
-    // restriction may not, because nothing downstream re-applies it.
-    //
-    // Calls the production helper and `compile_alt` directly (T11.10).
+    fn prim_elem(json: &str, col: &str) -> Elem {
+        Elem {
+            json: json.into(),
+            path: json.into(),
+            repeats: false,
+            table: None,
+            required: false,
+            binding: None,
+            neg_lane: false,
+            kind: ElemKind::Prim(PrimCol {
+                col: col.into(),
+                sort: None,
+                prim: Prim::Str,
+                lexical: None,
+            }),
+        }
+    }
 
     #[test]
-    fn value_restriction_is_refused() {
-        // The eight R5 codes that collided: relatedArtifact.where(type='...').
-        for a in [
-            "type='composed-of'",
-            "type='depends-on'",
-            "type='derived-from'",
-            "type='predecessor'",
-            "type='successor'",
-            "  code = 'final' ",
-        ] {
-            assert!(is_value_restriction(a), "must refuse: {a:?}");
-        }
+    fn value_restriction_compiles_for_scalar_column_and_refuses_others() {
+        assert_eq!(
+            parse_value_restriction("type='composed-of'"),
+            Some(("type", "composed-of"))
+        );
+        assert_eq!(
+            parse_value_restriction("  code = 'final' "),
+            Some(("code", "final"))
+        );
+        assert_eq!(parse_value_restriction("resolve() is Patient"), None);
+        assert_eq!(
+            parse_value_restriction("extension('http://example.org').exists()"),
+            None
+        );
 
-        // Exercise `compile_alt` directly so reverting its check fails this test.
         let rm = ResourceMap {
             name: "ActivityDefinition".into(),
             root: 0,
-            nodes: vec![Node { elems: Vec::new() }],
+            nodes: vec![
+                Node {
+                    elems: vec![
+                        Elem {
+                            json: "relatedArtifact".into(),
+                            path: "ActivityDefinition.relatedArtifact".into(),
+                            repeats: true,
+                            table: Some(1),
+                            required: false,
+                            binding: None,
+                            neg_lane: false,
+                            kind: ElemKind::Group(1),
+                        },
+                        Elem {
+                            json: "identifier".into(),
+                            path: "ActivityDefinition.identifier".into(),
+                            repeats: true,
+                            table: Some(2),
+                            required: false,
+                            binding: None,
+                            neg_lane: false,
+                            kind: ElemKind::Group(2),
+                        },
+                    ],
+                },
+                Node {
+                    elems: vec![prim_elem("type", "type"), prim_elem("resource", "resource")],
+                },
+                Node {
+                    elems: vec![
+                        Elem {
+                            json: "type".into(),
+                            path: "Identifier.type".into(),
+                            repeats: false,
+                            table: None,
+                            required: false,
+                            binding: None,
+                            neg_lane: false,
+                            kind: ElemKind::Group(3),
+                        },
+                        prim_elem("value", "value"),
+                    ],
+                },
+                Node { elems: Vec::new() },
+            ],
             tables: Vec::new(),
             search: Vec::new(),
             path_bound: 0,
             value_sets: Vec::new(),
         };
+
+        let compiled = compile_alt(
+            &rm,
+            "ActivityDefinition",
+            "ActivityDefinition.relatedArtifact.where(type='derived-from').resource",
+            SearchTy::Reference,
+        )
+        .expect("scalar where() restriction must compile");
+        assert_eq!(compiled.len(), 1);
+        assert_eq!(compiled[0].table, 1);
+        assert_eq!(
+            compiled[0].filter,
+            vec![RowFilter {
+                col: "type".into(),
+                value: "derived-from".into()
+            }]
+        );
+        assert!(matches!(
+            &compiled[0].kind,
+            TargetKind::Uri { col } if col == "resource"
+        ));
+
+        // Non-scalar discriminator (`Identifier.type` is a CodeableConcept Group)
+        // must still be refused rather than silently dropped.
         let err = compile_alt(
             &rm,
             "ActivityDefinition",
-            "ActivityDefinition.where(type='derived-from')",
+            "ActivityDefinition.identifier.where(type='SNO')",
+            SearchTy::Token,
+        )
+        .expect_err("non-scalar where() must be refused");
+        assert!(err.contains("scalar primitive column"), "{err}");
+
+        // Arbitrary `where(extension(...).exists())` must be refused, never
+        // dropped as if it were a typed-reference restriction.
+        let ext_err = compile_alt(
+            &rm,
+            "ActivityDefinition",
+            "ActivityDefinition.relatedArtifact.where(extension('http://example.org/x').exists()).resource",
             SearchTy::Reference,
         )
-        .expect_err("compile_alt must refuse value-restricted where()");
-        assert!(err.contains("where() value restriction"), "{err}");
-    }
-
-    #[test]
-    fn type_restriction_stays_lenient() {
-        for a in [
-            "resolve() is Patient",
-            "resolve() is Practitioner",
-            "$this is Reference",
-        ] {
-            assert!(!is_value_restriction(a), "must stay lenient: {a:?}");
-        }
+        .expect_err("extension() inside where() must be refused");
+        assert!(
+            ext_err.contains("unsupported where() restriction"),
+            "{ext_err}"
+        );
     }
 }
 
@@ -933,8 +1081,8 @@ mod adjunct_rules {
     use super::add_adjuncts_where;
     use fhir_sqlite_map::ddl::{TEXT_ADJUNCTS, needs_adjunct};
     use fhir_sqlite_map::model::{
-        ColTy, Column, Node, RelMap, ResourceMap, SearchDef, SearchTarget, SearchTy, Table,
-        TableKind, TargetKind,
+        ColTy, Column, Node, RelMap, ResourceMap, RowFilter, SearchDef, SearchTarget, SearchTy,
+        Table, TableKind, TargetKind,
     };
 
     /// `U2a`: a column gets the adjuncts of the operations a search performs on
@@ -968,6 +1116,7 @@ mod adjunct_rules {
             text("r_type"),
             text("r_id"),
             text("r_url"),
+            text("disc"),
             text("unsearched"),
             ("flag", ColTy::Bool),
             ("day", ColTy::Date),
@@ -1016,7 +1165,19 @@ mod adjunct_rules {
                 ty: SearchTy::Token,
                 targets: targets
                     .into_iter()
-                    .map(|kind| SearchTarget { table: 0, kind })
+                    .map(|kind| SearchTarget {
+                        table: 0,
+                        kind,
+                        filter: Vec::new(),
+                    })
+                    .chain(std::iter::once(SearchTarget {
+                        table: 0,
+                        kind: TargetKind::Uri { col: "link".into() },
+                        filter: vec![RowFilter {
+                            col: "disc".into(),
+                            value: "composed-of".into(),
+                        }],
+                    }))
                     .collect(),
                 note: None,
             }],
@@ -1057,6 +1218,7 @@ mod adjunct_rules {
         let on_base = want(&[
             ("both", true, true),
             ("code", false, true),
+            ("disc", false, true),
             ("link", true, true),
             ("name", true, true),
             ("r_id", false, true),

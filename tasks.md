@@ -22,30 +22,32 @@ dialect annex for what works. Nothing here speaks for a port.
       after the fix, including aliases that differ by a trailing space.
       All six generator search suites, regeneration checks, shared-core
       comparisons, formatting and targeted Clippy checks passed.
-- [ ] **Resume with Oracle** ([F-239](spec/databases/audit.md#f-239)).
-      The live test compiled but connection setup stopped with
-      `ORA-24416` under load ([F-235](spec/databases/audit.md#f-235)).
-      From `fhir-oracle/`, use a disposable database. The test drops and
-      recreates the test user's schema. It loads R4 data under the R5
-      test account. Check that all three alias rows have both search keys,
-      exact matches work and the second upgrade reports zero folds.
-
-      ```sh
-      scripts/db.sh up
-      FHIR_ORACLE_REQUIRE_DB=1 cargo test --locked -p fhir-oracle-store \
-        --test main insurance_plan_upgrade_indexes_existing_aliases -- --test-threads=1
-      scripts/db.sh down
-      ```
-
+- [x] **Verified Oracle migration** ([F-239](spec/databases/audit.md#f-239)).
+      Ran `insurance_plan_upgrade_indexes_existing_aliases` live against
+      `gvenzl/oracle-free:23-slim-faststart` (`ok`, 107.77s): all three
+      alias rows received both search keys, exact matches passed, and the
+      second upgrade reported zero folds. Extended `backfill_norm` in SQL
+      Server and Oracle to also backfill standalone adjunct columns (no
+      `_norm` pair) and fixed Oracle empty-fold counting/idempotency;
+      verified live on Oracle (`upgrade_backfills_standalone_adjuncts_and_empty_fold_digests`,
+      `ok`). Added `insurance_plan_upgrade_indexes_existing_aliases` to
+      PostgreSQL, MySQL, and MariaDB `tests/main/upgrade.rs` for parity.
+- [x] **Compiled restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38),
+      [F-240](spec/databases/audit.md#f-240)). Added row-local `RowFilter`
+      to `SearchTarget` across all six shared cores, tightened `where()`
+      in `gen/src/search.rs` to an allowlist (fixing `QuestionnaireResponse.item-subject`),
+      requested digest adjuncts for filter columns, enforced `RowFilter`
+      on the same row alias across all six SQL builders (direct + chained
+      search) and `refs_of` (`_include`), and regenerated all 18 maps:
+      R3 1,343/1,362 (+32), R4 1,621/1,697 (+52), R5 1,870/1,972 (+46 net).
+      Verified same-row telecom filtering, `relatedArtifact` discriminators,
+      R3 reference/chain/`_include`, and `item-subject` refusal in SQLite
+      and HTTP `backend_contract`.
 - [ ] Before release, run the full port suites and hosted CI. Existing R4
       installations need one `upgrade` for the alias keys. The R5 upgrade
-      from `7cd60ca2` adds the requested-period index independently.
-- [ ] Next search work is the 47 restricted R5 paths listed below under
-      **Compile restricted search paths**. Start with a failing test for
-      two contact points where the system and value match on different
-      rows. Keep the filter on the same row in all six SQL builders.
-      Run `python3 scripts/check-map-sizes.py --deferred r5` to review
-      the remaining pairs.
+      from `7cd60ca2` adds the requested-period index independently, and
+      the restricted-path upgrade adds digest adjuncts on SQL Server and
+      Oracle (backfilled automatically by `upgrade`).
 
 ## Handoff from Claude (2026-12-28)
 

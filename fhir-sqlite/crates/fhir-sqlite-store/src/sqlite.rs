@@ -5715,15 +5715,23 @@ impl SqliteStore {
                 };
                 let table = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
                 let id_col = if t.table == 0 { "id" } else { "rid" };
-                for chunk in ids.chunks(MAX_PARAMS) {
+                let filter_clause: String = t
+                    .filter
+                    .iter()
+                    .map(|f| format!(" AND \"{}\" = ?", f.col))
+                    .collect();
+                let chunk_size = MAX_PARAMS.checked_sub(t.filter.len()).unwrap_or(1).max(1);
+                for chunk in ids.chunks(chunk_size) {
                     let marks = placeholders(chunk.len());
                     let sql = format!(
                         "SELECT DISTINCT \"{c_type}\", \"{c_id}\" FROM \"{s}\".\"{table}\" \
                          WHERE \"{id_col}\" IN ({marks}) \
-                           AND \"{c_type}\" IS NOT NULL AND \"{c_id}\" IS NOT NULL"
+                           AND \"{c_type}\" IS NOT NULL AND \"{c_id}\" IS NOT NULL{filter_clause}"
                     );
                     let mut st = c.prepare(&sql).store()?;
-                    for (rt, rid) in query_reference_rows(&mut st, chunk)? {
+                    let mut params: Vec<String> = chunk.to_vec();
+                    params.extend(t.filter.iter().map(|f| f.value.clone()));
+                    for (rt, rid) in query_reference_rows(&mut st, &params)? {
                         if types.is_empty() || types.iter().any(|allowed| allowed == &rt) {
                             out.push((rt, rid));
                         }

@@ -117,6 +117,37 @@ fn adjunct_for<'a>(adjuncts: &'a [Adjuncts], col: &str) -> Option<&'a Adjuncts> 
     adjuncts.iter().find(|a| a.source == col)
 }
 
+fn row_filter_sql(
+    alias: &str,
+    filters: &[fhir_mssql_map::model::RowFilter],
+    cols: &[fhir_mssql_map::model::Column],
+    adjuncts: &[Adjuncts],
+    binds: &mut Vec<Bind>,
+) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|f| {
+            let is_bool = cols
+                .iter()
+                .any(|c| c.name == f.col && matches!(c.ty, ColTy::Bool));
+            if is_bool {
+                let col = format!("{alias}.{}", quote_ident(&f.col));
+                match f.value.as_str() {
+                    "true" => format!("{col} = 1"),
+                    "false" => format!("{col} = 0"),
+                    _ => "1 = 0".to_string(),
+                }
+            } else {
+                eq_text_col(alias, &f.col, adjuncts, &f.value, binds)
+            }
+        })
+        .collect();
+    Some(parts.join(" AND "))
+}
+
 /// Equality on a text column (`U4a`, `U6`, `P6.2c`): when the map materializes a
 /// `BINARY(32)` digest adjunct, seek `[<col>_h]` first and confirm against
 /// `[<col>]` with `exact` (`= AND DATALENGTH =`).
@@ -245,7 +276,11 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
-    let Some(t) = def.targets.iter().find(|t| t.table == 0) else {
+    let Some(t) = def
+        .targets
+        .iter()
+        .find(|t| t.table == 0 && t.filter.is_empty())
+    else {
         return Err(StoreError::Unsupported(format!(
             "cannot sort by {:?}: not a base-table parameter",
             key.code
@@ -469,6 +504,13 @@ fn param_predicate(
                     )),
                 )
             };
+            let filter_sql = row_filter_sql(
+                &ref_alias,
+                &t.filter,
+                &ref_table.cols,
+                &ref_table.adjunct_cols,
+                binds,
+            );
             let ty_pred = eq_text_col(
                 &ref_alias,
                 c_type,
@@ -480,8 +522,12 @@ fn param_predicate(
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
             let target_id = format!("{ref_alias}.{}", quote_ident(c_id));
             let joined = exact(&format!("{t_alias}.[id]"), &target_id);
+            let prefix = match filter_sql {
+                Some(f) => format!("{f} AND "),
+                None => String::new(),
+            };
             let core = format!(
-                "({ty_pred} AND EXISTS (SELECT 1 FROM \
+                "({prefix}{ty_pred} AND EXISTS (SELECT 1 FROM \
                  {schema}.{tbase} {t_alias} WHERE {joined} AND {inner}))",
             );
             match wrap {
@@ -528,14 +574,19 @@ fn param_predicate(
             let cols = &table.cols;
             let adjuncts = &table.adjunct_cols;
             let pred = target_pred(def, t, end_text, cols, adjuncts, v, modifier, binds)?;
+            let filter_sql = row_filter_sql("«c»", &t.filter, cols, adjuncts, binds);
+            let combined = match filter_sql {
+                Some(f) => format!("({pred} AND {f})"),
+                None => pred,
+            };
             let tname = quote_ident(&table.name);
             if t.table == 0 {
-                ors.push(pred.replace("«c»", alias));
+                ors.push(combined.replace("«c»", alias));
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
                     "EXISTS (SELECT 1 FROM {schema}.{tname} {ca} WHERE {ca}.[rid] = {alias}.[id] AND {})",
-                    pred.replace("«c»", &ca)
+                    combined.replace("«c»", &ca)
                 ));
             }
         }

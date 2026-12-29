@@ -788,3 +788,240 @@ async fn process_timezone_does_not_shift_date_search_or_sort_columns() {
     assert!(store.verify_audit().await.expect("verify").is_empty());
     println!("FHIR_TZ_CHECKED");
 }
+
+/// `P6.1`, F-38: a `where(system='email')` / `where(system='phone')` filter
+/// must hold on the *same* `telecom` row as the matched value — two rows where
+/// one carries `system='email'` and another carries the searched `value` under
+/// `system='phone'` must never cross-match.
+#[tokio::test]
+async fn restricted_telecom_keeps_filter_on_same_row() {
+    let docs = [
+        json!({
+            "resourceType": "Patient",
+            "id": "p-cross",
+            "telecom": [
+                {"system": "email", "value": "other@example.org"},
+                {"system": "phone", "value": "alice@example.org"}
+            ]
+        }),
+        json!({
+            "resourceType": "Patient",
+            "id": "p-hit",
+            "telecom": [
+                {"system": "phone", "value": "+1-555-0100"},
+                {"system": "email", "value": "alice@example.org"}
+            ]
+        }),
+    ];
+    let store = seeded("restricted_telecom", &["Patient"], &docs).await;
+
+    assert_eq!(
+        ids(&store, "Patient", "email", "alice@example.org").await,
+        ["p-hit"]
+    );
+    assert_eq!(
+        ids(&store, "Patient", "email", "email|alice@example.org").await,
+        ["p-hit"]
+    );
+    assert!(
+        ids(&store, "Patient", "email", "phone|alice@example.org")
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        ids(&store, "Patient", "phone", "+1-555-0100").await,
+        ["p-hit"]
+    );
+    assert_eq!(
+        ids(&store, "Patient", "phone", "alice@example.org").await,
+        ["p-cross"]
+    );
+}
+
+/// `P6.1`, F-38: `relatedArtifact.where(type='...').resource` distinguishes
+/// discriminators on the same row and unions with `library` for `depends-on`.
+#[tokio::test]
+async fn restricted_related_artifact_distinguishes_discriminators_and_union_depends_on() {
+    let docs = [json!({
+        "resourceType": "ActivityDefinition",
+        "id": "ad-1",
+        "status": "active",
+        "library": ["http://example.org/Library/dep-lib"],
+        "relatedArtifact": [
+            {"type": "composed-of", "resource": "http://example.org/Plan/comp"},
+            {"type": "predecessor", "resource": "http://example.org/Plan/pred"},
+            {"type": "depends-on", "resource": "http://example.org/Library/dep-ra"}
+        ]
+    })];
+    let store = seeded("restricted_ra", &["ActivityDefinition"], &docs).await;
+
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of",
+            "http://example.org/Plan/comp"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of",
+            "http://example.org/Plan/pred"
+        )
+        .await
+        .is_empty()
+    );
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "predecessor",
+            "http://example.org/Plan/pred"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "predecessor",
+            "http://example.org/Plan/comp"
+        )
+        .await
+        .is_empty()
+    );
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "depends-on",
+            "http://example.org/Library/dep-ra"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "depends-on",
+            "http://example.org/Library/dep-lib"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "depends-on",
+            "http://example.org/Plan/comp"
+        )
+        .await
+        .is_empty()
+    );
+}
+
+/// `P6.1`, F-38: in R3 `RelatedArtifact.resource` is a `Reference`, so the
+/// row filter must be enforced across direct search, chained reference search,
+/// and `_include` (`refs_of`).
+#[tokio::test]
+async fn r3_restricted_reference_enforces_filter_in_search_chain_and_include() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-sqlite-map/assets/fhir-sqlite-relmap-r3.json.gz");
+    let mut map = RelMap::from_gz_bytes(&std::fs::read(path).expect("R3 asset")).expect("R3 map");
+    map.resources
+        .retain(|k, _| matches!(k.as_str(), "ActivityDefinition" | "Library"));
+    let store = SqliteStore::open(scratch("r3_restricted").join("fhir.sqlite"), Arc::new(map))
+        .await
+        .expect("open");
+    store.init("r3-restricted").await.expect("init");
+    let audit = Audit::default();
+    for doc in [
+        json!({"resourceType": "Library", "id": "lib-comp", "status": "active", "type": {"text": "logic"}, "title": "CompTitle"}),
+        json!({"resourceType": "Library", "id": "lib-pred", "status": "active", "type": {"text": "logic"}, "title": "PredTitle"}),
+        json!({
+            "resourceType": "ActivityDefinition",
+            "id": "ad-1",
+            "status": "active",
+            "relatedArtifact": [
+                {"type": "composed-of", "resource": {"reference": "Library/lib-comp"}},
+                {"type": "predecessor", "resource": {"reference": "Library/lib-pred"}}
+            ]
+        }),
+    ] {
+        store.put(&doc, &audit).await.expect("put");
+    }
+
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of",
+            "Library/lib-comp"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of",
+            "Library/lib-pred"
+        )
+        .await
+        .is_empty()
+    );
+    assert_eq!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of:Library.title",
+            "CompTitle"
+        )
+        .await,
+        ["ad-1"]
+    );
+    assert!(
+        ids(
+            &store,
+            "ActivityDefinition",
+            "composed-of:Library.title",
+            "PredTitle"
+        )
+        .await
+        .is_empty()
+    );
+    let refs = store
+        .refs_of("ActivityDefinition", &["ad-1".into()], "composed-of")
+        .await
+        .expect("refs_of");
+    assert_eq!(refs, vec![("Library".to_string(), "lib-comp".to_string())]);
+}
+
+/// `P6.1`, `C0.11`: `QuestionnaireResponse.item-subject` uses
+/// `where(extension(...).exists())` and must be refused as unsupported rather
+/// than silently matching unflagged item answers.
+#[tokio::test]
+async fn questionnaire_response_item_subject_is_unsupported() {
+    let store = seeded("qr_item_subject", &["QuestionnaireResponse"], &[]).await;
+    let err = store
+        .search(
+            "QuestionnaireResponse",
+            &[("item-subject".into(), "Patient/1".into())],
+            10,
+            0,
+        )
+        .await
+        .expect_err("item-subject must be unsupported");
+    assert!(
+        matches!(err, StoreError::Unsupported(_)),
+        "expected Unsupported, got {err:?}"
+    );
+}

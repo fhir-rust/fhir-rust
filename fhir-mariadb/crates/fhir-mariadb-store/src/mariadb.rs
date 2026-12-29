@@ -2419,7 +2419,7 @@ impl MariaDbStore {
                 ..
             } = &t.kind
             {
-                references.push((t.table, c_type, c_id, types));
+                references.push((t.table, c_type, c_id, types, &t.filter));
             }
         }
         if references.is_empty() {
@@ -2430,19 +2430,31 @@ impl MariaDbStore {
         let s = quote_ident(&self.map.schema);
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
         let mut out = std::collections::BTreeSet::new();
-        for (table, c_type, c_id, types) in references {
+        for (table, c_type, c_id, types, filters) in references {
             let key = if table == 0 { "id" } else { "rid" };
             let table = quote_ident(&rm.tables[fhir_mariadb_map::model::index(table)].name);
+            let filter_clause: String = filters
+                .iter()
+                .map(|f| {
+                    let fc = quote_ident(&f.col);
+                    format!(" AND ({fc} = ? AND CAST({fc} AS BINARY) = CAST(? AS BINARY))")
+                })
+                .collect();
             for some in ids.chunks(READ_AT_ONCE) {
+                let mut params: Vec<String> = some.to_vec();
+                for f in filters {
+                    params.push(f.value.clone());
+                    params.push(f.value.clone());
+                }
                 let rows: Vec<(String, String)> = conn
                     .exec(
                         format!(
                             "SELECT DISTINCT `{c_type}`, `{c_id}` FROM {s}.{table} \
                              WHERE `{key}` IN ({}) \
-                               AND `{c_type}` IS NOT NULL AND `{c_id}` IS NOT NULL",
+                               AND `{c_type}` IS NOT NULL AND `{c_id}` IS NOT NULL{filter_clause}",
                             vec!["?"; some.len()].join(",")
                         ),
-                        some.to_vec(),
+                        params,
                     )
                     .await
                     .map_err(db_err)?;

@@ -1377,48 +1377,83 @@ impl OracleStore {
             let mut total = 0usize;
             for rm in map.resources.values() {
                 for t in &rm.tables {
+                    let mut work: Vec<(&str, Option<&str>, Option<&str>, Option<&str>)> =
+                        Vec::new();
                     for (src, dst) in &t.norm_cols {
-                        let table = quote_ident(&t.name);
-                        let src_c = quote_ident(src);
-                        let dst_c = quote_ident(dst);
-                        // A new string target adds the fold and its adjuncts
-                        // together. Leaving the digest NULL would silently
-                        // exclude existing values from :exact (O10.4a, U4a).
                         let adjunct = t.adjunct_cols.iter().find(|a| a.source == *src);
-                        let mut set = format!("{dst_c} = :folded");
-                        let mut missing = format!("{dst_c} IS NULL");
-                        if let Some(idx) = adjunct.and_then(|a| a.bounded.as_deref()) {
-                            let c = quote_ident(idx);
-                            set.push_str(&format!(", {c} = :folded"));
-                            missing.push_str(&format!(" OR {c} IS NULL"));
+                        work.push((
+                            src,
+                            Some(dst),
+                            adjunct.and_then(|a| a.bounded.as_deref()),
+                            adjunct.and_then(|a| a.digest.as_deref()),
+                        ));
+                    }
+                    for a in &t.adjunct_cols {
+                        if t.norm_cols.iter().any(|(src, _)| src == &a.source)
+                            || (a.bounded.is_none() && a.digest.is_none())
+                            || !t.cols.iter().any(|c| c.name == a.source)
+                        {
+                            continue;
                         }
-                        let digest = adjunct.and_then(|a| a.digest.as_deref());
+                        work.push((&a.source, None, a.bounded.as_deref(), a.digest.as_deref()));
+                    }
+                    let table = quote_ident(&t.name);
+                    for (src, norm, bounded, digest) in work {
+                        let src_c = quote_ident(src);
+                        let has_folded = norm.is_some() || bounded.is_some();
+                        // A new search target can add `_norm`, `_idx`, and/or `_h`
+                        // (or `_idx`/`_h` alone for URI, token, reference, or
+                        // filter columns). Leaving any adjunct NULL would
+                        // silently exclude existing rows from search (O10.4a,
+                        // U1a, U4a).
+                        let mut sets = Vec::new();
+                        let mut missings = Vec::new();
+                        if let Some(dst) = norm {
+                            let c = quote_ident(dst);
+                            sets.push(format!("{c} = :folded"));
+                            missings.push(format!("{c} IS NULL"));
+                        }
+                        if let Some(idx) = bounded {
+                            let c = quote_ident(idx);
+                            sets.push(format!("{c} = :folded"));
+                            missings.push(format!("{c} IS NULL"));
+                        }
                         if let Some(h) = digest {
                             let c = quote_ident(h);
-                            set.push_str(&format!(", {c} = :digest"));
-                            missing.push_str(&format!(" OR {c} IS NULL"));
+                            sets.push(format!("{c} = :digest"));
+                            missings.push(format!("{c} IS NULL"));
                         }
+                        let set = sets.join(", ");
+                        let missing = missings.join(" OR ");
                         let mut update = format!(
                             "UPDATE {s}.{table} SET {set} WHERE ROWID = CHARTOROWID(:rid) \
                              AND ({missing})"
                         );
                         // Oracle stores an empty fold as NULL. On later runs
                         // that row still qualifies, but its digest is complete.
-                        if let Some(h) = digest {
+                        if has_folded && let Some(h) = digest {
                             let c = quote_ident(h);
                             update.push_str(&format!(" AND (:folded IS NOT NULL OR {c} IS NULL)"));
                         }
+                        let h_flag_expr = match (has_folded, digest) {
+                            (true, Some(h)) => {
+                                format!(", CASE WHEN {} IS NULL THEN 1 ELSE 0 END", quote_ident(h))
+                            }
+                            _ => String::new(),
+                        };
                         let mut cursor: Option<String> = None;
                         loop {
-                            let rows: Vec<(String, String)> = {
+                            let rows: Vec<(String, String, bool)> = {
                                 let sql = match &cursor {
                                     None => format!(
-                                        "SELECT ROWIDTOCHAR(ROWID), {src_c} FROM {s}.{table} \
+                                        "SELECT ROWIDTOCHAR(ROWID), {src_c}{h_flag_expr} \
+                                         FROM {s}.{table} \
                                          WHERE ({missing}) AND {src_c} IS NOT NULL \
                                          ORDER BY ROWID FETCH FIRST {BATCH} ROWS ONLY"
                                     ),
                                     Some(_) => format!(
-                                        "SELECT ROWIDTOCHAR(ROWID), {src_c} FROM {s}.{table} \
+                                        "SELECT ROWIDTOCHAR(ROWID), {src_c}{h_flag_expr} \
+                                         FROM {s}.{table} \
                                          WHERE ({missing}) AND {src_c} IS NOT NULL \
                                          AND ROWID > CHARTOROWID(:1) \
                                          ORDER BY ROWID FETCH FIRST {BATCH} ROWS ONLY"
@@ -1434,7 +1469,13 @@ impl OracleStore {
                                     let row = row.map_err(db_err)?;
                                     let rid: String = row.get(0).map_err(db_err)?;
                                     let v: String = row.get(1).map_err(db_err)?;
-                                    out.push((rid, v));
+                                    let h_missing = if !h_flag_expr.is_empty() {
+                                        let flag: i64 = row.get(2).map_err(db_err)?;
+                                        flag != 0
+                                    } else {
+                                        digest.is_some()
+                                    };
+                                    out.push((rid, v, h_missing));
                                 }
                                 out
                             };
@@ -1442,32 +1483,65 @@ impl OracleStore {
                                 break;
                             }
                             let n = rows.len();
-                            for (rid, v) in &rows {
-                                // `ColTy::TextIdx` on Oracle is `VARCHAR2(450 CHAR)`:
-                                // bound the folded key so >450-char strings do not
-                                // fail with `ORA-12899`.
-                                let folded = fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS);
-                                // An empty fold stays NULL, but the original
-                                // text still has a digest for exact matches.
-                                if digest.is_some() {
-                                    let h = fhir_oracle_map::fold::digest(v);
-                                    conn.execute_named(
-                                        &update,
-                                        &[
-                                            ("folded", &folded),
-                                            ("digest", &h.as_slice()),
-                                            ("rid", rid),
-                                        ],
-                                    )
-                                    .map_err(db_err)?;
-                                } else if !folded.is_empty() {
-                                    conn.execute_named(
-                                        &update,
-                                        &[("folded", &folded), ("rid", rid)],
-                                    )
-                                    .map_err(db_err)?;
+                            for (rid, v, h_missing) in &rows {
+                                match (has_folded, digest.is_some()) {
+                                    (true, true) => {
+                                        // `ColTy::TextIdx` on Oracle is `VARCHAR2(450 CHAR)`:
+                                        // bound the folded key so >450-char strings do not
+                                        // fail with `ORA-12899`.
+                                        let folded =
+                                            fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS);
+                                        if folded.is_empty() && !*h_missing {
+                                            continue;
+                                        }
+                                        let h = fhir_oracle_map::fold::digest(v);
+                                        conn.execute_named(
+                                            &update,
+                                            &[
+                                                ("folded", &folded),
+                                                ("digest", &h.as_slice()),
+                                                ("rid", rid),
+                                            ],
+                                        )
+                                        .map_err(db_err)?;
+                                        total = total.checked_add(1).ok_or_else(|| {
+                                            StoreError::Other(
+                                                "backfill count overflowed".to_string(),
+                                            )
+                                        })?;
+                                    }
+                                    (true, false) => {
+                                        let folded =
+                                            fhir_oracle_map::fold::bounded(v, NORM_BOUND_CHARS);
+                                        if folded.is_empty() {
+                                            continue;
+                                        }
+                                        conn.execute_named(
+                                            &update,
+                                            &[("folded", &folded), ("rid", rid)],
+                                        )
+                                        .map_err(db_err)?;
+                                        total = total.checked_add(1).ok_or_else(|| {
+                                            StoreError::Other(
+                                                "backfill count overflowed".to_string(),
+                                            )
+                                        })?;
+                                    }
+                                    (false, true) => {
+                                        let h = fhir_oracle_map::fold::digest(v);
+                                        conn.execute_named(
+                                            &update,
+                                            &[("digest", &h.as_slice()), ("rid", rid)],
+                                        )
+                                        .map_err(db_err)?;
+                                        total = total.checked_add(1).ok_or_else(|| {
+                                            StoreError::Other(
+                                                "backfill count overflowed".to_string(),
+                                            )
+                                        })?;
+                                    }
+                                    (false, false) => {}
                                 }
-                                total += usize::from(!folded.is_empty());
                             }
                             conn.commit().map_err(db_err)?;
                             cursor = Some(rows.last().expect("non-empty").0.clone());
@@ -1954,7 +2028,7 @@ impl OracleStore {
                 ..
             } = &t.kind
             {
-                references.push((t.table, c_type, c_id, types));
+                references.push((t.table, c_type, c_id, types, &t.filter));
             }
         }
         if references.is_empty() {
@@ -1964,17 +2038,47 @@ impl OracleStore {
         }
         let s = quote_ident(&map.schema);
         // No `DISTINCT`: Oracle has none for a `CLOB`.
-        let reads: Vec<(String, Vec<String>)> = references
+        let reads: Vec<(
+            String,
+            Vec<String>,
+            Vec<(String, Option<String>, bool, String, Vec<u8>)>,
+        )> = references
             .into_iter()
-            .map(|(table, c_type, c_id, types)| {
-                let key = if table == 0 { "id" } else { "rid" };
-                let table = quote_ident(&rm.tables[fhir_oracle_map::model::index(table)].name);
+            .map(|(table_idx, c_type, c_id, types, filters)| {
+                let key = if table_idx == 0 { "id" } else { "rid" };
+                let tmeta = &rm.tables[fhir_oracle_map::model::index(table_idx)];
+                let table = quote_ident(&tmeta.name);
                 let (c_type, c_id) = (quote_ident(c_type), quote_ident(c_id));
                 let sql = format!(
                     "SELECT {c_type}, {c_id} FROM {s}.{table} \
                      WHERE {c_type} IS NOT NULL AND {c_id} IS NOT NULL AND \"{key}\" IN "
                 );
-                (sql, types.clone())
+                let fspecs = filters
+                    .iter()
+                    .map(|f| {
+                        let dig_col = tmeta
+                            .adjunct_cols
+                            .iter()
+                            .find(|a| a.source == f.col)
+                            .and_then(|a| a.digest.clone());
+                        let is_clob = tmeta.cols.iter().any(|c| {
+                            c.name == f.col
+                                && matches!(
+                                    c.ty,
+                                    fhir_oracle_map::model::ColTy::Text
+                                        | fhir_oracle_map::model::ColTy::Jsonb
+                                )
+                        });
+                        (
+                            quote_ident(&f.col),
+                            dig_col.map(|h| quote_ident(&h)),
+                            is_clob,
+                            f.value.clone(),
+                            fhir_oracle_map::fold::digest(&f.value).to_vec(),
+                        )
+                    })
+                    .collect();
+                (sql, types.clone(), fspecs)
             })
             .collect();
         let ids = ids.to_vec();
@@ -1983,11 +2087,30 @@ impl OracleStore {
             let conn = pool.get().map_err(db_err)?;
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             let mut out = std::collections::BTreeSet::new();
-            for (sql, types) in &reads {
+            for (sql, types, fspecs) in &reads {
                 for some in ids.chunks(READ_AT_ONCE) {
-                    let (marks, params) = in_list(some);
+                    let (marks, mut params) = in_list(some);
+                    let mut filter_clause = String::new();
+                    for (fc, dig_col, is_clob, val, dig) in fspecs {
+                        if let Some(hc) = dig_col {
+                            params.push(dig as &dyn ToSql);
+                            let hp = params.len();
+                            filter_clause.push_str(&format!(" AND {hc} = :{hp}"));
+                        }
+                        if *is_clob {
+                            params.push(val as &dyn ToSql);
+                            let vp = params.len();
+                            filter_clause.push_str(&format!(
+                                " AND DBMS_LOB.COMPARE({fc}, TO_CLOB(:{vp})) = 0"
+                            ));
+                        } else {
+                            params.push(val as &dyn ToSql);
+                            let vp = params.len();
+                            filter_clause.push_str(&format!(" AND {fc} = :{vp}"));
+                        }
+                    }
                     let rows = conn
-                        .query(&format!("{sql}({marks})"), &params)
+                        .query(&format!("{sql}({marks}){filter_clause}"), &params)
                         .map_err(db_err)?;
                     for row in rows {
                         let row = row.map_err(db_err)?;

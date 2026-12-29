@@ -1393,3 +1393,61 @@ async fn insurance_plan_upgrade_indexes_existing_aliases() {
     assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
     store.drop_schema().await.expect("drop");
 }
+
+/// Upgrading a schema that adds standalone adjunct columns (no `_norm` pair,
+/// such as `Token` digest-only on `Patient.gender`) must backfill them so
+/// pre-existing rows match and rerunning reports zero work (`O10.4a`, `U1a`,
+/// `U4a`).
+#[tokio::test]
+async fn upgrade_backfills_standalone_adjuncts() {
+    let Some(dsn) = dsn() else { return };
+    let Some(full) = sampled("fhir_mssql_up_adj", &["Patient"]) else {
+        return;
+    };
+    let mut old = full.clone();
+    let pat = old.resources.get_mut("Patient").expect("Patient");
+    let base = &mut pat.tables[0];
+    let removed: Vec<String> = base
+        .adjunct_cols
+        .iter()
+        .filter(|a| a.source == "gender")
+        .flat_map(|a| a.bounded.iter().chain(a.digest.iter()).cloned())
+        .collect();
+    assert!(
+        !removed.is_empty(),
+        "Patient.gender must have digest adjunct"
+    );
+    base.cols.retain(|c| !removed.contains(&c.name));
+    base.adjunct_cols.retain(|a| a.source != "gender");
+    pat.search.retain(|s| s.code != "gender");
+
+    let store = MsSqlStore::connect(&dsn, Arc::new(old))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old").await.expect("install");
+    store
+        .put(
+            &json!({"resourceType": "Patient", "id": "p-adj", "gender": "female"}),
+            &fhir_mssql_store::Audit::default(),
+        )
+        .await
+        .expect("put");
+    drop(store);
+
+    let store = MsSqlStore::connect(&dsn, Arc::new(full))
+        .await
+        .expect("connect full");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    assert_eq!(
+        report.folded, 1,
+        "expected standalone gender digest backfilled"
+    );
+    assert_eq!(
+        finds(&store, "Patient", "gender", "female").await,
+        ["p-adj"]
+    );
+    assert_eq!(store.backfill_norm().await.expect("rerun backfill"), 0);
+    store.drop_schema().await.expect("drop");
+}

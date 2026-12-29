@@ -121,8 +121,8 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 
 | Kind | R3 | R4 | R5 |
 | --- | ---: | ---: | ---: |
-| Token | 509/522 | 655/668 | 795/814 |
-| Reference | 442/466 | 475/517 | 558/595 |
+| Token | 519/522 | 667/668 | 807/814 |
+| Reference | 464/466 | 515/517 | 592/595 |
 | String | 172/172 | 199/199 | 214/214 |
 | Date | 126/126 | 139/139 | 149/151 |
 | URI | 46/46 | 55/55 | 61/63 |
@@ -130,7 +130,7 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 | Number | 7/8 | 6/6 | 4/4 |
 | Composite | 0/12 | 0/72 | 0/84 |
 | Special | — | 0/1 | 0/3 |
-| **Total** | **1,311/1,362** | **1,569/1,697** | **1,824/1,972** |
+| **Total** | **1,343/1,362** | **1,621/1,697** | **1,870/1,972** |
 
 <!-- /search-coverage -->
 

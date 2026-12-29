@@ -1140,3 +1140,78 @@ async fn a_write_during_a_reshred_is_not_undone() {
     let got = probe.get("Patient", "zz").await.expect("get").expect("zz");
     assert_eq!(got["multipleBirthBoolean"], false, "the write was undone");
 }
+
+#[tokio::test]
+async fn insurance_plan_upgrade_indexes_existing_aliases() {
+    let Some(dsn) = dsn() else { return };
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r4.json.gz");
+    let mut full = RelMap::from_gz_bytes(&std::fs::read(path).expect("R4 asset")).expect("R4 map");
+    full.resources.retain(|name, _| name == "InsurancePlan");
+    full.schema = "fhir_mysql_up_plan".into();
+    let mut old = full.clone();
+    let plan = old.resources.get_mut("InsurancePlan").expect("plan");
+    plan.search.retain(|p| p.code != "name");
+    let aliases = plan
+        .tables
+        .iter_mut()
+        .find(|t| t.path == "InsurancePlan.alias")
+        .expect("aliases");
+    aliases.cols.retain(|c| c.name == "value");
+    aliases.norm_cols.clear();
+
+    let store = MySqlStore::connect(&dsn, Arc::new(old))
+        .await
+        .expect("connect");
+    store.drop_schema().await.expect("drop");
+    store.init("old").await.expect("install");
+    let doc = json!({"resourceType":"InsurancePlan","id":"plan","status":"active",
+        "name":"Étoile", "alias":["Lune", "Océan Bleu", "Océan Bleu "]});
+    store
+        .put(&doc, &fhir_mysql_store::Audit::default())
+        .await
+        .expect("write");
+    drop(store);
+
+    let store = MySqlStore::connect(&dsn, Arc::new(full))
+        .await
+        .expect("connect");
+    let report = store.upgrade("new", false).await.expect("upgrade");
+    assert_eq!(report.destructive, 0);
+    let got = store
+        .get_versioned("InsurancePlan", "plan")
+        .await
+        .expect("read")
+        .expect("plan");
+    assert_eq!(got.resource, doc);
+    assert_eq!(got.version_id, 1);
+    for (key, value) in [
+        ("name", "etoile"),
+        ("name", "ocean"),
+        ("name:contains", "bleu"),
+        ("name:exact", "Océan Bleu"),
+        ("name:exact", "Océan Bleu "),
+        ("name:exact", "Lune"),
+    ] {
+        let ids = store
+            .search("InsurancePlan", &[(key.into(), value.into())], 10, 0)
+            .await
+            .expect("search");
+        assert_eq!(ids, ["plan"], "{key}={value:?}");
+    }
+    assert!(
+        store
+            .search(
+                "InsurancePlan",
+                &[("name:exact".into(), "lune".into())],
+                10,
+                0
+            )
+            .await
+            .expect("exact")
+            .is_empty()
+    );
+    assert_eq!(report.folded, 3);
+    assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
+    store.drop_schema().await.expect("drop");
+}

@@ -186,7 +186,11 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
-    let Some(t) = def.targets.iter().find(|t| t.table == 0) else {
+    let Some(t) = def
+        .targets
+        .iter()
+        .find(|t| t.table == 0 && t.filter.is_empty())
+    else {
         return Err(StoreError::Unsupported(format!(
             "cannot sort by {:?}: not a base-table parameter",
             key.code
@@ -394,6 +398,13 @@ fn param_predicate(
                     )),
                 )
             };
+            let filter_sql = row_filter_sql(
+                &ref_alias,
+                &t.filter,
+                &ref_table.adjunct_cols,
+                &ref_table.cols,
+                binds,
+            );
             let ty_pred = eq_text_col(
                 &ref_alias,
                 c_type,
@@ -409,8 +420,12 @@ fn param_predicate(
             };
             let t_alias = format!("t{d}");
             let inner = param_predicate(map, target_rm, &t_alias, rest, value, binds, depth + 1)?;
+            let prefix = match filter_sql {
+                Some(f) => format!("{f} AND "),
+                None => String::new(),
+            };
             let core = format!(
-                "({ty_pred} AND EXISTS (SELECT 1 FROM \
+                "({prefix}{ty_pred} AND EXISTS (SELECT 1 FROM \
                  {schema}.{tbase} {t_alias} WHERE {t_alias}.\"id\" = \
                  {id_expr} AND {inner}))",
             );
@@ -459,14 +474,19 @@ fn param_predicate(
             let cols = &rm.tables[fhir_oracle_map::model::index(t.table)].cols;
             let end_text = period_end_text(rm, t);
             let pred = target_pred(def, t, v, modifier, &adjuncts, cols, end_text, binds)?;
+            let filter_sql = row_filter_sql("«c»", &t.filter, &adjuncts, cols, binds);
+            let combined = match filter_sql {
+                Some(f) => format!("({pred} AND {f})"),
+                None => pred,
+            };
             let tname = quote_ident(&rm.tables[fhir_oracle_map::model::index(t.table)].name);
             if t.table == 0 {
-                ors.push(pred.replace("«c»", alias));
+                ors.push(combined.replace("«c»", alias));
             } else {
                 let ca = format!("c{depth}x");
                 ors.push(format!(
                     "EXISTS (SELECT 1 FROM {schema}.{tname} {ca} WHERE {ca}.\"rid\" = {alias}.\"id\" AND {})",
-                    pred.replace("«c»", &ca)
+                    combined.replace("«c»", &ca)
                 ));
             }
         }
@@ -590,6 +610,32 @@ fn bounded_prefix_pred(idx_c: &str, prefix: &str, binds: &mut Vec<Bind>) -> Opti
             None => format!("{idx_c} >= {lo}"),
         }
     })
+}
+
+fn row_filter_sql(
+    alias: &str,
+    filters: &[fhir_oracle_map::model::RowFilter],
+    adjuncts: &[Adjuncts],
+    cols: &[fhir_oracle_map::model::Column],
+    binds: &mut Vec<Bind>,
+) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = filters
+        .iter()
+        .map(|f| {
+            if col_is_bool(cols, &f.col) {
+                match bool_token_as_i64(&f.value) {
+                    Some(b) => format!("{alias}.{} = {}", quote_ident(&f.col), bind_i64(binds, b)),
+                    None => "1 = 0".to_string(),
+                }
+            } else {
+                eq_text_col(alias, &f.col, adjuncts, cols, &f.value, binds)
+            }
+        })
+        .collect();
+    Some(parts.join(" AND "))
 }
 
 /// Compare a text column for equality on Oracle without raising `ORA-00932`:
