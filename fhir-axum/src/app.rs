@@ -95,11 +95,14 @@ fn validate_settings(config: &Config) -> Result<(BackendSettings, bool)> {
     // unless the deployment has chosen otherwise, out loud.
     let fail_open = crate::config::disclosure_fail_open().map_err(Error::Message)?;
     crate::config::base_url().map_err(Error::Message)?;
-    // Validate the export lifetime, job limit, and in-flight cap now, so a bad setting stops startup.
+    // Validate the export directory, lifetime, job limit, terminology, and
+    // in-flight cap now, so a bad setting stops startup and `check` alike.
+    crate::config::export_dir().map_err(Error::Message)?;
     crate::config::export_ttl_secs().map_err(Error::Message)?;
     crate::config::export_max_jobs().map_err(Error::Message)?;
     crate::config::max_in_flight().map_err(Error::Message)?;
     crate::admin::configured_bind().map_err(Error::Message)?;
+    crate::terminology::validate_env().map_err(Error::Message)?;
     let settings = BackendSettings::from_env().map_err(Error::Message)?;
     let prefix = format!("FHIR_{}", settings.engine().to_ascii_uppercase());
     crate::config::chain_keys(&prefix).map_err(|e| {

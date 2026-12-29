@@ -166,8 +166,8 @@ pub fn env_flag(name: &str) -> Result<bool, String> {
 pub fn refuse_old_names(names: impl IntoIterator<Item = std::ffi::OsString>) -> Result<(), String> {
     let mut old: Vec<String> = names
         .into_iter()
-        .filter_map(|name| name.into_string().ok())
-        .filter(|name| name.starts_with("FHIR_LOCO_"))
+        .filter(|name| name.as_encoded_bytes().starts_with(b"FHIR_LOCO_"))
+        .map(|name| name.to_string_lossy().into_owned())
         .collect();
     if old.is_empty() {
         return Ok(());
@@ -239,6 +239,26 @@ fn service_base(url: &str) -> Result<String, String> {
         return Err(refused());
     }
     Ok(url.trim_end_matches('/').to_string())
+}
+
+/// `FHIR_AXUM_EXPORT_DIR`: directory for bulk export files, defaulting to a
+/// sibling of `FHIR_AXUM_DB` (`fhir.sqlite.exports`).
+///
+/// # Errors
+///
+/// When `FHIR_AXUM_EXPORT_DIR` or `FHIR_AXUM_DB` is not valid Unicode, or
+/// `FHIR_AXUM_EXPORT_DIR` is set to an empty string.
+pub fn export_dir() -> Result<std::path::PathBuf, String> {
+    if let Some(dir) = env_opt("FHIR_AXUM_EXPORT_DIR")? {
+        if dir.trim().is_empty() {
+            return Err("FHIR_AXUM_EXPORT_DIR must not be empty".to_string());
+        }
+        return Ok(std::path::PathBuf::from(dir));
+    }
+    let db = env_opt("FHIR_AXUM_DB")?.unwrap_or_else(|| "fhir.sqlite".to_string());
+    let mut path = std::ffi::OsString::from(db);
+    path.push(".exports");
+    Ok(std::path::PathBuf::from(path))
 }
 
 /// `FHIR_AXUM_EXPORT_TTL_SECS`: whole seconds, default 3600 when unset. `0` is

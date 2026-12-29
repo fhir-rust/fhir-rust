@@ -238,6 +238,10 @@ fn check_validates_service_settings_without_opening_a_store() {
         ("FHIR_AXUM_MAX_IN_FLIGHT", "0"),
         ("FHIR_AXUM_BACKEND", "unknown"),
         ("FHIR_AXUM_ADMIN_BIND", "bad"),
+        ("FHIR_AXUM_EXPORT_DIR", ""),
+        ("FHIR_AXUM_SNOMED_VERSION", "bad"),
+        ("FHIR_AXUM_SNOMED_LANGUAGE_REFSET", "bad"),
+        ("FHIR_AXUM_SNOMED_RF2", "/nonexistent/snomed/rf2"),
         ("FHIR_SQLITE_CHAIN_KEY_FILE", "/nonexistent/chain"),
         ("FHIR_AXUM_PASETO_PUBLIC_KEY_FILE", "/nonexistent/public"),
     ] {
@@ -252,6 +256,37 @@ fn check_validates_service_settings_without_opening_a_store() {
         );
         assert!(out.stdout.is_empty(), "{name}: printed a successful report");
         cmd.env_remove(name);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn check_refuses_non_unicode_service_and_legacy_settings() {
+    use std::os::unix::ffi::OsStrExt;
+    let kp = pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().unwrap();
+    let pub_hex = hex::encode(kp.public.as_bytes());
+    let bad = std::ffi::OsStr::from_bytes(&[0xff]);
+    let old_name = std::ffi::OsStr::from_bytes(b"FHIR_LOCO_\xff");
+
+    for (name, val, expect) in [
+        (
+            std::ffi::OsStr::new("FHIR_AXUM_EXPORT_DIR"),
+            bad,
+            "FHIR_AXUM_EXPORT_DIR",
+        ),
+        (old_name, std::ffi::OsStr::new("1"), "FHIR_LOCO_"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fhir_axum-cli"))
+            .args(["-e", "production", "check"])
+            .env_clear()
+            .env("FHIR_AXUM_DB", "/nonexistent/no/fhir.sqlite")
+            .env(fhir_axum::auth::ENV_PUBLIC_KEY, &pub_hex)
+            .env(name, val)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "check accepted {name:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains(expect), "{name:?}: {err}");
     }
 }
 

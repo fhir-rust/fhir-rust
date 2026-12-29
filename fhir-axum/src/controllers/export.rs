@@ -89,14 +89,8 @@ const EXPORT_RETRY_AFTER_SECS: &str = "30";
 
 /// Where export files live: `FHIR_AXUM_EXPORT_DIR`, defaulting to a sibling
 /// of the database file so tests and deployments stay self-contained.
-fn export_root() -> PathBuf {
-    if let Some(dir) = std::env::var_os("FHIR_AXUM_EXPORT_DIR") {
-        return PathBuf::from(dir);
-    }
-    // RCA-IN-3: absent only (the database file's default name, as in app.rs)
-    let mut db = std::env::var_os("FHIR_AXUM_DB").unwrap_or_else(|| "fhir.sqlite".into());
-    db.push(".exports");
-    PathBuf::from(db)
+fn export_root() -> Result<PathBuf, String> {
+    crate::config::export_dir()
 }
 
 /// The export lifetime. `FHIR_AXUM_EXPORT_TTL_SECS` is validated at startup
@@ -234,7 +228,7 @@ fn remove_orphans(
 /// the boot, because the alternative is PHI on disk with no lifetime.
 pub fn start_retention() -> Result<(), String> {
     let ttl = ttl()?;
-    let root = export_root();
+    let root = export_root()?;
     let live: std::collections::HashSet<String> = lock_jobs().keys().cloned().collect();
     let removed = remove_orphans(&root, &live)
         .map_err(|e| format!("export directory {}: {e}", root.display()))?;
@@ -359,7 +353,11 @@ async fn kickoff(
     };
 
     let id = uuid::Uuid::new_v4().to_string();
-    let dir = export_root().join(&id);
+    let root = match export_root() {
+        Ok(root) => root,
+        Err(why) => return misconfigured(&why),
+    };
+    let dir = root.join(&id);
     if let Err(e) = create_private_dir(&dir) {
         tracing::error!(error = %e, "export directory could not be created");
         return server_error("error", "the export directory could not be created");
@@ -822,7 +820,7 @@ mod tests {
 
         // Cover `export_root` fallback when FHIR_AXUM_EXPORT_DIR is unset.
         std::env::remove_var("FHIR_AXUM_EXPORT_DIR");
-        let fallback = super::export_root();
+        let fallback = super::export_root().expect("fallback export root");
         assert!(fallback.to_string_lossy().ends_with(".exports"));
 
         // The boot path: `start_retention` removes what a previous process
