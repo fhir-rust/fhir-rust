@@ -12,7 +12,7 @@ use mysql_async::prelude::Queryable;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::search_semantics::sampled;
+use crate::support::sampled;
 
 /// A store on a fresh schema, plus a second connection for looking at (and
 /// damaging) what is really stored.

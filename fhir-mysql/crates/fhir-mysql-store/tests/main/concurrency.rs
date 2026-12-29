@@ -23,34 +23,18 @@
 
 use std::sync::Arc;
 
-use fhir_mysql_map::model::RelMap;
 use fhir_mysql_store::mysql::MySqlStore;
 use serde_json::{Value, json};
 
 use crate::common;
+use crate::support::sampled;
 
 fn dsn() -> Option<String> {
     common::dsn().map(str::to_string)
 }
 
-fn relmap() -> Option<Arc<RelMap>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
-    let bytes = std::fs::read(path).ok()?;
-    RelMap::from_gz_bytes(&bytes).ok().map(Arc::new)
-}
-
-/// Only `Patient`: creating every InnoDB table takes tens of minutes.
-fn sampled(schema: &str) -> Option<Arc<RelMap>> {
-    let mut m = (*relmap()?).clone();
-    m.resources.retain(|k, _| k == "Patient");
-    assert!(!m.resources.is_empty(), "Patient missing from the r5 map");
-    m.schema = schema.to_string();
-    Some(Arc::new(m))
-}
-
 async fn fresh(schema: &str) -> Option<Arc<MySqlStore>> {
-    let store = MySqlStore::connect(&dsn()?, sampled(schema)?)
+    let store = MySqlStore::connect(&dsn()?, Arc::new(sampled(schema, &["Patient"])))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");

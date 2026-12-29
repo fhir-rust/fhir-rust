@@ -15,12 +15,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use fhir_mysql_map::model::RelMap;
 use fhir_mysql_store::StoreError;
 use fhir_mysql_store::mysql::MySqlStore;
 use serde_json::json;
 
 use crate::common;
+use crate::support::sampled;
 
 /// A distinctive value planted in the resource. If it appears in a log line or
 /// an error message, something is carrying PHI it should not.
@@ -34,18 +34,8 @@ fn dsn() -> Option<String> {
     common::dsn().map(str::to_string)
 }
 
-fn sampled(schema: &str) -> Option<Arc<RelMap>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
-    let bytes = std::fs::read(path).ok()?;
-    let mut m = RelMap::from_gz_bytes(&bytes).ok()?;
-    m.resources.retain(|k, _| k == "Patient");
-    m.schema = schema.to_string();
-    Some(Arc::new(m))
-}
-
 async fn fresh(schema: &str) -> Option<MySqlStore> {
-    let store = MySqlStore::connect(&dsn()?, sampled(schema)?)
+    let store = MySqlStore::connect(&dsn()?, Arc::new(sampled(schema, &["Patient"])))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");

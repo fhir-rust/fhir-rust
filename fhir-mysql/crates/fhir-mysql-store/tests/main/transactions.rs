@@ -16,11 +16,10 @@ const ROUNDS: i64 = 12;
 
 /// Each test has its own schema, so that they can run at the same time (`T11.15`).
 fn map(test: u32) -> RelMap {
-    let mut map = RelMap::bundled("r5").expect("map");
-    map.resources
-        .retain(|k, _| k == "Patient" || k == "Organization");
-    map.schema = format!("fhir_mysql_transact_{test}");
-    map
+    crate::support::sampled(
+        &format!("fhir_mysql_transact_{test}"),
+        &["Patient", "Organization"],
+    )
 }
 
 async fn fresh(test: u32) -> Option<Arc<Store>> {

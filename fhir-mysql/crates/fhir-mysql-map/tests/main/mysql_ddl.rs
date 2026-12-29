@@ -5,14 +5,10 @@
 //! keyed without a prefix, or a trigger body the parser rejects. This runs the
 //! whole generated schema through a real server.
 //!
-//! Needs `FHIR_MYSQL_TEST_DSN`, e.g.
-//! `mysql://root@127.0.0.1:13306`. Skips silently without it, matching the
-//! convention the live store tests already use. The schema is created and
-//! dropped per run.
+//! Uses `FHIR_MYSQL_TEST_DSN` or the local db.sh server. A required live
+//! run needs both the server and a working mysql or mariadb client (T11.13).
 //!
-//! Note: verified against MariaDB during development. The emitted DDL is
-//! deliberately restricted to syntax common to both — no `CREATE TRIGGER IF NOT
-//! EXISTS`, no native `JSON` type — but a MySQL run is still the authority.
+//! MySQL 8.4 supplies the exact NO PAD collation used below (M14.0a).
 
 use std::process::Command;
 
@@ -145,31 +141,47 @@ fn run(sql: &str) -> Result<String, String> {
     run_script(&format!("{sql};\n"))
 }
 
-fn relmap(version: &str) -> Option<fhir_mysql_map::model::RelMap> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("assets")
-        .join(format!("fhir-mysql-relmap-{version}.json.gz"));
-    let bytes = std::fs::read(path).ok()?;
-    fhir_mysql_map::model::RelMap::from_gz_bytes(&bytes).ok()
+// A previous test may have stopped mid-install. Verify the cleanup itself
+// before a later CREATE TABLE can obscure its failure (T11.15).
+fn drop_schema(schema: &str) -> Result<(), String> {
+    let out = run(&format!(
+        "DROP SCHEMA IF EXISTS `{schema}`;\n\
+         SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '{schema}'"
+    ))?;
+    if out.lines().last().map(str::trim) != Some("0") {
+        return Err(format!("could not confirm removal of {schema}: {out}"));
+    }
+    Ok(())
+}
+
+fn live_inputs_available() -> bool {
+    if common::dsn().is_none() {
+        return false;
+    }
+    if mysql_cli().is_none() {
+        assert!(
+            !common::require_db(),
+            "FHIR_MYSQL_REQUIRE_DB requires a working mysql or mariadb client"
+        );
+        eprintln!("skipping: no mysql/mariadb client");
+        return false;
+    }
+    true
 }
 
 fn install(version: &str) {
-    if dsn().is_none() {
-        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+    if !live_inputs_available() {
         return;
     }
-    if mysql_cli().is_none() {
-        eprintln!("skipping: no mysql/mariadb client");
-        return;
-    }
-    let Some(map) = relmap(version) else {
-        eprintln!("skipping: no relmap asset for {version}");
-        return;
-    };
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join(format!("fhir-mysql-relmap-{version}.json.gz"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut map = fhir_mysql_map::model::RelMap::from_gz_bytes(&bytes)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
     // A throwaway schema name, so a run cannot disturb a real database.
     let schema = format!("fhir_mysql_ddltest_{version}");
-    let _ = run(&format!("DROP SCHEMA IF EXISTS `{schema}`"));
 
     // Creating every InnoDB table with its foreign key takes tens of minutes on
     // a laptop — MySQL is far slower at this than PostgreSQL or SQLite, which is
@@ -177,28 +189,42 @@ fn install(version: &str) {
     // sample of resources, which is enough to exercise every table kind and
     // every column type, and `FHIR_MYSQL_DDL_FULL=1` installs all of them.
     let full = std::env::var("FHIR_MYSQL_DDL_FULL").is_ok();
-    let mut map = map;
     if !full {
-        let limit: usize = std::env::var("FHIR_MYSQL_DDL_LIMIT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(25);
+        let limit = match std::env::var("FHIR_MYSQL_DDL_LIMIT") {
+            Ok(value) => value
+                .parse::<std::num::NonZeroUsize>()
+                .expect("FHIR_MYSQL_DDL_LIMIT must be a positive integer")
+                .get(),
+            Err(std::env::VarError::NotPresent) => 25,
+            Err(e) => panic!("FHIR_MYSQL_DDL_LIMIT: {e}"),
+        };
         map.resources = map.resources.into_iter().take(limit).collect();
     }
 
     let statements = fhir_mysql_map::ddl::ddl_in(&map, &schema);
-    assert!(
-        statements.len() > 50,
-        "{version}: only {} statements, asset looks wrong",
-        statements.len()
-    );
+    assert!(!map.resources.is_empty(), "{version}: empty resource map");
+    // Each schema adds metadata, access log and countersign tables. Each
+    // resource has a history table with UPDATE and DELETE guards (M3.17).
+    let expected_tables = map
+        .resources
+        .values()
+        .try_fold(3usize, |n, r| n.checked_add(r.tables.len()))
+        .expect("table count overflow");
+    let expected_triggers = map
+        .resources
+        .len()
+        .checked_mul(2)
+        .expect("trigger count overflow");
+    drop_schema(&schema).expect("clean schema before installation");
 
     // Apply in batches: one enormous -e argument would exceed the client's
     // limits, and a failure mid-way should name the batch it happened in.
     let mut applied = 0usize;
     for (i, chunk) in statements.chunks(200).enumerate() {
         if let Err(e) = run_script(&script_of(chunk)) {
-            let _ = run(&format!("DROP SCHEMA IF EXISTS `{schema}`"));
+            if let Err(cleanup) = drop_schema(&schema) {
+                panic!("{version}: batch {i} failed: {e}\ncleanup also failed: {cleanup}");
+            }
             panic!("{version}: batch {i} rejected after {applied} statements:\n{e}");
         }
         applied += chunk.len();
@@ -230,14 +256,11 @@ fn install(version: &str) {
         .parse()
         .unwrap_or(0);
 
-    let _ = run(&format!("DROP SCHEMA IF EXISTS `{schema}`"));
-    assert!(
-        tables > 20,
-        "{version}: installed but only {tables} tables exist"
-    );
-    assert!(
-        triggers > 0,
-        "{version}: no append-only triggers were created"
+    drop_schema(&schema).expect("remove installed schema");
+    assert_eq!(tables, expected_tables, "{version}: installed table count");
+    assert_eq!(
+        triggers, expected_triggers,
+        "{version}: history trigger count"
     );
     eprintln!(
         "{version}: {} statements, {tables} tables, {triggers} triggers ({})",
@@ -263,12 +286,11 @@ fn r3_schema_installs_on_a_live_server() {
 
 #[test]
 fn append_only_triggers_actually_refuse_writes() {
-    if dsn().is_none() || mysql_cli().is_none() {
-        eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
+    if !live_inputs_available() {
         return;
     }
     let schema = "fhir_mysql_trgtest";
-    let _ = run(&format!("DROP SCHEMA IF EXISTS `{schema}`"));
+    drop_schema(schema).expect("clean schema before trigger test");
     let mut setup = vec![
         format!("CREATE SCHEMA `{schema}`"),
         format!(
@@ -304,7 +326,7 @@ fn append_only_triggers_actually_refuse_writes() {
          DELETE FROM `{schema}`.`patient_history`;\n\
          SET @fhir_mysql_erasure = NULL"
     ));
-    let _ = run(&format!("DROP SCHEMA IF EXISTS `{schema}`"));
+    drop_schema(schema).expect("remove trigger schema");
     ok.expect("erasure-flagged DELETE should be permitted");
 }
 
@@ -315,8 +337,7 @@ fn exact_collation_does_not_pad_trailing_spaces() {
     // ('utf8mb4_bin'), 'Smith' = 'Smith ' is TRUE, which would silently widen
     // `:exact` matching and weaken primary-key identity. PostgreSQL's
     // COLLATE "C" does not pad, and neither must this.
-    if dsn().is_none() || mysql_cli().is_none() {
-        eprintln!("skipping: set MYSQL_TEST_DSN to run");
+    if !live_inputs_available() {
         return;
     }
     let ty = fhir_mysql_map::ddl::col_sql(fhir_mysql_map::model::ColTy::TextC);

@@ -39,39 +39,18 @@
 
 use std::sync::Arc;
 
-use fhir_mysql_map::model::RelMap;
 use fhir_mysql_store::mysql::MySqlStore;
 use serde_json::{Value, json};
 
 use crate::common;
+use crate::support::sampled;
 
 fn dsn() -> Option<String> {
     common::dsn().map(str::to_string)
 }
 
-fn relmap(version: &str) -> Option<Arc<RelMap>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets")
-        .join(format!("fhir-mysql-relmap-{version}.json.gz"));
-    let bytes = std::fs::read(path).ok()?;
-    RelMap::from_gz_bytes(&bytes).ok().map(Arc::new)
-}
-
-/// Only the resource types a test uses: creating every InnoDB table takes tens
-/// of minutes, which is why the rest of this suite samples too.
-fn sampled(schema: &str, want: &[&str]) -> Option<Arc<RelMap>> {
-    let mut m = (*relmap("r5")?).clone();
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert!(
-        !m.resources.is_empty(),
-        "none of {want:?} are in the r5 map"
-    );
-    m.schema = schema.to_string();
-    Some(Arc::new(m))
-}
-
 async fn fresh(schema: &str, want: &[&str]) -> Option<MySqlStore> {
-    let store = MySqlStore::connect(&dsn()?, sampled(schema, want)?)
+    let store = MySqlStore::connect(&dsn()?, Arc::new(sampled(schema, want)))
         .await
         .expect("connect");
     store.drop_schema().await.expect("drop");

@@ -9,7 +9,7 @@ use fhir_mysql_store::{Audit, StoreError};
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::search_semantics::sampled;
+use crate::support::sampled;
 
 async fn installed(schema: &str, types: &[&str], docs: &[Value]) -> Option<MySqlStore> {
     let store = MySqlStore::connect(common::dsn()?, Arc::new(sampled(schema, types)))

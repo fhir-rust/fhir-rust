@@ -11,10 +11,7 @@ use serde_json::{Value, json};
 use crate::common;
 
 fn map(types: &[&str]) -> RelMap {
-    let mut map = RelMap::bundled("r5").expect("map");
-    map.resources.retain(|k, _| types.contains(&k.as_str()));
-    map.schema = "fhir_mysql_awkward".to_string();
-    map
+    crate::support::sampled("fhir_mysql_awkward", types)
 }
 
 async fn store() -> Option<Store> {

@@ -11,14 +11,28 @@ use crate::common;
 
 /// The R5 map trimmed to `want`, bound to a schema of the test's own.
 pub fn sampled(schema: &str, want: &[&str]) -> RelMap {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
-    let bytes = std::fs::read(path).expect("bundled r5 map");
-    let mut m = RelMap::from_gz_bytes(&bytes).expect("map parses");
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert_eq!(m.resources.len(), want.len(), "missing one of {want:?}");
-    m.schema = schema.to_string();
-    m
+    // Decode the bundled map once per test process. Each test owns just the
+    // resource definitions it needs, including when it edits them for upgrades.
+    static R5: std::sync::LazyLock<RelMap> =
+        std::sync::LazyLock::new(|| RelMap::bundled("r5").expect("bundled R5 map"));
+    let mut resources = std::collections::BTreeMap::new();
+    for &name in want {
+        let resource = R5
+            .resources
+            .get(name)
+            .unwrap_or_else(|| panic!("missing R5 resource {name}"));
+        resources.insert(name.to_owned(), resource.clone());
+    }
+    assert_eq!(
+        resources.len(),
+        want.len(),
+        "duplicate resource in {want:?}"
+    );
+    RelMap {
+        fhir_version: R5.fhir_version.clone(),
+        schema: schema.to_owned(),
+        resources,
+    }
 }
 
 /// A store over `map` without touching the database's contents.

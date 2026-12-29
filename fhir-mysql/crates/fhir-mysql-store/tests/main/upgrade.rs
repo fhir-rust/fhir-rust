@@ -29,28 +29,10 @@ use fhir_mysql_store::mysql::MySqlStore;
 use serde_json::json;
 
 use crate::common;
+use crate::support::sampled;
 
 fn dsn() -> Option<String> {
     common::dsn().map(str::to_string)
-}
-
-fn relmap() -> Option<RelMap> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
-    RelMap::from_gz_bytes(&std::fs::read(path).ok()?).ok()
-}
-
-/// Only the resource types a test needs: creating every InnoDB table takes tens
-/// of minutes, which is why the rest of this suite samples too.
-fn sampled(schema: &str, want: &[&str]) -> Option<RelMap> {
-    let mut m = relmap()?;
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert!(
-        !m.resources.is_empty(),
-        "none of {want:?} are in the r5 map"
-    );
-    m.schema = schema.to_string();
-    Some(m)
 }
 
 /// The map as it would have been before folding existed: `Patient`'s `_norm`
@@ -82,7 +64,7 @@ pub(crate) fn pre_folding(m: &RelMap) -> RelMap {
 /// An existing deployment: the reduced schema installed, with one patient in it
 /// whose name needs folding to be found.
 async fn seeded(schema: &str) -> Option<(RelMap, MySqlStore)> {
-    let full = sampled(schema, &["Patient", "Basic"])?;
+    let full = sampled(schema, &["Patient", "Basic"]);
     let old = pre_folding(&full);
     // `Basic` absent from the old map, so the upgrade must create its tables.
     let mut old = old;
@@ -115,10 +97,7 @@ async fn the_backfill_folds_each_spelling_separately() {
     let Some((_, store)) = seeded("fhir_mysql_up_kana").await else {
         return;
     };
-    let old = reconnect(pre_folding(
-        &sampled("fhir_mysql_up_kana", &["Patient"]).expect("map"),
-    ))
-    .await;
+    let old = reconnect(pre_folding(&sampled("fhir_mysql_up_kana", &["Patient"]))).await;
     for (id, family) in [("hira", "かな"), ("kata", "カナ")] {
         old.put(
             &json!({"resourceType": "Patient", "id": id, "name": [{"family": family}]}),
@@ -261,10 +240,7 @@ async fn the_backfill_is_resumable() {
 /// Dropping tables and columns needs saying so explicitly.
 #[tokio::test]
 async fn destructive_changes_are_refused_without_the_flag() {
-    let Some(full) = sampled("fhir_mysql_up_drop", &["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_drop", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
         return;
@@ -292,10 +268,7 @@ async fn destructive_changes_are_refused_without_the_flag() {
 /// A column whose type changed is a migration to design, not a diff to apply.
 #[tokio::test]
 async fn a_column_type_change_refuses() {
-    let Some(full) = sampled("fhir_mysql_up_type", &["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_type", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
         return;
@@ -366,10 +339,7 @@ async fn an_install_without_a_stored_map_asset_says_so() {
 /// Upgrading something never installed is a different error again.
 #[tokio::test]
 async fn upgrading_an_uninstalled_schema_says_it_is_not_installed() {
-    let Some(full) = sampled("fhir_mysql_up_absent", &["Patient"]) else {
-        eprintln!("skipping: no r5 relmap asset");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_absent", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
         return;
@@ -448,10 +418,7 @@ pub(crate) fn with_multiple_birth_moved(full: &RelMap) -> RelMap {
 /// a relocation (`O10.4b`).
 #[tokio::test]
 async fn a_data_bearing_moved_column_refuses_despite_the_flag() {
-    let Some(full) = sampled("fhir_mysql_up_moved", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_moved", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -491,10 +458,7 @@ async fn a_data_bearing_moved_column_refuses_despite_the_flag() {
 /// The same move over an empty source proceeds: that drop abandons nothing.
 #[tokio::test]
 async fn a_moved_column_with_no_data_proceeds() {
-    let Some(full) = sampled("fhir_mysql_up_moved2", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_moved2", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -531,10 +495,7 @@ async fn a_moved_column_with_no_data_proceeds() {
 /// version, and no history entry is written for it.
 #[tokio::test]
 async fn reshred_carries_data_across_a_moved_column() {
-    let Some(full) = sampled("fhir_mysql_up_reshred", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_reshred", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -606,10 +567,7 @@ async fn reshred_carries_data_across_a_moved_column() {
 /// found by their owner, for the resource's own row.
 #[tokio::test]
 async fn reshred_carries_data_back_out_of_a_child_table() {
-    let Some(full) = sampled("fhir_mysql_up_back", &["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_back", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -657,10 +615,7 @@ async fn reshred_carries_data_back_out_of_a_child_table() {
 /// The column is then not dropped, and once the cause is gone a rerun finishes.
 #[tokio::test]
 async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
-    let Some(full) = sampled("fhir_mysql_up_left", &["Patient"]) else {
-        eprintln!("skipping: no map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_left", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -715,10 +670,7 @@ async fn a_moved_column_that_does_not_stay_empty_is_not_dropped() {
 /// the map already matches.
 #[tokio::test]
 async fn a_second_reshred_upgrade_carries_nothing() {
-    let Some(full) = sampled("fhir_mysql_up_reshred2", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_reshred2", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -762,7 +714,7 @@ async fn a_second_reshred_upgrade_carries_nothing() {
 
 /// A live schema for `want`, holding one patient with `multipleBirthBoolean`.
 async fn installed(schema: &str, want: &[&str]) -> Option<(RelMap, MySqlStore)> {
-    let map = sampled(schema, want)?;
+    let map = sampled(schema, want);
     let store = MySqlStore::connect(&dsn()?, Arc::new(map.clone()))
         .await
         .expect("connect");
@@ -863,7 +815,7 @@ async fn a_failed_upgrade_reports_a_partial_schema_and_keeps_the_old_checksum() 
         .exec_raw("CREATE TABLE `fhir_mysql_up_fail`.`basic` (`x` INT)")
         .await
         .expect("squat");
-    let mut wider = sampled("fhir_mysql_up_fail", &["Patient", "Basic"]).expect("map");
+    let mut wider = sampled("fhir_mysql_up_fail", &["Patient", "Basic"]);
     wider.schema.clone_from(&full.schema);
     let store = reconnect(wider).await;
     let msg = store
@@ -989,10 +941,7 @@ async fn a_reshred_refuses_a_renamed_base_table() {
 #[tokio::test]
 async fn a_reshred_reads_a_resource_only_after_locking_it() {
     use mysql_async::prelude::Queryable;
-    let Some(full) = sampled("fhir_mysql_up_rslock", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_rslock", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -1084,10 +1033,7 @@ async fn a_reshred_reads_a_resource_only_after_locking_it() {
 /// O10.4e: only a resource holding data in a moved column is rewritten.
 #[tokio::test]
 async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
-    let Some(full) = sampled("fhir_mysql_up_rsidle", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_rsidle", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;
@@ -1133,10 +1079,7 @@ async fn a_reshred_leaves_alone_a_resource_with_nothing_to_move() {
 /// the relocated element (F-145).
 #[tokio::test]
 async fn a_write_during_a_reshred_is_not_undone() {
-    let Some(full) = sampled("fhir_mysql_up_rsrace", &["Patient"]) else {
-        eprintln!("skipping: no dsn or map");
-        return;
-    };
+    let full = sampled("fhir_mysql_up_rsrace", &["Patient"]);
     let Some(d) = dsn() else {
         eprintln!("skipping: no dsn");
         return;

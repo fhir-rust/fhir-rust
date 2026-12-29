@@ -14,16 +14,7 @@ use fhir_mysql_store::mysql_search::SortKey;
 use serde_json::{Value, json};
 
 use crate::common;
-
-pub(crate) fn sampled(schema: &str, want: &[&str]) -> RelMap {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets/fhir-mysql-relmap-r5.json.gz");
-    let mut m = RelMap::from_gz_bytes(&std::fs::read(path).expect("asset")).expect("map");
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert_eq!(m.resources.len(), want.len(), "{want:?}");
-    m.schema = schema.to_string();
-    m
-}
+use crate::support::sampled;
 
 async fn installed(map: RelMap, seed: &[Value]) -> Option<MySqlStore> {
     let store = MySqlStore::connect(common::dsn()?, Arc::new(map))

@@ -7,42 +7,17 @@
 
 use std::sync::Arc;
 
-use fhir_mysql_map::model::RelMap;
 use fhir_mysql_store::mysql::MySqlStore;
 
 use crate::common;
+use crate::support::sampled;
 
 fn dsn() -> Option<String> {
     common::dsn().map(str::to_string)
 }
 
-fn relmap(version: &str) -> Option<Arc<RelMap>> {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../fhir-mysql-map/assets")
-        .join(format!("fhir-mysql-relmap-{version}.json.gz"));
-    let bytes = std::fs::read(path).ok()?;
-    RelMap::from_gz_bytes(&bytes).ok().map(Arc::new)
-}
-
-/// A map trimmed to the resource types a test actually uses.
-///
-/// Creating every InnoDB table takes tens of minutes — slow enough that the DDL
-/// suite samples too. Named rather than counted: taking "the first six" is
-/// alphabetical, so it silently excludes `Observation` and every test then fails
-/// with `unknown resource type`, which looks like a store bug and is not.
-fn sampled(version: &str, schema: &str, want: &[&str]) -> Option<Arc<RelMap>> {
-    let mut m = (*relmap(version)?).clone();
-    m.resources.retain(|k, _| want.contains(&k.as_str()));
-    assert!(
-        !m.resources.is_empty(),
-        "none of {want:?} are in the {version} map"
-    );
-    m.schema = schema.to_string();
-    Some(Arc::new(m))
-}
-
 async fn fresh(schema: &str) -> Option<MySqlStore> {
-    let map = sampled("r5", schema, &["Observation", "Patient"])?;
+    let map = Arc::new(sampled(schema, &["Observation", "Patient"]));
     let store = MySqlStore::connect(&dsn()?, map).await.expect("connect");
     store.drop_schema().await.expect("drop");
     Some(store)
@@ -54,7 +29,7 @@ async fn connect_fails_loudly_on_a_bad_dsn() {
         eprintln!("skipping: set FHIR_MYSQL_TEST_DSN to run");
         return;
     }
-    let map = relmap("r5").expect("relmap");
+    let map = Arc::new(sampled("unused", &["Patient"]));
     // A store that constructs successfully and only fails at first use is a
     // worse diagnostic than a connection error at startup.
     let err = MySqlStore::connect("mysql://root@127.0.0.1:1/", map)
@@ -361,7 +336,7 @@ fn test_keys(id: &str) -> fhir_mysql_store::chain::KeyRing {
 }
 
 async fn fresh_keyed(schema: &str, keys: fhir_mysql_store::chain::KeyRing) -> Option<MySqlStore> {
-    let map = sampled("r5", schema, &["Observation", "Patient"])?;
+    let map = Arc::new(sampled(schema, &["Observation", "Patient"]));
     let store = MySqlStore::connect(&dsn()?, map)
         .await
         .expect("connect")
@@ -485,7 +460,7 @@ async fn verify_audit_accepts_a_clean_chain_and_catches_tampering() {
     let dsn = dsn().expect("dsn");
     let raw = MySqlStore::connect(
         &dsn,
-        sampled("r5", "fhir_mysql_store_verify", &["Observation"]).expect("map"),
+        Arc::new(sampled("fhir_mysql_store_verify", &["Observation"])),
     )
     .await
     .expect("connect");
@@ -614,9 +589,7 @@ async fn search_by_token_number_and_paging() {
 async fn search_values_are_bound_never_interpolated() {
     // The invariant the PostgreSQL fuzz target protects: an attacker-supplied
     // value must reach the database as a parameter, never as SQL text.
-    let Some(map) = sampled("r5", "unused", &["Observation"]) else {
-        return;
-    };
+    let map = sampled("unused", &["Observation"]);
     let rm = map.resources.get("Observation").expect("Observation");
     let nasty = "'; DROP TABLE patient; --";
     let q = fhir_mysql_store::mysql_search::build_search_sql(
@@ -1066,7 +1039,7 @@ async fn chain_witness_is_deterministic_keyed_and_detects_truncation() {
     unkeyed.emit_checkpoint("test").await;
     unkeyed.close().await.expect("close unkeyed");
 
-    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let map = Arc::new(sampled(schema, &["Observation", "Patient"]));
     let keyed = MySqlStore::connect(&dsn().expect("dsn"), map.clone())
         .await
         .expect("connect keyed")
@@ -1144,7 +1117,7 @@ async fn resign_history_retires_a_compromised_key_and_refuses_unkeyed_or_tampere
     let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).expect("k1");
     let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).expect("k2");
     let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).expect("k3");
-    let map = sampled("r5", schema, &["Observation", "Patient"]).expect("map");
+    let map = Arc::new(sampled(schema, &["Observation", "Patient"]));
     let dsn_str = dsn().expect("dsn");
 
     let s1 = MySqlStore::connect(&dsn_str, map.clone())
