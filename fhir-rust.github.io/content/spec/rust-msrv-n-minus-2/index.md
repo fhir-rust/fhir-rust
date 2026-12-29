@@ -93,7 +93,7 @@ started requiring a newer toolchain than the policy allows.
 ## Where the tree stands
 
 Non-normative, re-verified 2026-12-26 (`rustc 1.101.0`, so `N-2` is **1.99**;
-checked and tested across all nine workspaces on Rust `1.99.1` and `1.100.1`, and
+checked and tested across all nine workspaces on Rust `1.99.1` and `1.101.0`, and
 checked `--all-targets --locked` on Rust `1.101.0`) across all 43 `[package]`
 manifests, all nine workspaces:
 
