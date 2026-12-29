@@ -1,10 +1,4 @@
-# Build, lint, test — the mirror of .github/workflows/ci.yml `test` and
-# `msrv` jobs, so a Codefloe push is gated exactly as a GitHub push is.
-#
-# Woodpecker shares the workspace between steps of one pipeline but gives no
-# cache between pipelines, so CARGO_HOME and CARGO_TARGET_DIR are pinned into
-# the workspace: the steps below then reuse one download and one target dir
-# instead of rebuilding the dependency graph four times.
+# Inactive Woodpecker mirror. Steps start at the monorepo root.
 when:
   - event: push
     branch: main
@@ -12,24 +6,20 @@ when:
   - event: manual
 
 variables:
-  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
-  - &cargo_env
-    CARGO_TERM_COLOR: always
-    CARGO_HOME: /woodpecker/src/.cargo
-    CARGO_TARGET_DIR: /woodpecker/src/target
+  - &rust "registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51"
 
 steps:
   - name: fmt
     image: *rust
-    environment: *cargo_env
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
       - rustup component add rustfmt
       - cargo fmt --all --check
 
   - name: clippy
     image: *rust
-    environment: *cargo_env
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
       - rustup component add clippy
       - cargo clippy --all-targets --locked -- -D warnings
 
@@ -38,8 +28,8 @@ steps:
   # absent. The live-database run is .woodpecker/database.yaml.
   - name: test
     image: *rust
-    environment: *cargo_env
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
       - cargo test --workspace --locked
 
   # `rust-version` in Cargo.toml is a promise to downstream users; without a
@@ -47,30 +37,24 @@ steps:
   # the first time anyone uses a newer language feature.
   - name: msrv
     image: *rust
-    environment: *cargo_env
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
       - msrv=$(grep -m1 '^rust-version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
       - echo "MSRV is $msrv"
       - rustup toolchain install "$msrv" --profile minimal
       - cargo "+$msrv" check --workspace --all-targets --locked
 
-  # A crates.io version is immutable, so a version already published must
-  # match this tree. Otherwise the published artifact and the source diverge
-  # while every local build stays green — a local build resolves the path
-  # dependency and never fetches the registry copy — and it surfaces only
-  # when someone packages a dependent.
-  # T11.9: adversarial input must be fuzzed, and the targets must be run.
-  # `search_sql` asserts that no attacker-controlled value reaches the SQL —
-  # every one must be a bind — which is the property that makes injection
-  # impossible rather than merely unlikely.
   - name: fuzz
     image: *rust
-    environment: *cargo_env
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
+      - dnf install -y --setopt=install_weak_deps=False clang
       - rustup toolchain install nightly --profile minimal
       - cargo install cargo-fuzz --locked
       - |
-        for target in search_sql shred; do
+        targets="$(cargo +nightly fuzz list)"
+        test -n "$targets"
+        for target in $targets; do
           mkdir -p /tmp/corpus/$target
           cp fuzz/seeds/$target/* /tmp/corpus/$target/ 2>/dev/null || true
           cargo +nightly fuzz run "$target" /tmp/corpus/$target -- \
@@ -79,33 +63,13 @@ steps:
 
   - name: published-versions
     image: *rust
-    environment: *cargo_env
     commands:
-      - version=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
-      - echo "workspace version is $version"
-      - fail=0
-      - |
-        for crate in fhir-oracle-map fhir-oracle-gen fhir-oracle-store; do
-          url="https://static.crates.io/crates/$crate/$crate-$version.crate"
-          if ! curl -sfL "$url" -o /tmp/pub.crate; then
-            echo "$crate $version: unpublished, nothing to compare"
-            continue
-          fi
-          rm -rf /tmp/pubx && mkdir -p /tmp/pubx
-          tar xzf /tmp/pub.crate -C /tmp/pubx
-          if diff -rq "/tmp/pubx/$crate-$version/src" "crates/$crate/src" >/dev/null 2>&1; then
-            echo "$crate $version: matches crates.io"
-          else
-            echo "ERROR: $crate $version is published but differs from this tree; bump it"
-            diff -rq "/tmp/pubx/$crate-$version/src" "crates/$crate/src" || true
-            fail=1
-          fi
-        done
-        exit "$fail"
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
+      - ../scripts/check-published-match.sh --diff fhir-oracle-map fhir-oracle-gen fhir-oracle-store
 
   - name: book
     image: *rust
-    environment: *cargo_env
     commands:
-      - curl -sSL https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz | tar -xz
-      - ./mdbook build book
+      - . ./scripts/woodpecker-rust.sh fhir-oracle
+      - cargo install mdbook --version 0.4.52 --locked
+      - mdbook build book

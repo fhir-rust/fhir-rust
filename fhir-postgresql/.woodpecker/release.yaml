@@ -1,57 +1,34 @@
-# Tag → build artifacts and attach them to a Codefloe release.
-#
-# As on GitHub, tagging publishes *artifacts* only. Pushing to crates.io is
-# not automated from a tag: a crates.io version is immutable, and a tag is
-# easy to create by accident.
+# Inactive library artifact mirror. This pipeline never publishes to crates.io.
 when:
   - event: tag
-    ref: refs/tags/v*
+    ref: refs/tags/fhir-postgresql-v*
 
 variables:
-  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
+  - &rust "registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51"
 
 steps:
-  # A statically linked musl binary is the one that runs anywhere, which
-  # matters more than host-native tuning for a deployable server. The map
-  # assets are compiled in, so the artifact is one self-contained file.
   - name: build
     image: *rust
-    environment:
-      CARGO_TERM_COLOR: always
-      CARGO_HOME: /woodpecker/src/.cargo
-      CARGO_TARGET_DIR: /woodpecker/src/target
     commands:
-      - apt-get update -qq && apt-get install -y -qq musl-tools
-      - rustup target add x86_64-unknown-linux-musl
-      - cargo build --release --locked -p fhir-postgresql --target x86_64-unknown-linux-musl
-      - version="${CI_COMMIT_TAG#v}"
-      - name="fhir-postgresql-$version-x86_64-unknown-linux-musl"
-      - mkdir -p "dist/$name"
-      - cp target/x86_64-unknown-linux-musl/release/fhir-postgresql "dist/$name/"
-      - cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "dist/$name/"
-      - tar -C dist -czf "dist/$name.tar.gz" "$name"
-      - cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - . ./scripts/woodpecker-rust.sh fhir-postgresql
+      - ../scripts/woodpecker-package.sh
 
-  # The bill of materials ships with the release, not only with the CI run
-  # that built it — a CI log ages out, a release artifact does not.
   - name: sbom
     image: *rust
-    environment:
-      CARGO_HOME: /woodpecker/src/.cargo
-      CARGO_TARGET_DIR: /woodpecker/src/target
     commands:
+      - . ./scripts/woodpecker-rust.sh fhir-postgresql
       - cargo install cargo-cyclonedx --locked
       - cargo cyclonedx --format json --all
-      - find . -name '*.cdx.json' -exec cp {} dist/ \;
+      - cp crates/*/*.cdx.json ../dist/
 
   - name: publish
-    image: codeberg.org/woodpecker-plugins/release:latest@sha256:657f33c50bcf92f610b875e83c01b5631ace93ae57e7f13cfef684281dae77b0
+    image: codeberg.org/woodpecker-plugins/release:latest@sha256:80824ce932ff05341daafa2a86115162ca61d380fb3d1699fd115370a606f0f2
     settings:
       api_key:
         from_secret: codefloe_token
       files:
-        - "dist/*.tar.gz"
+        - "dist/*.crate"
         - "dist/*.sha256"
         - "dist/*.cdx.json"
       title: ${CI_COMMIT_TAG}
-      note: CHANGELOG.md
+      note: fhir-postgresql/CHANGELOG.md

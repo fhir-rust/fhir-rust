@@ -131,6 +131,8 @@ jobs:
         run: python3 scripts/test-release-download.py
       - name: Self-test bin/cargo-dist-apt
         run: ./scripts/test-cargo-dist-apt.sh
+      - name: Reject stale builds during Woodpecker packaging
+        run: ./scripts/test-woodpecker-package.sh
 
   actions-pinned:
     name: every action is pinned to a commit SHA

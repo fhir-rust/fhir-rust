@@ -12,40 +12,43 @@ when:
   - event: manual
 
 variables:
-  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
-
-services:
-  - name: db
-    image: docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
-    environment:
-      MYSQL_ALLOW_EMPTY_PASSWORD: "1"
-      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+  - &rust "registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51"
 
 steps:
-  # Probed over TCP on purpose: both official images run a temporary server with
-  # networking disabled while initializing, so a socket probe reports ready
-  # before the port is open and the first test to connect fails for no visible
-  # reason.
-  - name: wait-for-db
-    image: docker.io/library/mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+  - name: db
+    detach: true
+    image: quay.io/almalinuxorg/almalinux:9@sha256:b47d8370be0b2981b257c5ecbb02ead92be6c9a248502e84de149ee51c1eaf2f
+    environment:
+      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
     commands:
-      - until mariadb --protocol=TCP -h db -u root -e 'select 1' >/dev/null 2>&1; do sleep 1; done
-      - echo "MariaDB 11.4 is accepting connections"
+      - sh fhir-mariadb/scripts/mariadb/install.sh
+      - exec runuser -u mysql -- sh fhir-mariadb/scripts/mariadb/start.sh
+
+  - name: wait-for-db
+    image: registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
+    commands:
+      - dnf install -y --setopt=install_weak_deps=False mariadb
+      - |
+        for attempt in $(seq 1 120); do
+          if mariadb --protocol=TCP --skip-ssl-verify-server-cert -h db -u root -e 'select 1'; then exit 0; fi
+          sleep 2
+        done
+        exit 1
 
   # The live tests need the FHIR definitions (to generate the maps) and the
   # example corpora (to gate round-tripping against real resources).
   - name: fetch-spec
     image: registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
     commands:
-      - dnf install -y --setopt=install_weak_deps=False curl unzip ca-certificates
+      - dnf install -y --setopt=install_weak_deps=False unzip ca-certificates
       - mkdir -p spec-cache corpus
       - |
         for pair in "r5 R5" "r4 R4" "r3 STU3"; do
           set -- $pair
           mkdir -p "spec-cache/$1/fhir-definitions-json"
-          curl -sSL "https://hl7.org/fhir/$2/definitions.json.zip" -o defs.zip
+          curl -fsSL --retry 3 "https://hl7.org/fhir/$2/definitions.json.zip" -o defs.zip
           unzip -qo defs.zip -d "spec-cache/$1/fhir-definitions-json"
-          curl -sSL "https://hl7.org/fhir/$2/examples-json.zip" -o ex.zip
+          curl -fsSL --retry 3 "https://hl7.org/fhir/$2/examples-json.zip" -o ex.zip
           cdir=$(echo "$1" | sed 's/r3/stu3/')
           mkdir -p "corpus/$cdir"
           unzip -qo ex.zip -d "corpus/$cdir"
@@ -54,26 +57,21 @@ steps:
   - name: live-tests
     image: *rust
     environment:
-      CARGO_TERM_COLOR: always
-      CARGO_HOME: /woodpecker/src/.cargo
-      CARGO_TARGET_DIR: /woodpecker/src/target
       FHIR_MARIADB_TEST_DSN: mysql://root@db:3306
       # Red, not green-having-skipped (T11.12, T11.13).
       FHIR_MARIADB_REQUIRE_DB: "1"
+      FHIR_MARIADB_SSL_MODE: DISABLED
+      FHIR_MARIADB_REQUIRE_CORPUS: "1"
       FHIR_MARIADB_DDL_FULL: "1"
-      FHIR_MARIADB_SPEC_DIR: /woodpecker/src/spec-cache
-      FHIR_MARIADB_CORPUS_DIR: /woodpecker/src/corpus
-      FHIR_MARIADB_TEST_CORPUS_LIMIT: "400"
       FHIR_MARIADB_PROPTEST_CASES: "10000"
     commands:
-      - apt-get update -qq && apt-get install -y -qq mariadb-client || apt-get install -y -qq default-mysql-client
+      - . ./scripts/woodpecker-rust.sh fhir-mariadb
+      - export FHIR_MARIADB_SPEC_DIR="$PWD/../spec-cache"
+      - export FHIR_MARIADB_CORPUS_DIR="$PWD/../corpus"
+      - dnf install -y --setopt=install_weak_deps=False mariadb
       # Installs the generated schema on the real server and proves the
       # append-only triggers refuse writes. The pipeline's core claim today, and
       # it does not depend on the store port (T64).
-      - cargo test --release --locked -p fhir-mariadb-map --test main -- mariadb_ddl:: --nocapture --test-threads=1
-      - cargo test --release --locked -p fhir-mariadb-gen --test main -- proptest_roundtrip:: --nocapture
-      # The store suite still speak tokio-postgres (T64), so they
-      # self-skip rather than exercising MariaDB 11.4. Run anyway, so the gap is
-      # visible in the log instead of inferred from its absence.
-      - echo "store live suite are not yet ported to MariaDB 11.4 (T64); they self-skip"
+      - 'cargo test --release --locked -p fhir-mariadb-map --test main -- mariadb_ddl:: --nocapture --test-threads=1'
+      - 'cargo test --release --locked -p fhir-mariadb-gen --test main -- proptest_roundtrip:: corpus:: --nocapture'
       - cargo test --release --locked -p fhir-mariadb-store -- --nocapture --test-threads=1

@@ -12,12 +12,9 @@ when:
   - event: manual
 
 variables:
-  - &rust "docker.io/library/rust:1@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f"
+  - &rust "registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51"
 
-# No service: SQLite is a library, not a server. What is pinned instead is the
-# sqlite3 *version*, because its DDL features move between releases and
-# "passed on whatever the runner shipped" is a weaker claim than "passed on a
-# known version".
+# The live step installs sqlite3 and records the version it runs.
 
 steps:
   # The live tests need the FHIR definitions (to generate the maps) and the
@@ -25,15 +22,15 @@ steps:
   - name: fetch-spec
     image: registry.fedoraproject.org/fedora:43@sha256:540a478fc25d266a6c63f13050b6dfd6232e9937c8af9025e7eb3c4e6e7d8a51
     commands:
-      - dnf install -y --setopt=install_weak_deps=False curl unzip ca-certificates
+      - dnf install -y --setopt=install_weak_deps=False unzip ca-certificates
       - mkdir -p spec-cache corpus
       - |
         for pair in "r5 R5" "r4 R4" "r3 STU3"; do
           set -- $pair
           mkdir -p "spec-cache/$1/fhir-definitions-json"
-          curl -sSL "https://hl7.org/fhir/$2/definitions.json.zip" -o defs.zip
+          curl -fsSL --retry 3 "https://hl7.org/fhir/$2/definitions.json.zip" -o defs.zip
           unzip -qo defs.zip -d "spec-cache/$1/fhir-definitions-json"
-          curl -sSL "https://hl7.org/fhir/$2/examples-json.zip" -o ex.zip
+          curl -fsSL --retry 3 "https://hl7.org/fhir/$2/examples-json.zip" -o ex.zip
           cdir=$(echo "$1" | sed 's/r3/stu3/')
           mkdir -p "corpus/$cdir"
           unzip -qo ex.zip -d "corpus/$cdir"
@@ -42,24 +39,18 @@ steps:
   - name: live-tests
     image: *rust
     environment:
-      CARGO_TERM_COLOR: always
-      CARGO_HOME: /woodpecker/src/.cargo
-      CARGO_TARGET_DIR: /woodpecker/src/target
-      FHIR_SQLITE_TEST_DB: /woodpecker/src/target/ci.sqlite
-      FHIR_SQLITE_SPEC_DIR: /woodpecker/src/spec-cache
-      FHIR_SQLITE_CORPUS_DIR: /woodpecker/src/corpus
-      FHIR_SQLITE_TEST_CORPUS_LIMIT: "400"
+      FHIR_SQLITE_REQUIRE_CORPUS: "1"
       FHIR_SQLITE_PROPTEST_CASES: "10000"
     commands:
-      - apt-get update -qq && apt-get install -y -qq sqlite3
+      - . ./scripts/woodpecker-rust.sh fhir-sqlite
+      - export FHIR_SQLITE_SPEC_DIR="$PWD/../spec-cache"
+      - export FHIR_SQLITE_CORPUS_DIR="$PWD/../corpus"
+      - dnf install -y --setopt=install_weak_deps=False sqlite
+      - export FHIR_SQLITE_TEST_DB="$PWD/target/ci.sqlite"
       - sqlite3 --version
       # Installs every generated schema — all three FHIR versions, thousands of
       # tables each — into a real SQLite database. This is the pipeline's core
       # claim today, and it does not depend on the store port (T64).
-      - cargo test --release --locked -p fhir-sqlite-map --test main -- sqlite_ddl:: --nocapture --test-threads=1
-      - cargo test --release --locked -p fhir-sqlite-gen --test main -- proptest_roundtrip:: --nocapture
-      # The store suite still speak tokio-postgres (T64), so they
-      # self-skip rather than exercising SQLite. Run anyway, so the gap is
-      # visible in the log instead of inferred from its absence.
-      - echo "store live suite are not yet ported to SQLite (T64); they self-skip"
+      - 'cargo test --release --locked -p fhir-sqlite-map --test main -- sqlite_ddl:: --nocapture --test-threads=1'
+      - 'cargo test --release --locked -p fhir-sqlite-gen --test main -- proptest_roundtrip:: corpus:: --nocapture'
       - cargo test --release --locked -p fhir-sqlite-store -- --nocapture --test-threads=1

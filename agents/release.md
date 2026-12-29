@@ -104,7 +104,7 @@ Codefloe result unless you have seen its run (**F-211**).
 | MSRV | `fhir-<engine>-ci.yml` (`msrv`) | `.woodpecker/ci.yaml` |
 | Live database suite | `fhir-<engine>-ci.yml` (`database`) | `.woodpecker/database.yaml` |
 | Cross-port & doc gates | `gates.yml` | — |
-| Advisories, licenses, SBOM | `fhir-security.yml` (`supply-chain`) | `.woodpecker/supply-chain.yaml` |
+| Advisories, licenses, SBOM | `fhir-<engine>-ci.yml` (`supply-chain`) | `.woodpecker/supply-chain.yaml` |
 | TLS-only database | `fhir-<engine>-ci.yml` (`tls-database`) | — |
 | crates.io | a documented laptop step (`spec/publishing.md`) — decided 2026-08-26; no publish workflow | — |
 
@@ -115,17 +115,34 @@ had no such pipeline until an Oracle Free 26ai container job was restored on
 2026-08-12 (closing **F-06**); running a port's gate against a substitute
 engine remains forbidden.
 
-The TLS gate is GitHub-only: Woodpecker starts services before workspace steps
-run, so a certificate generated in a step does not exist when the database
-container boots, and the workarounds (committing a test key, docker-in-docker)
-are each worse than the gap. Codefloe pushes are covered by every gate except
-that one.
+The PostgreSQL TLS-only job runs on GitHub. The Oracle Woodpecker file is
+a manual status step. The Oracle database job runs on GitHub.
+
+### Woodpecker library artifacts
+
+The inactive pipeline definitions assume a checkout of the whole monorepo.
+Each Rust step starts at its root, installs the [Fedora build
+environment](../doc/containerization-with-podman.md#woodpecker-build-environment)
+and enters the relevant port. The published-version check uses the same
+`scripts/check-published-match.sh` as GitHub (O10.11).
+
+If explicitly enabled, each port's `.woodpecker/release.yaml` accepts tags
+of the form `fhir-<engine>-v<version>`. `scripts/woodpecker-package.sh`
+checks the workspace version, extracts the map, generator and store archives,
+and builds their normalized manifests together using the workspace lockfile
+and the local persistence core. It uses a fresh target and build directory
+because Cargo normalizes archive timestamps and can reuse a stale build
+of the same version. Only then does it stage the three `.crate`
+files and their SHA-256 checksums. The remaining steps generate CycloneDX
+SBOMs and attach the artifacts to the tagged Codefloe release using
+`codefloe_token`. Publishing to crates.io is a separate
+[maintainer procedure](../spec/publishing.md).
 
 ## MSRV
 
-`rust-version` is a promise to downstream users. Both forges build on exactly
-that toolchain, because an unverified MSRV is a guess. Raising it is a
-minor-version event, not a patch.
+GitHub checks the minimum supported Rust version from each workspace
+manifest. The inactive Woodpecker definitions include the same check.
+Raising the MSRV is a minor-version event.
 
 ## Before any release
 

@@ -298,6 +298,7 @@ if [ "$mode" != "--smoke" ]; then
   gate test-check-containers "$root" "./scripts/test-check-containers.sh"
   gate test-check-published-match "$root" "./scripts/test-check-published-match.sh"
   gate test-release-download "$root" "python3 scripts/test-release-download.py"
+  gate test-woodpecker-package "$root" "./scripts/test-woodpecker-package.sh"
   gate check-llms "$root" "./fhir/bin/check-llms"
 fi
 
