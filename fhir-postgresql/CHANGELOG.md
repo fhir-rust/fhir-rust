@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2 — Unreleased
+
+- `cargo install fhir-postgresql-gen` retains release overflow checks (RCA-ENF-4).
+- Generator tests check corpus membership and report validation exceptions
+  separately from strict round trips (T11.1, T11.11). No schema upgrade is needed.
+- The PostgreSQL TLS job checks an R5 Patient write and read without downloading examples.
+- The full live corpus checks cardinality, ID and decimal refusals separately.
+  The load benchmark rejects invalid sizes and fails on missing reads.
+
 ## 0.8.1 — 2026-12-27
 
 - History page allocation now uses the shared implementation in

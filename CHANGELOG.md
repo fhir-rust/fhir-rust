@@ -13,6 +13,41 @@ keeps its own changelog with the detail this one summarises:
 | Databases | [postgresql](fhir-postgresql/CHANGELOG.md) · [sqlite](fhir-sqlite/CHANGELOG.md) · [mysql](fhir-mysql/CHANGELOG.md) · [mariadb](fhir-mariadb/CHANGELOG.md) · [mssql](fhir-mssql/CHANGELOG.md) · [oracle](fhir-oracle/CHANGELOG.md) |
 | HTTP surface | [`fhir-axum/CHANGELOG.md`](fhir-axum/CHANGELOG.md) |
 
+## Unreleased
+
+- Added shared R5 HTTP regression tests for reconstruction, history,
+  name folding, reference target types, refused modifiers and numeric
+  precision on all six backends (F-108 to F-110, SV1.10).
+- Removed disk cleanup from the nine dependency audit jobs. Each workspace
+  still runs `cargo deny --all-features check`.
+
+- Added an optional glibc server image with verified Oracle Instant Client
+  libraries and a disposable Oracle R5 smoke test. The default image stays
+  static. The TLS test now runs a pinned helper and mounts only its fixture.
+- PostgreSQL and MariaDB launchers now check readiness when reusing a
+  running test database.
+
+- PostgreSQL 19 and MariaDB 11.4 test containers now build from signed
+  packages on digest-pinned Fedora 45 and AlmaLinux 9 bases. The local
+  and CI jobs share recipes. Both architectures can be mirrored to Zot.
+- Inactive Woodpecker mirrors bootstrap Rust from the pinned Fedora base.
+  Port release definitions build and verify the map, generator and store
+  archives for the matching workspace tag.
+- MySQL live tests use Oracle's pinned Community Server images for amd64
+  and arm64. MySQL and MariaDB check the installed table and trigger counts
+  and fail required schema runs when the SQL client is missing.
+- Release builds use the requested tag's commit and check the package version.
+  All six generator crates have new patch versions for the install profile change.
+- PostgreSQL TLS checks write and read a Patient. All six generators check
+  the example archive contents and count validation exceptions separately.
+- The benchmark pages distinguish historical timings from current map sizes.
+  `bin/test-benchmarks` can check PostgreSQL and SQLite write rates.
+- The server CLI checks listener and service settings before reporting success.
+  Export downloads distinguish missing files from internal failures.
+  The fake-data CLI rejects a zero repeat limit.
+
+## Release history
+
 **Tags and GitHub releases both exist as of 2026-08-26.** Every
 independently-versioned unit is tagged and carries a GitHub Release —
 `spec/git-tags-name-published-versions/index.md` — so `releases.atom` is a

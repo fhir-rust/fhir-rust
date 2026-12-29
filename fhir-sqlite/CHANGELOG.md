@@ -12,6 +12,12 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.8.1 — Unreleased
+
+- `cargo install fhir-sqlite-gen` retains release overflow checks (RCA-ENF-4).
+- Generator tests check corpus membership and report validation exceptions
+  separately from strict round trips (T11.1, T11.11). No schema upgrade is needed.
+
 ## 0.8.0 — 2026-12-26
 
 - **Breaking (MSRV):** raised `rust-version` from `1.98` to `1.99` (`RV1.1`,

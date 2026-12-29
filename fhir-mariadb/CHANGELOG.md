@@ -12,6 +12,16 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.8.2 — Unreleased
+
+- A separate TLS-only test checks plaintext refusal and round-trips an
+  Observation with a private test CA and the verifying default (O10.7).
+- Required schema tests fail if the client is missing. Live tests check cleanup
+  and the exact table and trigger counts for every installed map (T11.13, T11.15).
+- `cargo install fhir-mariadb-gen` retains release overflow checks (RCA-ENF-4).
+- Generator tests check corpus membership and report validation exceptions
+  separately from strict round trips (T11.1, T11.11). No schema upgrade is needed.
+
 ## 0.8.1 — 2026-12-27
 
 - History page allocation and timestamp rounding now use the shared implementation in

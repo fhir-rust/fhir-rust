@@ -24,6 +24,12 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.8.2 — Unreleased
+
+- `cargo install fhir-mssql-gen` retains release overflow checks (RCA-ENF-4).
+- Generator tests check corpus membership and report validation exceptions
+  separately from strict round trips (T11.1, T11.11). No schema upgrade is needed.
+
 ## 0.8.1 — 2026-12-27
 
 - History page allocation and timestamp rounding now use the shared implementation in

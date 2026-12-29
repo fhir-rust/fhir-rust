@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**.
+Still open: **F-212**, **F-221**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
@@ -211,9 +211,9 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-104](#f-104) | Medium | Engine-native backup documentation lacks a repeatable store-level recovery drill. | SQLite has a regression test. PostgreSQL, MySQL, MariaDB, SQL Server-compatible Edge, and Oracle verified locally (T11.16). |
 | [F-105](#f-105) | **High** | `fhir-sqlite` `history_page` compared an RFC 3339 `since` as text against stored `YYYY-MM-DD HH:MM:SS.ffffff` stamps; `' ' < 'T'` dropped every version on the cutoff's own date | **fixed** 2026-11-26 — `since_cutoff` normalises; regression test mutation-verified |
 | [F-106](#f-106) | Medium | `fhir-sqlite` `get_versioned` read the body and the version in two lock acquisitions, pairing an older body with a newer version under concurrent writes (db:R4.5) | **fixed** 2026-11-26 — one snapshot (`read_current`); concurrency test fails the old code 2/2 |
-| [F-108](#f-108-to-f-111) | **High** | Reference search ignored the parameter's target type: `Observation?patient=shared` matched `subject = Group/shared` (generator dropped `where(resolve() is Patient)`; bare ids compared id alone, cf. F-38) | **fixed** 2026-11-25 in all six ports (R4, R5 maps); SQLite mutation-verified 2026-11-26; R3, HTTP-level and five live engines open |
-| [F-109](#f-108-to-f-111) | **High** | A modifier on a token/number/date/quantity target was dropped silently: `status:not=entered-in-error` returned exactly the `entered-in-error` records | **fixed** (refused as `Unsupported`, HTTP 400) 2026-11-25 in all six ports; SQLite mutation-verified 2026-11-26; `:not` itself unimplemented |
-| [F-110](#f-108-to-f-111) | **High** | Number/Quantity `eq`/`ne` compared exactly instead of over the query's precision: `5.0|ucum|mg` missed 5.04 mg | **fixed** 2026-11-25 in all six ports; SQLite mutation-verified 2026-11-26; live engines other than SQLite open |
+| [F-108](#f-108-to-f-111) | **High** | Reference search ignored the parameter's target type: `Observation?patient=shared` matched `subject = Group/shared` (generator dropped `where(resolve() is Patient)`; bare ids compared id alone, cf. F-38) | **fixed** 2026-11-25 in all six ports (R4, R5 maps). R3 fallback verified in all six ports and all 18 maps checked. R5 HTTP mutation tests passed on every engine |
+| [F-109](#f-108-to-f-111) | **High** | A modifier on a token/number/date/quantity target was dropped silently: `status:not=entered-in-error` returned exactly the `entered-in-error` records | **fixed** (refused as `Unsupported`, HTTP 400) 2026-11-25 in all six ports. R5 HTTP mutation tests passed on every engine. `:not` is refused |
+| [F-110](#f-108-to-f-111) | **High** | Number/Quantity `eq`/`ne` compared exactly instead of over the query's precision: `5.0|ucum|mg` missed 5.04 mg | **fixed** 2026-11-25 in all six ports. R5 HTTP mutation tests passed on every engine |
 | [F-111](#f-108-to-f-111) | **High** | Minimum cardinality is not enforced at write (V9.1): an Observation without `code` (1..1) is accepted | **fixed** 2026-11-27 in the shared core of all six ports (maps regenerated, `fhir-loco` answers 422); live-verified on all six engines (2026-11-27; see the entry); no inventory of existing rows yet |
 | [F-112](#f-112-to-f-119) | **High** | `date=gt`/`ge` matched resources with no date (five ports; all six had a Period defect), and a Period with no `start` was missed by `lt`/`le` (`P6.2a`); a partial-precision `Period.end` was read as its first instant | **fixed** 2026-12-03 in all six ports, live-tested on each |
 | [F-113](#f-112-to-f-119) | Medium | The FHIR `\,` escape was ignored (`P6.2b`) | **fixed** 2026-12-03 in all six ports (`fhir_store::search::split_or`) |
@@ -255,6 +255,8 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-149](#f-149) | Medium | `fhir-oracle` failed a request at once when no pooled session was idle | **fixed** 2026-12-05 (`M14.19a`) |
 | [F-219](#f-219) | Low | An empty string is lost without an error (Oracle) | **fixed** 2026-12-23 |
 | [F-235](#f-235) | Medium | Oracle intermittently rejects a newly created session pool | **fixed** 2026-12-25 |
+| [F-236](#f-236) | Medium | Store throughput comparisons lack controlled runs | **open** 2026-12-28 |
+| [F-237](#f-237) | High | Oracle Instant Client crashed during a readiness check in the live outage test | **open** 2026-12-29 |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -6458,18 +6460,20 @@ synthetic data; filed here 2026-11-26 from `tasks.md`.
   `patient=shared` matched `Group/shared`. Fixed 2026-11-25:
   `TargetKind::Reference` carries `types`; each store's `target_pred` applies
   them to bare ids and `Type/id`; maps regenerated. `subject` stays broad.
-  Open: R3 (its expressions carry no restriction), an HTTP-level test on
-  both backends, live runs on the five server engines.
+  When an expression lacks a type restriction the generator uses
+  `SearchParameter.target` (`2234992`). The R3 definition of
+  `Observation.patient` permits Patient and Group. R4 and R5 restrict
+  that path to Patient. On 2026-12-29 all 18 bundled maps matched their
+  release definitions for both `patient` and `subject`.
 - **F-109 — an ignored modifier ran as its opposite.** On non-string,
   non-reference targets the modifier was discarded, so `status:not=x` ran
   as `status=x`. Fixed 2026-11-25 by refusing it (`Unsupported` → 400).
-  Open: implementing `:not` as a whole-resource complement, publishing the
-  supported name/modifier pairs.
+  The [modifier inventory](../../doc/fhir-feature-support.md#search-modifiers)
+  lists supported pairs. `:not` remains unsupported (`P6.5`, `SV2.13`).
 - **F-110 — numeric equality ignored precision.** SQLite cast to REAL and
   PostgreSQL used numeric `=`, so `5.0` missed `5.04`. Fixed 2026-11-25:
   `precision_bounds`/`numeric_pred` widen `eq` to `[4.95, 5.05)` and `ne`
   to its complement; `lt`/`gt`/`ge`/`le` and exponent notation unchanged.
-  Open: live-engine tests per port.
 - **F-111 — minimum cardinality not enforced (V9.1).** Fixed 2026-11-27.
   The generator records `ElementDefinition.min ≥ 1` as `Elem::required`
   (absent from older assets, which therefore enforce nothing); the shared
@@ -6506,9 +6510,8 @@ synthetic data; filed here 2026-11-26 from `tasks.md`.
   no known-invalid rule.
   **Not covered:** contained resources and inline resources
   (`Bundle.entry.resource`) are stored whole and not checked; nor is a
-  subtree past a type-recursion cut (`Spill`). Not run: the five server
-  engines' live suites (four store fixtures were given a `code`). Not done:
-  a read-only inventory of rows already stored without a required element.
+  subtree past a type-recursion cut (`Spill`). A read-only inventory of
+  rows already stored without a required element remains open.
 
 **Evidence for F-108–F-110 (SQLite, 2026-11-26).**
 `tests/sqlite_store.rs`
@@ -6517,7 +6520,20 @@ with each fix reverted in isolation (`T11.10`): without the bare-id type
 restriction `patient=shared` returned `["lab-g", "lab-p"]`; without the
 precision interval `5.0|…|mg` returned only `["lab-g"]` (5.04 missed);
 without the modifier refusal `status:not` succeeded. Restored, it passes.
-The other five ports were not mutation-tested.
+
+**R5 HTTP checks on 2026-12-29.** The SQLite request suite and the five
+`live_backend` runs use the same `fhir-axum/tests/requests/backend_contract.rs`
+fixtures. They check the matching ids and accurate totals, the 400
+OperationOutcome code, the endpoints of the interval, unit and system
+filters and a decimal probability in a child table. All passed on SQLite,
+PostgreSQL 19, MySQL 8.4, MariaDB 11.4, SQL Server 2022 and Oracle 26ai
+Free. See [F-237](#f-237) for a separate Oracle readiness failure.
+
+Each isolated mutation failed at the expected assertion on all six
+engines (`T11.10`). Removing the bare-id restriction returned two matches
+instead of one. Ignoring the modifier returned 200 for `status:not`.
+Using exact numeric equality returned only one of five matching
+quantities for `5` with the requested system and unit.
 
 ## F-112 to F-119
 
@@ -8911,6 +8927,75 @@ most 20 seconds, and then `connect` fails. It is not freed, because Oracle's cli
 may still use its memory: in a first version that freed it, one test panicked while
 unpacking a constant file, and never again. That this was the cause is likely and not
 proved. Test: `a_pool_that_opened_dead_is_built_again`, with stand-ins for the pools.
+
+## F-236
+
+**Store throughput comparisons lack controlled runs (`T11.5`).** Medium.
+[December 26 audit, finding 8](../../docs/audits/2026-12-26.md#p1).
+PostgreSQL and SQLite printed load rates without enforcing their recorded
+baselines. The other four engines have no measured baseline.
+
+On 2026-12-28, `bin/test-benchmarks postgresql` and `bin/test-benchmarks sqlite`
+checked the successful write counts and compared each reported rate with
+the published figure. Both commands returned failure on an Apple M4 Max,
+macOS 27.2.1, Rust 1.101.0, release profile.
+
+| Engine and workload | Successful writes | Observed writes/s | Published writes/s |
+| --- | ---: | ---: | ---: |
+| PostgreSQL 19 in Podman, 12 workers | 100,000 | 919 | 6,146 |
+| Bundled SQLite 3.55.0, single commits | 1,000 | 459.9 | 4,533.1 |
+| Bundled SQLite 3.55.0, batches of 100 | 9,000 | 7,474 | 21,636 |
+
+Both workloads passed their functional checks. The PostgreSQL run shared
+the host with the live corpus suite. The SQLite rerun followed those jobs
+on a busy host. The published figures used native PostgreSQL 18.4 and
+SQLite 3.54.1. These differences prevent attributing the gaps to code.
+Repeat on a controlled runner with matching engine versions and compare
+the baseline and current revisions under the same conditions. Hosted CI
+currently tests only the comparator with synthetic reports.
+
+## F-237
+
+**Oracle Instant Client crashed during the live outage test (`SV4.3`).** High.
+On 2026-12-29 the R5 HTTP suite on macOS arm64 reached the readiness
+checks after completing CRUD and search against Oracle 26ai Free. The
+process received SIGSEGV in `libclntsh.dylib.23.1` (`kpuspsessionrelease`
+via `OCISessionRelease`). The stack led through ODPI-C connection cleanup
+during `Pool::get` in `OracleStore::ping`. The report does not identify
+which readiness request was in flight.
+
+Run `fhir-axum/tests/live_backend.rs` on a disposable Oracle schema to
+exercise this path. The test interrupts and restores the connection
+through a local TCP relay. Under heavy load two retries and the first
+numeric mutation run stopped at installation with ORA-24416 after the
+pool startup retry budget (`M14.19b`, **F-235**). Two subsequent clean
+runs passed the outage test. The cause of the native crash remains unknown.
+
+**Follow-up on 2026-12-29.** Two local probes ran 25 and 100 outage
+cycles against Oracle 26ai Free with the original relay. Each called
+`OracleStore::ping` once online, twice offline and once after reconnecting.
+All cycles returned the expected results without the HTTP layer.
+
+A single-threaded loopback check exposed a separate race. After the relay
+signalled disconnection, an established socket stayed open until the
+forwarding task next ran. The live test now waits for all forwarding tasks
+to stop before checking readiness and reports the phase of each check.
+The old relay failed the check with a 500 ms socket read timeout. The new
+one passed 25 transitions. The check allowed the OS to deliver EOF while
+the runtime thread was blocked.
+
+All six R5 backends passed the shared data checks. With the synchronized
+relay and macOS arm64 Instant Client 23.3.0.23.9, the first Oracle run
+returned 503 immediately after reconnecting. A diagnostic run under load
+reproduced the same native stack during the first readiness check **while
+disconnected**, before the clinical request or reconnection. Synchronizing
+the relay did not eliminate the crash.
+
+The same unmodified HTTP test binary and server passed the outage and
+recovery check with [Instant Client Basic Light 23.26.3.0.0](https://www.oracle.com/database/technologies/instant-client/macos-arm64-downloads.html)
+in a process-local library directory. The dynamic loader confirmed the
+library path. One pass under different host load cannot establish a
+client fix. The finding stays open.
 
 ## Withheld 2026-12-22
 

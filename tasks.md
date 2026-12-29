@@ -10,6 +10,31 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Handoff from Claude (2026-12-28)
+
+Follow-up to `d739a93f`. See the [local review](#local-review) for test results.
+
+- [x] Resolve the source mismatch from `9f0a57b6` locally. All six database
+      workspaces needed patch versions because their members share one
+      version. See `TG1.2`.
+- [ ] Publish the six port updates in dependency order, including their
+      generators. Verify registry parity again after publication.
+- [ ] Release `fhir` 5.2.1 and `fhir-cli` 0.3.1 (queued in `fhir/CHANGELOG.md`).
+- [ ] Merge or close [PR #206](https://github.com/fhir-rust/fhir-rust/pull/206).
+      Reviewed `ccf01e6e`. The patch applies cleanly and the hosted container
+      verification passed. Recommend merging. The installed lockfile lists
+      every resolved crate, including some absent from the runtime binary.
+- [x] Reconciled `bin/cargo-dist-apt` with `publicprojects-io/cargo-dist-apt`
+      at `352de54`. Pass the selected workspace manifest to `cargo deb`,
+      update the old public key alias and remove duplicate crate-named
+      archives. Retained the two APT layouts, workspace selection and
+      `--no-push`. Tests with a disposable signing key and local remote
+      passed, including refusal to stage over a dist workspace.
+- [x] Updated all seven ignored `fuzz/Cargo.lock` files locally. Locked
+      build checks passed for all six database fuzz workspaces and for
+      the model targets with R2, R3, R4, R4B, R5 and R6 enabled separately.
+      No fuzz campaigns ran. The lockfiles remain local by design.
+
 ## Code review of December 13–26 — 2026-12-27
 
 The commits below credit Claude as a co-author. Priorities reflect the
@@ -74,15 +99,49 @@ documents both directions of the search defect.
       the pending-review note from `INSTALL.md`, `llms.txt`, `llms.json`, and
       (at the next `fhir`/`fhir-cli` release per `O10.11`) `fhir/README.md`,
       `fhir/fhir-cli/README.md`, and `fhir/llms.json`.
-- [ ] Push `.github/workflows/fhir-axum-release.yml`, dispatch it for `0.7.1`,
+- [x] The Axum release workflow is on `main`. On 2026-12-28 it had no
+      runs and the 0.7.1 release contained only `fhir-axum.cdx.json`.
+- [ ] Dispatch `.github/workflows/fhir-axum-release.yml` for `0.7.1`,
       run `scripts/release-apt.py --package fhir-axum --version 0.7.1 ../apt`
       to add `fhir-axum 0.7.1` and re-sign `fhir-rust/apt` with
       `82BF 111F 4470 42D1 4B08  AF68 D272 4C1A 0E31 53FD`, push
       `fhir-rust/apt`, and verify its hosted Ubuntu `amd64`/`arm64` CI.
-- [ ] Address findings 2–11 in the [wider December 26 audit](docs/audits/2026-12-26.md#p1).
-      Start with PostgreSQL TLS store coverage and the six ports' corpus
-      and property checks. A green workflow alone cannot prove those tests
-      exercised the intended inputs.
+
+### Local review
+
+Follow-up to the [December 26 audit](docs/audits/2026-12-26.md#p1) on 2026-12-28.
+
+- [x] Review recent release work. The new install profiles changed the six
+      published generator packages. The registry checks failed for
+      [PostgreSQL](https://github.com/fhir-rust/fhir-rust/actions/runs/52370821386)
+      and [SQL Server](https://github.com/fhir-rust/fhir-rust/actions/runs/52370821328).
+      Set the SQLite workspace to 0.8.1 and the other five to 0.8.2.
+      Local registry comparison matched 15 published versions and skipped
+      22 unpublished or private crates. No packages were published.
+- [x] Resolve the requested release tag once and build its commit throughout
+      `release.yml` (`TG1.4`). Tested the plan locally for CLI 0.3.1 and
+      Axum 0.7.2, five targets each, and rejected malformed input.
+      Download and APT packaging tests passed. Hosted builds remain untried.
+- [x] **2** Both TLS steps now require a named R5 Patient write and read.
+      Tested on PostgreSQL 19 with ordinary and hybrid-only TLS. A missing
+      server failed the test even without an example corpus.
+- [x] **3–4** All six ports checked 7,399 resources and 10,000 generated
+      cases each. Missing and altered examples, missing definitions and
+      invalid or zero case counts failed in mutation checks. See the
+      [strict and retried counts](BENCHMARKS.md#in-memory-example-results).
+      PostgreSQL 19 also passed the full live run over hybrid-only TLS.
+      It reconstructed 7,039 resources and confirmed 357 expected refusals.
+      Three resources lacked IDs.
+- [x] **5–6 and 9** Server configuration, command help, unreadable listener
+      settings and export errors have regression tests. The HTTP library,
+      CLI and in-process suites passed locally.
+- [x] **7 and 10** Corrected the history calculation label, input sizes
+      and SQLite transaction notes. The map table now comes from all 18
+      assets. A stale table failed the check.
+- [~] **8** The PostgreSQL and SQLite commands check counts and historical
+      rates. Comparable performance runs remain open ([F-236](spec/databases/audit.md#f-236)).
+- [x] **11** Rejected `--max-repeat 0` and clarified `--fill`. The CLI
+      passed 3 unit and 17 integration tests.
 
 ## Rust 1.101.0 / MSRV 1.99, Dependency Refresh, and Workspace-Wide Minor Release — 2026-12-26
 
@@ -179,25 +238,100 @@ Released from [`6f7ec03e`](https://github.com/fhir-rust/fhir-rust/commit/6f7ec03
       `bin/ci-changes` and `.github/workflows/`.
 - [x] The [minimal Debian shared base build](https://github.com/fhir-rust/fhir-rust/actions/runs/52040433277/job/160907633395)
       with mmdebstrap and Buildah passed on hosted Linux on December 27.
+- [x] Moved the MySQL test service off Docker Hub (2026-12-28). Oracle
+      publishes separate MySQL Community Server 8.4.13 manifests. Verified
+      the native arm64 server and an emulated amd64 create/write/read/drop.
+      All 145 MySQL store integration tests passed in five module groups.
+      `scripts/test-check-containers.sh` checks both pins, overrides, loopback
+      publishing and the Docker Hub flag. Hosted CI remains unverified.
+- [x] Ran all five required schema tests on MySQL 8.4.13 and MariaDB
+      11.4.14. Each engine installed 3,869 / 5,813 / 7,523 tables and
+      234 / 292 / 316 history triggers for R3 / R4 / R5. Removing the SQL
+      client now fails all five tests on each engine (T11.13). Simulated
+      leftover schemas and wrong table counts failed as expected (T11.15).
+- [x] Mirrored both pins to disposable loopback Zot 2.1.24 with
+      `scripts/container-mirror-mysql.sh`. Pulled the OCI manifests by their
+      mirror digests, compared both image IDs, then ran an R3 installation
+      with `FHIR_MYSQL_IMAGE` pointing at the arm64 mirror (20 tables and
+      two triggers). No persistent registry was changed.
+- [x] Quoted Rust module filters in the inactive Woodpecker mirrors.
+      Parsed all 24 pipeline files and checked each command is a string.
+      The mirrors have not run on a hosted worker.
+- [x] Removed the Woodpecker Rust image dependency on Docker Hub
+      (2026-12-28). The inactive mirrors now bootstrap Rust 1.101.0 on
+      the locked Fedora 43 base. Verified both Fedora image IDs through
+      disposable loopback Zot and started arm64 and emulated amd64 offline.
+      The arm64 bootstrap checked formatting and Cargo metadata in all
+      six workspaces and passed 79 MySQL map tests. The 19 container checks
+      include wrong-image and wrong-workspace mutations.
+- [x] Corrected the Woodpecker release definitions for library-only
+      ports (C0.17, C0.18). Verified the tag guards, rebuilt all 18
+      extracted crate archives with locked dependencies on macOS, checked
+      their SHA-256 sums and generated 18 CycloneDX reports. Cargo 1.101.0
+      reported a missing sibling hash during automatic workspace verification,
+      so the script explicitly builds the extracted archives together.
+      A warm cache hid a deliberately broken MySQL map archive. Isolated
+      build directories caught it before staging. The offline regression
+      test fails if the previous build directory is reused.
+      No hosted Woodpecker jobs, uploads or crates.io publications ran.
+- [x] Replaced the PostgreSQL 19 Docker Hub dependency with a rootless
+      Podman build from signed Fedora 45 packages (2026-12-28). Native arm64
+      and emulated amd64 both served SQL with the required lock settings,
+      exited cleanly and round-tripped through disposable loopback Zot.
+      HTTP CRUD and search passed. The server rejected plaintext and the
+      store round-tripped a Patient over TLS and over hybrid-only TLS.
+      The store reported 9 unit and 115 integration tests passed. The
+      optional benchmark skipped its workload. With a limit of 400 per
+      release the corpus produced 400 / 362 / 400 R3 / R4 / R5 round trips
+      and 38 expected cardinality refusals.
+      Hosted CI and Woodpecker have not run these changes.
+- [x] Replaced the last Docker Hub image, `mariadb-test`, with MariaDB
+      11.4.14 from signed upstream RPMs on AlmaLinux 9. Both native arm64
+      and emulated amd64 accepted SQL and passed the loopback Zot digest
+      check. Live TLS tests covered the stock self-signed certificate,
+      a temporary CA and a TLS-only Observation round trip (T32, T72).
+      Removing the CA produced `UnknownIssuer`. The five schema tests
+      installed 3,869 / 5,813 / 7,523 tables and 234 / 292 / 316 triggers
+      on R3 / R4 / R5. HTTP CRUD and search passed. No hosted job ran.
+- [x] Verified all eight image pins against the registries after updating
+      the Woodpecker release plugin to `4758dad1`. Verified its offline
+      CLI on both architectures. All 22 container policy mutations and
+      the MySQL, PostgreSQL and MariaDB launcher checks passed. All four
+      mirrored PostgreSQL and MariaDB variants served SQL by digest with
+      `--pull=never --network none` and shut down with exit status 0.
+- [x] Fixed the PostgreSQL and MariaDB launchers' readiness check for
+      running containers (2026-12-29). A running fixture without a readiness
+      probe failed the launcher test before the fix. The static server's
+      smoke test now uses the locked AlmaLinux image for TLS and mounts
+      only the probe and its certificate and key. Replayed the local static
+      archive offline through initialization, HTTP, restart, DNS and the
+      trusted and untrusted CA checks.
+- [x] Added the [Oracle server variant](doc/containerization-with-podman.md#oracle-backend)
+      over `localhost/fhir-rust/debian-base:bookworm` (`SV1.10a`, 2026-12-29).
+      Verified both Instant Client Basic Light 23.26.4 ZIP hashes. A wrong
+      arm64 pin stopped the build before extraction. The native arm64 image
+      rebuilt from cached layers offline with the same ID. Against Oracle
+      Free, R5 initialization ran twice, the transport warning appeared,
+      authenticated Patient create, read and search passed, shutdown exited
+      cleanly and history survived an application restart. The cached Trivy
+      scan of the Debian packages used the existing libc6 exception.
+      On macOS, mmdebstrap used signed Debian repositories. The test used
+      the repository slicer and Podman for final assembly. All 26 container
+      policy mutations and the online and offline launcher checks passed.
+      The Linux Buildah path, amd64 execution, hosted CI and Oracle transport
+      TLS remain unverified in this run. No image was published.
 
 ### Remaining work
 
-- [ ] Confirm the next scheduled Monday Dependabot `docker` run succeeds against
-      `registry.fedoraproject.org` via `.github/dependabot.yml`'s
-      `fedora-registry` egress allowlist (added after
-      [run 51932628581](https://github.com/fhir-rust/fhir-rust/actions/runs/51932628581)
-      reported `403 egress not allowlisted`).
-- [ ] Replace the four remaining flagged `docker.io` test/CI images in
-      `containers/images.lock` (`postgres-test`, `mysql-test`, `mariadb-test`,
-      and inactive `woodpecker-rust`) with signed distro-package `mmdebstrap` +
-      Buildah builds or upstream non-Docker-Hub registries published to
-      self-hosted `zot`.
+- [ ] Resolve Dependabot's blocked access to `registry.fedoraproject.org`.
+      [Monday's run](https://github.com/fhir-rust/fhir-rust/actions/runs/52196748709)
+      repeated the [December 26 failure](https://github.com/fhir-rust/fhir-rust/actions/runs/51932628581)
+      on `/v2/fedora/tags/list` (403, egress not allowlisted) despite the
+      `fedora-registry` declaration and reference in `.github/dependabot.yml`.
+      The job metadata listed only GitHub. Check the [proxy allowlist](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/manage-your-dependency-security/resolve-a-blocked-host)
+      and verify a successful hosted Docker update before closing.
 - [ ] Review and expire or renew the `CVE-2026-146838` (`libc6` `CP1255`/`yi_US`
       iconv) exception in `containers/exceptions.toml` before `2027-03-26`.
-- [ ] Add an optional layered `Containerfile` / Buildah recipe installing
-      SHA-256-verified Oracle Instant Client Basic Lite over
-      `localhost/fhir-rust/debian-base:bookworm` for containerized
-      `FHIR_AXUM_BACKEND=oracle` deployments (`SV1.10a`).
 
 ## Audit of 2026-12-22
 
@@ -507,12 +641,19 @@ three hosts, each with a GitHub Release.
       `fhir-axum` on R4 and R5; no defect found. In the gates.
 - [x] Release 0.7.1 of the six ports; users of all but `fhir-sqlite` then run
       `upgrade` once.
-- [ ] The `Test (r5)` job of `fhir-ci.yml` takes about 93 minutes, nearly all of it
-      `fhir-fake tests`: it builds six models optimised, one at a time, to stay
-      within the runner's memory. Try a lower optimisation level.
+- [x] `fa796f28` switched `fhir-fake tests` to the test profile. On hosted
+      runners the `Test (r5)` job fell from
+      [1h 54m 40s](https://github.com/fhir-rust/fhir-rust/actions/runs/51678864975)
+      to [13m 52s](https://github.com/fhir-rust/fhir-rust/actions/runs/51686755049).
+      The fake data step alone fell from 99m 38s to 4m 23s.
 - [x] `ORA-24416` (invalid session pool) failed the first test of one live Oracle
       run at load 50 to 60. Oracle's client can open a pool without a session
       ([F-235](spec/databases/audit.md#f-235)); fixed 2026-12-25.
+- [~] Isolate the Oracle Instant Client crash during the HTTP outage test
+      ([F-237](spec/databases/audit.md#f-237)). The synchronized relay
+      localized the crash to readiness during disconnection on macOS arm64
+      with 23.3.0.23.9. A run with 23.26.3.0.0 passed. Repeat with comparable
+      host load before attributing the difference to the client (`SV4.3`).
 
 ### Owner decisions
 
@@ -1341,11 +1482,14 @@ Run of the standing update prompt. Evidence is local unless it says hosted.
       dials the wrong server), and an Azure SQL Edge container on 11434 timed
       out in the login handshake at load average ~74. Changes to this port
       are lockfile-only; rely on the hosted SQL Server 2022 job.
-- [ ] **`docs/audits/codex/testing.md` §2 and §4, still open:** trial a cheaper
-      profile for the four-release model corpus job (27m 51s build vs 2.4 s
-      run), and drop the disk-cleanup step from the lightweight
-      `fhir-security.yml` matrix (19m 24s of 23m 05s runner time). Both need a
-      hosted measurement before and after.
+- [x] **`docs/audits/codex/testing.md` §2.** The same test profile change in
+      `fa796f28` cut the full official example corpus job from
+      [64m 48s](https://github.com/fhir-rust/fhir-rust/actions/runs/51678864975)
+      to [5m 39s](https://github.com/fhir-rust/fhir-rust/actions/runs/51686755049).
+- [~] **`docs/audits/codex/testing.md` §4.** Removed disk cleanup from
+      `fhir-security.yml`. It used 22m 43s of 29m 15s of aggregate runner
+      time in [the baseline](https://github.com/fhir-rust/fhir-rust/actions/runs/52370821440).
+      Check the next hosted run for all nine results and elapsed times.
 - [x] **Release of 2026-12-10** (`agents/release.md` §§1–4 judged met by Claude under
       the 2026-09-02 delegation): hosted CI green on `e8d56c6`/`b6a3545` (every
       port's live job against its own engine, PostgreSQL on 19); §1 regen-assets
@@ -1923,7 +2067,14 @@ Where the 2026-12-04 session stopped: ten releases published and tagged, 34 of
       ([F-153](spec/databases/audit.md#f-153), `P6.2h`).
 - [x] **PostgreSQL `history` `since`** and merge order: fixed 2026-12-05
       ([F-154](spec/databases/audit.md#f-154)).
-- [ ] **Run the other ports' date searches** under a non-UTC zone.
+- [x] **Date searches outside UTC** (`P6.2h`, 2026-12-29).
+      `partial_precision_point_dates_cover_their_span` passed at UTC+13
+      and UTC−11 on MySQL 8.4, MariaDB 11.4, SQL Server 2022 and Oracle
+      26ai Free with each port's required-database flag set. Verified
+      `@@session.time_zone` in new MySQL and MariaDB sessions after changing
+      the global default, `DATEPART(tzoffset, SYSDATETIMEOFFSET())` after
+      each SQL Server restart, and `SESSIONTIMEZONE` with Oracle's `ORA_SDTZ`.
+      PostgreSQL and SQLite have dedicated time-zone tests.
 - [x] **A second `purge` of one id replaced the first tombstone:** confirmed
       and fixed 2026-12-05 ([F-155](spec/databases/audit.md#f-155), `M3.18a`).
 - [x] **Conditional delete and create acted on criteria matching everything:**
@@ -2468,12 +2619,15 @@ says what already exists, so none is re-derived from scratch:
       types, modifiers, `_include`/`_revinclude` and chained forms are `•`
       per port, then close the gaps — feeds the compliance documentation item
       above.
-- [ ] **Cross-database integration tests.** Per-port live suites exist
-      (`fhir-<engine>-ci.yml`) and the shared core is gated byte-for-token by
-      `scripts/check-shared-core.sh`; what does not exist is one suite run
-      against all six engines asserting identical observable behaviour
-      (same resources in, same search results, history and reconstruction
-      out). Mutation-verify it (`T11.10`, `L16`).
+- [x] **Cross-database integration tests** (`SV1.10`, `T11.10`, `L16`).
+      On 2026-12-29 the SQLite request suite and five live server runs
+      passed the same R5 cases in `fhir-axum/tests/requests/backend_contract.rs`.
+      They compare search results, reconstructed Observations, instance
+      history and historical reads after deletion. All six engines caught
+      each isolated change to the test build — disabled `æ` expansion,
+      reversed children, lost decimal precision, a dropped history tag
+      and an incorrect historical version. See [F-237](spec/databases/audit.md#f-237)
+      for the separate Oracle outage test.
 
 ## Engineering and clinical-safety audits (imported 2026-11-25)
 
@@ -2508,42 +2662,31 @@ filed in `spec/databases/audit.md`.
 
 Reproduced on SQLite and PostgreSQL 18.7, R4 and R5 maps, synthetic data.
 
-- [~] **Patient search must keep the target type.** *Landed 2026-11-25 in all six ports (and extended to R3 `SearchParameter.target` fallback across all six generators and bundled R3/R4/R5 relmaps in `2234992`): `TargetKind::Reference` carries `types` from `where(resolve() is T)` (falling back to `SearchParameter.target`), the six store `target_pred`s apply them to bare ids and `Type/id`, and maps were regenerated. Verified: sqlite end to end (full workspace green), HTTP-level test in `fhir-axum` (`patient_reference_type_and_unsupported_modifiers_are_enforced_over_http`, 2026-12-08), other five lib + assets_current + roundtrip. NOT done: live-engine PostgreSQL HTTP run and live runs on the other five, mutation check.* `Observation?patient=shared`
-      returns an Observation whose subject is `Group/shared`: the generator
-      drops the FHIRPath type restriction and bare IDs compare ID alone
-      (cf. F-38). Carry permitted target types into compiled search targets
-      and bundled maps; `subject` stays broad. Shared generator change in all
-      six ports; HTTP test on both backends.
-- [~] **Reject or implement `:not` (and other unsupported modifiers).** *Rejection landed 2026-11-25 in all six store `target_pred`s (modifier on a non-string, non-reference target → `Unsupported` → HTTP 400); unit-tested on sqlite, HTTP-tested in `fhir-axum` (`patient_reference_type_and_unsupported_modifiers_are_enforced_over_http`, 2026-12-08), modifier inventory published in [`doc/fhir-feature-support.md`](doc/fhir-feature-support.md), other five compile-checked; no live-engine server runs on the five engines yet; `:not` itself still unimplemented.*
-      `status:not=entered-in-error` returns exactly the `entered-in-error`
-      records. Smallest safe fix: explicit 400 OperationOutcome. If
-      implemented, test the complement over repeating codings and missing
-      values. Then publish which name/modifier pairs are supported
-      (`doc/fhir-feature-support.md`).
-- [~] **Quantity equality uses query precision.** *`eq`/`ne` on Number and Quantity widened to the precision interval 2026-11-25 in all six store crates (`precision_bounds`/`numeric_pred`; unit-tested on sqlite, compile-checked and lib-tested elsewhere, no live-engine run except sqlite's own suite). Still to do: live-engine tests per port, and a mutation check; lt/gt/ge/le unchanged; exponent notation keeps exact comparison.* `5.0|ucum|mg` must match
-      4.95 <= v < 5.05 (5.04 mg). SQLite casts to REAL, PostgreSQL uses
-      numeric `=`; both miss. Tests for `5`, `5.0`, `5.00`, exact endpoints,
-      different-unit control. Unit conversion is a separate capability.
-- [~] **Enforce minimum cardinality at write (V9.1).** *Landed 2026-11-27 in all
-      six ports (see **F-111**); `fhir-loco` returns 422 naming the element.
-      Live-verified on all six engines after CI caught
-      PostgreSQL's live corpus test (see F-111). NOT done: the read-only
-      inventory of existing rows, checks inside contained/inline/spilled
-      subtrees.* An Observation without
-      `code` (1..1) is accepted. Carry min cardinality in the map, enforce in
-      the shared shredder, HTTP 4xx OperationOutcome naming
-      `Observation.code`, nothing committed on rejection. Fix the SQLite
-      `history_page.rs` fixture that relies on a code-less Observation.
-      Provide a read-only inventory for existing databases; never invent a
-      code.
-- [~] File the four findings in `spec/databases/audit.md`; update the feature
-      matrix and the README "Production today" PostgreSQL recommendation;
-      revert each fix in isolation to show its test fails. *Filed as
-      **F-108**–**F-111** 2026-11-26; F-108–F-110 mutation-verified on
-      SQLite (each reverted fix fails
-      `patient_search_keeps_its_target_type_and_quantities_use_precision`);
-      other five ports not mutation-tested. Matrix rows added and the README
-      "Production today" row now points at F-108–F-111 (2026-11-26).*
+- [x] **Keep the reference target type** (F-108). The six generators use
+      the FHIRPath type restriction and fall back to `SearchParameter.target`
+      (`2234992`). All 18 maps checked on 2026-12-29. R3 permits both
+      Patient and Group on `Observation.patient`. R4 and R5 permit only
+      Patient. The R5 HTTP tests exercise bare ids, typed ids, type
+      modifiers and the broader `subject` parameter on all six engines.
+- [x] **Refuse unsupported modifiers** (F-109). All six engines return a
+      400 `not-supported` OperationOutcome for `status:not=entered-in-error`.
+      The [modifier inventory](doc/fhir-feature-support.md#search-modifiers)
+      records the supported pairs. `:not` remains unsupported.
+- [x] **Use query precision for quantity and number equality** (F-110).
+      Tested `5`, `5.0`, `5.00`, both interval endpoints, other units and
+      systems, and a decimal probability on a child row. Ordering, exponent
+      notation and unit conversion are outside this change.
+- [~] **Enforce minimum cardinality at write** (`V9.1`, F-111). The shared
+      shredder refuses an Observation without `code` before committing
+      anything. `fhir-axum` returns 422 naming `Observation.code`.
+      All six engines passed live on 2026-11-27. Checks inside contained,
+      inline and spilled subtrees and a read-only inventory of existing
+      rows remain open. Never invent a missing code.
+- [x] Filed [F-108 to F-111](spec/databases/audit.md#f-108-to-f-111) and
+      updated the feature matrix and README. On 2026-12-29 each of the
+      three search regressions failed the shared R5 HTTP test on every
+      engine when reintroduced in isolation. F-111 has separate shared
+      shredder mutation evidence in the audit.
 - [~] **Clinical acceptance suite** (synthetic, reviewer-signed): *2026-12-08:
       `fhir-axum/tests/clinical_acceptance.rs` (`synthetic_clinical_acceptance_suite`)
       exercises and passes all four scenarios end to end over HTTP + SQLite +
@@ -2789,13 +2932,3 @@ something.
 HL7®, and FHIR® are the registered trademarks of Health Level Seven
 International and their use of these trademarks does not constitute an
 endorsement by HL7.
-
-## Handoff from Claude (2026-12-28)
-
-- [ ] **CI is red on `9f0a57b6`:** "No version diverges from crates.io" fails for `fhir-postgresql`, because the `-gen` manifest changed without a version bump. Check the other ports, then bump and publish the six `fhir-*-gen` crates.
-- [ ] Release `fhir` 5.2.1 and `fhir-cli` 0.3.1 (queued in `fhir/CHANGELOG.md`).
-- [ ] Merge or close PR #206 (`container-crate-list`).
-- [ ] Reconcile `bin/cargo-dist-apt` with `publicprojects-io/cargo-dist-apt` `352de54`; the copies differ.
-- [ ] Take the compatible updates in the `fuzz/` lockfiles.
-
-Codex was editing this repository at handoff; its uncommitted changes were left as they were.
