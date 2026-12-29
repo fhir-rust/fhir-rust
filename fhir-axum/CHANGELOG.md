@@ -11,6 +11,18 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.7.2 — Unreleased
 
+- SQLite and the five live server tests now share R5 checks for search,
+  reconstruction and version history (SV1.10, SV2.13, SV2.17a, SV2.21).
+  The outage test waits for the relay to close pooled connections before
+  checking readiness (SV1.10b).
+
+- Export downloads return 500 for file or worker failures and keep 404 for
+  absent output (SV2.4, SV2.7).
+
+- `check` now validates service settings and mounted keys before reporting
+  success. Both `check` and `start` reject unreadable listener settings
+  (SV4.1). Help lists the supported service commands.
+
 - **Changed:** added `[profile.dist]` (`lto = "thin"`, `strip = "symbols"`),
   `[package.metadata.deb]` (`fhir_axum-cli`, `fhir_axum-init`, and 18 relmap
   assets in `/usr/share/fhir-axum/assets`), `authors`, and `homepage` metadata

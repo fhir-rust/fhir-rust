@@ -181,7 +181,7 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
     let live = install(&engine, &assets).await;
 
     // Boot the app through a line that the end of this test cuts.
-    let (port, connected) = relay(live.server).await;
+    let (port, link) = relay(live.server).await;
     unsafe {
         std::env::set_var(
             fhir_axum::auth::ENV_PUBLIC_KEY,
@@ -330,8 +330,10 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
         // The database goes away and comes back. A load balancer is told
         // (SV4.3), a client is asked to retry (SV2.4), and nothing needs a restart.
         let admin = TestServer::new(fhir_axum::admin::router());
+        eprintln!("{engine}: checking readiness before disconnect");
         assert_eq!(admin.get("/ready").await.status_code(), 200);
-        connected.send(false).expect("relay");
+        link.set_online(false).await;
+        eprintln!("{engine}: checking readiness during outage");
         let asked = std::time::Instant::now();
         let res = admin.get("/ready").await;
         assert_eq!(res.status_code(), 503);
@@ -345,7 +347,8 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
             .await;
         assert_eq!(res.status_code(), 503, "{}", res.text());
         assert!(res.maybe_header("retry-after").is_some());
-        connected.send(true).expect("relay");
+        link.set_online(true).await;
+        eprintln!("{engine}: checking readiness after reconnect");
         assert_eq!(admin.get("/ready").await.status_code(), 200);
         let res = request
             .get("/r5/Patient/live-2")
@@ -356,32 +359,58 @@ async fn crud_and_search_round_trip_on_a_live_backend() {
     .await;
 }
 
-/// A port that passes everything on to `server` while the switch is on. Off, it
-/// drops every connection and takes no new one.
-async fn relay(server: String) -> (u16, tokio::sync::watch::Sender<bool>) {
+/// A port that passes traffic through to the database while online. During
+/// an outage it drops existing connections and refuses new ones.
+struct Relay(tokio::sync::mpsc::Sender<(bool, tokio::sync::oneshot::Sender<()>)>);
+
+impl Relay {
+    // Readiness immediately follows each transition. Waiting for the switch
+    // alone races the tasks still forwarding on pooled connections (F-237).
+    async fn set_online(&self, online: bool) {
+        let (ack, done) = tokio::sync::oneshot::channel();
+        self.0.send((online, ack)).await.expect("relay");
+        done.await.expect("relay switched");
+    }
+}
+
+async fn relay(server: String) -> (u16, Relay) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let port = listener.local_addr().expect("address").port();
-    let (switch, on) = tokio::sync::watch::channel(true);
+    let (switch, mut commands) = tokio::sync::mpsc::channel(1);
+    let link = Relay(switch);
     tokio::spawn(async move {
-        while let Ok((mut client, _)) = listener.accept().await {
-            let (server, mut on) = (server.clone(), on.clone());
-            tokio::spawn(async move {
-                if !*on.borrow() {
-                    return;
+        let mut online = true;
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                command = commands.recv() => {
+                    let Some((enabled, ack)) = command else { break };
+                    online = enabled;
+                    if !online {
+                        connections.shutdown().await;
+                    }
+                    let _ = ack.send(());
                 }
-                let mut database = tokio::net::TcpStream::connect(server)
-                    .await
-                    .expect("database");
-                tokio::select! {
-                    _ = tokio::io::copy_bidirectional(&mut client, &mut database) => {}
-                    _ = on.wait_for(|on| !on) => {}
+                accepted = listener.accept() => {
+                    let (mut client, _) = accepted.expect("relay accept");
+                    if !online {
+                        continue;
+                    }
+                    let server = server.clone();
+                    connections.spawn(async move {
+                        let mut database = tokio::net::TcpStream::connect(server)
+                            .await
+                            .expect("database");
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut database).await;
+                    });
                 }
-            });
+                Some(done) = connections.join_next() => done.expect("relay connection"),
+            }
         }
     });
-    (port, switch)
+    (port, link)
 }
 
 /// Boot the app as `start` does and hand the test a server over its router.
