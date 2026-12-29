@@ -113,7 +113,11 @@ Each cell counts resource and parameter pairs with at least one compiled
 target, out of all pairs of that kind in the bundled map. On 2026-12-29
 the parameter names, kinds and compilation status agreed across PostgreSQL,
 SQLite, MySQL, MariaDB, SQL Server and Oracle for each release. The
-server adds `_id` and `_lastUpdated` separately (`SV2.9`).
+server adds `_id` and `_lastUpdated` separately (`SV2.9`). Run
+`python3 scripts/check-map-sizes.py --deferred r5` from the repository
+root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
+
+<!-- search-coverage -->
 
 | Kind | R3 | R4 | R5 |
 | --- | ---: | ---: | ---: |
@@ -127,6 +131,8 @@ server adds `_id` and `_lastUpdated` separately (`SV2.9`).
 | Composite | 0/12 | 0/72 | 0/84 |
 | Special | — | 0/1 | 0/3 |
 | **Total** | **1,311/1,362** | **1,568/1,697** | **1,823/1,972** |
+
+<!-- /search-coverage -->
 
 The [shared R5 HTTP tests](../fhir-axum/tests/requests/backend_contract.rs)
 exercise chains from both base and child tables. In R5 a valid chain to an

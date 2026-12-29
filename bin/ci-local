@@ -292,6 +292,7 @@ if [ "$run_scripts" = true ] || [ "$run_ci" = true ] || [ "$mode" != "--smoke" ]
 fi
 
 if [ "$mode" != "--smoke" ]; then
+  gate test-check-map-sizes "$root" "python3 scripts/test-check-map-sizes.py"
   gate test-check-shared-core "$root" "./scripts/test-check-shared-core.sh"
   gate test-check-no-saturation "$root" "./scripts/test-check-no-saturation.sh"
   gate test-check-no-input-substitution "$root" "./scripts/test-check-no-input-substitution.sh"

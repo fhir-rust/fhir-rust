@@ -15,6 +15,8 @@ keeps its own changelog with the detail this one summarises:
 
 ## Unreleased
 
+- The map check now verifies the search inventory across all six ports and
+  lists deferred parameters by release (`scripts/check-map-sizes.py --deferred r5`).
 - All six stores now reject unsupported filters in a reference chain
   even when its target type cannot match (P6.5, F-238).
 - Added shared R5 HTTP regression tests for reconstruction, history,

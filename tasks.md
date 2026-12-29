@@ -2620,9 +2620,22 @@ says what already exists, so none is re-derived from scratch:
       Shared R5 requests check one-hop chains, refused filters, forward and
       reverse includes, deduplication and paging. Fixed [F-238](spec/databases/audit.md#f-238)
       in all six stores.
-- [ ] **Remaining search compilation gaps** (`P6.1`). Review the uncompiled
-      parameters outside the deferred composite and special kinds. R5 has
-      62 such resource and parameter pairs, including 37 references.
+- [x] **Check search inventories in CI** (`P6.1`, `W16.10`). The map check
+      compares resource, parameter, kind and compilation status across the
+      six ports for each release. `python3 scripts/check-map-sizes.py --deferred r5`
+      lists the 149 R5 pairs without targets, including 84 composite and
+      three special parameters. Reviewed the other 62 on 2026-12-29.
+- [ ] **Compile restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38)).
+      In R5, 35 related-artifact references filter on `type` and 12 email
+      and phone tokens filter on `system`. Preserve the restriction on the
+      same child row as the matched value. Test a resource with the right
+      value on the wrong row before enabling these parameters.
+- [ ] **Resolve the other 15 R5 gaps** (`P6.1`). The map notes identify
+      four parameters without expressions, four without a path starting
+      at the resource, three `deceased` expressions using `exists()`, two
+      Bundle references using `entry[0]` and two Observation paths naming
+      `valueCanonical`. Check the release definitions before changing the
+      compiler or reporting an upstream issue.
 - [x] **Cross-database integration tests** (`SV1.10`, `T11.10`, `L16`).
       On 2026-12-29 the SQLite request suite and five live server runs
       passed the same R5 cases in `fhir-axum/tests/requests/backend_contract.rs`.
