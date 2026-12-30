@@ -306,3 +306,17 @@ for platform, digest in (("windows-x86_64", "ab" * 32), ("windows-arm64", "cd" *
 if "tools/VERIFICATION.txt" not in choco_files or "tools/LICENSE.txt" not in choco_files:
     raise SystemExit("FAIL: choco package missing VERIFICATION.txt or LICENSE.txt")
 print("ok    the choco nuspec XML, VERIFICATION.txt, and LICENSE.txt are valid")
+
+import json
+scoop = runpy.run_path(str(pathlib.Path(__file__).with_name("release-scoop.py")))
+scoop_manifest = json.loads(
+    scoop["manifest"]("1.2.3", {"windows-x86_64": "ab" * 32, "windows-arm64": "cd" * 32})
+)
+if scoop_manifest["version"] != "1.2.3" or scoop_manifest["bin"] != "fhir.exe":
+    raise SystemExit("FAIL: scoop manifest version or bin mismatch")
+for arch, platform, digest in (("64bit", "windows-x86_64", "ab" * 32), ("arm64", "windows-arm64", "cd" * 32)):
+    entry = scoop_manifest["architecture"][arch]
+    expected_url = f"https://github.com/fhir-rust/fhir-rust/releases/download/fhir-cli-v1.2.3/fhir-1.2.3-{platform}.zip"
+    if entry["url"] != expected_url or entry["hash"] != digest:
+        raise SystemExit(f"FAIL: scoop manifest {arch} url or hash mismatch")
+    print(f"ok    the scoop manifest names the {arch} zip and its checksum")

@@ -1,0 +1,121 @@
+name: fhir-cli Scoop package
+
+# Writes the Scoop manifest (`bucket/fhir.json`) of the published fhir-cli
+# release, installs and verifies `fhir.exe` on Windows x64 and Arm64, and
+# optionally pushes the updated manifest to `fhir-rust/scoop-bucket` when
+# dispatched with `publish=true`.
+#
+# Run by dispatch once fhir-cli-release.yml has attached the Windows zips to
+# the GitHub release `fhir-cli-v<version>`. Requires repository secret
+# `SCOOP_BUCKET_TOKEN` (PAT with contents:write on fhir-rust/scoop-bucket)
+# when `publish=true`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published fhir-cli version (defaults to fhir/fhir-cli/Cargo.toml)
+        required: false
+        default: ''
+      publish:
+        description: Commit and push bucket/fhir.json to fhir-rust/scoop-bucket
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Install & verify (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-11-arm]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write Scoop manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="${INPUT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' fhir/fhir-cli/Cargo.toml | head -1)}"
+          echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version: $v"; exit 1; }
+          python scripts/release-scoop.py scoop "$v"
+          echo "V=$v" >> "$GITHUB_ENV"
+      - name: Ensure Scoop is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            $installer = Join-Path $env:TEMP 'install-scoop.ps1'
+            Invoke-RestMethod -Uri https://get.scoop.sh -OutFile $installer
+            & $installer -RunAsAdmin
+            $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          }
+          scoop --version
+      - name: Install, verify, and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          scoop install scoop/bucket/fhir.json
+          (Get-Command fhir).Source
+          $found = fhir --version
+          if ($found -notmatch [regex]::Escape($env:V)) { throw "fhir --version printed '$found'" }
+          fhir fake -q -s 1 -f ndjson Patient
+          scoop uninstall fhir
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scoop-manifest-${{ matrix.runner }}
+          path: scoop/bucket/fhir.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish to fhir-rust/scoop-bucket
+    needs: test
+    if: inputs.publish == true
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check bucket token
+        shell: bash
+        env:
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+        run: |
+          if [ -z "$SCOOP_BUCKET_TOKEN" ]; then
+            echo "::error::SCOOP_BUCKET_TOKEN secret is not configured"
+            exit 1
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scoop-manifest-windows-2022
+          path: scoop-artifact
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: fhir-rust/scoop-bucket
+          token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          path: scoop-bucket
+      - name: Update bucket/fhir.json and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p scoop-bucket/bucket
+          cp scoop-artifact/fhir.json scoop-bucket/bucket/fhir.json
+          v=$(jq -r '.version' scoop-bucket/bucket/fhir.json)
+          cd scoop-bucket
+          git config user.name "fhir-rust-bot"
+          git config user.email "bot@fhir-rust.github.io"
+          git add bucket/fhir.json
+          if git diff --cached --quiet; then
+            echo "bucket/fhir.json is already at $v"
+            exit 0
+          fi
+          git commit -m "fhir $v"
+          git push origin HEAD:main

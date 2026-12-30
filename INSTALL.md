@@ -24,6 +24,10 @@ winget install fhir
 # Windows with Chocolatey
 choco install fhir
 
+# Windows with Scoop
+scoop bucket add fhir-rust https://github.com/fhir-rust/scoop-bucket
+scoop install fhir-rust/fhir
+
 # anywhere with Rust
 cargo install fhir-cli
 ```
@@ -47,8 +51,13 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
 published via `.github/workflows/fhir-cli-choco.yml` to the Chocolatey Community
 Repository (`choco install fhir`, supporting Windows x64 and Arm64).
 
+**Scoop:** the `fhir` manifest (`bucket/fhir.json`) is written by
+`scripts/release-scoop.py` and published via `.github/workflows/fhir-cli-scoop.yml`
+to `fhir-rust/scoop-bucket` (supporting Windows x64 and Arm64).
+
 To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`,
-`choco upgrade fhir`, `sudo apt update && sudo apt install --only-upgrade fhir`,
+`choco upgrade fhir`, `scoop update fhir`,
+`sudo apt update && sudo apt install --only-upgrade fhir`,
 or `cargo install fhir-cli` again.
 
 On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once

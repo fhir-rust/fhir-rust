@@ -2,8 +2,8 @@ name: fhir-cli release binaries
 
 # Builds the `fhir` command from the published fhir-cli crate and attaches one
 # archive per platform, an SBOM and SHA256SUMS to the GitHub release
-# fhir-cli-v<version>. Homebrew, the apt repository, winget, and Chocolatey ship these files
-# (scripts/release-brew.py, release-apt.py, release-winget.py, release-choco.py). Push the tag after
+# fhir-cli-v<version>. Homebrew, the apt repository, winget, Chocolatey, and Scoop ship these files
+# (scripts/release-brew.py, release-apt.py, release-winget.py, release-choco.py, release-scoop.py). Push the tag after
 # `cargo publish`: this installs from crates.io.
 #
 # The jobs that compile third-party code hold a read-only token (F-205). Only
