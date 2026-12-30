@@ -17,7 +17,7 @@ args=(--platform "linux/$arch" --pull=never -f containers/oracle/Containerfile)
 if [ "$#" -eq 0 ]; then
   builder="$(awk -F ' *\\| *' '$1 == "mariadb-test" {print $2 ":" $3 "@" $4}' containers/images.lock)"
   [[ "$builder" =~ @sha256:[a-f0-9]{64}$ ]]
-  podman pull --platform "linux/$arch" --policy=missing "$builder"
+  podman image exists "$builder" || podman pull --platform "linux/$arch" "$builder"
 elif [ "$#" -eq 1 ] && [ "$1" = --offline ]; then
   args+=(--network=none)
 else
