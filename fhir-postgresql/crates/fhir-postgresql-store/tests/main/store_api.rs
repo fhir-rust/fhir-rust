@@ -522,6 +522,28 @@ async fn conditional_interactions_distinguish_none_one_and_many() {
         .expect("audit");
     assert_eq!(rows.last().expect("marker").1, "clerk-7");
 
+    // H5.4e: a deleted id still has history, so conditional create must refuse
+    // to reuse it rather than resurrecting it.
+    let err = store
+        .conditional_create(
+            "Patient",
+            &params(&[("family", "Jones")]),
+            &patient("c2", "Jones"),
+        )
+        .await
+        .expect_err("deleted id collision");
+    assert!(
+        matches!(
+            err,
+            StoreError::Conflict {
+                expected: 0,
+                found: 2
+            }
+        ),
+        "{err}"
+    );
+    assert_eq!(store.ids("Patient").await.expect("ids"), ["c1"]);
+
     // An unsupported criterion refuses; it must not widen the match.
     let err = store
         .conditional_delete("Patient", &params(&[("nope", "x")]))

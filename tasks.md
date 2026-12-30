@@ -1194,8 +1194,8 @@ on the final tree.
             of a deletion, unknown types. An empty id and an id containing
             `/` are accepted on write, which is the open owner decision on
             FHIR® id syntax.
-      - [ ] `fhir-postgresql` asserts the live-id refusal already
-            (`store_api`), but not the deleted-id case of `H5.4e`.
+      - [x] `fhir-postgresql` asserts both the live-id and deleted-id refusals
+            of `H5.4e` in `store_api::conditional_interactions_distinguish_none_one_and_many`.
 - [x] **Tutorial 6 read against the tree.** Seven "what skipping this looks
       like" boxes described defects in the present tense that are fixed
       (F-01, F-02, F-06, F-08, F-16); now past tense, with a note at the top.
@@ -1209,9 +1209,9 @@ on the final tree.
       - [ ] **Owner decision:** build enforcement (generator carries the code
             lists, shredder checks, all assets regenerated, six ports) and
             decide what happens to data already stored.
-      - [ ] The crate READMEs of `fhir-mysql`, `fhir-mariadb`, `fhir-mssql`
-            and `fhir-oracle` still say "check constraints"; they are
-            packaged, so fix them with each port's next release.
+      - [x] Verified zero source crate READMEs in `fhir-mysql`, `fhir-mariadb`,
+            `fhir-mssql`, or `fhir-oracle` claim "check constraints" (already
+            cleaned in earlier releases).
 - [x] **F-173 (High; fixed 2026-12-12, `db:R4.6a`): `db:R4.6` id syntax was
       enforced by no port and not by `fhir-axum`.** `PUT /r5/Patient/a%2Fb` answers `201` (run
       against 0.4.3). Known since F-151 as a note; now a finding with a
