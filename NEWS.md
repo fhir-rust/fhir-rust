@@ -113,7 +113,7 @@ in 0.7.0 are now in the [register](spec/databases/audit.md#withheld-2026-12-22).
 
 `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and the model crates it uses are published. **Upgrade:** they fix the findings of
-[the audit of 2026-12-22](docs/audits/2026-12-22.md), including security defects.
+the audit of 2026-12-22 (`docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history), including security defects.
 Before you do, read [`CHANGELOG.md`](CHANGELOG.md): back up, then run the store's
 `upgrade` once on each existing database. Until then `fhir-axum` does not start on
 it. Some APIs changed, and some malformed values that were stored before are now

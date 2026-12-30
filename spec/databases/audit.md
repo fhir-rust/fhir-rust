@@ -13,12 +13,12 @@ it was rewritten, is the failure mode this file exists to prevent.
 **Comprehensive re-audit:** 2026-08-06 (**F-73** to **F-84** — see [that
 pass's own section](#the-2026-08-06-pass) below).
 **Repository audit:** 2026-12-22 (**F-178** to **F-212**; see
-[the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
+the dated report `docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
 Still open: **F-212**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
-[the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
+the dated report `docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
@@ -8462,7 +8462,7 @@ Proposed fix: Run coverage in CI, starting with `fhir-store`, and raise the
 threshold as the gaps close. The missing tests named in this audit matter more
 than the percentage. Test: the hosted job fails when coverage drops.
 
-Evidence: See [the report](../../docs/audits/2026-12-22.md#coverage).
+Evidence: See `docs/audits/2026-12-22.md` (deleted 2026-12-30; in git history).
 
 **Partly fixed 2026-12-23.** `fhir-store` coverage runs in CI at the existing
 95% threshold (not yet run on a hosted runner). The 99% target is an owner
@@ -8795,7 +8795,7 @@ fix it failed in 2 of 4 runs, with it in none of 4.
 ## F-228
 
 **A system history page can hold half of a transaction.** Severity: High. Applies to:
-`fhir-postgresql`. **Closed**, found by the [audit of 2026-12-25](../../docs/audits/2026-12-25.md),
+`fhir-postgresql`. **Closed**, found by the audit of 2026-12-25 (`docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history),
 as are F-229 to F-232.
 
 `history_page` without a type read one table after the other, each at its own moment.
@@ -8939,7 +8939,7 @@ proved. Test: `a_pool_that_opened_dead_is_built_again`, with stand-ins for the p
 ## F-236
 
 **Store throughput comparisons lack controlled runs (`T11.5`).** Medium.
-[December 26 audit, finding 8](../../docs/audits/2026-12-26.md#p1).
+December 26 audit, finding 8 (`docs/audits/2026-12-26.md`, deleted 2026-12-30; in git history).
 PostgreSQL and SQLite printed load rates without enforcing their recorded
 baselines. The other four engines have no measured baseline.
 

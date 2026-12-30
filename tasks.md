@@ -82,7 +82,7 @@ Follow-up to `d739a93f`. See the [local review](#local-review) for test results.
 ## Code review of December 13–26 — 2026-12-27
 
 The commits below credit Claude as a co-author. Priorities reflect the
-observed impact. The [December 26 audit](docs/audits/2026-12-26.md#p0)
+observed impact. The December 26 audit (`docs/audits/2026-12-26.md`, deleted 2026-12-30; in git history)
 documents both directions of the search defect.
 
 - [x] **P0 — Return complete reverse includes** (`SV2.16`, `1a24386d`).
@@ -153,7 +153,7 @@ documents both directions of the search defect.
 
 ### Local review
 
-Follow-up to the [December 26 audit](docs/audits/2026-12-26.md#p1) on 2026-12-28.
+Follow-up to the December 26 audit (`docs/audits/2026-12-26.md`, deleted 2026-12-30; in git history) on 2026-12-28.
 
 - [x] Review recent release work. The new install profiles changed the six
       published generator packages. The registry checks failed for
@@ -379,7 +379,7 @@ Released from [`6f7ec03e`](https://github.com/fhir-rust/fhir-rust/commit/6f7ec03
 
 ## Audit of 2026-12-22
 
-Work from [the audit](docs/audits/2026-12-22.md), in order. Each item closes
+Work from the 2026-12-22 audit (`docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history), in order. Each item closes
 when its test exists, fails without the fix (`T11.10`) and passes with it, on
 every engine named. A change to the shared core is made in all six ports at
 once (`W16.7`).

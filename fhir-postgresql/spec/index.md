@@ -70,7 +70,7 @@ the spec: the `jsonb` binding, and a TLS default that does not verify.
 This port is Reference level because its test suite substantiates it:
 `concurrency.rs`, `audit.rs`, `redaction.rs`, `upgrade.rs`, `live.rs`,
 `m2_semantics.rs`, `search_semantics.rs`, and `bench.rs` run against live
-PostgreSQL 18 in CI. It is the only port of which that is true, which is what
+PostgreSQL 19 in CI. It is the only port of which that is true, which is what
 the [conformance matrix](../../spec/databases/conformance-matrix.md) is for.
 
 ## Contents of the core

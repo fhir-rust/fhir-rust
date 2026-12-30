@@ -13,12 +13,12 @@ it was rewritten, is the failure mode this file exists to prevent.
 **Comprehensive re-audit:** 2026-08-06 (**F-73** to **F-84** — see [that
 pass's own section](#the-2026-08-06-pass) below).
 **Repository audit:** 2026-12-22 (**F-178** to **F-212**; see
-[the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
+the dated report `docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**, **F-236**, **F-237**.
+Still open: **F-212**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
-[the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
+the dated report `docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
@@ -273,7 +273,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
 | [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; `fhir-r2` to `fhir-r6` READMEs updated and `EXEMPT` emptied 2026-12-26 (4.4.0) |
 | [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
-| [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
+| [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **fixed** 2026-12-30 (`fhir-r5` 5.0.0 / `fhir` 6.0.0) |
 | [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
 | [F-218](#f-218) | Medium | Values the engine cannot hold reach the database (PostgreSQL) | **fixed** 2026-12-23 |
 | [F-217](#f-217) | Low | An integer written `-0` comes back as `0` (All six ports) | **fixed** 2026-12-23 |
@@ -7939,9 +7939,12 @@ type refuses the first with "invalid number".
 
 **Fixed 2026-12-23** (released the same day). The primitive kinds are in the map and are
 checked on write only (`V9.1a` to `V9.1c`); stored rows still read. Test:
-`lexical_rules.rs` in all six ports. Values inside extensions and contained
-resources are not checked, and neither are partial `instant` values. An integer
-written `-0` was not checked either ([F-217](#f-217)).
+`lexical_rules.rs` in all six ports. An integer written `-0` was fixed in
+[F-217](#f-217). **Follow-up closed 2026-12-30** (`0.9.0` of all six ports):
+`Lexical::Instant` rejects partial `instant` values, `ext_array` checks `url`,
+primitive `value[x]`, and nested extensions on write, and `shred_in_map` /
+`validate_contained` validates `contained` resources on write (`shred_stored`
+still carries already-stored rows).
 
 ## F-191
 
@@ -8459,7 +8462,7 @@ Proposed fix: Run coverage in CI, starting with `fhir-store`, and raise the
 threshold as the gaps close. The missing tests named in this audit matter more
 than the percentage. Test: the hosted job fails when coverage drops.
 
-Evidence: See [the report](../../docs/audits/2026-12-22.md#coverage).
+Evidence: See `docs/audits/2026-12-22.md` (deleted 2026-12-30; in git history).
 
 **Partly fixed 2026-12-23.** `fhir-store` coverage runs in CI at the existing
 95% threshold (not yet run on a hosted runner). The 99% target is an owner
@@ -8674,7 +8677,7 @@ the fix: `the_asset_check_fails_on_drift_and_writes_nothing`.
 ## F-221
 
 **Three R5 fields accept any code where only a FHIR® type is allowed.** Severity:
-Low. Applies to: `fhir-r5`. **Open**, found 2026-12-24 with a coverage test
+Low. Applies to: `fhir-r5`. **Closed**, found 2026-12-24 with a coverage test
 ([F-212](#f-212)).
 
 `DataRequirement.type`, `ParameterDefinition.type` and
@@ -8683,9 +8686,11 @@ Low. Applies to: `fhir-r5`. **Open**, found 2026-12-24 with a coverage test
 `validate()` accepts a type that does not exist. Values are read and written
 correctly. `fhir-r6` has the right type.
 
-Not fixed yet: the change breaks callers, so it waits for the next major version
-of `fhir-r5`. `the_generators_change_only_three_known_fields_of_the_committed_model`
-names the three and fails if a fourth appears.
+**Fixed 2026-12-30** in `fhir-r5` `5.0.0` (`fhir` `6.0.0`): all three fields now
+use `Coded<FhirTypes>` (`model:R5.7`), `the_generators_change_nothing_in_the_committed_model`
+asserts zero generator drift across all of `fhir-r5`, and
+`f221_r5_fhir_types_fields_reject_unknown_codes` verifies `validate()` rejects
+unknown codes on all three fields.
 
 ## F-222
 
@@ -8790,7 +8795,7 @@ fix it failed in 2 of 4 runs, with it in none of 4.
 ## F-228
 
 **A system history page can hold half of a transaction.** Severity: High. Applies to:
-`fhir-postgresql`. **Closed**, found by the [audit of 2026-12-25](../../docs/audits/2026-12-25.md),
+`fhir-postgresql`. **Closed**, found by the audit of 2026-12-25 (`docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history),
 as are F-229 to F-232.
 
 `history_page` without a type read one table after the other, each at its own moment.
@@ -8934,7 +8939,7 @@ proved. Test: `a_pool_that_opened_dead_is_built_again`, with stand-ins for the p
 ## F-236
 
 **Store throughput comparisons lack controlled runs (`T11.5`).** Medium.
-[December 26 audit, finding 8](../../docs/audits/2026-12-26.md#p1).
+December 26 audit, finding 8 (`docs/audits/2026-12-26.md`, deleted 2026-12-30; in git history).
 PostgreSQL and SQLite printed load rates without enforcing their recorded
 baselines. The other four engines have no measured baseline.
 

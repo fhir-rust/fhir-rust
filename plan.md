@@ -19,7 +19,7 @@ repository-level professionalization plan. Execution items live in
 
 ## Audit of 2026-12-22
 
-[The audit](docs/audits/2026-12-22.md) found 35 defects. It publishes 27, 4 of
+The 2026-12-22 audit (`docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history) found 35 defects. It publishes 27, 4 of
 them high, and withholds eight security findings until they are fixed. The
 published ones cluster where the tests do not reach: interrupted upgrades,
 concurrent writes, long text, and CI configuration. Work goes in this order;

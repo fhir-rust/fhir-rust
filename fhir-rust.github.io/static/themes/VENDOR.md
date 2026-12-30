@@ -11,5 +11,5 @@ vendored (`@lilydesignsystem/svelte-headless`,
 theme CSS has no npm package yet.
 
 - Source: <https://github.com/LilyDesignSystem>
-- Commit: `642d1fd0730375ccc6af6be7b43c6b7867fc8fcd`
+- Commit: `dee450536be5315f5bc027de4c1c353850c3c1a1`
 - Themes: 8 files

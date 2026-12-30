@@ -10,14 +10,17 @@
   `canonical`, `oid`, `uuid`, `code`, `id` and `base64Binary`. A refusal names
   the path (`R4.3`) and never the value (`A7.11`).
 
-  The rules for `positiveInt`, `unsignedInt`, `time`, `uri`, `url`,
+  The rules for `positiveInt`, `unsignedInt`, `time`, `instant`, `uri`, `url`,
   `canonical`, `oid`, `uuid`, `code`, `id` and `base64Binary`, and the
   canonical spelling of `integer64`, apply **on write only**, as `V9.4a` and
   `db:R4.6a` do: reads, searches, exports and deletes do not shred, and
   `upgrade` re-shreds a stored resource without them, so a store written before
   they existed keeps every row it holds. The generator records the rule on the
   element in the map; a map stored before this requirement has none and
-  enforces none. *Added 2026-12-22 (**F-190**).*
+  enforces none. Extension values (`url`, primitive `value[x]`, and nested
+  extensions) and `contained` resources are also checked on write only. *Added
+  2026-12-22 (**F-190**); extended to `instant`, extensions, and contained
+  resources 2026-12-30 (`0.9.0`).*
 - **V9.1b** Where the releases' published regexes differ, a value is accepted if
   any supported release accepts it, so that no release refuses what its own
   specification allows:
@@ -26,6 +29,7 @@
   | --- | --- | --- |
   | `positiveInt`, `unsignedInt` | no sign, no leading zero, 32 bits | none |
   | `time` | `hh:mm:ss`, optional fraction | `:60` from R4; R5 allows at most 9 fraction digits |
+  | `instant` | `YYYY-MM-DDThh:mm:ss(.digits)?(Z\|±hh:mm)` (offset ≤ 14:00) | none |
   | `uri`, `url`, `canonical` | no whitespace | R3 publishes no regex |
   | `oid` | `urn:oid:`, dotted arcs, no leading zero | from R4 the first arc is 0 to 2 and a second is needed |
   | `uuid` | `urn:uuid:`, lowercase | none |
@@ -37,11 +41,10 @@
   returns `5`, so a spelling it would change is refused rather than altered
   (`db:R4.2`, **F-211**).
 - **V9.1c** What is not checked: `string`, `markdown` and `xhtml` content
-  (length, emptiness, control characters, markup); an `instant` beyond the
-  `dateTime` rule, so a partial one is accepted; and anything the shredder
-  stores as leaves or as JSON rather than walks: extension values, a contained
-  or inline resource, and a subtree past the recursion cut. The strict mode of
-  `V9.2` covers more.
+  (length, emptiness, control characters, markup); complex `value[x]` inside an
+  extension beyond nested `extension` arrays; and anything the shredder stores
+  as JSON rather than walks: an inline resource (such as `Bundle.entry.resource`)
+  and a subtree past the recursion cut. The strict mode of `V9.2` covers more.
 - **V9.2** **[service]** A strict mode additionally deserializes through the
   typed [`fhir`](https://crates.io/crates/fhir) crate model for the resource's
   version and rejects on any mismatch. In this monorepo the mode is a library

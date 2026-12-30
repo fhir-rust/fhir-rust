@@ -241,7 +241,7 @@ Versions: `fhir-store` 0.4.0, the six database ports 0.7.0, `fhir-axum` 0.5.0,
 `fhir` 5.1.0, `fhir-core` 3.4.0, `fhir-r2` to `fhir-r6` 4.3.0, `fhir-fake`
 0.2.0 and `fhir-cli` 0.2.1.
 
-- Fixes for the findings of [the audit](docs/audits/2026-12-22.md); the
+- Fixes for the findings of the 2026-12-22 audit (`docs/audits/2026-12-22.md`, deleted 2026-12-30; in git history); the
   [register](spec/databases/audit.md) says how each was tested and what is still
   open. Each family's changelog has the detail.
 - Every existing database needs one `upgrade` with these versions, and some APIs
