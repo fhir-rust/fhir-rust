@@ -1,0 +1,99 @@
+name: fhir-cli Chocolatey package
+
+# Writes the Chocolatey package source of the published fhir-cli release,
+# packs it, installs and verifies `fhir.exe` on Windows x64 and Arm64, and
+# optionally pushes the `.nupkg` to the Chocolatey Community Repository
+# (https://push.chocolatey.org/) when dispatched with `publish=true`.
+#
+# Run by dispatch once fhir-cli-release.yml has attached the Windows zips to
+# the GitHub release `fhir-cli-v<version>`. Requires repository secret
+# `CHOCOLATEY_API_KEY` when `publish=true`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published fhir-cli version (defaults to fhir/fhir-cli/Cargo.toml)
+        required: false
+        default: ''
+      publish:
+        description: Push the verified .nupkg to push.chocolatey.org
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Pack & test (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-11-arm]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      INPUT_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write Chocolatey package source
+        shell: bash
+        run: |
+          set -euo pipefail
+          v="${INPUT_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' fhir/fhir-cli/Cargo.toml | head -1)}"
+          echo "$v" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::not a version: $v"; exit 1; }
+          python scripts/release-choco.py choco "$v"
+          echo "V=$v" >> "$GITHUB_ENV"
+      - name: Pack, install, verify, and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          choco --version
+          New-Item -ItemType Directory -Force -Path choco/out | Out-Null
+          choco pack choco/fhir/fhir.nuspec --out choco/out
+          choco install fhir --version $env:V --source (Resolve-Path choco/out).Path --yes --no-progress
+          $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
+          (Get-Command fhir).Source
+          $found = fhir --version
+          if ($found -notmatch [regex]::Escape($env:V)) { throw "fhir --version printed '$found'" }
+          fhir fake -q -s 1 -f ndjson Patient
+          choco uninstall fhir --yes --no-progress
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: choco-package-${{ matrix.runner }}
+          path: choco/out/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: Publish to Chocolatey
+    needs: test
+    if: inputs.publish == true
+    runs-on: windows-2022
+    steps:
+      - name: Check API key
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CHOCOLATEY_API_KEY)) {
+            throw 'CHOCOLATEY_API_KEY secret is not configured'
+          }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: choco-package-windows-2022
+          path: choco/out
+      - name: Push to push.chocolatey.org
+        shell: pwsh
+        env:
+          CHOCOLATEY_API_KEY: ${{ secrets.CHOCOLATEY_API_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nupkg = Get-ChildItem -Path choco/out -Filter '*.nupkg' | Select-Object -First 1
+          if (-not $nupkg) { throw 'No .nupkg found to publish' }
+          choco push $nupkg.FullName --source https://push.chocolatey.org/ --api-key $env:CHOCOLATEY_API_KEY

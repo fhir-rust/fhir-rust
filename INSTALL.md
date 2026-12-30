@@ -21,6 +21,9 @@ brew install fhir
 # Windows with winget
 winget install fhir
 
+# Windows with Chocolatey
+choco install fhir
+
 # anywhere with Rust
 cargo install fhir-cli
 ```
@@ -40,9 +43,13 @@ a time and for size, which takes about 15 GB:
 CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
 ```
 
+**Chocolatey:** the `fhir` package is built by `scripts/release-choco.py` and
+published via `.github/workflows/fhir-cli-choco.yml` to the Chocolatey Community
+Repository (`choco install fhir`, supporting Windows x64 and Arm64).
+
 To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`,
-`sudo apt update && sudo apt install --only-upgrade fhir`, or
-`cargo install fhir-cli` again.
+`choco upgrade fhir`, `sudo apt update && sudo apt install --only-upgrade fhir`,
+or `cargo install fhir-cli` again.
 
 On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once
 (DEB822 `.sources` format written by `bin/cargo-dist-apt`):

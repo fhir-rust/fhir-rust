@@ -287,3 +287,22 @@ for cpu, platform, digest in (("x64", "windows-x86_64", "AB" * 32), ("arm64", "w
     if entry not in installer:
         raise SystemExit(f"FAIL: the winget manifest names the {cpu} zip and its checksum")
     print(f"ok    the winget manifest names the {cpu} zip and its checksum")
+
+import xml.etree.ElementTree as ET
+choco = runpy.run_path(str(pathlib.Path(__file__).with_name("release-choco.py")))
+choco_files = choco["package_files"]("1.2.3", {"windows-x86_64": "ab" * 32, "windows-arm64": "cd" * 32})
+nuspec_root = ET.fromstring(choco_files["fhir.nuspec"])
+ns = {"n": "http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd"}
+if nuspec_root.findtext("n:metadata/n:id", namespaces=ns) != "fhir":
+    raise SystemExit("FAIL: choco nuspec id is not fhir")
+if nuspec_root.findtext("n:metadata/n:version", namespaces=ns) != "1.2.3":
+    raise SystemExit("FAIL: choco nuspec version is not 1.2.3")
+install_ps1 = choco_files["tools/chocolateyinstall.ps1"]
+for platform, digest in (("windows-x86_64", "ab" * 32), ("windows-arm64", "cd" * 32)):
+    url = f"https://github.com/fhir-rust/fhir-rust/releases/download/fhir-cli-v1.2.3/fhir-1.2.3-{platform}.zip"
+    if url not in install_ps1 or digest not in install_ps1:
+        raise SystemExit(f"FAIL: choco install script missing {platform} url or checksum")
+    print(f"ok    the choco package names the {platform} zip and its checksum")
+if "tools/VERIFICATION.txt" not in choco_files or "tools/LICENSE.txt" not in choco_files:
+    raise SystemExit("FAIL: choco package missing VERIFICATION.txt or LICENSE.txt")
+print("ok    the choco nuspec XML, VERIFICATION.txt, and LICENSE.txt are valid")
