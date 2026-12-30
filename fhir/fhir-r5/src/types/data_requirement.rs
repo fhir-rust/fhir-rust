@@ -54,7 +54,7 @@ pub struct DataRequirement {
     pub extension: Vec<types::Extension>,
 
     /// The type of the required data
-    pub r#type: types::Code,
+    pub r#type: crate::r5::coded::Coded<crate::r5::codes::FhirTypes>,
     /// Primitive extension sibling for [`type`](Self::r#type) (FHIR `_type`).
     #[serde(rename = "_type")]
     pub type_ext: Option<types::Element>,
@@ -108,7 +108,7 @@ struct DataRequirementDe {
     id: Option<types::String>,
     #[serde(default)]
     extension: Vec<types::Extension>,
-    r#type: types::Code,
+    r#type: crate::r5::coded::Coded<crate::r5::codes::FhirTypes>,
     #[serde(rename = "_type")]
     type_ext: Option<types::Element>,
     #[serde(default)]

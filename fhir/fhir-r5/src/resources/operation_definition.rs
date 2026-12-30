@@ -515,7 +515,7 @@ pub struct OperationDefinitionParameter {
     pub documentation_ext: Option<types::Element>,
 
     /// What type this parameter has
-    pub r#type: Option<types::Code>,
+    pub r#type: Option<crate::r5::coded::Coded<crate::r5::codes::FhirTypes>>,
     /// Primitive extension sibling for [`type`](Self::r#type) (FHIR `_type`).
     #[serde(rename = "_type")]
     pub type_ext: Option<types::Element>,

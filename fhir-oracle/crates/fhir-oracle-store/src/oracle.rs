@@ -1737,7 +1737,7 @@ fn prepare_put<'a>(
         .resources
         .get(&rtype)
         .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
-    let out = fhir_oracle_map::shred::shred(rm, resource)?;
+    let out = fhir_oracle_map::shred::shred_in_map(map, rm, resource)?;
     refuse_empty_strings(resource, "")?;
     let id = out
         .id

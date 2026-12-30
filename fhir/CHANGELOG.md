@@ -5,6 +5,16 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 6.0.0 (fhir) / 5.0.0 (fhir-r5) / 0.4.0 (fhir-fake) / 0.3.2 (fhir-cli) — 2026-12-30
+
+- **Breaking** (`fhir-r5`, `fhir`, **F-221**): typed `DataRequirement.r#type`,
+  `ParameterDefinition.r#type`, and `OperationDefinitionParameter.r#type` as
+  `Coded<FhirTypes>` instead of plain `Code` (`model:R5.7`), so `validate()`
+  now refuses unknown FHIR® type codes on those fields (matching `fhir-r6`).
+- **Changed** (`fhir`, `fhir-fake`, `fhir-cli`): companion features updated to
+  `fhir-r5` `5.0.0`, `fhir-fake` `0.4.0`, database ports `0.9.0`, and
+  `fhir-axum` `0.8.0`.
+
 ## 5.2.1 (fhir) / 0.3.1 (fhir-cli) — 2026-12-29
 
 - `fhir fake` rejects `--max-repeat 0` as a usage error. Help now explains

@@ -977,7 +977,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "5.2.1"
+version = "6.0.0"
 dependencies = [
  "fhir-axum",
  "fhir-codegen",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-axum"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "axa",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-cli"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "clap",
  "fhir",
@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-fake"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fhir-core",
  "fhir-r2",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-map"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1127,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mariadb-store"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "fhir-mariadb-map",
  "fhir-store",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-map"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mssql-store"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "bb8",
  "fhir-mssql-map",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-map"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-mysql-store"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "fhir-mysql-map",
  "fhir-store",
@@ -1216,7 +1216,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-map"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-oracle-store"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "fhir-oracle-map",
  "fhir-store",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-map"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-postgresql-store"
-version = "0.8.3"
+version = "0.9.0"
 dependencies = [
  "deadpool-postgres",
  "fhir-postgresql-map",
@@ -1346,7 +1346,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "4.4.0"
+version = "5.0.0"
 dependencies = [
  "convert_case",
  "fhir",
@@ -1386,7 +1386,7 @@ version = "0.0.7"
 
 [[package]]
 name = "fhir-sqlite-map"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "flate2",
  "fnv",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-sqlite-store"
-version = "0.8.2"
+version = "0.9.0"
 dependencies = [
  "fhir-sqlite-map",
  "fhir-store",

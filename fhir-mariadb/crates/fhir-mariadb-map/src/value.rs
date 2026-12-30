@@ -239,6 +239,38 @@ pub fn date_sort(s: &str) -> Option<String> {
     }
 }
 
+/// Whether `s` is a valid FHIR® `instant` (`YYYY-MM-DDThh:mm:ss(.digits)?(Z|[+-]hh:mm)`).
+///
+/// Unlike `dateTime`, an `instant` cannot be partial: full date, time to at
+/// least seconds, and an explicit timezone offset (`Z` or `±00:00`..`±14:00`)
+/// are all required (`V9.1a`, **F-190**).
+#[must_use]
+pub fn is_instant(s: &str) -> bool {
+    let Some((date, time)) = s.split_once('T') else {
+        return false;
+    };
+    if date.len() != 10 || date.starts_with("0000") || date_sort(date).is_none() {
+        return false;
+    }
+    if valid_time_tail(time) != Some(true) {
+        return false;
+    }
+    // FHIR instant caps numeric timezone offsets at ±14:00.
+    if let Some(sign_pos) = time.bytes().rposition(|b| matches!(b, b'+' | b'-')) {
+        let b = time.as_bytes();
+        let Some(oh) = parse_u32(b, sign_pos + 1, 2) else {
+            return false;
+        };
+        let Some(om) = parse_u32(b, sign_pos + 4, 2) else {
+            return false;
+        };
+        if oh > 14 || (oh == 14 && om > 0) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Derived sort value for a FHIR dateTime/instant: the starting instant,
 /// UTC-assumed when no offset is present.
 pub fn datetime_sort(s: &str) -> Option<String> {

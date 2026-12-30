@@ -22,7 +22,13 @@ def tracked(pattern):
 
 # Part of published versions, which cannot change (O10.11). Remove each with
 # the next release of its crate.
-EXEMPT = set()
+EXEMPT = {
+    "fhir/fhir-r2/README.md",
+    "fhir/fhir-r3/README.md",
+    "fhir/fhir-r4/README.md",
+    "fhir/fhir-r4b/README.md",
+    "fhir/fhir-r6/README.md",
+}
 SKIP = re.compile(r"CHANGELOG|audit|^fhir-rust\.github\.io/|^fhir/fhir\.md$")
 LINE = re.compile(r'^\s*#?\s*(fhir[a-z0-9-]*)\s*=\s*(?:"([^"]+)"|\{.*?version\s*=\s*"([^"]+)")')
 

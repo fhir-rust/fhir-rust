@@ -52,7 +52,7 @@ fn splice_all(src: &Path) -> Vec<(&'static str, usize)> {
 }
 
 #[test]
-fn the_generators_change_only_three_known_fields_of_the_committed_model() {
+fn the_generators_change_nothing_in_the_committed_model() {
     let copy = TempModel::new("committed-model");
     for group in ["types", "resources"] {
         for file in std::fs::read_dir(model_source().join(group)).expect("read the model") {
@@ -67,10 +67,61 @@ fn the_generators_change_only_three_known_fields_of_the_committed_model() {
         .into_iter()
         .filter(|(_, n)| *n > 0)
         .collect();
-    // F-221: `type` of `DataRequirement`, `ParameterDefinition` and
-    // `OperationDefinition.parameter` is still a plain `Code`. Typing them
-    // breaks callers, so it waits for the next major version of `fhir-r5`.
-    assert_eq!(changed, [("codes", 2), ("codes", 1)]);
+    // F-221 closed: all required bindings in `fhir-r5` (including `type` on
+    // `DataRequirement`, `ParameterDefinition`, and `OperationDefinition.parameter`)
+    // now use `Coded<FhirTypes>`.
+    assert_eq!(changed, []);
+}
+
+#[test]
+fn f221_r5_fhir_types_fields_reject_unknown_codes() {
+    use fhir::prelude::Validate;
+    use fhir::r5::coded::Coded;
+    use fhir::r5::codes::FhirTypes;
+    use fhir::r5::resources::operation_definition::OperationDefinitionParameter;
+    use fhir::r5::types::{DataRequirement, ParameterDefinition};
+
+    let has_type_issue = |issues: &[fhir::validate::ValidationIssue]| {
+        issues
+            .iter()
+            .any(|i| i.path.contains("type") && i.message.contains("required value set"))
+    };
+
+    let mut dr = DataRequirement::default();
+    dr.r#type = Coded::Unknown("NotAFhirType".into());
+    assert!(
+        has_type_issue(&dr.validate()),
+        "DataRequirement.type must reject unknown code"
+    );
+    dr.r#type = Coded::Known(FhirTypes::Patient);
+    assert!(
+        !has_type_issue(&dr.validate()),
+        "DataRequirement.type accepts Patient"
+    );
+
+    let mut pd = ParameterDefinition::default();
+    pd.r#type = Coded::Unknown("NotAFhirType".into());
+    assert!(
+        has_type_issue(&pd.validate()),
+        "ParameterDefinition.type must reject unknown code"
+    );
+    pd.r#type = Coded::Known(FhirTypes::Patient);
+    assert!(
+        !has_type_issue(&pd.validate()),
+        "ParameterDefinition.type accepts Patient"
+    );
+
+    let mut op = OperationDefinitionParameter::default();
+    op.r#type = Some(Coded::Unknown("NotAFhirType".into()));
+    assert!(
+        has_type_issue(&op.validate()),
+        "OperationDefinitionParameter.type must reject unknown code"
+    );
+    op.r#type = Some(Coded::Known(FhirTypes::Patient));
+    assert!(
+        !has_type_issue(&op.validate()),
+        "OperationDefinitionParameter.type accepts Patient"
+    );
 }
 
 #[test]

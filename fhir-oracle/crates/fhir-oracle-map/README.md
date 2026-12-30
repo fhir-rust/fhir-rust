@@ -11,7 +11,7 @@ Part of **`fhir-oracle`**, which stores FHIR R3, R4 and R5 resources in Oracle D
 
 ```toml
 [dependencies]
-fhir-oracle-map = "0.8"
+fhir-oracle-map = "0.9"
 serde_json = "1"
 ```
 

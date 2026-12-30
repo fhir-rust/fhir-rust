@@ -91,7 +91,7 @@ dependency reaches all of them. None of these is on by default.
 
 ```toml
 [dependencies]
-fhir = { version = "5.2", features = ["fake", "sqlite"] }
+fhir = { version = "6", features = ["fake", "sqlite"] }
 ```
 
 The release features apply to the companions too: `features = ["r4", "sqlite"]`
@@ -108,21 +108,21 @@ features: you compile only what you use. `r5` is on by default.
 ```toml
 [dependencies]
 # R5 only (the default)
-fhir = "5"
+fhir = "6"
 
 # R5 plus older releases
-# fhir = { version = "5", features = ["r4"] }
-# fhir = { version = "5", features = ["r2", "r3", "r4"] }
+# fhir = { version = "6", features = ["r4"] }
+# fhir = { version = "6", features = ["r2", "r3", "r4"] }
 
 # One older release on its own — no two releases compile unless you ask for both
-# fhir = { version = "5", default-features = false, features = ["r4"] }
-# fhir = { version = "5", default-features = false, features = ["r2"] }
+# fhir = { version = "6", default-features = false, features = ["r4"] }
+# fhir = { version = "6", default-features = false, features = ["r2"] }
 
 # The R6 ballot draft — outside the semver promise until R6 is final
-# fhir = { version = "5", default-features = false, features = ["r6"] }
+# fhir = { version = "6", default-features = false, features = ["r6"] }
 
 # Optional capabilities
-# fhir = { version = "5", features = ["xml", "client"] }
+# fhir = { version = "6", features = ["xml", "client"] }
 
 serde_json = "1" # or any other serde data format
 ```

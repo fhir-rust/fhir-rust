@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{Map, Value};
 
 use crate::error::ShredError;
-use crate::model::{Binding, Bound, BoundSet, Elem, ElemKind, Prim, PrimCol, ResourceMap};
+use crate::model::{
+    Binding, Bound, BoundSet, Elem, ElemKind, Lexical, Prim, PrimCol, RelMap, ResourceMap,
+};
 use crate::value::{LeafVal, ParsedRef, date_sort, datetime_sort, flatten, parse_reference};
 
 /// A typed SQL value; every variant carries the exact image sent to (and read
@@ -133,6 +135,43 @@ pub fn is_fhir_id(s: &str) -> bool {
 /// `V9.4` apply.
 pub fn shred(rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
     shred_with(rm, v, true)
+}
+
+/// Shred a resource being written against the full [`RelMap`], additionally
+/// validating every `contained` resource (`V9.1`, `V9.1a`, **F-190**).
+pub fn shred_in_map(map: &RelMap, rm: &ResourceMap, v: &Value) -> Result<ShredOut, ShredError> {
+    let out = shred(rm, v)?;
+    validate_contained(map, &out.contained)?;
+    Ok(out)
+}
+
+/// Validate each contained resource in `contained` against `map` (`V9.1`,
+/// `V9.1a`, **F-190**). Called on write by the stores; skipped by `upgrade`
+/// (`shred_stored`) so already-stored rows are carried.
+pub fn validate_contained(map: &RelMap, contained: &[(i16, Value)]) -> Result<(), ShredError> {
+    for (i, (_, item)) in contained.iter().enumerate() {
+        let prefix = format!("contained[{i}]");
+        let Some(rt) = item.get("resourceType").and_then(Value::as_str) else {
+            return Err(ShredError::at(
+                format!("{prefix}.resourceType"),
+                "missing or not a string",
+            ));
+        };
+        let Some(crm) = map.resources.get(rt) else {
+            return Err(ShredError::at(
+                format!("{prefix}.resourceType"),
+                "unknown resource type",
+            ));
+        };
+        if let Err(err) = shred(crm, item) {
+            return Err(match err {
+                ShredError::At { path, msg } if path.is_empty() => ShredError::at(prefix, msg),
+                ShredError::At { path, msg } => ShredError::at(format!("{prefix}.{path}"), msg),
+                other => other,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Shred a resource that is already stored, to move it into a new schema
@@ -929,6 +968,20 @@ impl<'a> Sh<'a> {
                 .get("url")
                 .and_then(Value::as_str)
                 .ok_or_else(|| ShredError::at(path, "extension without a url"))?;
+            if self.on_write {
+                let ext_path = if path.is_empty() {
+                    if modifier {
+                        format!("modifierExtension[{i}]")
+                    } else {
+                        format!("extension[{i}]")
+                    }
+                } else if modifier {
+                    format!("{path}.modifierExtension[{i}]")
+                } else {
+                    format!("{path}.extension[{i}]")
+                };
+                check_extension_obj(m, url, &ext_path)?;
+            }
             let ext_ord = i16::try_from(i + 1)
                 .map_err(|_| ShredError::at(path, "extension array too long"))?;
             for (leaf, val) in flatten(item, path, Some("url"))? {
@@ -945,6 +998,109 @@ impl<'a> Sh<'a> {
         }
         Ok(())
     }
+}
+
+/// Apply `V9.1a` lexical rules inside an extension object on write (**F-190**):
+/// `url` is a FHIR `uri`, primitive `value[x]` fields are checked against their
+/// FHIR primitive type, and nested `extension` arrays are checked recursively.
+fn check_extension_obj(
+    m: &Map<String, Value>,
+    url: &str,
+    ext_path: &str,
+) -> Result<(), ShredError> {
+    if !Lexical::Uri.accepts(url) {
+        return Err(ShredError::at(
+            format!("{ext_path}.url"),
+            "not a valid uri (V9.1a)",
+        ));
+    }
+    for (key, val) in m {
+        if key == "extension" {
+            let Some(nested) = val.as_array() else {
+                continue;
+            };
+            for (j, sub) in nested.iter().enumerate() {
+                let Some(sub_m) = sub.as_object() else {
+                    continue;
+                };
+                let Some(sub_url) = sub_m.get("url").and_then(Value::as_str) else {
+                    continue;
+                };
+                check_extension_obj(sub_m, sub_url, &format!("{ext_path}.extension[{j}]"))?;
+            }
+            continue;
+        }
+        if let Some((prim, lexical)) = ext_value_prim(key) {
+            let vp = format!("{ext_path}.{key}");
+            check_prim_value(prim, lexical, val, &vp)?;
+        }
+    }
+    Ok(())
+}
+
+/// Map an extension's `value<Type>` key to its `(Prim, Option<Lexical>)` for
+/// write-time lexical checking (`V9.1a`). Returns `None` for non-primitive
+/// `value[x]` types and for `valueString`/`valueMarkdown` (`V9.1c`).
+fn ext_value_prim(key: &str) -> Option<(Prim, Option<Lexical>)> {
+    Some(match key {
+        "valueBoolean" => (Prim::Bool, None),
+        "valueInteger" => (Prim::Int, None),
+        "valuePositiveInt" => (Prim::Int, Some(Lexical::PositiveInt)),
+        "valueUnsignedInt" => (Prim::Int, Some(Lexical::UnsignedInt)),
+        "valueInteger64" => (Prim::Int64, None),
+        "valueDecimal" => (Prim::Decimal, None),
+        "valueDate" => (Prim::Date, None),
+        "valueDateTime" => (Prim::DateTime, None),
+        "valueInstant" => (Prim::Instant, Some(Lexical::Instant)),
+        "valueTime" => (Prim::Time, Some(Lexical::Time)),
+        "valueUri" | "valueUrl" | "valueCanonical" => (Prim::Str, Some(Lexical::Uri)),
+        "valueOid" => (Prim::Str, Some(Lexical::Oid)),
+        "valueUuid" => (Prim::Str, Some(Lexical::Uuid)),
+        "valueCode" => (Prim::Str, Some(Lexical::Code)),
+        "valueId" => (Prim::Str, Some(Lexical::Id)),
+        "valueBase64Binary" => (Prim::Str, Some(Lexical::Base64Binary)),
+        _ => return None,
+    })
+}
+
+/// Check both the base [`Prim`] parser and any [`Lexical`] rule on a primitive
+/// value (used for extension `value[x]` fields on write, `V9.1a`).
+fn check_prim_value(
+    prim: Prim,
+    lexical: Option<Lexical>,
+    v: &Value,
+    path: &str,
+) -> Result<(), ShredError> {
+    prim_val(prim, v, path).map_err(|e| match e {
+        ShredError::At { path, msg } => ShredError::at(path, format!("{msg} (V9.1a)")),
+        other => other,
+    })?;
+    if prim == Prim::Int64
+        && let Some(s) = v.as_str()
+        && !s.parse::<i64>().is_ok_and(|n| n.to_string() == s)
+    {
+        return Err(ShredError::at(
+            path,
+            "integer64 must have no leading zero, plus sign or negative zero (V9.1a)",
+        ));
+    }
+    if prim == Prim::Int && matches!(v, Value::Number(n) if n.to_string() == "-0") {
+        return Err(ShredError::at(path, "not a valid integer (V9.1a)"));
+    }
+    if let Some(kind) = lexical {
+        let ok = match v {
+            Value::String(s) => kind.accepts(s),
+            Value::Number(n) => kind.accepts(&n.to_string()),
+            _ => false,
+        };
+        if !ok {
+            return Err(ShredError::at(
+                path,
+                format!("not a valid {} (V9.1a)", kind.fhir_type()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Validate one primitive JSON value and produce its column image plus an

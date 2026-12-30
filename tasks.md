@@ -669,11 +669,11 @@ three hosts, each with a GitHub Release.
 - [x] Store hostile values on all six live engines and compare what comes back.
       Two gaps, both fixed: PostgreSQL ([F-218](spec/databases/audit.md#f-218))
       and Oracle ([F-219](spec/databases/audit.md#f-219)).
-- [ ] Apply the lexical rules inside extensions and contained resources, and to
-      partial `instant` values ([F-190](spec/databases/audit.md#f-190)). This
-      refuses resources that are accepted now, and the `instant` rule changes the
-      map, so every user must run `upgrade`: for the next minor version, not a
-      patch.
+- [x] Apply the lexical rules inside extensions and contained resources, and to
+      partial `instant` values ([F-190](spec/databases/audit.md#f-190)). Shipped
+      in `0.9.0` across all six ports (`Lexical::Instant`, extension `url` /
+      primitive `value[x]` / nested extensions, and `shred_in_map` /
+      `validate_contained` on write; `shred_stored` still carries stored rows).
 
 ### Found after the release
 
@@ -1953,8 +1953,10 @@ The server, port, model and supply-chain items follow.
       - [x] SQL Server: an abandoned read left `SNAPSHOT` isolation on the
             pooled connection ([F-146](spec/databases/audit.md#f-146),
             2026-12-05).
-- [ ] **MySQL and MariaDB `ColTy::Text` is `TEXT`, limited to 64 KiB (A-10).**
-      Moving to `LONGTEXT` is a migration.
+- [x] **MySQL and MariaDB `ColTy::Text` is `TEXT`, limited to 64 KiB (A-10):**
+      fixed as [F-224](spec/databases/audit.md#f-224) (`M14.41`, `0.7.3` of
+      `fhir-mysql` and `fhir-mariadb`): columns widened to `LONGTEXT` with
+      live-verified `upgrade` table rebuilds.
 - [x] **Read-before-lock in `reshred_moved` (A-18):** confirmed, filed and fixed
       as [F-144](spec/databases/audit.md#f-144), 2026-12-05.
 - [x] **High: a write during a re-shred can be lost:** fixed, all six ports,

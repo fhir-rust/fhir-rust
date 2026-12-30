@@ -2005,7 +2005,7 @@ impl MsSqlStore {
             .resources
             .get(&rtype)
             .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
-        let out = fhir_mssql_map::shred::shred(rm, resource)?;
+        let out = fhir_mssql_map::shred::shred_in_map(&self.map, rm, resource)?;
         let id = out
             .id
             .clone()

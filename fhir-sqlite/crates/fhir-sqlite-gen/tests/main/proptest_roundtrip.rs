@@ -101,6 +101,7 @@ impl<'m> Gen<'m> {
             Some(Lexical::PositiveInt) => return Value::from(1 + self.rng.below(1_000_000)),
             Some(Lexical::UnsignedInt) => return Value::from(self.rng.below(1_000_000)),
             Some(Lexical::Time) => "10:20:30.400",
+            Some(Lexical::Instant) => "2024-01-15T10:20:30Z",
             Some(Lexical::Uri) => *self.rng.pick(URLS),
             Some(Lexical::Oid) => "urn:oid:2.16.840.1.113883.6.1",
             Some(Lexical::Uuid) => "urn:uuid:9e3779b9-7f4a-7c15-0000-000000000000",

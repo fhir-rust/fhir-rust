@@ -9,7 +9,7 @@
 
 use fhir_postgresql_map::error::ShredError;
 use fhir_postgresql_map::model::{ElemKind, Lexical, RelMap};
-use fhir_postgresql_map::shred::{shred, shred_stored};
+use fhir_postgresql_map::shred::{shred, shred_in_map, shred_stored};
 use serde_json::{Value, json};
 
 fn map(release: &str) -> Option<RelMap> {
@@ -56,6 +56,12 @@ fn each_primitive_type_is_checked_in_every_release() {
         ("PositiveInt", json!(0), json!(1), "r3 r4 r5"),
         ("UnsignedInt", json!(-1), json!(0), "r3 r4 r5"),
         ("Time", json!("banana"), json!("08:30:00"), "r3 r4 r5"),
+        (
+            "Instant",
+            json!("2024-01-15"),
+            json!("2024-01-15T08:30:00Z"),
+            "r3 r4 r5",
+        ),
         ("Uri", json!("ban ana"), json!("urn:x"), "r3 r4 r5"),
         ("Url", json!("ban ana"), json!("http://x.org"), "r4 r5"),
         (
@@ -143,6 +149,7 @@ fn every_kind_reaches_the_bundled_map() {
             Lexical::PositiveInt,
             Lexical::UnsignedInt,
             Lexical::Time,
+            Lexical::Instant,
             Lexical::Uri,
             Lexical::Oid,
             Lexical::Uuid,
@@ -167,4 +174,100 @@ fn every_kind_reaches_the_bundled_map() {
             assert!(found, "{version}: no element carries {kind:?}");
         }
     }
+}
+
+/// `V9.1a` inside extensions, nested extensions, and contained resources (**F-190**).
+#[test]
+fn extensions_and_contained_resources_are_checked_on_write_only() {
+    let Some(map) = map("r5") else { return };
+    let rm = &map.resources["Patient"];
+
+    // 1. Bad primitive value inside a top-level extension.
+    let bad_ext = json!({
+        "resourceType": "Patient",
+        "id": "p1",
+        "extension": [{"url": "http://example.org/e", "valuePositiveInt": 0}]
+    });
+    let err = shred(rm, &bad_ext).expect_err("bad valuePositiveInt in extension");
+    assert!(
+        matches!(&err, ShredError::At { path, msg } if path == "extension[0].valuePositiveInt" && msg.contains("(V9.1a)")),
+        "unexpected error: {err}"
+    );
+    shred_stored(rm, &bad_ext).expect("stored extension is carried");
+
+    // 2. Partial instant inside a nested extension.
+    let bad_nested = json!({
+        "resourceType": "Patient",
+        "id": "p2",
+        "extension": [{
+            "url": "http://example.org/outer",
+            "extension": [{"url": "inner", "valueInstant": "2024-01-15T10:00:00"}]
+        }]
+    });
+    let err = shred(rm, &bad_nested).expect_err("partial instant in nested extension");
+    assert!(
+        matches!(&err, ShredError::At { path, msg } if path == "extension[0].extension[0].valueInstant" && msg.contains("(V9.1a)")),
+        "unexpected error: {err}"
+    );
+    shred_stored(rm, &bad_nested).expect("stored nested extension is carried");
+
+    // 3. Invalid extension url (contains space).
+    let bad_url = json!({
+        "resourceType": "Patient",
+        "id": "p3",
+        "extension": [{"url": "http://example.org/bad url", "valueString": "ok"}]
+    });
+    let err = shred(rm, &bad_url).expect_err("bad url in extension");
+    assert!(
+        matches!(&err, ShredError::At { path, msg } if path == "extension[0].url" && msg.contains("(V9.1a)")),
+        "unexpected error: {err}"
+    );
+    shred_stored(rm, &bad_url).expect("stored bad extension url is carried");
+
+    // 4. Bad lexical value inside a contained resource (checked via shred_in_map).
+    let bad_contained = json!({
+        "resourceType": "Patient",
+        "id": "p4",
+        "contained": [{
+            "resourceType": "Patient",
+            "id": "c1",
+            "telecom": [{"value": "555-1234", "rank": -5}]
+        }]
+    });
+    let err = shred_in_map(&map, rm, &bad_contained).expect_err("bad rank in contained resource");
+    assert!(
+        matches!(&err, ShredError::At { path, msg } if path == "contained[0].telecom.rank" && msg.contains("(V9.1a)")),
+        "unexpected error: {err}"
+    );
+    shred_stored(rm, &bad_contained).expect("stored contained resource is carried");
+
+    // 5. Partial instant on a top-level `meta.lastUpdated` field.
+    let bad_instant = json!({
+        "resourceType": "Patient",
+        "id": "p5",
+        "meta": {"lastUpdated": "2024-01-15"}
+    });
+    let err = shred(rm, &bad_instant).expect_err("partial instant in meta.lastUpdated");
+    assert!(
+        matches!(&err, ShredError::At { path, msg } if path == "meta.lastUpdated" && msg.contains("(V9.1a)")),
+        "unexpected error: {err}"
+    );
+    shred_stored(rm, &bad_instant).expect("stored partial instant is carried");
+
+    // 6. Valid extension + valid contained resource + valid full instant pass.
+    let good = json!({
+        "resourceType": "Patient",
+        "id": "p6",
+        "meta": {"lastUpdated": "2024-01-15T10:20:30Z"},
+        "extension": [{
+            "url": "http://example.org/outer",
+            "extension": [{"url": "inner", "valueInstant": "2024-01-15T10:20:30+02:00"}]
+        }],
+        "contained": [{
+            "resourceType": "Patient",
+            "id": "c1",
+            "telecom": [{"value": "555-1234", "rank": 1}]
+        }]
+    });
+    shred_in_map(&map, rm, &good).expect("valid resource passes");
 }

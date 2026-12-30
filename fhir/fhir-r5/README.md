@@ -11,7 +11,7 @@ FHIR release, all siblings of
 rather than depending on it directly:
 
 ```toml
-fhir = { version = "5", default-features = false, features = ["r5"] }
+fhir = { version = "6", default-features = false, features = ["r5"] }
 ```
 
 The facade re-exports this crate as `fhir::r5`, which is the path to

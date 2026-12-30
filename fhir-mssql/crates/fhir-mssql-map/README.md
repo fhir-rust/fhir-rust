@@ -11,7 +11,7 @@ Part of **`fhir-mssql`**, which stores FHIR R3, R4 and R5 resources in SQL Serve
 
 ```toml
 [dependencies]
-fhir-mssql-map = "0.8"
+fhir-mssql-map = "0.9"
 serde_json = "1"
 ```
 

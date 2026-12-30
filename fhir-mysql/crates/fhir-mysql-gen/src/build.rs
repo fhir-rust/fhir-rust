@@ -1075,6 +1075,7 @@ fn lexical_of(ty: &str) -> Option<Lexical> {
         "positiveInt" => Lexical::PositiveInt,
         "unsignedInt" => Lexical::UnsignedInt,
         "time" => Lexical::Time,
+        "instant" => Lexical::Instant,
         "uri" | "url" | "canonical" => Lexical::Uri,
         "oid" => Lexical::Oid,
         "uuid" => Lexical::Uuid,

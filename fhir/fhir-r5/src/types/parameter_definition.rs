@@ -83,7 +83,7 @@ pub struct ParameterDefinition {
     pub documentation_ext: Option<types::Element>,
 
     /// The FHIR data type or resource type of the parameter value
-    pub r#type: types::Code,
+    pub r#type: crate::r5::coded::Coded<crate::r5::codes::FhirTypes>,
     /// Primitive extension sibling for [`type`](Self::r#type) (FHIR `_type`).
     #[serde(rename = "_type")]
     pub type_ext: Option<types::Element>,

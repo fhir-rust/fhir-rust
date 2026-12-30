@@ -1,6 +1,6 @@
 [package]
 name = "fhir-fake"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
@@ -39,7 +39,7 @@ fhir-r2 = { path = "../fhir-r2", version = "4.4.0", optional = true }
 fhir-r3 = { path = "../fhir-r3", version = "4.4.0", optional = true }
 fhir-r4 = { path = "../fhir-r4", version = "4.4.0", optional = true }
 fhir-r4b = { path = "../fhir-r4b", version = "4.4.0", optional = true }
-fhir-r5 = { path = "../fhir-r5", version = "4.4.0", optional = true }
+fhir-r5 = { path = "../fhir-r5", version = "5.0.0", optional = true }
 fhir-r6 = { path = "../fhir-r6", version = "4.4.0", optional = true }
 # `arbitrary_precision` keeps a generated decimal's lexeme (`12.50`) intact,
 # and the model requires it anyway (R2.2).

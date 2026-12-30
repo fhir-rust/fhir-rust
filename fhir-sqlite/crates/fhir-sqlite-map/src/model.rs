@@ -429,6 +429,8 @@ pub enum Lexical {
     UnsignedInt,
     /// `hh:mm:ss` with an optional fraction. `:60` is a leap second.
     Time,
+    /// Full `YYYY-MM-DDThh:mm:ss(.digits)?(Z|±hh:mm)` with timezone (`V9.1a`).
+    Instant,
     /// `uri`, `url` and `canonical`: `\S*`.
     Uri,
     /// `urn:oid:` and dotted arcs without leading zeros.
@@ -451,6 +453,7 @@ impl Lexical {
             Self::PositiveInt => "positiveInt",
             Self::UnsignedInt => "unsignedInt",
             Self::Time => "time",
+            Self::Instant => "instant",
             Self::Uri => "uri",
             Self::Oid => "oid",
             Self::Uuid => "uuid",
@@ -468,6 +471,7 @@ impl Lexical {
             Self::PositiveInt => is_natural(s) && s != "0",
             Self::UnsignedInt => is_natural(s),
             Self::Time => is_time(s),
+            Self::Instant => crate::value::is_instant(s),
             Self::Uri => !s.contains(is_space),
             Self::Oid => s
                 .strip_prefix("urn:oid:")
@@ -822,6 +826,23 @@ mod lexical_tests {
                     "12:00:00Z",
                     "12:00:00.5x",
                     "",
+                ],
+            ),
+            (
+                Lexical::Instant,
+                &[
+                    "2024-01-15T10:20:30Z",
+                    "2024-01-15T10:20:30.123+02:00",
+                    "2024-01-15T10:20:30-14:00",
+                    "2024-01-15T23:59:60Z",
+                ],
+                &[
+                    "2024",
+                    "2024-01",
+                    "2024-01-15",
+                    "2024-01-15T10:20:30",
+                    "2024-01-15T10:20:30+14:01",
+                    "0000-01-01T00:00:00Z",
                 ],
             ),
             (

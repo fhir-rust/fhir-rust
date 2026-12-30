@@ -38,7 +38,7 @@ use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
 use fhir_postgresql_map::fold::{FOLD_VERSION, fold, stale_fold_marker};
 use fhir_postgresql_map::model::{ColTy, RelMap, ResourceMap, TableKind};
 use fhir_postgresql_map::reconstruct::{InRow, ReconIn, reconstruct};
-use fhir_postgresql_map::shred::{DeepRow, ExtRow, ShredOut, SqlVal, shred};
+use fhir_postgresql_map::shred::{DeepRow, ExtRow, ShredOut, SqlVal};
 use fhir_postgresql_map::value::LeafVal;
 use serde_json::Value;
 use thiserror::Error;
@@ -1685,7 +1685,7 @@ impl Store {
             .ok_or_else(|| StoreError::Other("missing resourceType".into()))?
             .to_string();
         let rm = self.rm(&rtype)?;
-        let out = shred(rm, resource)?;
+        let out = fhir_postgresql_map::shred::shred_in_map(&self.map, rm, resource)?;
         storable::check(resource)?;
         let id = out
             .id

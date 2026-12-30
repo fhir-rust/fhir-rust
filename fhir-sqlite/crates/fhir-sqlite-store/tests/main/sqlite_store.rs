@@ -1629,7 +1629,7 @@ async fn server_surface_rejects_unknown_and_malformed_requests_explicitly() {
     );
     assert!(
         store
-            .refs_of("Patient", &[], "deceased")
+            .refs_of("Observation", &[], "value-canonical")
             .await
             .expect_err("targetless include parameter")
             .to_string()

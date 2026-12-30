@@ -16,7 +16,7 @@ pass's own section](#the-2026-08-06-pass) below).
 [the dated report](../../docs/audits/2026-12-22.md)). The fixes were released on
 2026-12-23: `fhir-store` 0.4.0, the ports 0.7.0, `fhir-axum` 0.5.0, `fhir` 5.1.0
 and `fhir-core` 3.4.0.
-Still open: **F-212**, **F-221**, **F-236**, **F-237**.
+Still open: **F-212**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 [the dated report](../../docs/audits/2026-12-25.md)), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
@@ -273,7 +273,7 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-224](#f-224) | Medium | A text over 64 KB is refused, so most attachments cannot be stored (MySQL, MariaDB) | **fixed** 2026-12-25 |
 | [F-223](#f-223) | Low | Crate READMEs name old versions, and say two ports have no store (Documentation) | **fixed** 2026-12-24; `fhir-r2` to `fhir-r6` READMEs updated and `EXEMPT` emptied 2026-12-26 (4.4.0) |
 | [F-222](#f-222) | Low | A token search on a map without digest columns is a database error (Oracle) | **fixed** 2026-12-24 |
-| [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **open** until the next major `fhir-r5` |
+| [F-221](#f-221) | Low | Three R5 fields accept any code where only a FHIR® type is allowed (fhir model) | **fixed** 2026-12-30 (`fhir-r5` 5.0.0 / `fhir` 6.0.0) |
 | [F-220](#f-220) | Low | A mistyped definitions path is ignored, and other definitions are used (Generator) | **fixed** 2026-12-24 |
 | [F-218](#f-218) | Medium | Values the engine cannot hold reach the database (PostgreSQL) | **fixed** 2026-12-23 |
 | [F-217](#f-217) | Low | An integer written `-0` comes back as `0` (All six ports) | **fixed** 2026-12-23 |
@@ -7939,9 +7939,12 @@ type refuses the first with "invalid number".
 
 **Fixed 2026-12-23** (released the same day). The primitive kinds are in the map and are
 checked on write only (`V9.1a` to `V9.1c`); stored rows still read. Test:
-`lexical_rules.rs` in all six ports. Values inside extensions and contained
-resources are not checked, and neither are partial `instant` values. An integer
-written `-0` was not checked either ([F-217](#f-217)).
+`lexical_rules.rs` in all six ports. An integer written `-0` was fixed in
+[F-217](#f-217). **Follow-up closed 2026-12-30** (`0.9.0` of all six ports):
+`Lexical::Instant` rejects partial `instant` values, `ext_array` checks `url`,
+primitive `value[x]`, and nested extensions on write, and `shred_in_map` /
+`validate_contained` validates `contained` resources on write (`shred_stored`
+still carries already-stored rows).
 
 ## F-191
 
@@ -8674,7 +8677,7 @@ the fix: `the_asset_check_fails_on_drift_and_writes_nothing`.
 ## F-221
 
 **Three R5 fields accept any code where only a FHIR® type is allowed.** Severity:
-Low. Applies to: `fhir-r5`. **Open**, found 2026-12-24 with a coverage test
+Low. Applies to: `fhir-r5`. **Closed**, found 2026-12-24 with a coverage test
 ([F-212](#f-212)).
 
 `DataRequirement.type`, `ParameterDefinition.type` and
@@ -8683,9 +8686,11 @@ Low. Applies to: `fhir-r5`. **Open**, found 2026-12-24 with a coverage test
 `validate()` accepts a type that does not exist. Values are read and written
 correctly. `fhir-r6` has the right type.
 
-Not fixed yet: the change breaks callers, so it waits for the next major version
-of `fhir-r5`. `the_generators_change_only_three_known_fields_of_the_committed_model`
-names the three and fails if a fourth appears.
+**Fixed 2026-12-30** in `fhir-r5` `5.0.0` (`fhir` `6.0.0`): all three fields now
+use `Coded<FhirTypes>` (`model:R5.7`), `the_generators_change_nothing_in_the_committed_model`
+asserts zero generator drift across all of `fhir-r5`, and
+`f221_r5_fhir_types_fields_reject_unknown_codes` verifies `validate()` rejects
+unknown codes on all three fields.
 
 ## F-222
 

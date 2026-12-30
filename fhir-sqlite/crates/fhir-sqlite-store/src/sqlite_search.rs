@@ -1479,7 +1479,6 @@ mod tests {
         let patient = &map.resources["Patient"];
         for params in [
             vec![("unknown".into(), "x".into())],
-            vec![("deceased".into(), "true".into())],
             vec![("general-practitioner.name".into(), "x".into())],
             vec![("general-practitioner:Unknown.name".into(), "x".into())],
             vec![("family:Patient.name".into(), "x".into())],
@@ -1493,6 +1492,21 @@ mod tests {
                 "{params:?}"
             );
         }
+        // Uncompiled search parameter (no targets in R5 Observation).
+        let obs = &map.resources["Observation"];
+        assert!(
+            build_search_sql(
+                &map,
+                obs,
+                &[("value-canonical".into(), "http://example.org".into())],
+                10,
+                0,
+                &[],
+                None,
+            )
+            .is_err(),
+            "Observation.value-canonical is uncompiled"
+        );
 
         assert!(
             build_search_sql(

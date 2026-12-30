@@ -284,13 +284,16 @@ async fn search_semantics() {
     // Unsupported parameter errors (strict semantics at the store level).
     let err = store
         .search(
-            "Patient",
-            &[("deceased".to_string(), "true".to_string())],
+            "Observation",
+            &[(
+                "value-canonical".to_string(),
+                "http://example.org".to_string(),
+            )],
             10,
             0,
         )
         .await
-        .expect_err("deceased is uncompiled (exists() expression)");
+        .expect_err("Observation.value-canonical is uncompiled");
     assert!(err.to_string().contains("not supported"), "{err}");
     let err = store
         .search("Patient", &[("nope".to_string(), "x".to_string())], 10, 0)

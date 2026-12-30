@@ -3354,7 +3354,7 @@ impl SqliteStore {
         // caller can tell a rejected *resource* from a failed *store*. Rendering
         // it as a string erases that, and every bad submission then looks like
         // an internal fault — a 500 where the truth is a 400 (audit F-23).
-        let out = fhir_sqlite_map::shred::shred(rm, resource)?;
+        let out = fhir_sqlite_map::shred::shred_in_map(&self.map, rm, resource)?;
         let id = out
             .id
             .clone()

@@ -119,24 +119,24 @@ adds schema-wide tables. Run with `--write` to refresh after regeneration.
 
 | Port | Release | Resources | Map tables | Columns | Gzip bytes |
 | --- | --- | ---: | ---: | ---: | ---: |
-| fhir-postgresql | R3 | 117 | 3,866 | 31,027 | 660,526 |
-| fhir-postgresql | R4 | 146 | 5,810 | 44,731 | 957,365 |
-| fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,361,938 |
-| fhir-sqlite | R3 | 117 | 3,866 | 31,027 | 660,526 |
-| fhir-sqlite | R4 | 146 | 5,810 | 44,731 | 957,365 |
-| fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,361,938 |
-| fhir-mysql | R3 | 117 | 3,866 | 31,027 | 660,526 |
-| fhir-mysql | R4 | 146 | 5,810 | 44,731 | 957,365 |
-| fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,361,938 |
-| fhir-mariadb | R3 | 117 | 3,866 | 31,027 | 660,526 |
-| fhir-mariadb | R4 | 146 | 5,810 | 44,731 | 957,365 |
-| fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,361,938 |
-| fhir-mssql | R3 | 117 | 3,866 | 34,444 | 706,575 |
-| fhir-mssql | R4 | 146 | 5,810 | 48,798 | 1,011,339 |
-| fhir-mssql | R5 | 158 | 7,520 | 64,078 | 1,422,440 |
-| fhir-oracle | R3 | 117 | 3,866 | 34,444 | 706,575 |
-| fhir-oracle | R4 | 146 | 5,810 | 48,798 | 1,011,339 |
-| fhir-oracle | R5 | 158 | 7,520 | 64,078 | 1,422,440 |
+| fhir-postgresql | R3 | 117 | 3,866 | 31,027 | 660,980 |
+| fhir-postgresql | R4 | 146 | 5,810 | 44,731 | 958,022 |
+| fhir-postgresql | R5 | 158 | 7,520 | 59,432 | 1,362,644 |
+| fhir-sqlite | R3 | 117 | 3,866 | 31,027 | 660,980 |
+| fhir-sqlite | R4 | 146 | 5,810 | 44,731 | 958,022 |
+| fhir-sqlite | R5 | 158 | 7,520 | 59,432 | 1,362,644 |
+| fhir-mysql | R3 | 117 | 3,866 | 31,027 | 660,980 |
+| fhir-mysql | R4 | 146 | 5,810 | 44,731 | 958,022 |
+| fhir-mysql | R5 | 158 | 7,520 | 59,432 | 1,362,644 |
+| fhir-mariadb | R3 | 117 | 3,866 | 31,027 | 660,980 |
+| fhir-mariadb | R4 | 146 | 5,810 | 44,731 | 958,022 |
+| fhir-mariadb | R5 | 158 | 7,520 | 59,432 | 1,362,644 |
+| fhir-mssql | R3 | 117 | 3,866 | 34,444 | 707,043 |
+| fhir-mssql | R4 | 146 | 5,810 | 48,798 | 1,012,010 |
+| fhir-mssql | R5 | 158 | 7,520 | 64,078 | 1,423,198 |
+| fhir-oracle | R3 | 117 | 3,866 | 34,444 | 707,043 |
+| fhir-oracle | R4 | 146 | 5,810 | 48,798 | 1,012,010 |
+| fhir-oracle | R5 | 158 | 7,520 | 64,078 | 1,423,198 |
 
 <!-- /map-sizes -->
 

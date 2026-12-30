@@ -8,7 +8,7 @@ Part of **`fhir-mariadb`**, which stores FHIR R3, R4 and R5 resources in MariaDB
 
 ```toml
 [dependencies]
-fhir-mariadb-gen = "0.8"
+fhir-mariadb-gen = "0.9"
 ```
 
 ## What it does

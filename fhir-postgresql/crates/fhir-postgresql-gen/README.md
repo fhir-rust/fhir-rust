@@ -8,7 +8,7 @@ Part of **`fhir-postgresql`**, which stores FHIR R3, R4 and R5 resources in Post
 
 ```toml
 [dependencies]
-fhir-postgresql-gen = "0.8"
+fhir-postgresql-gen = "0.9"
 ```
 
 ## What it does

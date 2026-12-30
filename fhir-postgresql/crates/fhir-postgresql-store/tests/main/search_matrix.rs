@@ -236,8 +236,13 @@ async fn string_and_token_modifiers() {
             // Ignoring `:not` would return the opposite set (F-109).
             ("gender:not", "female", "unsupported modifier :not"),
             ("birthdate:exact", "1980", "unsupported modifier :exact"),
-            ("deceased", "true", "is not supported"),
         ],
+    )
+    .await;
+    refused(
+        &store,
+        "Observation",
+        &[("value-canonical", "http://example.org", "is not supported")],
     )
     .await;
 

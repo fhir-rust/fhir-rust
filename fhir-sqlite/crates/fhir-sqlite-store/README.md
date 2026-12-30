@@ -8,7 +8,7 @@ Part of **`fhir-sqlite`**, which stores FHIR® R3, R4 and R5 resources in SQLite
 
 ```toml
 [dependencies]
-fhir-sqlite-store = "0.8"
+fhir-sqlite-store = "0.9"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 ```
