@@ -87,8 +87,10 @@ fn f221_r5_fhir_types_fields_reject_unknown_codes() {
             .any(|i| i.path.contains("type") && i.message.contains("required value set"))
     };
 
-    let mut dr = DataRequirement::default();
-    dr.r#type = Coded::Unknown("NotAFhirType".into());
+    let mut dr = DataRequirement {
+        r#type: Coded::Unknown("NotAFhirType".into()),
+        ..Default::default()
+    };
     assert!(
         has_type_issue(&dr.validate()),
         "DataRequirement.type must reject unknown code"
@@ -99,8 +101,10 @@ fn f221_r5_fhir_types_fields_reject_unknown_codes() {
         "DataRequirement.type accepts Patient"
     );
 
-    let mut pd = ParameterDefinition::default();
-    pd.r#type = Coded::Unknown("NotAFhirType".into());
+    let mut pd = ParameterDefinition {
+        r#type: Coded::Unknown("NotAFhirType".into()),
+        ..Default::default()
+    };
     assert!(
         has_type_issue(&pd.validate()),
         "ParameterDefinition.type must reject unknown code"
@@ -111,8 +115,10 @@ fn f221_r5_fhir_types_fields_reject_unknown_codes() {
         "ParameterDefinition.type accepts Patient"
     );
 
-    let mut op = OperationDefinitionParameter::default();
-    op.r#type = Some(Coded::Unknown("NotAFhirType".into()));
+    let mut op = OperationDefinitionParameter {
+        r#type: Some(Coded::Unknown("NotAFhirType".into())),
+        ..Default::default()
+    };
     assert!(
         has_type_issue(&op.validate()),
         "OperationDefinitionParameter.type must reject unknown code"
