@@ -356,6 +356,7 @@ pub fn named_search_indexes(schema: &str, rm: &ResourceMap) -> Vec<(String, Stri
                 },
                 TargetKind::Quantity { value, .. } => vec![value],
                 TargetKind::Reference { c_type, c_id, .. } => vec![c_type, c_id],
+                TargetKind::BoolPresence { bool_col, .. } => vec![bool_col],
             };
             let table = &rm.tables[crate::model::index(t.table)].name;
             let key = format!("{table}:{}", cols.join(","));

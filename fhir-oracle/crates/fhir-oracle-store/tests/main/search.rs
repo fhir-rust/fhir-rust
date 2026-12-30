@@ -9,7 +9,7 @@ use serde_json::json;
 
 use crate::live::{connect, ids, installed, params, put, refusal, sampled};
 
-const PEOPLE: &[&str] = &["Patient", "Organization", "Practitioner"];
+const PEOPLE: &[&str] = &["Patient", "Organization", "Practitioner", "Medication"];
 
 /// Three patients that differ in every searched element, plus the
 /// organizations and the practitioner they point at.
@@ -256,7 +256,6 @@ async fn queries_that_cannot_be_answered_are_refused_by_name() {
     let Some(store) = people().await else { return };
     for (name, value, why) in [
         ("bogus", "1", "unsupported search parameter \"bogus\""),
-        ("deceased", "true", "\"deceased\" is not supported"),
         ("_id:exact", "ann", "unsupported modifier or chain"),
         (
             "_lastUpdated:missing",
@@ -299,6 +298,8 @@ async fn queries_that_cannot_be_answered_are_refused_by_name() {
         let got = refusal(&store, "Patient", &[(name, value)]).await;
         assert!(got.contains(why), "{name}={value}: {got}");
     }
+    let got = refusal(&store, "Medication", &[("form", "tablet")]).await;
+    assert!(got.contains("\"form\" is not supported"), "{got}");
     let got = refusal(&store, "Observation", &[]).await;
     assert_eq!(got, "unknown resource type");
 }

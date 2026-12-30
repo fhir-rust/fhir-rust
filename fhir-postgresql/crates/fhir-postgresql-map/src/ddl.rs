@@ -327,6 +327,7 @@ pub fn search_index_defs(schema: &str, rm: &ResourceMap) -> Vec<SearchIndex> {
                 },
                 TargetKind::Quantity { value, .. } => vec![value],
                 TargetKind::Reference { c_type, c_id, .. } => vec![c_type, c_id],
+                TargetKind::BoolPresence { bool_col, .. } => vec![bool_col],
             };
             let def = &rm.tables[crate::model::index(t.table)];
             let table = &def.name;

@@ -66,6 +66,7 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         auth,
         json!({
             "resourceType": "Patient", "id": "shared-cross-telecom",
+            "deceasedDateTime": "2020-05-01",
             "telecom": [
                 {"system": "email", "value": "other@example.org"},
                 {"system": "phone", "value": "shared@example.org"}
@@ -130,6 +131,16 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
         &["shared-subj"],
     )
     .await;
+
+    // P6.1. Patient.deceased combines deceasedBoolean and deceasedDateTime.
+    matches(
+        server,
+        auth,
+        "/r5/Patient?deceased=true",
+        &["shared-cross-telecom"],
+    )
+    .await;
+    matches(server, auth, "/r5/Patient?deceased=false", &["shared-subj"]).await;
 
     // Both ends of this chain live in child tables.
     matches(

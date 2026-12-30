@@ -1,3 +1,3 @@
 7d800bcdc0331a782f20c3e78c506c560211ee0952920fad630a972787f7a900  fhir-sqlite-relmap-r3.json.gz
-737d771271e439eebcbcfd1fc45a8ef9775568bd908cb5c0efbbf42aa0d38bc9  fhir-sqlite-relmap-r4.json.gz
-a02826fb63351c378b7bb4a800b5f8faaa01a39c6be23835b27eaa3aeb445511  fhir-sqlite-relmap-r5.json.gz
+43af8840391c99ec52efff93ac3e96a316c1c035da30d802416ba105643c2c16  fhir-sqlite-relmap-r4.json.gz
+e0b0d903d334c670190a55e9b6e7263f5ba45256d34b8b333f5e85ad20310e10  fhir-sqlite-relmap-r5.json.gz

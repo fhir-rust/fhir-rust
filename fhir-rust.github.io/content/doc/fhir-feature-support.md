@@ -121,7 +121,7 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 
 | Kind | R3 | R4 | R5 |
 | --- | ---: | ---: | ---: |
-| Token | 519/522 | 667/668 | 807/814 |
+| Token | 519/522 | 668/668 | 810/814 |
 | Reference | 464/466 | 515/517 | 592/595 |
 | String | 172/172 | 199/199 | 214/214 |
 | Date | 126/126 | 139/139 | 149/151 |
@@ -130,7 +130,7 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 | Number | 7/8 | 6/6 | 4/4 |
 | Composite | 0/12 | 0/72 | 0/84 |
 | Special | — | 0/1 | 0/3 |
-| **Total** | **1,343/1,362** | **1,621/1,697** | **1,870/1,972** |
+| **Total** | **1,343/1,362** | **1,622/1,697** | **1,873/1,972** |
 
 <!-- /search-coverage -->
 
@@ -144,6 +144,20 @@ if any requested period overlaps that day. A gap between periods does
 not match. A missing start or end leaves that bound open. A resource
 without a requested period does not match. The separate `Appointment.date`
 expression uses `first()` and remains unsupported.
+
+In R4 and R5, `Patient?deceased=true` (and R5 `Person?deceased` /
+`Practitioner?deceased`) matches either `deceasedBoolean: true` or any
+`deceasedDateTime`, while `deceased=false` matches `deceasedBoolean: false`
+or an absent `deceased[x]` element (`TargetKind::BoolPresence`). The 12
+remaining non-composite/special R5 pairs stay unsupported by design because
+of upstream HL7® R5 definition gaps (`ImagingStudy.reason`, `Medication.form`,
+`MedicationKnowledge.packaging-cost`, `MedicationKnowledge.packaging-cost-concept`
+omit expressions; `Observation.value-canonical` and
+`Observation.component-value-canonical` name a choice variant absent from
+`Observation.value[x]`; `EvidenceVariable.topic` and `CareTeam.date` omit
+the base resource path; `Appointment.date` uses unqualified `first()`),
+inline bundle entry inspection (`Bundle.composition`, `Bundle.message`), or
+extension-filtered paths (`QuestionnaireResponse.item-subject`, **F-240**).
 
 The [shared R5 HTTP tests](../fhir-axum/tests/requests/backend_contract.rs)
 exercise chains from both base and child tables. In R5 a valid chain to an

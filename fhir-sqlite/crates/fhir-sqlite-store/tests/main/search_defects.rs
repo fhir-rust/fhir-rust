@@ -1025,3 +1025,37 @@ async fn questionnaire_response_item_subject_is_unsupported() {
         "expected Unsupported, got {err:?}"
     );
 }
+
+/// `P6.1`: `Patient.deceased` (`Patient.deceased.exists() and Patient.deceased != false`)
+/// matches both `deceasedBoolean: true` and `deceasedDateTime: "..."` for
+/// `deceased=true`, and both `deceasedBoolean: false` and absent `deceased`
+/// for `deceased=false`.
+#[tokio::test]
+async fn patient_deceased_boolean_presence_matches_choice_variants() {
+    let docs = [
+        json!({"resourceType": "Patient", "id": "p-bool-true", "deceasedBoolean": true}),
+        json!({"resourceType": "Patient", "id": "p-dt", "deceasedDateTime": "2020-05-01"}),
+        json!({"resourceType": "Patient", "id": "p-bool-false", "deceasedBoolean": false}),
+        json!({"resourceType": "Patient", "id": "p-absent"}),
+    ];
+    let store = seeded("patient_deceased", &["Patient"], &docs).await;
+
+    assert_eq!(
+        ids(&store, "Patient", "deceased", "true").await,
+        ["p-bool-true", "p-dt"]
+    );
+    assert_eq!(
+        ids(&store, "Patient", "deceased", "|true").await,
+        ["p-bool-true", "p-dt"]
+    );
+    assert_eq!(
+        ids(&store, "Patient", "deceased", "false").await,
+        ["p-absent", "p-bool-false"]
+    );
+    assert!(
+        ids(&store, "Patient", "deceased", "urn:x|true")
+            .await
+            .is_empty()
+    );
+    assert!(ids(&store, "Patient", "deceased", "maybe").await.is_empty());
+}

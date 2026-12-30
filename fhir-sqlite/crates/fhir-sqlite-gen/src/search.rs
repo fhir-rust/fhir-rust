@@ -221,6 +221,13 @@ fn compile_alt(
 ) -> Result<Vec<SearchTarget>, String> {
     // "(Observation.value as Quantity)" → "Observation.value.ofType(Quantity)"
     let mut alt = alt.trim();
+    // Choice boolean-presence idiom (`Patient.deceased.exists() and Patient.deceased != false`,
+    // `Person.deceased`, `Practitioner.deceased`, P6.1).
+    if ty == SearchTy::Token
+        && let Some(target) = compile_bool_presence(rm, rname, alt)
+    {
+        return Ok(vec![target]);
+    }
     let mut cast: Option<String> = None;
     if alt.starts_with('(') && alt.ends_with(')') {
         let inner = &alt[1..alt.len() - 1];
@@ -913,6 +920,60 @@ fn add_adjuncts_where(map: &mut RelMap, needs_adjunct: fn(ColTy) -> bool) {
             });
         }
     }
+}
+
+/// Compile `<R>.<elem>.exists() and <R>.<elem> != false` when `<elem>` is a
+/// base-table choice with a boolean variant and one or more sibling variants
+/// (`Patient.deceased`, `Person.deceased`, `Practitioner.deceased`, `P6.1`).
+fn compile_bool_presence(rm: &ResourceMap, rname: &str, alt: &str) -> Option<SearchTarget> {
+    let (lhs, rhs) = alt.split_once(" and ")?;
+    let lhs_path = lhs.trim().strip_suffix(".exists()")?;
+    let rhs_path = rhs.trim().strip_suffix("!= false")?.trim();
+    if lhs_path != rhs_path {
+        return None;
+    }
+    let elem_name = lhs_path.strip_prefix(rname)?.strip_prefix('.')?;
+    if elem_name.contains('.') || elem_name.contains('(') {
+        return None;
+    }
+    let elem = rm
+        .node(rm.root)
+        .elems
+        .iter()
+        .find(|e| e.json == elem_name && e.table.is_none())?;
+    let ElemKind::Choice(variants) = &elem.kind else {
+        return None;
+    };
+    let mut bool_col = None;
+    let mut present_cols = Vec::new();
+    for var in variants {
+        if var.table.is_some() {
+            return None;
+        }
+        let ElemKind::Prim(pc) = &var.kind else {
+            return None;
+        };
+        if matches!(pc.prim, Prim::Bool) {
+            if bool_col.is_some() {
+                return None;
+            }
+            bool_col = Some(pc.col.clone());
+        } else {
+            present_cols.push(pc.col.clone());
+        }
+    }
+    let bool_col = bool_col?;
+    if present_cols.is_empty() {
+        return None;
+    }
+    Some(SearchTarget {
+        table: 0,
+        kind: TargetKind::BoolPresence {
+            bool_col,
+            present_cols,
+        },
+        filter: Vec::new(),
+    })
 }
 
 /// Parse a simple `col = 'literal'` restriction from a `where(...)` argument.

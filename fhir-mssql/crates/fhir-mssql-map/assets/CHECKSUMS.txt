@@ -1,3 +1,3 @@
 eb861f3c39f4db8f19166a28c050fffdc5eb5e41700dcd8ac80a2daf0e00e3e2  fhir-mssql-relmap-r3.json.gz
-dd531ca0e48774e09078690f2e81fcb3a069b443eb3382d419ffdb01a891e5e2  fhir-mssql-relmap-r4.json.gz
-98ce77088b5d59dd5d53f0673c45e162d6e1e5d56f177268f10e25c476d4cd66  fhir-mssql-relmap-r5.json.gz
+8f7dd340488d20b87d50feba54f4131c2e2fc15be1da4d9e7dddb135c68eddec  fhir-mssql-relmap-r4.json.gz
+31b8d194e67b70985f0b1c421e24ccd6ffecdf55bcc3471ea17e7ffeab32432e  fhir-mssql-relmap-r5.json.gz

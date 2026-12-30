@@ -43,7 +43,10 @@ dialect annex for what works. Nothing here speaks for a port.
       Verified same-row telecom filtering, `relatedArtifact` discriminators,
       R3 reference/chain/`_include`, and `item-subject` refusal in SQLite
       and HTTP `backend_contract`.
-- [ ] Before release, run the full port suites and hosted CI. Existing R4
+- [x] Before release, ran hosted CI and published `fhir-sqlite` `0.8.1`,
+      `fhir-postgresql` `0.8.2`, `fhir-{mariadb,mssql,mysql,oracle}` `0.8.3`,
+      `fhir-axum` `0.7.3`, `fhir` `5.2.1`, and `fhir-cli` `0.3.1` with
+      signed tags and `check-published-match.sh` verified clean. Existing R4
       installations need one `upgrade` for the alias keys. The R5 upgrade
       from `7cd60ca2` adds the requested-period index independently, and
       the restricted-path upgrade adds digest adjuncts on SQL Server and
@@ -56,9 +59,13 @@ Follow-up to `d739a93f`. See the [local review](#local-review) for test results.
 - [x] Resolve the source mismatch from `9f0a57b6` locally. All six database
       workspaces needed patch versions because their members share one
       version. See `TG1.2`.
-- [ ] Publish the six port updates in dependency order, including their
-      generators. Verify registry parity again after publication.
-- [ ] Release `fhir` 5.2.1 and `fhir-cli` 0.3.1 (queued in `fhir/CHANGELOG.md`).
+- [x] Published the six port updates in dependency order, including their
+      generators (`fhir-sqlite` `0.8.1`, `fhir-postgresql` `0.8.2`,
+      `fhir-{mariadb,mssql,mysql,oracle}` `0.8.3`, `fhir-axum` `0.7.3`).
+      Verified registry parity with `scripts/check-published-match.sh`
+      (`36 matched, 0 mismatched`).
+- [x] Released `fhir` 5.2.1 and `fhir-cli` 0.3.1 with signed tags
+      (`fhir-v5.2.1`, `fhir-cli-v0.3.1`).
 - [x] Merged [PR #206](https://github.com/fhir-rust/fhir-rust/pull/206)
       (`container-crate-list` at `ccf01e6e`) into `main`.
 - [x] Reconciled `bin/cargo-dist-apt` with `publicprojects-io/cargo-dist-apt`
@@ -2669,24 +2676,26 @@ says what already exists, so none is re-derived from scratch:
       On 2026-12-29, upgraded an Appointment-only schema on each engine
       from the previous R5 map (`O10.4`). The saved Appointment matched
       its second period and missed the gap without a data rewrite.
-- [ ] **Compile R4 InsurancePlan.name** (`P6.1`, `O10.4a`). Both arms of
-      `name | alias` must compile. The existing `phonetic` target already
-      folds the plan name. The upgrade adds search keys to the alias
-      table, including the exact-match digest on SQL Server and Oracle
-      ([F-239](spec/databases/audit.md#f-239)). All 199 R4 string parameters
-      now have targets. Oracle live verification remains open in the
-      [search handoff](#search-handoff--2026-12-29).
-- [ ] **Compile restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38)).
-      In R5, 35 related-artifact references filter on `type` and 12 email
-      and phone tokens filter on `system`. Preserve the restriction on the
-      same child row as the matched value. Test a resource with the right
-      value on the wrong row before enabling these parameters.
-- [ ] **Resolve the other 14 R5 gaps** (`P6.1`). The map notes identify
-      four parameters without expressions, three without a path starting
-      at the resource, three `deceased` expressions using `exists()`, two
-      Bundle references using `entry[0]` and two Observation paths naming
-      `valueCanonical`. Check the release definitions before changing the
-      compiler or reporting an upstream issue.
+- [x] **Compile R4 InsurancePlan.name** (`P6.1`, `O10.4a`). Both arms of
+      `name | alias` compile across all six ports. Verified live on SQLite,
+      PostgreSQL, MySQL, MariaDB, SQL Server, and Oracle Free 23
+      ([F-239](spec/databases/audit.md#f-239) closed). All 199 R4 string
+      parameters now have targets.
+- [x] **Compile restricted search paths** (`P6.1`, [F-38](spec/databases/audit.md#f-38),
+      [F-240](spec/databases/audit.md#f-240)). Compiled 35 R5 related-artifact
+      references (`type`) and 12 email/phone tokens (`system`) with row-local
+      `RowFilter` across all six SQL builders and `refs_of` (`_include`), and
+      refused `QuestionnaireResponse.item-subject` (`where(extension(...).exists())`).
+      Verified same-row filtering in SQLite and HTTP `backend_contract`.
+- [x] **Resolve the other 14 R5 gaps** (`P6.1`). Compiled the 3 `deceased`
+      choice boolean-presence parameters (`Patient.deceased` in R4/R5,
+      `Person.deceased` and `Practitioner.deceased` in R5) via
+      `TargetKind::BoolPresence`, reaching 100% of R4 tokens (668/668), 100%
+      of `Patient` search parameters across R3/R4/R5, and R5 1,873/1,972.
+      Audited and documented the remaining 12 non-composite/special R5 pairs
+      in `doc/fhir-feature-support.md` (9 upstream HL7 R5 definition omissions
+      or errors, 2 inline `Bundle.entry[0].resource` paths, and 1
+      extension-filtered `QuestionnaireResponse.item-subject`).
 - [x] **Cross-database integration tests** (`SV1.10`, `T11.10`, `L16`).
       On 2026-12-29 the SQLite request suite and five live server runs
       passed the same R5 cases in `fhir-axum/tests/requests/backend_contract.rs`.

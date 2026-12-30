@@ -431,6 +431,7 @@ fn index_sets(rm: &ResourceMap) -> Vec<(&Table, Vec<&str>)> {
                 },
                 TargetKind::Quantity { value, .. } => vec![value],
                 TargetKind::Reference { c_type, c_id, .. } => vec![c_type, c_id],
+                TargetKind::BoolPresence { bool_col, .. } => vec![bool_col],
             };
             let table = &rm.tables[crate::model::index(t.table)];
             let key = format!("{}:{}", table.name, cols.join(","));

@@ -216,6 +216,14 @@ pub enum TargetKind {
     Uri {
         col: String,
     },
+    /// Boolean truthiness over a choice element (`X.deceased.exists() and
+    /// X.deceased != false`, `P6.1`): `true` matches when `bool_col` is true
+    /// or any column in `present_cols` is non-NULL; `false` matches when
+    /// `bool_col` is false or NULL and all `present_cols` are NULL.
+    BoolPresence {
+        bool_col: String,
+        present_cols: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

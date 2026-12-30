@@ -224,7 +224,10 @@ async fn exact_token_and_uri_matching_is_case_and_accent_sensitive() {
 /// reinterpreted.
 #[tokio::test]
 async fn unanswerable_searches_are_refused_by_name() {
-    let map = sampled("fhir_mysql_s_refuse", &["Patient", "Organization"]);
+    let map = sampled(
+        "fhir_mysql_s_refuse",
+        &["Patient", "Organization", "Medication"],
+    );
     let Some(s) = installed(map, &people()).await else {
         return;
     };
@@ -233,7 +236,6 @@ async fn unanswerable_searches_are_refused_by_name() {
         ("family:bogus", "x", ":bogus"),
         ("gender:not", "male", ":not"),
         ("birthdate:missing", "true", ":missing"),
-        ("deceased", "true", "is not supported"),
         ("_id:exact", "p1", "modifier or chain"),
         ("_lastUpdated.x", "2020", "modifier or chain"),
         ("birthdate", "ap1980", "date prefix"),
@@ -263,6 +265,8 @@ async fn unanswerable_searches_are_refused_by_name() {
         let msg = refused(&s, "Patient", name, value).await;
         assert!(msg.contains(says), "{name}={value}: {msg}");
     }
+    let msg = refused(&s, "Medication", "form", "tablet").await;
+    assert!(msg.contains("is not supported"), "Medication.form: {msg}");
     assert!(matches!(
         s.search("Nonesuch", &[], 10, 0).await,
         Err(StoreError::Unsupported(m)) if m.contains("unknown resource type")

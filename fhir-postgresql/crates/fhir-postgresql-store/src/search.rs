@@ -62,6 +62,12 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         | TargetKind::Date { lo: col, .. }
         | TargetKind::Quantity { value: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
+        TargetKind::BoolPresence { .. } => {
+            return Err(StoreError::Unsupported(format!(
+                "cannot sort by {:?}: computed boolean presence parameter",
+                key.code
+            )));
+        }
     };
     Ok(format!("p.\"{col}\""))
 }
@@ -644,6 +650,35 @@ fn target_pred(
                 Some(m) => Err(StoreError::Unsupported(format!(
                     "unsupported modifier :{m}"
                 ))),
+            }
+        }
+        TargetKind::BoolPresence {
+            bool_col,
+            present_cols,
+        } => {
+            let parts = split_pipes(raw, 2);
+            let token_code = match parts.as_slice() {
+                [c] => Some(c.as_str()),
+                [s, c] if s.is_empty() => Some(c.as_str()),
+                _ => None,
+            };
+            let bc = format!("«c».\"{bool_col}\"");
+            match token_code {
+                Some("true") => {
+                    let mut disj = vec![format!("{bc} = TRUE")];
+                    for p in present_cols {
+                        disj.push(format!("«c».\"{p}\" IS NOT NULL"));
+                    }
+                    Ok(format!("({})", disj.join(" OR ")))
+                }
+                Some("false") => {
+                    let mut conj = vec![format!("({bc} IS NULL OR {bc} = FALSE)")];
+                    for p in present_cols {
+                        conj.push(format!("«c».\"{p}\" IS NULL"));
+                    }
+                    Ok(format!("({})", conj.join(" AND ")))
+                }
+                _ => Ok("FALSE".to_string()),
             }
         }
     }
