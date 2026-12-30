@@ -256,7 +256,7 @@ async fn queries_that_cannot_be_answered_are_refused_by_name() {
     let Some(store) = people().await else { return };
     for (name, value, why) in [
         ("bogus", "1", "unsupported search parameter \"bogus\""),
-        ("email", "a@b.example", "\"email\" is not supported"),
+        ("deceased", "true", "\"deceased\" is not supported"),
         ("_id:exact", "ann", "unsupported modifier or chain"),
         (
             "_lastUpdated:missing",

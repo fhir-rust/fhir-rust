@@ -12,6 +12,13 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.8.3 — 2026-12-29
+
+- Updated live refusal test `unanswerable_searches_are_refused_by_name`
+  to check uncompiled `Patient.deceased` now that `Patient.email` compiles (P6.1, F-38).
+- `scripts/db.sh` runs MySQL 8.4 with `--user 0:0` so rootless Podman retains
+  `CAP_CHOWN` during `/var/lib/mysql` initialization.
+
 ## 0.8.2 — 2026-12-29
 
 - Compiled scalar `where(col='literal')` search paths (`email`, `phone`,

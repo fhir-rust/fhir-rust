@@ -24,6 +24,11 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.8.3 — 2026-12-29
+
+- Updated live refusal test `string_token_reference_and_chain_queries_select_the_right_patients`
+  to check uncompiled `Patient.deceased` now that `Patient.email` compiles (P6.1, F-38).
+
 ## 0.8.2 — 2026-12-29
 
 - Compiled scalar `where(col='literal')` search paths (`email`, `phone`,

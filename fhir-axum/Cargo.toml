@@ -2,7 +2,7 @@
 
 [package]
 name = "fhir-axum"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 authors = ["Joel Parker Henderson <joel@joelparkerhenderson.com>"]
 license = "MIT OR Apache-2.0 OR BSD-3-Clause OR GPL-2.0-only OR GPL-3.0-only OR OGL-UK-3.0 OR CC-BY-SA-4.0"

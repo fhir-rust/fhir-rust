@@ -233,7 +233,7 @@ async fn unanswerable_searches_are_refused_by_name() {
         ("family:bogus", "x", ":bogus"),
         ("gender:not", "male", ":not"),
         ("birthdate:missing", "true", ":missing"),
-        ("email", "a@b", "is not supported"),
+        ("deceased", "true", "is not supported"),
         ("_id:exact", "p1", "modifier or chain"),
         ("_lastUpdated.x", "2020", "modifier or chain"),
         ("birthdate", "ap1980", "date prefix"),

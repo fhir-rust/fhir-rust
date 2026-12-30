@@ -104,7 +104,10 @@ EOF
 mysql)
   # The test client connects from outside the container. Oracle's entrypoint
   # creates only a socket-local root account unless MYSQL_ROOT_HOST is set.
+  # Run as uid 0 inside the container namespace so rootless Podman retains
+  # CAP_CHOWN when mysqld --initialize sets ownership on /var/lib/mysql.
   RUN_ARGS=(
+    --user 0:0
     -e MYSQL_ALLOW_EMPTY_PASSWORD=1
     -e MYSQL_ROOT_HOST=%
     -p "${BIND}:${PORT}:3306"

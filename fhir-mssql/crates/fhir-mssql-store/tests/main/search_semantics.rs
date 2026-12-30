@@ -230,7 +230,7 @@ async fn string_token_reference_and_chain_queries_select_the_right_patients() {
 
     for (name, value, needle) in [
         ("nonsense", "x", "unsupported search parameter"),
-        ("email", "x", "is not supported"),
+        ("deceased", "true", "is not supported"),
         ("family:above", "x", "unsupported modifier :above"),
         ("gender:not", "male", "unsupported modifier :not"),
         ("birthdate:missing", "true", "unsupported modifier :missing"),

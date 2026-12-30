@@ -181,7 +181,7 @@ async fn token_search_distinguishes_system_forms_and_booleans() {
     .await;
     refused(&s, p, &[("nonsense", "1")], "unsupported search parameter").await;
     // A parameter the generator could not compile says so, and why.
-    refused(&s, p, &[("email", "a@b")], "is not supported: ").await;
+    refused(&s, p, &[("deceased", "true")], "is not supported: ").await;
     s.drop_schema().await.expect("drop");
 }
 

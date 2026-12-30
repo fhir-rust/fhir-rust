@@ -12,6 +12,11 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
+## 0.8.3 — 2026-12-29
+
+- Updated live refusal test `token_search_distinguishes_system_forms_and_booleans`
+  to check uncompiled `Patient.deceased` now that `Patient.email` compiles (P6.1, F-38).
+
 ## 0.8.2 — 2026-12-29
 
 - Compiled scalar `where(col='literal')` search paths (`email`, `phone`,
