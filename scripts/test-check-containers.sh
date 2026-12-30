@@ -450,7 +450,9 @@ case "$1" in
       '{{.Host.Security.Rootless}}') echo true ;;
       '{{.Host.Arch}}') echo "$TEST_ARCH" ;;
     esac ;;
-  image) echo "$TEST_BASE_ARCH" ;;
+  image)
+    [ "${2:-}" != exists ] || exit 1
+    echo "$TEST_BASE_ARCH" ;;
   pull) printf '%s\n' "$@" > "$TEST_ARGS.pull" ;;
   ps) if [ "${TEST_RUNNING:-}" = yes ]; then echo running; fi ;;
   exec) touch "$TEST_ARGS.probed" ;;

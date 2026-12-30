@@ -67,15 +67,12 @@ fixture() {
   local ref
   ref="$(awk -F ' *\\| *' -v key="$1" '$1 == key {print $2 ":" $3 "@" $4}' containers/images.lock)"
   [[ "$ref" =~ @sha256:[a-f0-9]{64}$ ]] || exit 1
-  if podman image exists "$ref"; then
-    printf '%s\n' "$ref"
-    return 0
+  # `podman pull --policy` needs a newer Podman than GitHub's Ubuntu runners have.
+  if ! podman image exists "$ref"; then
+    [ "$PULL" = missing ] || { echo "error: fixture image is not present: $ref" >&2; exit 1; }
+    podman pull --quiet --platform "linux/$(podman info --format '{{.Host.Arch}}')" "$ref" >/dev/null
   fi
-  if [ "$PULL" = "never" ]; then
-    echo "error: fixture image not cached locally (pass --pull-fixtures to pull): $ref" >&2
-    return 1
-  fi
-  podman pull --quiet --platform "linux/$(podman info --format '{{.Host.Arch}}')" "$ref"
+  echo "$ref"
 }
 
 SUFFIX="$$-$(date +%s)"

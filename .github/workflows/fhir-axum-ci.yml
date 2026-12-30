@@ -209,6 +209,13 @@ jobs:
           fi
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 >/dev/null 2>&1 || true
           podman system migrate >/dev/null 2>&1 || true
+          # MySQL cannot initialise its data directory under the runner's
+          # rootless Podman. db.sh prefers `podman`, so point the name at Docker.
+          if [ "$FHIR_AXUM_TEST_BACKEND" = mysql ]; then
+            mkdir -p "$RUNNER_TEMP/shim"
+            ln -sf "$(command -v docker)" "$RUNNER_TEMP/shim/podman"
+            PATH="$RUNNER_TEMP/shim:$PATH"
+          fi
           (cd "../fhir-$FHIR_AXUM_TEST_BACKEND" && bash scripts/db.sh up) | tee db.log
           eval "$(grep '^export ' db.log)"
           cargo test --locked --test live_backend -- --ignored --nocapture
