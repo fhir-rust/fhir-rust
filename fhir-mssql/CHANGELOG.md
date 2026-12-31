@@ -24,6 +24,21 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
+## 0.9.1 — unreleased
+
+- R3 `Patient?deceased` now counts `deceasedDateTime`. `deceased=true`
+  missed every patient recorded with a death date (`P6.1`, F-241).
+  `deceasedBoolean: false` does not count, as from R4. Run `upgrade` once on
+  existing R3 databases, because the R3 map changed. R4 and R5 maps are
+  unchanged. That `upgrade` needs `allow_destructive`: it drops the derived
+  column `patient.deceased_date_time_h`, which only the faulty search used.
+  No stored value is lost.
+- A search parameter that uses `exists()` in any other shape is now left
+  uncompiled, with a reason, instead of comparing the element's value.
+- A `contained` resource whose type is not installed is accepted again. It is
+  checked against the release's bundled map, where 0.9.0 refused it as an
+  unknown resource type (`V9.1a`, F-242).
+
 ## 0.8.3 — 2026-12-29
 
 - Updated live refusal test `string_token_reference_and_chain_queries_select_the_right_patients`

@@ -1737,8 +1737,10 @@ fn prepare_put<'a>(
         .resources
         .get(&rtype)
         .ok_or_else(|| StoreError::Unsupported("unknown resource type".to_string()))?;
-    let out = fhir_oracle_map::shred::shred_in_map(map, rm, resource)?;
+    // First: what this engine cannot hold is refused by the same path wherever
+    // it stands, also inside a contained resource.
     refuse_empty_strings(resource, "")?;
+    let out = fhir_oracle_map::shred::shred_in_map(map, rm, resource)?;
     let id = out
         .id
         .clone()

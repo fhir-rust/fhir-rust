@@ -322,8 +322,13 @@ fn compile_alt(
             }
             return Err(format!("unsupported where() restriction: {seg:?}"));
         }
-        if seg == "first()" || seg == "exists()" {
+        if seg == "first()" {
             continue;
+        }
+        // Skipping `exists()` would compare the element's value instead of
+        // testing its presence; only `compile_bool_presence` compiles it.
+        if seg == "exists()" {
+            return Err("exists() is only compiled for a boolean choice".to_string());
         }
         if seg.starts_with("extension(") {
             return Err("extension() paths are not compiled".to_string());
@@ -922,16 +927,23 @@ fn add_adjuncts_where(map: &mut RelMap, needs_adjunct: fn(ColTy) -> bool) {
     }
 }
 
-/// Compile `<R>.<elem>.exists() and <R>.<elem> != false` when `<elem>` is a
-/// base-table choice with a boolean variant and one or more sibling variants
-/// (`Patient.deceased`, `Person.deceased`, `Practitioner.deceased`, `P6.1`).
+/// Compile `<R>.<elem>.exists() and <R>.<elem> != false`, or R3's bare
+/// `<R>.<elem>.exists()`, when `<elem>` is a base-table choice with a boolean
+/// variant and one or more sibling variants (`Patient.deceased`,
+/// `Person.deceased`, `Practitioner.deceased`, `P6.1`). R3's wording is
+/// "marked as deceased", so `false` there does not count, as from R4.
 fn compile_bool_presence(rm: &ResourceMap, rname: &str, alt: &str) -> Option<SearchTarget> {
-    let (lhs, rhs) = alt.split_once(" and ")?;
-    let lhs_path = lhs.trim().strip_suffix(".exists()")?;
-    let rhs_path = rhs.trim().strip_suffix("!= false")?.trim();
-    if lhs_path != rhs_path {
-        return None;
-    }
+    let lhs_path = match alt.split_once(" and ") {
+        Some((lhs, rhs)) => {
+            let lhs_path = lhs.trim().strip_suffix(".exists()")?;
+            let rhs_path = rhs.trim().strip_suffix("!= false")?.trim();
+            if lhs_path != rhs_path {
+                return None;
+            }
+            lhs_path
+        }
+        None => alt.trim().strip_suffix(".exists()")?,
+    };
     let elem_name = lhs_path.strip_prefix(rname)?.strip_prefix('.')?;
     if elem_name.contains('.') || elem_name.contains('(') {
         return None;
@@ -1392,5 +1404,42 @@ mod split_top_tests {
         .unwrap();
         compile_search(&mut map, &dir).expect("valid bundle skips incomplete entries");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn patient() -> ResourceMap {
+        let mut map = fhir_mysql_map::model::RelMap::bundled("r5").expect("bundled r5 map");
+        map.resources.remove("Patient").expect("Patient")
+    }
+
+    /// R3 writes `Patient.deceased.exists()`. Both the boolean and the date
+    /// variant count, so it must not compile to the boolean column alone.
+    #[test]
+    fn a_bare_exists_on_a_boolean_choice_tests_presence() {
+        let rm = patient();
+        let expression = "Patient.deceased.exists()";
+        let targets = compile_alt(&rm, "Patient", expression, SearchTy::Token).expect("compiles");
+        assert!(
+            matches!(
+                targets.as_slice(),
+                [SearchTarget { kind: TargetKind::BoolPresence { present_cols, .. }, .. }]
+                    if !present_cols.is_empty()
+            ),
+            "{targets:?}"
+        );
+    }
+
+    /// Any other `exists()` is refused: ignoring it would compare the value.
+    #[test]
+    fn any_other_exists_is_not_compiled() {
+        let rm = patient();
+        for ty in [SearchTy::Token, SearchTy::Date] {
+            let got = compile_alt(&rm, "Patient", "Patient.birthDate.exists()", ty);
+            assert!(got.is_err(), "{got:?}");
+        }
     }
 }

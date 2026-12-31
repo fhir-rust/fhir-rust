@@ -1194,8 +1194,11 @@ on the final tree.
             of a deletion, unknown types. An empty id and an id containing
             `/` are accepted on write, which is the open owner decision on
             FHIR® id syntax.
-      - [x] `fhir-postgresql` asserts both the live-id and deleted-id refusals
-            of `H5.4e` in `store_api::conditional_interactions_distinguish_none_one_and_many`.
+      - [x] `fhir-postgresql` asserts the live-id refusal and the deleted-id
+            recreation of `H5.4e` in
+            `store_api::conditional_interactions_distinguish_none_one_and_many`.
+            The deleted-id half asserted a refusal until 2026-12-31, against the
+            decision of 2026-12-16; the store was right.
 - [x] **Tutorial 6 read against the tree.** Seven "what skipping this looks
       like" boxes described defects in the present tense that are fixed
       (F-01, F-02, F-06, F-08, F-16); now past tense, with a note at the top.

@@ -1685,8 +1685,10 @@ impl Store {
             .ok_or_else(|| StoreError::Other("missing resourceType".into()))?
             .to_string();
         let rm = self.rm(&rtype)?;
-        let out = fhir_postgresql_map::shred::shred_in_map(&self.map, rm, resource)?;
+        // First: what this engine cannot hold is refused by the same path
+        // wherever it stands, also inside a contained resource.
         storable::check(resource)?;
+        let out = fhir_postgresql_map::shred::shred_in_map(&self.map, rm, resource)?;
         let id = out
             .id
             .clone()

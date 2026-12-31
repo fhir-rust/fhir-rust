@@ -5,7 +5,7 @@
 //! extensions, nested extensions, choice variants, high-precision decimals,
 //! partial dates — probing shapes the official examples never exercise.
 //!
-//! FHIR_SQLITE_PROPTEST_CASES overrides the case count (default 500 locally;
+//! FHIR_MARIADB_PROPTEST_CASES overrides the case count (default 500 locally;
 //! CI runs 10000).
 
 use std::collections::HashMap;
@@ -427,13 +427,13 @@ fn sem_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
 
 #[test]
 fn property_roundtrip_random_resources() {
-    let cases = match std::env::var("FHIR_SQLITE_PROPTEST_CASES") {
+    let cases = match std::env::var("FHIR_MARIADB_PROPTEST_CASES") {
         Ok(raw) => raw
             .parse::<std::num::NonZeroU64>()
-            .expect("FHIR_SQLITE_PROPTEST_CASES must be a positive integer")
+            .expect("FHIR_MARIADB_PROPTEST_CASES must be a positive integer")
             .get(),
         Err(std::env::VarError::NotPresent) => 500,
-        Err(e) => panic!("FHIR_SQLITE_PROPTEST_CASES: {e}"),
+        Err(e) => panic!("FHIR_MARIADB_PROPTEST_CASES: {e}"),
     };
     let spec = std::env::var_os("FHIR_MARIADB_SPEC_DIR")
         .map(std::path::PathBuf::from)

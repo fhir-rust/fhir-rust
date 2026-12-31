@@ -34,6 +34,12 @@ echo 'const CHANGED: u32 = 1;' >>"$changed"
 check 1 "a changed copy fails"
 cp "$work/fold.rs" "$changed"
 
+foreign="$work/tree/fhir-mysql/crates/fhir-mysql-gen/tests/main/proptest_roundtrip.rs"
+cp "$foreign" "$work/proptest.rs"
+sed 's/FHIR_MYSQL_/FHIR_SQLITE_/g' "$work/proptest.rs" >"$foreign"
+check 1 "another port's variable name fails"
+cp "$work/proptest.rs" "$foreign"
+
 printf '#!/bin/sh\ncat >/dev/null\nexit 7\n' >"$work/bin/python3"
 chmod +x "$work/bin/python3"
 PATH="$work/bin:$PATH" check 2 "a tokenizer that fails is not an equal copy"

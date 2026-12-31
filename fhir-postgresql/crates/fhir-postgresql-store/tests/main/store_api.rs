@@ -522,27 +522,23 @@ async fn conditional_interactions_distinguish_none_one_and_many() {
         .expect("audit");
     assert_eq!(rows.last().expect("marker").1, "clerk-7");
 
-    // H5.4e: a deleted id still has history, so conditional create must refuse
-    // to reuse it rather than resurrecting it.
-    let err = store
+    // H5.4e: a deleted id has no current row, so conditional create brings it
+    // back at the next version and keeps the history before it.
+    let outcome = store
         .conditional_create(
             "Patient",
             &params(&[("family", "Jones")]),
             &patient("c2", "Jones"),
         )
         .await
-        .expect_err("deleted id collision");
+        .expect("conditional create at a deleted id");
     assert!(
-        matches!(
-            err,
-            StoreError::Conflict {
-                expected: 0,
-                found: 2
-            }
-        ),
-        "{err}"
+        matches!(&outcome, CondCreate::Created(put) if put.version_id == 3 && put.created),
+        "{outcome:?}"
     );
-    assert_eq!(store.ids("Patient").await.expect("ids"), ["c1"]);
+    assert_eq!(store.ids("Patient").await.expect("ids"), ["c1", "c2"]);
+    let versions = store.history("Patient", "c2").await.expect("history");
+    assert_eq!(versions.len(), 3, "{versions:?}");
 
     // An unsupported criterion refuses; it must not widen the match.
     let err = store

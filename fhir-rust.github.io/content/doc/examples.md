@@ -246,14 +246,16 @@ match store
 A conditional create never replaces (`H5.4e`). If nothing matches the criteria
 but the id in the body is already stored, the call fails with
 `StoreError::Conflict { expected: 0, found }` and writes nothing, so give each
-new resource an id of its own. `fhir-sqlite` 0.6.12 and earlier wrote over
-the stored resource in that case and answered `Created` (**F-170**).
+new resource an id of its own. A deleted id is not "already stored": the
+resource comes back at the next version, with its history kept. `fhir-sqlite`
+0.6.12 and earlier wrote over a stored resource in the first case and answered
+`Created` (**F-170**).
 
 N racing conditional creates with identical criteria must produce exactly one
 resource. `Multiple` is not an error to swallow: it means the criteria do not
 identify a single record, and creating anyway would duplicate a patient.
 
-Available on `fhir-postgresql` and `fhir-sqlite` only.
+All six ports have both operations.
 
 ## Search with paging
 

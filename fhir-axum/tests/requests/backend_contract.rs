@@ -133,14 +133,23 @@ pub async fn references_and_modifiers(server: &TestServer, auth: &str) {
     .await;
 
     // P6.1. Patient.deceased combines deceasedBoolean and deceasedDateTime.
+    // `_id` keeps the answer to this contract's own patients, whatever else
+    // the server holds.
+    let ours = "/r5/Patient?_id=shared-subj,shared-cross-telecom";
     matches(
         server,
         auth,
-        "/r5/Patient?deceased=true",
+        &format!("{ours}&deceased=true"),
         &["shared-cross-telecom"],
     )
     .await;
-    matches(server, auth, "/r5/Patient?deceased=false", &["shared-subj"]).await;
+    matches(
+        server,
+        auth,
+        &format!("{ours}&deceased=false"),
+        &["shared-subj"],
+    )
+    .await;
 
     // Both ends of this chain live in child tables.
     matches(

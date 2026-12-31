@@ -1,6 +1,7 @@
 //! Shredding: one FHIR resource (JSON) → relational rows, driven by the map.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
@@ -157,11 +158,27 @@ pub fn validate_contained(map: &RelMap, contained: &[(i16, Value)]) -> Result<()
                 "missing or not a string",
             ));
         };
-        let Some(crm) = map.resources.get(rt) else {
-            return Err(ShredError::at(
-                format!("{prefix}.resourceType"),
-                "unknown resource type",
-            ));
+        // The installed map may hold only some of the release's types, and a
+        // contained resource needs no table of its own, so one whose type is
+        // not installed is checked against the release's bundled map.
+        let crm = match map.resources.get(rt) {
+            Some(crm) => crm,
+            None => {
+                let Some(release) = release_map(&map.fhir_version) else {
+                    return Err(ShredError::at(
+                        format!("{prefix}.resourceType"),
+                        "not in the installed map, and this build has no bundled map \
+                         of its release to check it",
+                    ));
+                };
+                let Some(crm) = release.resources.get(rt) else {
+                    return Err(ShredError::at(
+                        format!("{prefix}.resourceType"),
+                        "unknown resource type",
+                    ));
+                };
+                crm
+            }
         };
         if let Err(err) = shred(crm, item) {
             return Err(match err {
@@ -172,6 +189,21 @@ pub fn validate_contained(map: &RelMap, contained: &[(i16, Value)]) -> Result<()
         }
     }
     Ok(())
+}
+
+/// The bundled map of the release that `fhir_version` names, decoded once per
+/// process. `None` when the release has none or this build does not carry it.
+fn release_map(fhir_version: &str) -> Option<&'static RelMap> {
+    static R3: OnceLock<Option<RelMap>> = OnceLock::new();
+    static R4: OnceLock<Option<RelMap>> = OnceLock::new();
+    static R5: OnceLock<Option<RelMap>> = OnceLock::new();
+    let (cell, release) = match fhir_version {
+        v if v.starts_with("3.0.") => (&R3, "r3"),
+        v if v.starts_with("4.0.") => (&R4, "r4"),
+        v if v.starts_with("5.0.") => (&R5, "r5"),
+        _ => return None,
+    };
+    cell.get_or_init(|| RelMap::bundled(release).ok()).as_ref()
 }
 
 /// Shred a resource that is already stored, to move it into a new schema
@@ -1162,6 +1194,30 @@ mod tests {
     use super::*;
     use crate::model::{Adjuncts, ColTy, Column, Lexical, Node, RefCols, Table, TableKind};
     use serde_json::json;
+
+    /// The installed map may hold only some types; a contained resource needs
+    /// no table, so it is checked against the release's bundled map.
+    #[test]
+    fn a_contained_type_that_is_not_installed_is_checked_not_refused() {
+        let mut map = RelMap::bundled("r5").expect("bundled r5 map");
+        map.resources.retain(|name, _| name == "Patient");
+        let rm = map.resources["Patient"].clone();
+        let with = |contained: Value| json!({"resourceType": "Patient", "id": "p", "contained": [contained]});
+
+        let organization = json!({"resourceType": "Organization", "id": "o", "name": "Ward 4"});
+        let out = shred_in_map(&map, &rm, &with(organization));
+        assert!(out.is_ok(), "{out:?}");
+
+        let observation = json!({"resourceType": "Observation", "id": "o", "status": "no-such",
+            "code": {"text": "x"}});
+        let (path, _) = refused_at(shred_in_map(&map, &rm, &with(observation)));
+        assert_eq!(path, "contained[0].status");
+
+        let unknown = json!({"resourceType": "NoSuchType", "id": "o"});
+        let (path, msg) = refused_at(shred_in_map(&map, &rm, &with(unknown)));
+        assert_eq!(path, "contained[0].resourceType");
+        assert_eq!(msg, "unknown resource type");
+    }
 
     /// The path and message of a refusal, which must name a path.
     fn refused_at<T: std::fmt::Debug>(result: Result<T, ShredError>) -> (String, String) {

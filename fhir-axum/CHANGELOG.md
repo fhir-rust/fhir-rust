@@ -9,6 +9,12 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
+## 0.8.1 — unreleased
+
+- Uses the database ports 0.9.1, which fix R3 `Patient?deceased` (F-241) and
+  accept `contained` resources whose type is not installed (F-242). An
+  existing R3 database needs the port's `upgrade` once.
+
 ## 0.7.3 — 2026-12-29
 
 - Refreshed workspace lockfile for `fhir-{mariadb,mssql,mysql,oracle}` `0.8.3`

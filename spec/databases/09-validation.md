@@ -18,7 +18,10 @@
   they existed keeps every row it holds. The generator records the rule on the
   element in the map; a map stored before this requirement has none and
   enforces none. Extension values (`url`, primitive `value[x]`, and nested
-  extensions) and `contained` resources are also checked on write only. *Added
+  extensions) and `contained` resources are also checked on write only. A
+  `contained` resource whose type the installed map does not hold MUST be
+  checked against the release's bundled map, and MUST NOT be refused because
+  that type is not installed (*2026-12-31*, **F-242**). *Added
   2026-12-22 (**F-190**); extended to `instant`, extensions, and contained
   resources 2026-12-30 (`0.9.0`).*
 - **V9.1b** Where the releases' published regexes differ, a value is accepted if

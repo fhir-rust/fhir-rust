@@ -20,6 +20,9 @@ Still open: **F-212**, **F-236**, **F-237**.
 **Second audit:** 2026-12-25 (**F-228** to **F-232**; see
 the dated report `docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history), fixed the same day.
 Follow-up testing found **F-233** through **F-235**.
+**Third audit:** 2026-12-31 (`docs/audits/2026-12-31.md`). Its findings 1, 2
+and 10, and the stale tests of findings 3 and 9, are **F-241** to **F-244**.
+The others are listed in that report and are not yet filed here.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -260,6 +263,10 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-238](#f-238) | Medium | An excluded reference target hid unsupported chained filters | **fixed** 2026-12-29 |
 | [F-239](#f-239) | Medium | New search targets lacked exact-match/standalone adjunct keys on existing rows | **fixed** 2026-12-29; verified live on SQL Server and Oracle (incl. standalone adjuncts and empty-fold digests) |
 | [F-240](#f-240) | **High** | `compile_alt` silently dropped `where(extension(...).exists())`, compiling R5 `QuestionnaireResponse.item-subject` to match every Reference-valued answer | **fixed** 2026-12-29; `where()` now uses a strict allowlist (`resolve() is T` and scalar `col = 'lit'`), all 18 maps regenerated |
+| [F-241](#f-241) | **High** | R3 `Patient?deceased=true` missed every patient recorded with a death date | **fixed** 2026-12-31; bare `exists()` on a boolean choice tests presence, any other is left uncompiled; six R3 maps regenerated |
+| [F-242](#f-242) | **High** | 0.9.0 refused a valid `contained` resource whose type was not installed | **fixed** 2026-12-31; it is checked against the release's bundled map (`V9.1a`) |
+| [F-243](#f-243) | Medium | Tests left behind by two decisions kept `main` red, one asserting the opposite of `H5.4e` | **fixed** 2026-12-31 |
+| [F-244](#f-244) | Medium | Five ports ran 500 property cases in CI, not 10,000 | **fixed** 2026-12-31; the shared-core gate refuses another port's variable name |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -9084,6 +9091,48 @@ the `isSubject` extension.
 compiled in all six SQL builders and `refs_of` for `_include`) are accepted;
 every other `where(...)` restriction is refused. All 18 maps were regenerated
 and `questionnaire_response_item_subject_is_unsupported` verifies the refusal.
+
+## F-241
+
+**R3 `Patient?deceased=true` missed patients recorded with a death date
+(`P6.1`).** High. R3 writes the parameter as `Patient.deceased.exists()`.
+`compile_alt` skipped `exists()`, so all six R3 maps compared the token
+`true` with `deceased_boolean` and with `deceased_date_time`, and a date never
+equals `true`. The search answered 200 with those patients absent.
+
+The bare form now compiles to the same presence test as R4's
+`... and ... != false`, so `deceasedBoolean: false` does not count. That
+follows the parameter's description, not a literal reading of `exists()`. Any
+other `exists()` is now left uncompiled. An R3 database needs `upgrade`, on
+SQL Server and Oracle with `allow_destructive`, which drops the derived column
+`deceased_date_time_h`. That upgrade has not been run against a live database.
+
+## F-242
+
+**A valid `contained` resource was refused when its type was not installed
+(`V9.1a`).** High. **F-190** added validation of `contained` resources against
+the installed map. A map holding only some types therefore refused, for
+example, a Patient containing an Organization, with "unknown resource type",
+although a contained resource is stored inside its parent and needs no table.
+Published in the ports' 0.9.0. The release's bundled map is now used when the
+installed map lacks the type. PostgreSQL and Oracle run their engine checks
+first, so those name the same path as before.
+
+## F-243
+
+**Tests left behind by two decisions kept `main` red.** Medium. A PostgreSQL
+test and a ticked task required a conditional create to refuse a deleted id,
+the opposite of `H5.4e` as decided 2026-12-16; the store was right. Two
+`fhir-axum` tests expected a deferred `Patient` search parameter, of which none
+remains, and an exact `deceased=false` answer on a server other tests had
+written to.
+
+## F-244
+
+**Five ports ran 500 property cases in CI instead of 10,000.** Medium. The
+shared `proptest_roundtrip.rs` read `FHIR_SQLITE_PROPTEST_CASES` in all six
+ports. The shared-core gate reads every engine name as the same token, so it
+could not see it. It now refuses a port that names another port's variable.
 
 ## Withheld 2026-12-22
 

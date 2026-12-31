@@ -218,6 +218,21 @@ for m in "${GEN_TESTS[@]}"; do
   done
 done
 
+# The token comparison reads every engine name as the same one, so a port that
+# reads another port's `FHIR_<ENGINE>_` variable looks identical to it, and its
+# own CI setting then does nothing. Each port may name only its own.
+for p in "$BASELINE" "${PORTS[@]}"; do
+  own="$(printf '%s' "${p#fhir-}" | tr '[:lower:]' '[:upper:]')"
+  for d in "$p/crates/$p-map/src" "$p/crates/$p-gen/src" "$p/crates/$p-gen/tests"; do
+    while IFS= read -r line; do
+      [ -z "$line" ] && continue
+      printf '  %-16s names another port'"'"'s variable: %s\n' "$p" "$line"
+      fail=1
+    done < <(grep -rnE 'FHIR_(POSTGRESQL|SQLITE|MYSQL|MARIADB|MSSQL|ORACLE)_' "$d" |
+      grep -vE "FHIR_${own}_" || true)
+  done
+done
+
 # Developer tools that live inside the gen crate. They are shared core for the
 # same reason the modules are: six copies that drift are six behaviours, and
 # `regen-assets` decides what ships in assets/ (G2.1, G2.2).

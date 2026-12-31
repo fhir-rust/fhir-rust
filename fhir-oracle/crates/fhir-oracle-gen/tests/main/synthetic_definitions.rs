@@ -434,7 +434,11 @@ fn a_search_parameter_compiles_or_says_why_not() {
         ("token", "T.status", Ok(1)),
         ("token", "(T.status as code)", Ok(1)),
         ("token", "(T.status)", Ok(1)),
-        ("token", "T.status.exists()", Ok(1)),
+        (
+            "token",
+            "T.status.exists()",
+            Err("exists() is only compiled for a boolean choice"),
+        ),
         ("token", "T.status | T.nope", Ok(1)),
         ("token", "Other.status", Err("does not start at T")),
         ("token", "T", Err("empty path")),

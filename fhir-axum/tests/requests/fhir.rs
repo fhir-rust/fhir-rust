@@ -2378,34 +2378,54 @@ async fn metadata_declares_compiled_search_params_and_conditional_read() {
             .join("../fhir-sqlite/crates/fhir-sqlite-map/assets");
         let bytes = std::fs::read(assets.join("fhir-sqlite-relmap-r5.json.gz")).expect("r5 asset");
         let map = fhir_sqlite_map::model::RelMap::from_gz_bytes(&bytes).expect("decode r5 map");
-        let pat_rm = map.resources.get("Patient").expect("Patient in RelMap");
 
-        let mut deferred_codes = Vec::new();
-        for def in &pat_rm.search {
-            if def.targets.is_empty() {
-                assert!(
-                    !declared.contains_key(def.code.as_str()),
-                    "deferred parameter {} must not be declared",
-                    def.code
-                );
-                deferred_codes.push(def.code.as_str());
-            } else {
-                assert_eq!(
-                    declared.get(def.code.as_str()).copied(),
-                    Some(search_ty_code(def.ty)),
-                    "declared searchParam type mismatch for {}",
-                    def.code
-                );
+        // Every Patient parameter is compiled; Observation still has deferred
+        // composite ones, so there is something to probe.
+        let mut deferred = Vec::new();
+        for rtype in ["Patient", "Observation"] {
+            let entry = body["rest"][0]["resource"]
+                .as_array()
+                .expect("resource array")
+                .iter()
+                .find(|r| r["type"] == rtype)
+                .expect("resource entry");
+            let declared: std::collections::BTreeMap<&str, &str> = entry["searchParam"]
+                .as_array()
+                .expect("searchParam array")
+                .iter()
+                .map(|p| {
+                    (
+                        p["name"].as_str().expect("searchParam.name"),
+                        p["type"].as_str().expect("searchParam.type"),
+                    )
+                })
+                .collect();
+            for def in &map.resources.get(rtype).expect("type in RelMap").search {
+                if def.targets.is_empty() {
+                    assert!(
+                        !declared.contains_key(def.code.as_str()),
+                        "deferred parameter {} must not be declared",
+                        def.code
+                    );
+                    deferred.push((rtype, def.code.clone()));
+                } else {
+                    assert_eq!(
+                        declared.get(def.code.as_str()).copied(),
+                        Some(search_ty_code(def.ty)),
+                        "declared searchParam type mismatch for {}",
+                        def.code
+                    );
+                }
             }
         }
         assert!(
-            !deferred_codes.is_empty(),
-            "expected deferred Patient parameters to probe"
+            !deferred.is_empty(),
+            "expected deferred parameters to probe"
         );
 
-        for code in deferred_codes {
+        for (rtype, code) in deferred {
             let res = request
-                .get(&format!("/r5/Patient?{code}=probe"))
+                .get(&format!("/r5/{rtype}?{code}=probe"))
                 .add_header("authorization", &auth)
                 .await;
             assert_eq!(
