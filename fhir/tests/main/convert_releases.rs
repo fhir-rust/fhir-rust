@@ -405,15 +405,17 @@ fn strict_refuses_a_value_the_target_does_not_allow() {
     );
 
     // R2's element `id` is an `id`, so it holds no space; R4's is a string.
-    let patient = json!({
-        "resourceType": "Patient",
-        "name": [{ "id": "not an id", "family": ["A"] }],
-    });
     #[cfg(feature = "r2")]
-    assert!(
-        convert::strict::<R3, fhir::r2::R2>(&patient).is_err(),
-        "an element id with spaces in R2"
-    );
+    {
+        let patient = json!({
+            "resourceType": "Patient",
+            "name": [{ "id": "not an id", "family": ["A"] }],
+        });
+        assert!(
+            convert::strict::<R3, fhir::r2::R2>(&patient).is_err(),
+            "an element id with spaces in R2"
+        );
+    }
 }
 
 /// Only a resource's own `resourceType` is its tag. The element of that name
