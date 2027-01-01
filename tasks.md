@@ -33,7 +33,7 @@ For the owner:
 - [ ] Decide whether F-279 to F-281 get a GitHub security advisory
       (`SECURITY.md`). They are in the register.
 - [ ] Set the GitHub repository description
-      ([F-258](spec/databases/audit.md#f-258)): "FHIR R3/R4/R5 stored as real
+      ([F-258](spec/databases/audit.md#f-258)): "FHIR® R3/R4/R5 stored as real
       relational tables — typed columns and child tables — across six SQL
       engines, losslessly. Rust libraries; pre-release."
 - [ ] Decide whether to create the GitHub releases still missing for
