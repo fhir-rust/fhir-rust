@@ -10,6 +10,59 @@ a documented history of false `[x]` claims (**F-27**); read the
 [conformance matrix](spec/databases/conformance-matrix.md) and each port's
 dialect annex for what works. Nothing here speaks for a port.
 
+## Remaining work after the release of 2027-01-01
+
+Released and checked on 2027-01-01: 30 crates on crates.io (ports 0.9.1,
+`fhir-store` 0.6.0, `fhir-axum` 0.8.1, `fhir` 6.1.0, `fhir-cli` 0.3.3), from
+`48648723` with all 13 workflows green; 12 signed tags; GitHub releases for
+`fhir-cli-v0.3.3` and `fhir-axum-v0.8.1` with `SHA256SUMS`; the Homebrew tap;
+the apt repository (`fhir` and `fhir-axum`, `check-install-apt.sh` passed);
+Chocolatey (pushed); the website.
+
+Waiting on others:
+
+- [ ] winget: [#525266](https://github.com/microsoft/winget-pkgs/pull/525266)
+      (0.3.3) is open, as is #515450 (0.3.0), which it supersedes in practice.
+      Close #515450 if 525266 is accepted. Then remove the "once Microsoft has
+      accepted it" notes.
+- [ ] Chocolatey: 0.3.3 was pushed and awaits moderation. The last approved
+      version listed was 0.3.0.
+
+For the owner:
+
+- [ ] Decide whether F-279 to F-281 get a GitHub security advisory
+      (`SECURITY.md`). They are in the register.
+- [ ] Set the GitHub repository description
+      ([F-258](spec/databases/audit.md#f-258)): "FHIR R3/R4/R5 stored as real
+      relational tables — typed columns and child tables — across six SQL
+      engines, losslessly. Rust libraries; pre-release."
+- [ ] Decide whether to create the GitHub releases still missing for
+      `fhir-axum` 0.7.2, 0.7.3 and 0.8.0 and `fhir-cli` 0.3.1 and 0.3.2
+      ([F-245](spec/databases/audit.md#f-245)).
+
+Open findings (the [register](spec/databases/audit.md) has the detail):
+
+- [ ] **F-237** (High, `fhir-oracle`): Instant Client crashed in the live
+      outage test. 0.9.1 was published with it open, by the owner's decision.
+- [ ] **F-278** (High): the pre-push hook still runs neither the SQLite store
+      suite nor the `fhir-axum` suites.
+- [ ] **F-254** (the generated models type some status codes as plain codes),
+      **F-267** (versioned references), **F-236** (controlled throughput
+      runs), **F-212** (coverage), **F-62** (port changelog history).
+
+Noticed during the release, not yet findings:
+
+- [ ] `fhir-mysql` and `fhir-mariadb`: two `awkward_values` tests share a
+      schema and collide when run in parallel against a live server. They pass
+      one at a time.
+- [ ] `fhir-axum-cli upgrade` has not been run against MySQL, MariaDB, SQL
+      Server or Oracle, and `--reshred-moved` has no test
+      ([F-249](spec/databases/audit.md#f-249)).
+- [ ] `fhir --help` opens with the crate's description, trademark sentence
+      included, not the shorter text in `main.rs`.
+- [ ] Homebrew 0.3.3 was not test-installed: `/opt/homebrew` is not writable
+      for the user on the publishing machine.
+
 ## Search handoff — 2026-12-29
 
 - [x] Regenerated and checked all 18 maps. R4 now compiles 1,569 of

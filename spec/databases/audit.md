@@ -272,10 +272,10 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-244](#f-244) | Medium | Five ports ran 500 property cases in CI, not 10,000 | **fixed** 2026-12-31; the shared-core gate refuses another port's variable name |
 | [F-245](#f-245) | Medium | Release tags pushed in batches started no release workflow | **partly fixed**; tags are pushed one at a time and a script checks the release; releases still missing |
 | [F-246](#f-246) | Medium | Three of the documented ways to install did not work | **fixed** 2027-01-01 |
-| [F-247](#f-247) | Medium | The Chocolatey script installed the x64 program on Windows Arm64 | **fixed** 2027-01-01 in the script; not verified on Windows |
+| [F-247](#f-247) | Medium | The Chocolatey script installed the x64 program on Windows Arm64 | **fixed** 2027-01-01; verified on Windows Arm64 by the 0.3.3 package run |
 | [F-248](#f-248) | Medium | The breaking releases had no changelog entry | **fixed** 2027-01-01 |
 | [F-249](#f-249) | Medium | `fhir-axum` asked for an upgrade that nothing it shipped could run | **fixed** 2027-01-01 |
-| [F-250](#f-250) | Medium | The SQL Server job set a full-install switch that nothing read | **fixed** 2027-01-01; not yet run on SQL Server 2022 |
+| [F-250](#f-250) | Medium | The SQL Server job set a full-install switch that nothing read | **fixed** 2027-01-01; the full R3, R4 and R5 installs passed on SQL Server 2022 the same day |
 | [F-251](#f-251) | **High** | A search parameter compiled in part left out matches without saying so | **fixed** 2027-01-01; `Timing` and `Range` are searched, and a parameter still missing a part is refused |
 | [F-252](#f-252) | Medium | `_sort` by a parameter with several elements ordered by the first only | **fixed** 2027-01-01; refused |
 | [F-253](#f-253) | Medium | `convert::strict` accepted documents that were not valid in the target release | **fixed** 2027-01-01 for `code` values |
@@ -9198,9 +9198,9 @@ is a release step, and CI runs only its self-test.
 **The Chocolatey script installed the x64 program on Windows Arm64.** Medium;
 finding 6 of the 2026-12-31 report. `scripts/release-choco.py` now reads the
 machine's architecture from the registry, and the workflow checks the machine
-type of the installed file (`scripts/check-pe-machine.py`). Neither has run on
-Windows. The published 0.3.0 package still installs the x64 program on Arm64,
-which runs it under emulation.
+type of the installed file (`scripts/check-pe-machine.py`). Both passed on
+Windows x64 and Arm64 for the 0.3.3 package on 2027-01-01. The published 0.3.0
+package still installs the x64 program on Arm64, which runs it under emulation.
 
 ## F-248
 
@@ -9222,7 +9222,8 @@ Server or Oracle, and `--reshred-moved` has no test.
 **The SQL Server job set a full-install switch that nothing read.** Medium;
 finding 11 of the 2026-12-31 report. `mssql_ddl.rs` now installs the whole map
 when `FHIR_MSSQL_DDL_FULL` is set. It passed on Azure SQL Edge, where it takes
-about 17 minutes. Hosted CI, which uses SQL Server 2022, has not run it yet.
+about 17 minutes. Hosted CI, on SQL Server 2022, passed it on 2027-01-01
+(run 53179117853).
 
 ## F-251
 
