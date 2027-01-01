@@ -60,7 +60,8 @@ releases and account for every difference**.
   | `CardinalityNarrowed` | repeats in the source, single in the target | truncated |
   | `TypeChanged` | the element's JSON kind differs between the releases | dropped |
   | `RequiredMissing` | the target requires an element the result does not have | kept |
-  | `BindingChanged` | the target binds the element to a different value set with `required` strength | kept |
+  | `BindingChanged` | the target binds the element to a different value set with `required` strength, or does not list the code under the same one | kept |
+  | `ValueInvalid` | the target types the element as a different primitive, and the value is not a legal one of it | kept |
 
   A backbone element is an object, whether it has the type `BackboneElement` or
   `Element` or reuses another through `contentReference`, so a primitive that
@@ -72,6 +73,18 @@ releases and account for every difference**.
   ordinary elements. A `resourceType` naming a datatype, a backbone or an
   abstract base MUST be refused as `NotAResource`. *Added 2026-12-05 (audit
   **F-136**).*
+
+- **R14.7b** A value set's address does not say what it holds: releases list
+  different codes under one address. A `code` bound with `required` strength
+  MUST be compared with the codes the target release's definitions list for the
+  value set, and reported as `BindingChanged` when it is not among them. A value
+  set the definitions do not list in full cannot be compared, and codes inside a
+  `Coding` or `CodeableConcept` are not. The detail MUST NOT quote the code.
+  *Added 2026-12-31 (audit of 2026-12-31, finding 14).*
+
+- **R14.7c** Only a resource's own `resourceType` is its tag. An element of that
+  name (`ExampleScenario.instance.resourceType`) converts like any other.
+  *Added 2026-12-31.*
 
 - **R14.8** A conversion MUST NOT invent a value for a `RequiredMissing`
   element. There is no honest default for a missing clinical field, and
@@ -89,11 +102,11 @@ releases and account for every difference**.
   the receiver cannot tell it was ever there; refusing the exchange is a
   legitimate — often the correct — response.
 - **R14.16** Strict mode MUST reject on *any* report entry, not only on the
-  ones that discarded data. A `RequiredMissing` means the result will not
-  validate in the target and a `BindingChanged` means a code that was legal may
-  no longer be, so neither is something a strict caller should receive
-  silently. Measured against the committed corpora this rejects no more than it
-  should: entries that warn without discarding account for one document per
+  ones that discarded data. A `RequiredMissing` or a `ValueInvalid` means the
+  result will not validate in the target and a `BindingChanged` means a code
+  that was legal may no longer be, so none is something a strict caller should
+  receive silently. Measured against the committed corpora this rejects no more
+  than it should: warnings alone account for 2 to 5 documents of about 50 per
   release pair, against roughly half of each corpus that converts cleanly.
 
 ## Fidelity

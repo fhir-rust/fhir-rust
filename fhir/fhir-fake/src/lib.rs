@@ -19,11 +19,20 @@
 //!
 //! **Structurally valid.** Every value returned has been deserialized into the
 //! release's typed model and passed its `Validate`: cardinality, primitive
-//! formats (`id`, `code`, `uri`, dates, …), codes from every `required`
-//! value set the model types as an enum, and the invariants the model enforces
-//! (`ele-1`, `ext-1`, `qty-3`, `att-1`, `inv-1`, `drq-1`; see the `fhir`
-//! crate's spec 10). A draw that fails is discarded and redrawn, never
-//! returned.
+//! formats (`id`, `code`, `uri`, …), codes from every `required` value set
+//! the model types as an enum, and the invariants the model enforces
+//! (`ele-1`, `ext-1`, `dom-2`, `dom-4`, `qty-3`, `att-1`, `inv-1`, `drq-1`;
+//! see the `fhir` crate's spec 10). A draw that fails is discarded and redrawn,
+//! never returned.
+//!
+//! **Bound codes.** `Validate` checks a `required` binding only where the model
+//! has an enum for the value set. The generator honours the others too: a
+//! `code`, `Coding`, `CodeableConcept` or `CodeableReference` bound with
+//! `required` strength is drawn from the value set wherever the definitions
+//! list its codes in full (for R5 and R6, a code system named and not shipped is
+//! taken from R4B's definitions). Where they do not (all languages, media types and
+//! other sets defined by a grammar or an outside code system), the value may
+//! not be in the set.
 //!
 //! **Not clinically plausible.** A random `Observation` has a random code, a
 //! random value and a random subject. Nothing here models physiology,
@@ -164,7 +173,7 @@ mod tables;
 pub use error::Error;
 pub use generator::{Generator, SYNTHETIC_TAG_CODE, SYNTHETIC_TAG_SYSTEM};
 pub use options::Options;
-pub use release::FakeRelease;
+pub use release::{CodingSet, FakeRelease};
 
 // The models being generated, so that naming a release needs no other
 // dependency. The same crates the `fhir` facade re-exports: the types are one.

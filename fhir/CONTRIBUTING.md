@@ -37,13 +37,13 @@ official examples (`tests/data/roundtrip_examples_<release>/`). To run the full
 
 ```sh
 bin/fetch-examples r5   # downloads + unpacks ~190 MB into a git-ignored dir
-cargo test --test roundtrip_r5_examples -- --ignored --nocapture
+cargo test --test main roundtrip_r5_examples:: -- --nocapture
 
 bin/fetch-examples r4
-cargo test --features r4 --test roundtrip_r4_examples -- --ignored --nocapture
+cargo test --features r4 --test main roundtrip_r4_examples:: -- --nocapture
 
 bin/fetch-examples r3
-cargo test --features r3 --test roundtrip_r3_examples -- --ignored --nocapture
+cargo test --features r3 --test main roundtrip_r3_examples:: -- --nocapture
 ```
 
 Not every official example round-trips, and that is not always our bug: 198 of

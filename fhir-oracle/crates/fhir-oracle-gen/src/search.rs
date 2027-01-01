@@ -117,6 +117,29 @@ fn unsupported(code: &str, ty: SearchTy, note: &str) -> SearchDef {
     }
 }
 
+/// An arm that failed without anything being left out of the search: it is for
+/// another resource type, names a variant the choice does not have, or is a
+/// `SampledData`, a series of samples that no quantity compares with.
+fn loses_nothing(note: &str) -> bool {
+    note.starts_with("path does not start at ")
+        || note.contains("no choice variant ")
+        || note.ends_with("no quantity shape in \"valueSampledData\"")
+}
+
+/// A choice variant that a parameter of this type can never match, so that
+/// leaving it out loses nothing: text, an age or a range of ages is not a date,
+/// and so on. `variant` is the type part of the JSON name.
+fn cannot_match(ty: SearchTy, variant: &str) -> bool {
+    match ty {
+        SearchTy::Date => matches!(variant, "String" | "Age" | "Range" | "Quantity"),
+        SearchTy::Quantity => matches!(variant, "SampledData" | "String"),
+        SearchTy::Reference => matches!(variant, "Attachment" | "Identifier"),
+        SearchTy::Token => variant == "Range",
+        SearchTy::String => variant == "Quantity",
+        _ => false,
+    }
+}
+
 fn compile_param(
     rm: &ResourceMap,
     rname: &str,
@@ -150,11 +173,20 @@ fn compile_param(
             }
         }
     } else {
+        let mut lost = false;
         for alt in arms {
             match compile_alt(rm, rname, alt.trim(), ty) {
                 Ok(mut t) => targets.append(&mut t),
-                Err(n) => notes.push(n),
+                Err(n) => {
+                    lost |= !loses_nothing(&n);
+                    notes.push(n);
+                }
             }
+        }
+        // A parameter that could miss a match is refused whole (`P6.1`).
+        if lost {
+            notes.retain(|n| !loses_nothing(n));
+            return unsupported(code, ty, &notes.join("; "));
         }
     }
     // Fall back to `SearchParameter.target` when the FHIRPath expression had
@@ -435,8 +467,14 @@ fn targets_for(
             // A choice reached without cast: compile every variant that fits.
             let mut out = Vec::new();
             for var in variants {
-                if let Ok(mut t) = targets_for(rm, elem.table.unwrap_or(table), _node, var, ty) {
-                    out.append(&mut t);
+                match targets_for(rm, elem.table.unwrap_or(table), _node, var, ty) {
+                    Ok(mut t) => out.append(&mut t),
+                    Err(n) => {
+                        let kind = var.json.strip_prefix(&elem.json).unwrap_or(&var.json);
+                        if !cannot_match(ty, kind) {
+                            return Err(format!("choice variant {:?}: {n}", var.json));
+                        }
+                    }
                 }
             }
             if out.is_empty() {
@@ -505,6 +543,86 @@ fn targets_for(
         ),
         _ => Err(format!("cannot compile {:?} parameter here", ty)),
     }
+}
+
+/// The dates of a `Timing` whose elements are `elems`: its `event`s and its
+/// `repeat.boundsPeriod`. A bounding duration or range names no date. Empty
+/// when these elements are not a `Timing`'s.
+fn timing_targets(rm: &ResourceMap, table: u32, elems: &[Elem]) -> Vec<SearchTarget> {
+    let date = |t: u32, lo: &str, hi: Option<String>| SearchTarget {
+        table: t,
+        kind: TargetKind::TimingDate {
+            lo: lo.to_string(),
+            hi,
+        },
+        filter: Vec::new(),
+    };
+    let group = |e: &Elem, outer: u32| match e.kind {
+        ElemKind::Group(n) => Some((e.table.unwrap_or(outer), n)),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    let Some(repeat) = elems.iter().find(|e| e.json == "repeat") else {
+        return out;
+    };
+    if let Some(event) = elems.iter().find(|e| e.json == "event")
+        && let ElemKind::Prim(pc) = &event.kind
+        && let Some(sort) = &pc.sort
+    {
+        out.push(date(event.table.unwrap_or(table), sort, None));
+    }
+    if let Some((rt, rn)) = group(repeat, table)
+        && let Some(bounds) = rm.node(rn).elems.iter().find(|e| e.json == "bounds")
+        && let ElemKind::Choice(variants) = &bounds.kind
+        && let Some(period) = variants.iter().find(|v| v.json == "boundsPeriod")
+        && let Some((pt, pn)) = group(period, bounds.table.unwrap_or(rt))
+    {
+        let sort = |name: &str| {
+            let e = rm.node(pn).elems.iter().find(|e| e.json == name)?;
+            match &e.kind {
+                ElemKind::Prim(pc) if e.table.is_none() => pc.sort.clone(),
+                _ => None,
+            }
+        };
+        if let (Some(lo), Some(hi)) = (sort("start"), sort("end")) {
+            out.push(date(pt, &lo, Some(hi)));
+        }
+    }
+    out
+}
+
+/// The `low` and `high` of a `Range` whose elements are `elems`, when both
+/// bounds are columns of one table.
+fn range_target(rm: &ResourceMap, table: u32, elems: &[Elem]) -> Option<SearchTarget> {
+    let bound = |name: &str| {
+        let e = elems.iter().find(|e| e.json == name)?;
+        let ElemKind::Group(n) = e.kind else {
+            return None;
+        };
+        let t = e.table.unwrap_or(table);
+        let col = |part: &str| {
+            let p = rm.node(n).elems.iter().find(|p| p.json == part)?;
+            match &p.kind {
+                ElemKind::Prim(pc) if p.table.is_none() => Some(pc.col.clone()),
+                _ => None,
+            }
+        };
+        Some((t, col("value")?, col("system"), col("code")))
+    };
+    let (low_table, low, low_system, low_code) = bound("low")?;
+    let (high_table, high, high_system, high_code) = bound("high")?;
+    (low_table == high_table).then_some(SearchTarget {
+        table: low_table,
+        kind: TargetKind::Range {
+            low,
+            low_system,
+            low_code,
+            high,
+            high_system,
+            high_code,
+        },
+        filter: Vec::new(),
+    })
 }
 
 /// Targets for a parameter landing on a complex element, by datatype shape.
@@ -621,6 +739,11 @@ fn group_targets(
                     filter: Vec::new(),
                 }]);
             }
+            // Timing → each `event`, and `repeat.boundsPeriod`.
+            let timing = timing_targets(rm, table, elems);
+            if !timing.is_empty() {
+                return Ok(timing);
+            }
             Err(format!("no date shape in {:?}", elem.json))
         }
         SearchTy::Quantity => {
@@ -643,6 +766,9 @@ fn group_targets(
                     },
                     filter: Vec::new(),
                 }]);
+            }
+            if let Some(range) = range_target(rm, table, elems) {
+                return Ok(vec![range]);
             }
             Err(format!("no quantity shape in {:?}", elem.json))
         }
@@ -670,6 +796,9 @@ fn group_targets(
             }
             Err(format!("no reference shape in {:?}", elem.json))
         }
+        SearchTy::Number => range_target(rm, table, elems)
+            .map(|range| vec![range])
+            .ok_or_else(|| format!("cannot compile {ty:?} on complex {:?}", elem.json)),
         _ => Err(format!("cannot compile {ty:?} on complex {:?}", elem.json)),
     }
 }

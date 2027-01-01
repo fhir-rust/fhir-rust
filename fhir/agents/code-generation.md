@@ -160,7 +160,7 @@ fix-ups, or reverted to a compiling state first.
   looks like what you meant.
 - Validate against reality with the official examples:
   `bin/fetch-examples r4` then
-  `cargo test --features r4 --test roundtrip_r4_examples -- --ignored --nocapture`.
+  `cargo test --features r4 --test main roundtrip_r4_examples:: -- --nocapture`.
 - A definition that fails to parse **stops** generation rather than being
   skipped. Keep it that way: silently skipping one drops a whole resource from
   the model, and this rule is what surfaced two of R3's differences immediately.

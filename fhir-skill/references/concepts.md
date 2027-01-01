@@ -23,9 +23,10 @@ rather than repeating the patient's name and birth date. This keeps data
 from being duplicated across resources, but it means reading "the full
 picture" for a patient means following references, or asking a server to
 follow them (`_include`/`_revinclude` search parameters). When this
-repository's database ports store a resource, references become foreign
-keys into other resource tables — the graph shape survives being shredded
-into relational form, which is a large part of what "lossless" means.
+repository's database ports store a resource, a reference becomes columns
+that hold the target's type and id, so the graph can be joined in SQL. There
+is no foreign key between resources, because FHIR permits a reference to a
+resource that the database does not hold (`M3.10`).
 
 ## Extensions: the escape hatch that's used constantly
 

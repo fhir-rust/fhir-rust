@@ -9,10 +9,11 @@
 //!
 //! Jobs run in-process on a spawned task and live in a registry; files are
 //! written under a per-job directory and every file fetch is
-//! disclosure-logged — an export is the largest disclosure this server can
-//! make, and `PR12` wants each one recorded. Exported PHI on disk has a
-//! lifetime: a sweep on a timer and on each kick-off removes jobs past their
-//! TTL, and retries any deletion that failed (`SV2.15a`).
+//! disclosure-logged, the file and each resource in it — an export is the
+//! largest disclosure this server can make, and `PR12` wants each one
+//! recorded. Exported PHI on disk has a lifetime, counted from when the job
+//! ends: a sweep on a timer and on each kick-off removes jobs past their TTL,
+//! and retries any deletion that failed (`SV2.15a`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -21,13 +22,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use axa::prelude::*;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{OriginalUri, Path, Query};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response as AxumResponse};
-use tokio_util::io::ReaderStream;
 
-use super::fhir::{disclose, outcome, server_error, stamp_version, version_of};
+use super::fhir::{
+    disclose, disclose_all, disclosed, outcome, server_error, stamp_version, version_of,
+    ServiceBase,
+};
 
 const NDJSON: &str = "application/fhir+ndjson";
 
@@ -52,7 +55,33 @@ struct Job {
     outputs: Vec<Output>,
     dir: PathBuf,
     created: Instant,
+    /// When the job completed or failed. Its lifetime is counted from here,
+    /// so that one that runs longer than that is not lost (`SV2.15`).
+    finished: Option<Instant>,
     cancelled: Arc<AtomicBool>,
+}
+
+impl Job {
+    /// Whether the job ended longer ago than `ttl`.
+    fn expired(&self, ttl: std::time::Duration) -> bool {
+        self.finished.is_some_and(|at| at.elapsed() > ttl)
+    }
+}
+
+/// Marks a job failed if its worker ends without saying how, as a panic would,
+/// so that it does not stay running for ever.
+struct Unfinished(String);
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        let running = matches!(
+            lock_jobs().get(&self.0).map(|job| &job.status),
+            Some(JobStatus::Running { .. })
+        );
+        if running {
+            fail(&self.0, "the export worker stopped before it finished");
+        }
+    }
 }
 
 fn jobs() -> &'static Mutex<HashMap<String, Job>> {
@@ -156,13 +185,18 @@ async fn sweep_expired() -> Result<(), String> {
         let mut jobs = lock_jobs();
         let expired: Vec<String> = jobs
             .iter()
-            .filter(|(_, j)| j.created.elapsed() > ttl)
+            .filter(|(_, j)| j.expired(ttl))
             .map(|(id, _)| id.clone())
             .collect();
         for id in expired {
             // Leaving the registry revokes access; the cleanup record is what
             // remembers the files.
             if let Some(job) = jobs.remove(&id) {
+                tracing::info!(
+                    job = %id,
+                    age_secs = job.created.elapsed().as_secs(),
+                    "export job expired; its status and files are gone"
+                );
                 job.cancelled.store(true, Ordering::Relaxed);
                 lock_cleanups().insert(id, job.dir);
             }
@@ -257,6 +291,7 @@ pub fn start_retention() -> Result<(), String> {
 #[debug_handler]
 async fn kickoff(
     Path(version): Path<String>,
+    axum::Extension(ServiceBase(base)): axum::Extension<ServiceBase>,
     OriginalUri(uri): OriginalUri,
     Query(params): Query<Vec<(String, String)>>,
     headers: HeaderMap,
@@ -366,10 +401,10 @@ async fn kickoff(
     let cancelled = Arc::new(AtomicBool::new(false));
     let job = Job {
         version: version.clone(),
-        request_url: uri
-            .path_and_query()
-            .map_or(uri.path(), |pq| pq.as_str())
-            .to_owned(),
+        request_url: format!(
+            "{base}{}",
+            uri.path_and_query().map_or(uri.path(), |pq| pq.as_str())
+        ),
         transaction_time: jiff::Timestamp::now().to_string(),
         status: JobStatus::Running {
             done: 0,
@@ -378,6 +413,7 @@ async fn kickoff(
         outputs: Vec::new(),
         dir: dir.clone(),
         created: Instant::now(),
+        finished: None,
         cancelled: Arc::clone(&cancelled),
     };
     lock_jobs().insert(id.clone(), job);
@@ -386,11 +422,12 @@ async fn kickoff(
     let worker_id = id.clone();
     tokio::spawn(async move {
         let _slot = slot;
+        let _unfinished = Unfinished(worker_id.clone());
         run_export(&store, &worker_id, &types, &dir, &cancelled).await;
     });
 
     let mut response_headers = HeaderMap::new();
-    if let Ok(loc) = format!("/{version}/$export-status/{id}").parse() {
+    if let Ok(loc) = format!("{base}/{version}/$export-status/{id}").parse() {
         response_headers.insert(header::CONTENT_LOCATION, loc);
     }
     (StatusCode::ACCEPTED, response_headers).into_response()
@@ -500,6 +537,7 @@ async fn run_export(
     if let Some(job) = lock_jobs().get_mut(id) {
         job.outputs = outputs;
         job.status = JobStatus::Complete;
+        job.finished = Some(Instant::now());
     }
 }
 
@@ -534,6 +572,7 @@ fn fail(id: &str, internal_message: &str) {
         let mut jobs = lock_jobs();
         if let Some(job) = jobs.get_mut(id) {
             job.status = JobStatus::Failed("export failed".to_string());
+            job.finished = Some(Instant::now());
             lock_cleanups().insert(id.to_string(), job.dir.clone());
             Some(job.dir.clone())
         } else {
@@ -547,7 +586,10 @@ fn fail(id: &str, internal_message: &str) {
 
 /// `GET /{version}/$export-status/{job}` — poll, per the Bulk Data contract.
 #[debug_handler]
-async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
+async fn status(
+    Path((version, id)): Path<(String, String)>,
+    axum::Extension(ServiceBase(base)): axum::Extension<ServiceBase>,
+) -> AxumResponse {
     // A bad `FHIR_AXUM_EXPORT_TTL_SECS` is a server fault, reported as one, not
     // disguised as "no such job".
     let max_age = match ttl() {
@@ -557,7 +599,7 @@ async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
     let jobs = lock_jobs();
     let Some(job) = jobs
         .get(&id)
-        .filter(|j| j.version == version && j.created.elapsed() <= max_age)
+        .filter(|j| j.version == version && !j.expired(max_age))
     else {
         return outcome(
             StatusCode::NOT_FOUND,
@@ -583,7 +625,7 @@ async fn status(Path((version, id)): Path<(String, String)>) -> AxumResponse {
                 "requiresAccessToken": true,
                 "output": job.outputs.iter().map(|o| serde_json::json!({
                     "type": o.rtype,
-                    "url": format!("/{version}/$export-file/{id}/{}", o.rtype),
+                    "url": format!("{base}/{version}/$export-file/{id}/{}", o.rtype),
                     "count": o.count,
                 })).collect::<Vec<_>>(),
                 "error": [],
@@ -651,6 +693,83 @@ fn opened_output<T>(
     }
 }
 
+/// How many resources of an export file are recorded at a time, and about how
+/// many bytes of it are held while they are.
+const RECORDED_ROWS: usize = 500;
+const RECORDED_BYTES: usize = 1 << 20;
+
+/// What the disclosure log needs of one line of an export file.
+#[derive(serde::Deserialize)]
+struct Line {
+    id: String,
+    meta: Option<LineMeta>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LineMeta {
+    version_id: Option<String>,
+}
+
+/// The next lines of an export file, and a disclosure row for each resource.
+fn next_lines(
+    reader: &mut std::io::BufReader<std::fs::File>,
+    audit: &fhir_sqlite_store::Audit,
+    rtype: &str,
+) -> std::io::Result<(Vec<u8>, Vec<fhir_sqlite_store::AccessRecord>)> {
+    use std::io::BufRead as _;
+    let mut bytes = Vec::new();
+    let mut records = Vec::new();
+    while records.len() < RECORDED_ROWS && bytes.len() < RECORDED_BYTES {
+        let start = bytes.len();
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        let line: Line = serde_json::from_slice(&bytes[start..])?;
+        let version = line.meta.and_then(|m| m.version_id);
+        records.push(disclosed(
+            audit,
+            "export",
+            Some(rtype),
+            Some(&line.id),
+            version.and_then(|v| v.parse().ok()),
+            1,
+        ));
+    }
+    Ok((bytes, records))
+}
+
+/// The file as a response body that records each resource before it is sent
+/// (`SV3.12`). A part that cannot be recorded is not sent: the download stops
+/// short of its `Content-Length`.
+fn recorded_body(
+    file: std::fs::File,
+    store: crate::store::AnyStore,
+    audit: fhir_sqlite_store::Audit,
+    rtype: String,
+) -> Body {
+    let state = Some((std::io::BufReader::new(file), store, audit, rtype));
+    Body::from_stream(futures_util::stream::unfold(state, |state| async move {
+        let (mut reader, store, audit, rtype) = state?;
+        let read = tokio::task::spawn_blocking(move || {
+            next_lines(&mut reader, &audit, &rtype).map(|part| (part, reader, audit, rtype))
+        })
+        .await;
+        let ((bytes, records), reader, audit, rtype) = match read {
+            Ok(Ok(read)) => read,
+            Ok(Err(e)) => return Some((Err(e), None)),
+            Err(e) => return Some((Err(std::io::Error::other(e)), None)),
+        };
+        if bytes.is_empty() {
+            return None;
+        }
+        if disclose_all(&store, &records).await.is_err() {
+            return Some((Err(std::io::Error::other("disclosure not recorded")), None));
+        }
+        Some((Ok(Bytes::from(bytes)), Some((reader, store, audit, rtype))))
+    }))
+}
+
 /// `GET /{version}/$export-file/{job}/{rtype}` — one NDJSON output.
 #[debug_handler]
 async fn file(
@@ -668,9 +787,7 @@ async fn file(
     let (path, count) = {
         let jobs = lock_jobs();
         let Some(job) = jobs.get(&id).filter(|j| {
-            j.version == version
-                && matches!(j.status, JobStatus::Complete)
-                && j.created.elapsed() <= max_age
+            j.version == version && matches!(j.status, JobStatus::Complete) && !j.expired(max_age)
         }) else {
             return outcome(
                 StatusCode::NOT_FOUND,
@@ -717,7 +834,7 @@ async fn file(
     {
         return r;
     }
-    let body = Body::from_stream(ReaderStream::new(tokio::fs::File::from_std(opened)));
+    let body = recorded_body(opened, store.clone(), audit, rtype);
     (
         StatusCode::OK,
         [
@@ -731,12 +848,21 @@ async fn file(
 }
 
 pub fn routes() -> Routes {
-    super::fhir::guarded(
+    routes_with_base(super::fhir::default_base())
+}
+
+pub(crate) fn routes_with_base(base: String) -> Routes {
+    let mut routes = super::fhir::guarded(
         Routes::new()
             .add("/{version}/$export", get(kickoff))
             .add("/{version}/$export-status/{id}", get(status).delete(cancel))
             .add("/{version}/$export-file/{id}/{rtype}", get(file)),
-    )
+    );
+    let base = axum::Extension(ServiceBase(base.into()));
+    for handler in &mut routes.handlers {
+        handler.method = std::mem::take(&mut handler.method).layer(base.clone());
+    }
+    routes
 }
 
 #[cfg(test)]
@@ -856,6 +982,107 @@ mod tests {
     /// take turns.
     static SWEEP_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    fn at() -> axum::Extension<super::ServiceBase> {
+        axum::Extension(super::ServiceBase("http://unit".into()))
+    }
+
+    /// `SV3.12`, `SV2.15b`: an export file is recorded in parts, each before it
+    /// is sent, and a part that cannot be recorded is not sent.
+    #[tokio::test]
+    async fn an_export_file_is_recorded_part_by_part_and_stops_where_it_cannot_be() {
+        use super::*;
+        use futures_util::StreamExt as _;
+
+        let root = std::env::temp_dir().join(format!("fhir-axum-parts-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("scratch");
+        let mut map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|t, _| t == "Patient");
+        let sqlite =
+            fhir_sqlite_store::sqlite::SqliteStore::open(root.join("fhir.sqlite"), Arc::new(map))
+                .await
+                .expect("open");
+        sqlite.init("sum").await.expect("init");
+        let store = crate::store::AnyStore::Sqlite(Arc::new(sqlite));
+
+        let count = 2 * RECORDED_ROWS + 1;
+        let text: String = (0..count)
+            .map(|n| {
+                format!(
+                    "{{\"resourceType\":\"Patient\",\"id\":\"p{n}\",\
+                     \"meta\":{{\"versionId\":\"1\"}}}}\n"
+                )
+            })
+            .collect();
+        let path = root.join("Patient.ndjson");
+        std::fs::write(&path, &text).expect("file");
+        let body = || {
+            let file = std::fs::File::open(&path).expect("open");
+            let audit = fhir_sqlite_store::Audit::cli();
+            recorded_body(file, store.clone(), audit, "Patient".into())
+        };
+
+        let sent = axum::body::to_bytes(body(), usize::MAX)
+            .await
+            .expect("whole");
+        assert_eq!(sent, text.as_bytes());
+        let rows = store.access_log_len().await.expect("log");
+        assert_eq!(usize::try_from(rows), Ok(count));
+
+        // The log refuses the first row of the second part.
+        rusqlite::Connection::open(root.join("fhir-r5.sqlite"))
+            .and_then(|c| {
+                c.execute_batch(&format!(
+                    "CREATE TRIGGER full BEFORE INSERT ON fhir_sqlite_access_log \
+                     WHEN NEW.id = 'p{RECORDED_ROWS}' \
+                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+                ))
+            })
+            .expect("trigger");
+        let mut parts = body().into_data_stream();
+        let first = parts.next().await.expect("first").expect("recorded");
+        let lines = first.split(|b| *b == b'\n').filter(|l| !l.is_empty());
+        assert_eq!(lines.count(), RECORDED_ROWS);
+        let second = parts.next().await.expect("second");
+        assert!(second.is_err(), "not recorded, so not sent");
+        assert!(parts.next().await.is_none());
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    /// A worker that panics leaves its job failed, not running for ever.
+    #[tokio::test]
+    async fn a_worker_that_panics_leaves_its_job_failed() {
+        use super::*;
+
+        let _turn = SWEEP_TESTS.lock().await;
+        let dir = std::env::temp_dir().join(format!("fhir-axum-panic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let id = uuid::Uuid::new_v4().to_string();
+        lock_jobs().insert(
+            id.clone(),
+            Job {
+                version: "r5".into(),
+                request_url: "/r5/$export".into(),
+                transaction_time: "2024-01-01T00:00:00Z".into(),
+                status: JobStatus::Running { done: 0, total: 1 },
+                outputs: vec![],
+                dir: dir.clone(),
+                created: Instant::now(),
+                finished: None,
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let worker = Unfinished(id.clone());
+        let ended = tokio::spawn(async move {
+            let _unfinished = worker;
+            panic!("a worker's panic");
+        });
+        assert!(ended.await.is_err());
+        let res = status(Path(("r5".into(), id.clone())), at()).await;
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!dir.exists(), "its partial files are removed");
+        lock_jobs().remove(&id);
+    }
+
     /// `SV2.15a`: a directory that cannot be deleted is not forgotten.
     /// Access is revoked at once; a later sweep removes the files.
     #[cfg(unix)]
@@ -870,7 +1097,7 @@ mod tests {
         let mode = |dir: &std::path::Path, m: u32| {
             std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).expect("chmod");
         };
-        let job = |dir: &std::path::Path, created: Instant| {
+        let job = |dir: &std::path::Path, finished: Instant| {
             std::fs::create_dir_all(dir).expect("dir");
             std::fs::write(dir.join("Patient.ndjson"), "{}\n").expect("file");
             let id = uuid::Uuid::new_v4().to_string();
@@ -886,7 +1113,8 @@ mod tests {
                         count: 1,
                     }],
                     dir: dir.to_path_buf(),
-                    created,
+                    created: finished,
+                    finished: Some(finished),
                     cancelled: Arc::new(AtomicBool::new(false)),
                 },
             );
@@ -894,7 +1122,7 @@ mod tests {
         };
         let gone = |id: &str| {
             let id = id.to_string();
-            async move { status(Path(("r5".into(), id))).await.status() == StatusCode::NOT_FOUND }
+            async move { status(Path(("r5".into(), id)), at()).await.status() == StatusCode::NOT_FOUND }
         };
 
         let cancelled_dir = root.join("cancelled");
@@ -1034,6 +1262,7 @@ mod tests {
                     outputs: vec![],
                     dir: dir.clone(),
                     created: Instant::now(),
+                    finished: None,
                     cancelled: cancelled.clone(),
                 };
                 lock_jobs().insert(id.clone(), job);
@@ -1071,6 +1300,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// `SV2.15`: the lifetime is counted from when an export ends. One that
+    /// took longer than its lifetime is still there to be fetched.
+    #[tokio::test]
+    async fn an_export_that_outlasts_its_lifetime_is_not_lost() {
+        use super::*;
+
+        let _turn = SWEEP_TESTS.lock().await;
+        std::env::set_var("FHIR_AXUM_EXPORT_TTL_SECS", "3600");
+        let root = std::env::temp_dir().join(format!("fhir-axum-long-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("scratch");
+        let mut map = fhir_sqlite_map::model::RelMap::bundled("r5").expect("bundled r5");
+        map.resources.retain(|t, _| t == "Patient");
+        let sqlite =
+            fhir_sqlite_store::sqlite::SqliteStore::open(root.join("fhir.sqlite"), Arc::new(map))
+                .await
+                .expect("open");
+        sqlite.init("sum").await.expect("init");
+        let store = crate::store::AnyStore::Sqlite(Arc::new(sqlite));
+
+        // Started two hours ago, and still going.
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = root.join(&id);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let started = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(7200))
+            .expect("clock");
+        lock_jobs().insert(
+            id.clone(),
+            Job {
+                version: "r5".into(),
+                request_url: "/r5/$export".into(),
+                transaction_time: "2024-01-01T00:00:00Z".into(),
+                status: JobStatus::Running { done: 0, total: 1 },
+                outputs: vec![],
+                dir: dir.clone(),
+                created: started,
+                finished: None,
+                cancelled: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        let status_of =
+            |id: String| async move { status(Path(("r5".into(), id)), at()).await.status() };
+        sweep_expired().await.expect("sweep");
+        assert_eq!(status_of(id.clone()).await, StatusCode::ACCEPTED, "running");
+        assert!(dir.exists());
+
+        // It ends now, so it has its whole lifetime left.
+        run_export(
+            &store,
+            &id,
+            &["Patient".into()],
+            &dir,
+            &AtomicBool::new(false),
+        )
+        .await;
+        sweep_expired().await.expect("sweep");
+        assert_eq!(status_of(id.clone()).await, StatusCode::OK, "completed");
+        lock_jobs().remove(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[tokio::test]
     async fn sweep_expired_fail_and_running_status_paths_work() {
         use super::*;
@@ -1087,10 +1378,11 @@ mod tests {
             version: "r5".into(),
             request_url: "/r5/$export".into(),
             transaction_time: "2024-01-01T00:00:00Z".into(),
-            status,
             outputs: vec![],
             dir,
             created,
+            finished: (!matches!(status, JobStatus::Running { .. })).then_some(created),
+            status,
             cancelled: Arc::new(AtomicBool::new(false)),
         };
 
@@ -1120,15 +1412,15 @@ mod tests {
         assert!(!dir.join("fail").exists());
 
         std::env::set_var("FHIR_AXUM_EXPORT_TTL_SECS", "3600");
-        let run_resp = status(Path(("r5".into(), running_id.clone()))).await;
+        let run_resp = status(Path(("r5".into(), running_id.clone())), at()).await;
         assert_eq!(run_resp.status(), StatusCode::ACCEPTED);
         assert!(run_resp.headers().get("x-progress").is_some());
 
-        let fail_resp = status(Path(("r5".into(), failed_id.clone()))).await;
+        let fail_resp = status(Path(("r5".into(), failed_id.clone())), at()).await;
         assert_eq!(fail_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
 
         std::env::set_var("FHIR_AXUM_EXPORT_TTL_SECS", "not-a-number");
-        let bad_cfg_resp = status(Path(("r5".into(), running_id.clone()))).await;
+        let bad_cfg_resp = status(Path(("r5".into(), running_id.clone())), at()).await;
         assert_eq!(bad_cfg_resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let bad_cfg_bytes = axum::body::to_bytes(bad_cfg_resp.into_body(), 64 * 1024)
             .await

@@ -40,7 +40,7 @@
 //! the type it changed to. Regenerate deliberately with:
 //!
 //! ```sh
-//! UPDATE_EXPECT=1 cargo test --test content_reference
+//! UPDATE_EXPECT=1 cargo test --test main content_reference::
 //! ```
 //!
 //! and read the diff before committing it — a shrinking snapshot is the
@@ -270,7 +270,7 @@ fn every_content_reference_resolves_to_a_struct() {
         if expected.is_empty() {
             problems.push(format!(
                 "{}: no snapshot at {}. Create it with \
-                 `UPDATE_EXPECT=1 cargo test --test content_reference`.",
+                 `UPDATE_EXPECT=1 cargo test --test main content_reference::`.",
                 release.name, release.snapshot
             ));
             continue;
@@ -318,7 +318,7 @@ fn diff(release: &str, expected: &str, actual: &str) -> String {
     }
     out.push_str(
         "  If this is intended, regenerate with \
-         `UPDATE_EXPECT=1 cargo test --test content_reference` and review the diff.",
+         `UPDATE_EXPECT=1 cargo test --test main content_reference::` and review the diff.",
     );
     out
 }

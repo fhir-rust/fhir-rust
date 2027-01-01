@@ -254,3 +254,128 @@ fn nested_resources_have_sorted_keys() {
         check(&entry["resource"]);
     }
 }
+
+/// Every value bound `required` to a value set the release lists is one of the
+/// listed codes, in every resource of the release, whatever `Validate` sees.
+fn every_bound_value_is_listed<R: FakeRelease>() {
+    let table = R::elements();
+    let mut checked = 0;
+    for seed in 0..2 {
+        let mut generator = Generator::<R>::with_options(seed, Options::dense());
+        for name in R::resource_types() {
+            let resource = generator.resource(name).expect(name);
+            let json = serde_json::to_value(&resource).expect("serializes");
+            check_bound::<R>(table, &json, name, &mut checked);
+        }
+    }
+    assert!(checked > 100, "{}: only {checked} bound values", R::LABEL);
+}
+
+/// Walk the members of `value`, which sits at `context` in the element table.
+fn check_bound<R: FakeRelease>(
+    table: &'static [fhir_core::meta::ElementMeta],
+    value: &Value,
+    context: &str,
+    checked: &mut usize,
+) {
+    use fhir_core::meta::{self, BindingStrength};
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    for (key, child) in object {
+        let path = format!("{context}.{key}");
+        let Some(element) = meta::resolve(table, &path, context, key) else {
+            continue;
+        };
+        let code_type = if element.is_choice() {
+            let suffix = meta::choice_suffix(element, key).expect(key);
+            element
+                .type_codes()
+                .find(|c| c.eq_ignore_ascii_case(suffix))
+        } else {
+            element.type_codes().next()
+        };
+        let next = match element.content_reference {
+            Some(target) => target,
+            None => match code_type {
+                Some(code) if meta::is_datatype(code) => code,
+                _ => element.path,
+            },
+        };
+        let required = element
+            .binding
+            .filter(|b| b.strength == BindingStrength::Required)
+            .and_then(|b| b.value_set);
+        let items = child
+            .as_array()
+            .map_or(std::slice::from_ref(child), Vec::as_slice);
+        for item in items {
+            if let Some(value_set) = required {
+                match (code_type, item.as_str()) {
+                    (Some("code"), Some(code)) => {
+                        if let Some(codes) = R::codes(value_set) {
+                            *checked += 1;
+                            assert!(codes.contains(&code), "{} {path}: {code}", R::LABEL);
+                        }
+                    }
+                    (Some("Coding" | "CodeableConcept" | "CodeableReference"), _) => {
+                        // A `CodeableReference` may be a reference alone.
+                        let concept = item.get("concept").unwrap_or(item);
+                        if let Some(codings) = R::codings(value_set)
+                            && item.get("reference").is_none()
+                        {
+                            let list = concept["coding"]
+                                .as_array()
+                                .map_or(std::slice::from_ref(concept), Vec::as_slice);
+                            let listed = list.iter().any(|c| {
+                                codings
+                                    .iter()
+                                    .any(|(s, code)| c["system"] == *s && c["code"] == *code)
+                            });
+                            *checked += 1;
+                            assert!(listed, "{} {path}: {item}", R::LABEL);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            check_bound::<R>(table, item, next, checked);
+        }
+    }
+}
+
+#[cfg(feature = "r2")]
+#[test]
+fn r2_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r2::R2>();
+}
+
+#[cfg(feature = "r3")]
+#[test]
+fn r3_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r3::R3>();
+}
+
+#[cfg(feature = "r4")]
+#[test]
+fn r4_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r4::R4>();
+}
+
+#[cfg(feature = "r4b")]
+#[test]
+fn r4b_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r4b::R4B>();
+}
+
+#[cfg(feature = "r5")]
+#[test]
+fn r5_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r5::R5>();
+}
+
+#[cfg(feature = "r6")]
+#[test]
+fn r6_bound_values_are_listed() {
+    every_bound_value_is_listed::<fhir_fake::r6::R6>();
+}

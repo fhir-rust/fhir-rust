@@ -1,6 +1,6 @@
 # AI statement
 
-**Version 1.2.0 — effective 2026-09-02.**
+**Version 1.2.1 — effective 2026-12-31.**
 
 ## 1. Scope
 
@@ -51,10 +51,13 @@ human's direction, as opposed to inline completion.
 
 One named human — the maintainer, in [`MAINTAINERS.md`](MAINTAINERS.md) — is the
 author of and accountable for every change in this repository, whatever tool
-produced the bytes. Every commit in the history carries that person, and only
-that person, as git **author and committer** — the field this section's
-accountability actually rests on. A tool **shall not** hold that field or sign
-a commit or tag; a signature is a claim of responsibility a tool cannot make.
+produced the bytes. A commit made with an AI tool carries that person as git
+**author** — the field this section's accountability actually rests on. An AI
+tool **shall not** hold that field or sign a commit or tag; a signature is a
+claim of responsibility a tool cannot make. Not every commit in the history is
+that person's: 13 from August and September 2026 are dependency updates authored
+by Dependabot, which is not an AI tool, and one is another contributor's. Where
+a commit was made or merged on GitHub, GitHub is its committer.
 
 A commit produced in an agentic Claude Code session also carries a
 `Co-Authored-By:` trailer naming the tool, and a `Claude-Session:` link to the
@@ -229,10 +232,9 @@ This section exists because a disclosure without one is marketing.
   every merged change" is the honest claim; "every line was independently
   re-derived" would not be.
 - **The §8 history is a sample, not a bound.** Those findings are the ones that
-  were found. The audit register is open, currently with none outstanding — a
-  count this bullet will always be catching up to, since the register changes
-  more often than this document does; the register itself is the thing to
-  check, not this sentence.
+  were found. The audit register has open findings. This bullet gives no count,
+  because the register changes more often than this document does; the register
+  itself is the thing to check.
 - **Retroactivity.** Commits predating this statement's first issue already
   carried the same `Co-Authored-By`/`Claude-Session` trailers §4 now describes
   — this document is catching up to a practice, not dating its start.
@@ -275,9 +277,8 @@ everything else.
 
 A suspected provenance, licensing, or quality problem in this repository —
 including a claim in this document that does not survive checking — is a report
-this project wants. Open an issue and cite this file. There is no private
-security route yet; see [`MAINTAINERS.md`](MAINTAINERS.md) for what to do in the
-meantime.
+this project wants. Open an issue and cite this file. Do not open a public issue
+for a vulnerability: [`SECURITY.md`](SECURITY.md) gives two private channels.
 
 ## 15. References
 
@@ -296,6 +297,7 @@ risk this project adopted rather than reinvented.
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 1.2.1 | 2026-12-31 | Three facts corrected. §4: not every commit is the maintainer's (Dependabot, one other contributor), and the rule on the author field is about AI tools, the subject of this statement. §12: the audit register has open findings. §14: private security channels exist. |
 | 1.2.0 | 2026-09-02 | §5/§6: judging a specific release *ready*, not only executing it, is now ai-assisted and maintainer-delegated (`GOVERNANCE.md`, `agents/release.md` §§1–5). Narrower than it sounds: one checkable question against an unchanged checklist, revocable, still recorded outside the session — §4's accountability is unmoved. |
 | 1.1.0 | 2026-09-02 | §4 corrected: 1.0.0's ban on naming a tool as co-author did not match the repository's own commit trailers, before or after 1.0.0's issue; now describes that disclosure practice instead of denying it. §5/§6: added `cargo publish`/tagging execution as a maintainer-authorized, ai-assisted activity, distinct from the release *decision*, which stays `none`. §12: "Nothing is signed" corrected — commits and tags have been SSH-signed since 2026-08-27, a fact this document had not caught up to; two further limitations added (retroactivity restated accurately; disclosure trailers are session-asserted, not verified). |
 | 1.0.0 | 2026-08-26 | First issue. |
@@ -307,8 +309,8 @@ authoritative where the two could ever disagree.
 
 ```yaml
 ai-statement:
-  version: 1.2.0
-  last-updated: 2026-09-02
+  version: 1.2.1
+  last-updated: 2026-12-31
   vocabulary: w3c-ai-content-disclosure
   disclosure-default: ai-generated
   tools:

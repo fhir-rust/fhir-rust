@@ -13,6 +13,26 @@ keeps its own changelog with the detail this one summarises:
 | Databases | [postgresql](fhir-postgresql/CHANGELOG.md) · [sqlite](fhir-sqlite/CHANGELOG.md) · [mysql](fhir-mysql/CHANGELOG.md) · [mariadb](fhir-mariadb/CHANGELOG.md) · [mssql](fhir-mssql/CHANGELOG.md) · [oracle](fhir-oracle/CHANGELOG.md) |
 | HTTP surface | [`fhir-axum/CHANGELOG.md`](fhir-axum/CHANGELOG.md) |
 
+## 2026-12-30 — ports 0.9.0 and `fhir-axum` 0.8.0: stricter writes, new maps
+
+Written on 2026-12-31, after the release. These versions were published before
+hosted CI ran on their commit, and six workflows then failed
+([audit of 2026-12-31](docs/audits/2026-12-31.md), finding 3).
+
+- **Breaking:** all six database ports 0.9.0, and `fhir-axum` 0.8.0 over them,
+  refuse writes that were accepted before: a partial `instant`, an extension
+  `url` or primitive value of the wrong form, and an invalid `contained`
+  resource (`V9.1a`, F-190).
+- All 18 maps changed, so run `upgrade` once on every existing database.
+  `fhir-axum` 0.8.0 does not start on a database that has not had it.
+- `Patient?deceased` now searches on R4 and R5, and `deceased` on R5 `Person`
+  and `Practitioner` (P6.1, F-38).
+- `fhir` 6.0.0 and `fhir-r5` 5.0.0 were released the same day. See
+  [`fhir/CHANGELOG.md`](fhir/CHANGELOG.md).
+- Known defects, fixed in the unreleased 0.9.1 and `fhir-axum` 0.8.1: R3
+  `Patient?deceased` (F-241), and `contained` types outside a narrowed map
+  (F-242).
+
 ## 2026-12-29 — restricted search paths (F-38), F-239/F-240 closed, SV4.1 check parity
 
 - Compiled scalar `where(col='literal')` search paths (`email`, `phone`,

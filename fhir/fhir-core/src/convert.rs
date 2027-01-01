@@ -19,7 +19,8 @@
 //! # What it is driven by
 //!
 //! Both releases' [`ElementMeta`] tables, which are generated from the official
-//! `ElementDefinition`s. Nothing here is a hand-written rule about a particular
+//! `ElementDefinition`s, and the target's list of the codes each `required`
+//! value set admits ([`Release::required_codes`]). Nothing here is a hand-written rule about a particular
 //! resource, so the layer does not rot as releases are added: `fhir-r6`
 //! became convertible by existing, not by anyone editing this file.
 //!
@@ -74,6 +75,8 @@ use ::serde_json::{Map, Value};
 
 use crate::meta::{self, ElementMeta};
 use crate::release::Release;
+use crate::temporal::DateParts;
+use crate::validate;
 
 /// Why a piece of the source did not survive the conversion unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,21 +105,31 @@ pub enum LossKind {
     /// does not have it. Nothing was dropped; the result will not validate.
     RequiredMissing,
     /// The target binds this element to a *different* value set with `required`
-    /// strength, so the code carried over may not be a legal value there. The
+    /// strength, so the code carried over may not be a legal value there, or
+    /// the target's list of codes for its value set does not have this one. The
     /// value was kept.
     BindingChanged,
+    /// The target types this element as a different primitive, and the value
+    /// is not a legal one of it: an element `id` holding a space, read by a
+    /// release that types it `id`. The value was kept, and the result will not
+    /// validate.
+    ValueInvalid,
 }
 
 impl LossKind {
     /// Whether the loss discarded data, as opposed to reporting a problem with
     /// data that was kept.
     ///
-    /// [`RequiredMissing`](Self::RequiredMissing) and
-    /// [`BindingChanged`](Self::BindingChanged) are warnings about the result;
+    /// [`RequiredMissing`](Self::RequiredMissing),
+    /// [`BindingChanged`](Self::BindingChanged) and
+    /// [`ValueInvalid`](Self::ValueInvalid) are warnings about the result;
     /// every other kind means something is gone.
     #[must_use]
     pub fn discards_data(self) -> bool {
-        !matches!(self, Self::RequiredMissing | Self::BindingChanged)
+        !matches!(
+            self,
+            Self::RequiredMissing | Self::BindingChanged | Self::ValueInvalid
+        )
     }
 }
 
@@ -131,6 +144,7 @@ impl ::std::fmt::Display for LossKind {
             Self::TypeChanged => "incompatible type in target",
             Self::RequiredMissing => "required by target but absent",
             Self::BindingChanged => "different required binding in target",
+            Self::ValueInvalid => "not a legal value in target",
         };
         f.write_str(s)
     }
@@ -244,12 +258,12 @@ impl Converted {
     /// system and a dropped element is a dropped fact.
     ///
     /// The bar is [`LossReport::is_lossless`], not
-    /// [`LossReport::discarded_data`]: a `RequiredMissing` means the result
-    /// will not validate in the target, and a `BindingChanged` means a code
-    /// that was legal may not be, so neither is something a strict caller
-    /// should be handed silently. Both are rare in practice — across the
-    /// committed corpora they account for one document each per release pair,
-    /// against roughly half that convert cleanly — so this does not reject
+    /// [`LossReport::discarded_data`]: a `RequiredMissing` or a `ValueInvalid`
+    /// means the result will not validate in the target, and a `BindingChanged`
+    /// means a code that was legal may not be, so none is something a strict
+    /// caller should be handed silently. Warnings alone are the exception —
+    /// across the committed corpora, 2 to 5 documents of about 50 per release
+    /// pair, against roughly half that convert cleanly — so this does not reject
     /// everything.
     ///
     /// # Errors
@@ -275,14 +289,40 @@ impl Converted {
 /// accepts, so deserializing it into the target's `Resource` succeeds where
 /// deserializing the source's JSON directly would have failed or silently
 /// dropped fields.
+///
+/// The tables do not say which codes a value set holds, so this function
+/// cannot tell that a code is missing from the target's list. Use
+/// [`resource_with_codes`], or [`between`], which does that.
 #[must_use]
 pub fn resource(
     source: &'static [ElementMeta],
     target: &'static [ElementMeta],
     value: &Value,
 ) -> Converted {
+    resource_with_codes(source, target, |_| None, value)
+}
+
+/// The codes the target release accepts for a value set, as
+/// [`Release::required_codes`] gives them.
+pub type RequiredCodes = fn(&str) -> Option<&'static [&'static str]>;
+
+/// As [`resource`], also reporting [`LossKind::BindingChanged`] for a `code`
+/// that `target_codes` does not list for the target's `required` value set.
+#[must_use]
+pub fn resource_with_codes(
+    source: &'static [ElementMeta],
+    target: &'static [ElementMeta],
+    target_codes: RequiredCodes,
+    value: &Value,
+) -> Converted {
     let mut losses = Vec::new();
-    let converted = convert_resource(source, target, value, "", &mut losses);
+    let mut ctx = Ctx {
+        source,
+        target,
+        target_codes,
+        losses: &mut losses,
+    };
+    let converted = convert_resource(&mut ctx, value, "");
     Converted {
         value: converted.unwrap_or(Value::Null),
         report: LossReport { losses },
@@ -307,13 +347,7 @@ fn is_resource_type(table: &'static [ElementMeta], name: &str) -> bool {
 ///
 /// `Returns` `None` when the target release has no such resource type, which is
 /// how a dropped `contained` entry and a dropped root resource share a path.
-fn convert_resource(
-    source: &'static [ElementMeta],
-    target: &'static [ElementMeta],
-    value: &Value,
-    path: &str,
-    losses: &mut Vec<Loss>,
-) -> Option<Value> {
+fn convert_resource(ctx: &mut Ctx, value: &Value, path: &str) -> Option<Value> {
     // A document with no `resourceType` cannot be converted, and must not fail
     // quietly: an empty report beside a null result would read as "nothing to
     // do" when the truth is "nothing was done".
@@ -322,7 +356,7 @@ fn convert_resource(
         .and_then(|o| o.get("resourceType"))
         .and_then(Value::as_str);
     let Some(type_name) = type_name else {
-        losses.push(Loss {
+        ctx.losses.push(Loss {
             path: if path.is_empty() {
                 "(root)".to_string()
             } else {
@@ -342,22 +376,23 @@ fn convert_resource(
         path.to_string()
     };
 
-    if !is_resource_type(target, type_name) {
+    if !is_resource_type(ctx.target, type_name) {
         // Known to the source as something else (a datatype, a backbone, an
         // abstract base) is a different fault from a resource the target lacks.
-        let (kind, detail) =
-            if meta::has_children(source, type_name) && !is_resource_type(source, type_name) {
-                (
-                    LossKind::NotAResource,
-                    format!("{type_name} is not a resource type"),
-                )
-            } else {
-                (
-                    LossKind::ResourceRemoved,
-                    format!("no {type_name} in the target release"),
-                )
-            };
-        losses.push(Loss {
+        let (kind, detail) = if meta::has_children(ctx.source, type_name)
+            && !is_resource_type(ctx.source, type_name)
+        {
+            (
+                LossKind::NotAResource,
+                format!("{type_name} is not a resource type"),
+            )
+        } else {
+            (
+                LossKind::ResourceRemoved,
+                format!("no {type_name} in the target release"),
+            )
+        };
+        ctx.losses.push(Loss {
             path: here,
             kind,
             detail,
@@ -365,18 +400,15 @@ fn convert_resource(
         return None;
     }
 
-    let mut ctx = Ctx {
-        source,
-        target,
-        losses,
-    };
     Some(Value::Object(ctx.object(obj, type_name, type_name, &here)))
 }
 
-/// The walk's fixed state: the two tables and the accumulating report.
+/// The walk's fixed state: the two tables, the target's code lists and the
+/// accumulating report.
 struct Ctx<'a> {
     source: &'static [ElementMeta],
     target: &'static [ElementMeta],
+    target_codes: RequiredCodes,
     losses: &'a mut Vec<Loss>,
 }
 
@@ -401,7 +433,11 @@ impl Ctx<'_> {
         let mut out = Map::new();
 
         for (key, value) in obj {
-            if key == "resourceType" {
+            // The resource's own tag. Elsewhere `resourceType` is an element
+            // like any other (`ExampleScenario.instance.resourceType`).
+            if key == "resourceType"
+                && meta::find(self.source, &format!("{src_context}.resourceType")).is_none()
+            {
                 out.insert(key.clone(), value.clone());
                 continue;
             }
@@ -471,9 +507,7 @@ impl Ctx<'_> {
                 continue;
             }
 
-            if !sibling {
-                self.check_binding(src_meta, tgt_meta, &here);
-            }
+            let binding_reported = !sibling && self.check_binding(src_meta, tgt_meta, &here);
 
             // A `_field` sibling holds an `Element` (id and extensions),
             // whatever the element it annotates is typed as.
@@ -495,6 +529,12 @@ impl Ctx<'_> {
                 Fitted::Drop => None,
             };
             if let Some(converted) = converted {
+                if !sibling {
+                    self.check_value(src_type, tgt_type, &converted, &here);
+                    if !binding_reported {
+                        self.check_code(tgt_meta, tgt_type, &converted, &here);
+                    }
+                }
                 out.insert(key.clone(), converted);
             }
         }
@@ -531,7 +571,7 @@ impl Ctx<'_> {
                 // The type says so, not the keys: `resourceType` is also the name
                 // of ordinary elements (`ExampleScenario.instance.resourceType`).
                 if type_code == Some("Resource") {
-                    return convert_resource(self.source, self.target, value, path, self.losses);
+                    return convert_resource(self, value, path);
                 }
                 Some(Value::Object(self.object(
                     obj,
@@ -601,16 +641,19 @@ impl Ctx<'_> {
     }
 
     /// Warn when the target binds the element to a different value set with
-    /// `required` strength, so a code that was legal may no longer be.
+    /// `required` strength, so a code that was legal may no longer be. Returns
+    /// whether it did.
     fn check_binding(
         &mut self,
         src_meta: Option<&'static ElementMeta>,
         tgt_meta: &'static ElementMeta,
         path: &str,
-    ) {
-        let Some(tgt) = tgt_meta.binding else { return };
+    ) -> bool {
+        let Some(tgt) = tgt_meta.binding else {
+            return false;
+        };
         if tgt.strength != meta::BindingStrength::Required {
-            return;
+            return false;
         }
         let src = src_meta.and_then(|m| m.binding);
         let same = src.is_some_and(|s| {
@@ -618,7 +661,7 @@ impl Ctx<'_> {
                 && canonical_vs(s.value_set) == canonical_vs(tgt.value_set)
         });
         if same {
-            return;
+            return false;
         }
         self.losses.push(Loss {
             path: path.to_string(),
@@ -628,6 +671,72 @@ impl Ctx<'_> {
                 None => format!("now required: {}", tgt.value_set.unwrap_or("(none)")),
             },
         });
+        true
+    }
+
+    /// Warn when a value that was legal under the source's primitive type is
+    /// not under the target's. Neither the value nor its text is quoted.
+    fn check_value(
+        &mut self,
+        src_type: Option<&str>,
+        tgt_type: Option<&str>,
+        value: &Value,
+        path: &str,
+    ) {
+        let (Some(from), Some(to)) = (src_type, tgt_type) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        let illegal = |v: &Value| !v.is_null() && !is_legal(to, v);
+        let found = match value {
+            Value::Array(items) => items.iter().any(illegal),
+            one => illegal(one),
+        };
+        if found {
+            self.losses.push(Loss {
+                path: path.to_string(),
+                kind: LossKind::ValueInvalid,
+                detail: format!("{from} in the source, {to} in the target"),
+            });
+        }
+    }
+
+    /// Warn when a `code` is not one the target's `required` value set lists.
+    /// The same value set holds different codes in different releases. The
+    /// code is not quoted: it is data from the document.
+    fn check_code(
+        &mut self,
+        tgt_meta: &'static ElementMeta,
+        tgt_type: Option<&str>,
+        value: &Value,
+        path: &str,
+    ) {
+        let Some(binding) = tgt_meta.binding else {
+            return;
+        };
+        if binding.strength != meta::BindingStrength::Required || tgt_type != Some("code") {
+            return;
+        }
+        let Some(value_set) = binding.value_set else {
+            return;
+        };
+        let Some(codes) = (self.target_codes)(value_set) else {
+            return;
+        };
+        let outside = |v: &Value| v.as_str().is_some_and(|code| !codes.contains(&code));
+        let found = match value {
+            Value::Array(items) => items.iter().any(outside),
+            one => outside(one),
+        };
+        if found {
+            self.losses.push(Loss {
+                path: path.to_string(),
+                kind: LossKind::BindingChanged,
+                detail: format!("the code is not in {value_set}"),
+            });
+        }
     }
 
     /// Report the target's mandatory elements that the converted object lacks.
@@ -660,6 +769,33 @@ impl Ctx<'_> {
                 });
             }
         }
+    }
+}
+
+/// Whether `value` is lexically legal for the primitive type `code`. Types with
+/// no rule narrower than their JSON kind accept everything.
+fn is_legal(code: &str, value: &Value) -> bool {
+    let text = value.as_str();
+    match code {
+        "id" => text.is_some_and(validate::is_valid_id),
+        "code" => text.is_some_and(validate::is_valid_code),
+        "uri" | "url" | "canonical" => text.is_some_and(validate::is_valid_uri_like),
+        "oid" => text.is_some_and(|s| s.starts_with("urn:oid:")),
+        "uuid" => text.is_some_and(|s| s.starts_with("urn:uuid:")),
+        "integer64" => text.is_some_and(|s| s.parse::<i64>().is_ok()),
+        "positiveInt" => value
+            .as_u64()
+            .is_some_and(|n| n > 0 && n <= u64::from(u32::MAX)),
+        "unsignedInt" => value.as_u64().is_some_and(|n| n <= u64::from(u32::MAX)),
+        "date" => text.is_some_and(|s| DateParts::parse(s).is_some()),
+        // A moment: a full date, a time and a time zone.
+        "instant" => text.is_some_and(|s| {
+            s.split_once('T').is_some_and(|(date, time)| {
+                DateParts::parse(date).is_some_and(|d| d.day.is_some())
+                    && time.contains(['Z', '+', '-'])
+            })
+        }),
+        _ => true,
     }
 }
 
@@ -713,7 +849,7 @@ fn canonical_vs(url: Option<&'static str>) -> Option<&'static str> {
 /// missing.
 #[must_use]
 pub fn between<S: Release, T: Release>(value: &Value) -> Converted {
-    resource(S::elements(), T::elements(), value)
+    resource_with_codes(S::elements(), T::elements(), T::required_codes, value)
 }
 
 /// Convert from release `S` to release `T`, or refuse.
@@ -1197,5 +1333,71 @@ mod tests {
         );
         assert!(LossKind::TypeChanged.discards_data());
         assert!(!LossKind::BindingChanged.discards_data());
+    }
+
+    #[test]
+    fn a_code_the_target_does_not_list_is_reported() {
+        use crate::meta::{BindingMeta, BindingStrength};
+
+        static TABLE: &[ElementMeta] = &[
+            ElementMeta {
+                path: "B.c",
+                min: 0,
+                max: "*",
+                is_summary: false,
+                binding: Some(BindingMeta {
+                    strength: BindingStrength::Required,
+                    value_set: Some("urn:vs|1"),
+                }),
+                types: &[TypeRef {
+                    code: "code",
+                    target_profiles: EMPTY,
+                }],
+                content_reference: None,
+            },
+            el!("B.implicitRules", 0, "1", "uri"),
+        ];
+        fn codes(url: &str) -> Option<&'static [&'static str]> {
+            (url == "urn:vs|1").then_some(&["yes"])
+        }
+        let run = |c: Value| {
+            let doc = ::serde_json::json!({ "resourceType": "B", "c": c });
+            resource_with_codes(TABLE, TABLE, codes, &doc)
+        };
+        assert!(run(::serde_json::json!(["yes", null])).report.is_lossless());
+        let out = run(::serde_json::json!(["yes", "Secret"]));
+        assert_eq!(out.value["c"][1], "Secret", "the value is kept");
+        assert_eq!(out.report.of_kind(LossKind::BindingChanged).count(), 1);
+        assert!(!out.report.to_string().contains("Secret"));
+        // Without the lists there is nothing to compare with.
+        let doc = ::serde_json::json!({ "resourceType": "B", "c": ["no"] });
+        assert!(resource(TABLE, TABLE, &doc).report.is_lossless());
+    }
+
+    #[test]
+    fn each_primitive_type_has_its_lexical_rule() {
+        for (code, good, bad) in [
+            ("id", "\"a-1\"", "\"a b\""),
+            ("code", "\"a b\"", "\" a\""),
+            ("uri", "\"urn:x\"", "\" urn:x\""),
+            ("oid", "\"urn:oid:1.2\"", "\"1.2\""),
+            ("uuid", "\"urn:uuid:0\"", "\"0\""),
+            ("integer64", "\"-9\"", "\"nine\""),
+            ("positiveInt", "1", "0"),
+            ("unsignedInt", "0", "1.5"),
+            ("date", "\"2020-01\"", "\"2020-01-01T00:00:00Z\""),
+            ("instant", "\"2020-01-01T00:00:00+01:00\"", "\"2020-01-01\""),
+        ] {
+            let parse = |s: &str| ::serde_json::from_str::<Value>(s).unwrap();
+            assert!(is_legal(code, &parse(good)), "{code} {good}");
+            assert!(!is_legal(code, &parse(bad)), "{code} {bad}");
+        }
+        assert!(is_legal("string", &::serde_json::json!(" anything ")));
+        assert!(
+            LossKind::ValueInvalid
+                .to_string()
+                .contains("not a legal value")
+        );
+        assert!(!LossKind::ValueInvalid.discards_data());
     }
 }

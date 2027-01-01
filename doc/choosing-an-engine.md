@@ -67,14 +67,14 @@ The `ColTy` bindings, which is where the engines actually differ:
 `concurrency.rs`, `audit.rs`, `redaction.rs`, `upgrade.rs`, `live.rs`,
 `m2_semantics.rs`, `search_semantics.rs`, `bench.rs`, against live PostgreSQL 19
 in CI. The map test reconstructed 7,044 examples without relaxing validation
-or editing the input on 2026-12-28. The shipped map compiles 92.5% of R5
+or editing the input on 2026-12-28. The shipped map compiles 94.9% of R5
 search parameters. In July 2026, local PostgreSQL 18.4 sustained 6,146
 writes per second and averaged 1.18 ms per read.
 
 The only engine with a **native array type**, so `ords` is `smallint[]` and
 PostgreSQL-only subscript idioms (`ords[1] = 1`) work here and nowhere else.
 
-Costs: a server, and `max_locks_per_transaction` means installing 7,355 tables
+Costs: a server, and `max_locks_per_transaction` means installing 7,520 tables
 needs a staged schema and a rename rather than one transaction.
 
 The hash-chain pre-image used to be derived in SQL here, so a PostgreSQL chain

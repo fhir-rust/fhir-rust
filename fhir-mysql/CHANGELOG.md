@@ -24,6 +24,46 @@
 - A `contained` resource whose type is not installed is accepted again. It is
   checked against the release's bundled map, where 0.9.0 refused it as an
   unknown resource type (`V9.1a`, F-242).
+- A search parameter that could be compiled only in part is now refused by
+  name. It searched the rest and left out matches without saying so (`P6.1a`,
+  F-251).
+- `Timing` dates and `Range` bounds are now searched (`P6.1b`, F-251). Run
+  `upgrade` once on every existing database, because the maps changed.
+- `_sort` by a parameter that searches more than one element is refused. It
+  ordered by the first element only (`P6.3d`, F-252). This includes date
+  parameters with several forms, such as `Observation` `date`, and `name`
+  on `Organization`.
+- A versioned reference, such as `Patient/p1/_history/2`, can be searched by
+  its whole text (`P6.2j`, F-267).
+- A write is refused when a contained resource contains another, or when a
+  nested extension is not an array of objects that each have a `url`
+  (`V9.1a`, F-270). Nothing checked what was inside them.
+- `log_access_batch` writes all its records or none (`PR12.6`, F-255).
+
+## 0.9.0 — 2026-12-30
+
+Written on 2026-12-31, after the release.
+
+- **Breaking:** a write refuses input that 0.8 accepted (`V9.1a`, **F-190**):
+  - an `instant` that is not a full date and time to the second with a time
+    zone, or whose offset is past 14:00;
+  - in an extension, a `url` with white space, or a primitive `value[x]` that
+    is not valid for its type;
+  - a `contained` resource that is not valid for its own type, for example
+    with an unknown element or a code outside a required binding.
+
+  Stored resources are still read, and `upgrade` carries them without these
+  checks.
+- Run `upgrade` once on every existing database. The R3, R4 and R5 maps all
+  changed. No table or column is added or dropped, and R4 and R5 gain search
+  indexes.
+- `Patient?deceased` now searches on R4 and R5, and so does `deceased` on R5
+  `Person` and `Practitioner`. A recorded death date counts as deceased
+  (`P6.1`, F-38).
+- Known defects, fixed in 0.9.1: on R3, `Patient?deceased=true` misses
+  patients recorded with a death date (F-241); and a `contained` resource whose
+  type is not installed is refused as unknown, which affects a narrowed map
+  (F-242).
 
 ## 0.8.3 — 2026-12-29
 

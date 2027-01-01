@@ -3,8 +3,8 @@
 [![CI](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-postgresql-ci.yml/badge.svg?branch=main)](https://github.com/fhir-rust/fhir-rust/actions/workflows/fhir-postgresql-ci.yml)
 
 Store [FHIR](https://hl7.org/fhir/) resources in PostgreSQL 19 as **real
-relational tables** — typed columns, child tables, foreign keys, and check
-constraints — not JSON or JSONB blobs. Get them back losslessly.
+relational tables** — typed columns, child tables, and foreign keys — not JSON
+or JSONB blobs. Get them back losslessly.
 
 - **Given a FHIR resource**, `fhir-postgresql` shreds it into normalized tables
   generated from the FHIR specification itself.
@@ -24,7 +24,7 @@ schemas `r5`, `r4`, `r3`.
 > original examples under normal write rules. Another 354 needed relaxed
 > cardinality and one needed a shortened ID. CI also runs 10,000 generated
 > cases and samples up to 400 files per release through the live store.
-> 92.5% of R5 search parameters compile to indexed SQL. A local PostgreSQL
+> 94.9% of R5 search parameters compile to indexed SQL. A local PostgreSQL
 > 18.4 benchmark in July 2026 measured 6,146 writes/s and 1.18 ms reads. Concurrency, audit, redaction, and upgrade
 > suites run against a live server in CI.
 >

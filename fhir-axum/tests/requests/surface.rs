@@ -134,10 +134,10 @@ async fn no_origin_is_allowed_by_cors() {
 }
 
 /// `SV2.22`: a read of the version the client already holds is a `304`, and a
-/// write carrying the same header is still a write.
+/// `PUT` that says `If-None-Match: *` writes only where there is nothing.
 #[tokio::test]
 #[serial]
-async fn if_none_match_answers_304_to_a_read_only() {
+async fn if_none_match_answers_304_to_a_read_and_412_to_a_replacement() {
     store_ready().await;
     request(|request, _ctx| async move {
         let body = serde_json::json!({"resourceType": "Patient", "id": "etag-1"});
@@ -160,8 +160,190 @@ async fn if_none_match_answers_304_to_a_read_only() {
         assert_eq!(read.status_code(), 304);
         assert!(read.text().is_empty());
 
-        let again = put().add_header("if-none-match", "*").await;
-        assert_eq!(again.status_code(), 200, "{}", again.text());
+        // RFC 9110 13.1.2: the resource exists, so it is not replaced.
+        let again = put()
+            .add_header("if-none-match", "*")
+            .expect_failure()
+            .await;
+        assert_eq!(again.status_code(), 412, "{}", again.text());
+        assert_outcome(&again, "conflict", "If-None-Match on an existing resource");
+        let kept = request
+            .get("/r5/Patient/etag-1")
+            .add_header("authorization", bearer("dr-who"))
+            .await;
+        assert_eq!(kept.headers()["etag"], "W/\"1\"", "nothing was written");
+
+        // Where there is nothing, it creates: never existed, or deleted.
+        let fresh = serde_json::json!({"resourceType": "Patient", "id": "etag-2"});
+        let create_only = || {
+            request
+                .put("/r5/Patient/etag-2")
+                .add_header("authorization", bearer("dr-who"))
+                .add_header("if-none-match", "*")
+                .text(fresh.to_string())
+                .content_type("application/fhir+json")
+        };
+        assert_eq!(create_only().await.status_code(), 201);
+        assert_eq!(create_only().await.status_code(), 412);
+        let deleted = request
+            .delete("/r5/Patient/etag-2")
+            .add_header("authorization", bearer("dr-who"))
+            .await;
+        assert_eq!(deleted.status_code(), 204);
+        assert_eq!(create_only().await.status_code(), 201);
+
+        // With If-Match too, the two cannot both hold.
+        let both = put()
+            .add_header("if-none-match", "*")
+            .add_header("if-match", "W/\"1\"")
+            .expect_failure()
+            .await;
+        assert_eq!(both.status_code(), 412, "{}", both.text());
+
+        // A precondition that is not checked is refused, not ignored.
+        for value in ["W/\"1\"", "W/\"7\"", "nonsense"] {
+            let res = put()
+                .add_header("if-none-match", value)
+                .expect_failure()
+                .await;
+            assert_eq!(res.status_code(), 400, "{value}: {}", res.text());
+        }
+        let kept = request
+            .get("/r5/Patient/etag-1")
+            .add_header("authorization", bearer("dr-who"))
+            .await;
+        assert_eq!(kept.headers()["etag"], "W/\"1\"", "nothing was written");
+    })
+    .await;
+}
+
+/// `SV2.3b`: a body that gives one key twice is refused, because storing the
+/// last value would drop the other without a word.
+#[tokio::test]
+#[serial]
+async fn a_body_with_a_repeated_key_is_refused() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        for body in [
+            r#"{"resourceType":"Patient","id":"dup-1","gender":"male","gender":"female"}"#,
+            r#"{"resourceType":"Patient","id":"dup-1","name":[{"family":"A","family":"B"}]}"#,
+            r#"{"resourceType":"Patient","id":"dup-1","active":true,"\u0061ctive":false}"#,
+        ] {
+            for res in [
+                request
+                    .put("/r5/Patient/dup-1")
+                    .add_header("authorization", bearer("dr-who"))
+                    .text(body)
+                    .content_type("application/fhir+json")
+                    .expect_failure()
+                    .await,
+                request
+                    .post("/r5/Patient")
+                    .add_header("authorization", bearer("dr-who"))
+                    .text(body)
+                    .content_type("application/fhir+json")
+                    .expect_failure()
+                    .await,
+            ] {
+                assert_eq!(res.status_code(), 400, "{body}: {}", res.text());
+                assert_outcome(&res, "structure", body);
+                // `SV2.7`: nothing that was sent comes back.
+                assert!(!res.text().contains("female"), "{}", res.text());
+            }
+        }
+        let read = request
+            .get("/r5/Patient/dup-1")
+            .add_header("authorization", bearer("dr-who"))
+            .expect_failure()
+            .await;
+        assert_eq!(read.status_code(), 404, "nothing was stored");
+
+        // The same key in different objects is not a repeat, and numbers,
+        // which the parser hands over as objects, are not mistaken for one.
+        let res = request
+            .put("/r5/Observation/dup-2")
+            .add_header("authorization", bearer("dr-who"))
+            .text(
+                r#"{"resourceType":"Observation","id":"dup-2","status":"final",
+                    "code":{"text":"a"},"valueQuantity":{"value":1.50},
+                    "component":[{"code":{"text":"a"},"valueInteger":1},
+                                 {"code":{"text":"b"},"valueInteger":2}]}"#,
+            )
+            .content_type("application/fhir+json")
+            .await;
+        assert_eq!(res.status_code(), 201, "{}", res.text());
+    })
+    .await;
+}
+
+/// The path part of an address under `base`.
+fn under<'a>(base: &str, address: &'a str) -> &'a str {
+    address
+        .strip_prefix(base)
+        .unwrap_or_else(|| panic!("{address} is not under {base}"))
+}
+
+/// `SV2.15`, `SV2.21a`: every address an export gives out is built from
+/// `FHIR_AXUM_BASE_URL`, path and all, so that a client behind a proxy that
+/// publishes the service under a path can follow it.
+#[tokio::test]
+#[serial]
+async fn export_addresses_keep_the_path_of_the_base_url() {
+    const BASE: &str = "https://fhir.example.org/api";
+    struct Unset;
+    impl Drop for Unset {
+        fn drop(&mut self) {
+            std::env::remove_var("FHIR_AXUM_BASE_URL");
+        }
+    }
+    store_ready().await;
+    let _unset = Unset;
+    std::env::set_var("FHIR_AXUM_BASE_URL", format!("{BASE}/"));
+    request(|request, _ctx| async move {
+        let put = request
+            .put("/r5/Patient/based-1")
+            .add_header("authorization", bearer("dr-who"))
+            .text(r#"{"resourceType":"Patient","id":"based-1"}"#)
+            .content_type("application/fhir+json")
+            .await;
+        assert!(put.status_code().is_success(), "{}", put.text());
+
+        let kick = request
+            .get("/r5/$export?_type=Patient")
+            .add_header("authorization", bearer("dr-who"))
+            .add_header("prefer", "respond-async")
+            .await;
+        assert_eq!(kick.status_code(), 202, "{}", kick.text());
+        let status = kick.headers()["content-location"].to_str().expect("text");
+        let status = under(BASE, status).to_string();
+        assert!(status.starts_with("/r5/$export-status/"), "{status}");
+
+        let mut manifest = None;
+        for _ in 0..500 {
+            let res = request
+                .get(&status)
+                .add_header("authorization", bearer("dr-who"))
+                .await;
+            if res.status_code() == 200 {
+                manifest = Some(res.json::<serde_json::Value>());
+                break;
+            }
+            assert_eq!(res.status_code(), 202, "{}", res.text());
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let manifest = manifest.expect("the export completes");
+        assert_eq!(
+            manifest["request"],
+            format!("{BASE}/r5/$export?_type=Patient")
+        );
+        let file = manifest["output"][0]["url"].as_str().expect("url");
+        let file = under(BASE, file);
+        assert!(file.starts_with("/r5/$export-file/"), "{file}");
+        let res = request
+            .get(file)
+            .add_header("authorization", bearer("dr-who"))
+            .await;
+        assert_eq!(res.status_code(), 200);
     })
     .await;
 }

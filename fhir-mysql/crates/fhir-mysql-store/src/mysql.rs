@@ -2548,6 +2548,41 @@ fn op_char(op: &str) -> Result<char, StoreError> {
     }
 }
 
+/// One row of the access log, on the caller's connection or transaction. `s` is
+/// the quoted schema name.
+async fn insert_access<C: Queryable>(
+    conn: &mut C,
+    s: &str,
+    rec: &crate::AccessRecord,
+) -> Result<(), StoreError> {
+    use mysql_async::Value as V;
+    let ts = utc_micros(std::time::SystemTime::now());
+    conn.exec_drop(
+        format!(
+            "INSERT INTO {s}.`fhir_mysql_access_log` \
+               (`ts`, `request_id`, `actor`, `actor_source`, `client`, `interaction`, \
+                `rtype`, `id`, `version_id`, `outcome`, `result_count`, `reason`) \
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+        ),
+        mysql_async::Params::Positional(vec![
+            V::Bytes(ts.into()),
+            opt_text(rec.audit.request_id.as_deref()),
+            V::Bytes(rec.audit.actor.clone().into()),
+            opt_text(rec.audit.actor_source.as_deref()),
+            opt_text(rec.audit.client.as_deref()),
+            V::Bytes(rec.interaction.clone().into()),
+            opt_text(rec.rtype.as_deref()),
+            opt_text(rec.id.as_deref()),
+            rec.version_id.map_or(V::NULL, V::Int),
+            V::Bytes(rec.outcome.clone().into()),
+            rec.result_count.map_or(V::NULL, V::Int),
+            opt_text(rec.audit.reason.as_deref()),
+        ]),
+    )
+    .await
+    .map_err(db_err)
+}
+
 /// One multi-row `INSERT`, chunked under MySQL's 65,535-placeholder limit.
 async fn insert_rows(
     tx: &mut mysql_async::Transaction<'_>,
@@ -3644,49 +3679,38 @@ impl MySqlStore {
     /// patient", which is the question an audit usually opens with. This is a
     /// read-path obligation, and the read path is where it is easiest to forget.
     pub async fn log_access(&self, rec: &crate::AccessRecord) -> Result<(), StoreError> {
-        use mysql_async::Value as V;
         let s = quote_ident(&self.map.schema);
-        let ts = utc_micros(std::time::SystemTime::now());
         let mut conn = self.pool.get_conn().await.map_err(db_err)?;
-        conn.exec_drop(
-            format!(
-                "INSERT INTO {s}.`fhir_mysql_access_log` \
-                   (`ts`, `request_id`, `actor`, `actor_source`, `client`, `interaction`, \
-                    `rtype`, `id`, `version_id`, `outcome`, `result_count`, `reason`) \
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
-            ),
-            mysql_async::Params::Positional(vec![
-                V::Bytes(ts.into()),
-                opt_text(rec.audit.request_id.as_deref()),
-                V::Bytes(rec.audit.actor.clone().into()),
-                opt_text(rec.audit.actor_source.as_deref()),
-                opt_text(rec.audit.client.as_deref()),
-                V::Bytes(rec.interaction.clone().into()),
-                opt_text(rec.rtype.as_deref()),
-                opt_text(rec.id.as_deref()),
-                rec.version_id.map_or(V::NULL, V::Int),
-                V::Bytes(rec.outcome.clone().into()),
-                rec.result_count.map_or(V::NULL, V::Int),
-                opt_text(rec.audit.reason.as_deref()),
-            ]),
-        )
-        .await
-        .map_err(db_err)
+        insert_access(&mut conn, &s, rec).await
     }
 
-    /// Record several disclosures.
+    /// Record several disclosures, in one transaction: a search records one for
+    /// each resource it returns, and either all of them are written or none.
+    ///
+    /// # Errors
+    /// On a database failure.
     pub async fn log_access_batch(&self, recs: &[crate::AccessRecord]) -> Result<(), StoreError> {
-        for r in recs {
-            self.log_access(r).await?;
+        if recs.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let s = quote_ident(&self.map.schema);
+        let mut conn = self.pool.get_conn().await.map_err(db_err)?;
+        // Dropped without a commit, it is rolled back.
+        let mut tx = conn
+            .start_transaction(repeatable_read())
+            .await
+            .map_err(db_err)?;
+        for rec in recs {
+            insert_access(&mut tx, &s, rec).await?;
+        }
+        tx.commit().await.map_err(db_err)
     }
 
     /// The disclosures recorded for one resource, newest first: who looked at this
     /// patient (`PR12.5`).
     ///
-    /// A search that showed the resource is recorded for its type, without an id, so
-    /// it is not among them.
+    /// A search is among them when the caller records one disclosure for each
+    /// resource it returns, as `fhir-axum` does (`SV3.12`).
     ///
     /// # Errors
     /// On a database failure.

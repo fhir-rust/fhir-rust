@@ -38,6 +38,8 @@ mod ssl_default;
 mod store_api;
 #[path = "main/support.rs"]
 mod support;
+#[path = "main/timing_range.rs"]
+mod timing_range;
 #[path = "main/upgrade.rs"]
 mod upgrade;
 #[path = "main/upgrade_refusals.rs"]

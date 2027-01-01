@@ -17,10 +17,10 @@
     "winget_note": "Package fhir-rust.fhir; from fhir-cli 0.3.0, once Microsoft has accepted it.",
     "chocolatey": "choco install fhir",
     "chocolatey_note": "Package fhir; built by scripts/release-choco.py and published via .github/workflows/fhir-cli-choco.yml (Windows x64 and Arm64).",
-    "scoop": "scoop bucket add fhir-rust https://github.com/fhir-rust/scoop-bucket && scoop install fhir-rust/fhir",
-    "scoop_note": "Manifest bucket/fhir.json; built by scripts/release-scoop.py and published via .github/workflows/fhir-cli-scoop.yml (Windows x64 and Arm64).",
+    "scoop_note": "Not available yet: the bucket fhir-rust/scoop-bucket does not exist.",
     "cargo": "cargo install fhir-cli",
-    "apt": "apt install fhir or apt install fhir-axum, after adding the signed repository as INSTALL.md says (fhir-axum is a static musl build; Oracle requires a glibc build)",
+    "apt": "apt install fhir, after adding the signed repository as INSTALL.md says",
+    "apt_note": "A fhir-axum package is not available yet; use cargo install fhir-axum.",
     "cargo_dist": "dist-workspace.toml + .github/workflows/release.yml (cargo-dist 0.33.1) for fhir-cli and fhir-axum shell/PowerShell installers and platform archives; bin/cargo-dist-apt (make dist-apt) builds and signs Debian APT packages via cargo-dist + cargo-deb"
   },
   "sections": [

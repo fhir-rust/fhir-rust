@@ -154,7 +154,7 @@ were invisible while this port defined the spec.
   single statement (`G2.5`).
 
   PostgreSQL has transactional DDL, so the obvious implementation is one
-  transaction — and it does not work: creating 7,355 tables in one transaction
+  transaction — and it does not work: creating 7,520 tables in one transaction
   exhausts `max_locks_per_transaction`, which is a server-wide setting a tenant
   often cannot raise. The staged schema gives the same observable atomicity by a
   different route. A failed init leaves only the staging schema, which the next

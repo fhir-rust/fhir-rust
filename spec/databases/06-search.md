@@ -5,6 +5,22 @@
   types supported: token, string, date, number, quantity, reference, uri;
   composite and special parameters MAY be deferred (documented per parameter in
   generated docs).
+- **P6.1a** A parameter MUST compile every element its expression names that
+  can hold a value the parameter matches. Where one cannot be compiled, the
+  whole parameter MUST be refused as unsupported (`P6.5`), not searched over
+  the rest: that answer leaves out matches and does not say so. A branch that
+  does not start at the resource type, and a choice variant of a type that
+  cannot hold a matching value (a `string` under a date parameter), are not
+  missing elements. *Added 2026-12-31 (audit **F-251**).*
+- **P6.1b** A date parameter matches a `Timing` by its `event` values and its
+  `repeat.boundsPeriod`; a bounding duration or range names no date. `sa` and
+  `eb` ask this of all those dates together: a resource matches `sa` when some
+  date starts after the value and none of its `Timing` dates for the parameter
+  is at or before it, and `eb` likewise. A quantity or number parameter matches
+  a `Range` by its two bounds: `eq` and `ap` need the value to cover both,
+  `gt` and `ge` compare the high bound, `lt` and `le` the low bound (a
+  missing bound is open), and `sa` and `eb` need the whole range above or
+  below the value. *Added 2026-12-31 (audit **F-251**).*
 - **P6.2** String search default is case-insensitive prefix match (`:exact` and
   `:contains` modifiers supported). Token search matches `system|code`
   semantics. Date search implements FHIR® range/prefix semantics (eq, ne, lt, gt,
@@ -38,6 +54,16 @@
 - **P6.2c** Token, `:exact`, `uri` and reference matching is exact: case,
   accents and composition distinguish values, whatever the engine's collation
   does by default. `Patient/A` never matches `Patient/a`.
+- **P6.2j** A reference written with more than `Type/id`, such as
+  `Patient/p1/_history/2`, is stored as written and MUST be matched by its
+  whole text. A search for `Patient/p1` does not find it: a caller that stores
+  versioned references has to search for the versioned text. *Added 2026-12-31
+  (audit **F-267**).*
+- **P6.2k** A boolean token on a `boolean` or `dateTime` choice, such as
+  `Patient?deceased=false`, reads the values only. An element that is present
+  with an extension and no value (a death date marked unknown) counts as
+  absent, so such a resource matches `deceased=false`. A caller for whom that
+  matters has to read the element. *Added 2026-12-31 (audit **F-268**).*
 - **P6.2d** `_sort` on a number or quantity orders numerically.
 - **P6.2e** A `dateTime` or `instant` search value stands for one unit of the
   precision it is written to, and its range is half-open: a minute, a second, or
@@ -79,6 +105,10 @@
   limit. The limits applied are 32,766 on SQLite, 65,535 on PostgreSQL, MySQL,
   MariaDB and Oracle, and 2,098 on SQL Server (`M14.42`); each counts the
   values for paging where those are bound.
+- **P6.3d** `_sort` by a parameter that searches more than one element MUST be
+  refused as unsupported, naming the parameter: ordering by the first element
+  alone puts the resources that use another one in the wrong place. *Added
+  2026-12-31 (audit **F-252**).*
 - **P6.4** The generator MUST emit indexes for: every base-table search column,
   every child-table foreign key + `ords`, reference `(ref_type, ref_id)` pairs,
   and token pairs. `last_updated` is a base-table search column. A token index

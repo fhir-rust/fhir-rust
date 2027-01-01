@@ -77,7 +77,8 @@ impl ElementOrder {
 ///
 /// This cannot fail, so a `Narrative.div` that is not a well-formed XHTML
 /// `<div>` is written as the text of one, and `Narrative._div`, which XML has
-/// no place for, is left out. Use [`try_to_xml`] to be told instead.
+/// no place for, is left out. A character XML forbids, such as U+0001, is
+/// written as U+FFFD. Use [`try_to_xml`] to be told instead.
 #[must_use]
 pub fn to_xml<T: Serialize>(resource: &T, resource_type: &str) -> String {
     to_xml_with(resource, resource_type, |_| None)
@@ -108,8 +109,10 @@ pub fn to_xml_with<T: Serialize>(
 /// As [`to_xml`], refusing a resource that XML cannot represent.
 ///
 /// # Errors
-/// Returns an error if the resource does not serialize, if a `Narrative.div`
-/// is not a well-formed XHTML `<div>`, or if one has a `_div` sibling.
+/// Returns an error if the resource does not serialize, if a value holds a
+/// character XML forbids (a control character other than tab, line feed and
+/// carriage return, U+FFFE or U+FFFF), if a `Narrative.div` is not a
+/// well-formed XHTML `<div>`, or if one has a `_div` sibling.
 pub fn try_to_xml<T: Serialize>(resource: &T, resource_type: &str) -> Result<String, XmlError> {
     try_to_xml_with(resource, resource_type, |_| None)
 }
@@ -125,23 +128,37 @@ pub fn try_to_xml_with<T: Serialize>(
 ) -> Result<String, XmlError> {
     let value = ::serde_json::to_value(resource)
         .map_err(|_| XmlError::Custom("the resource does not serialize".into()))?;
-    check_narratives(&value)?;
+    check_writable(&value)?;
     Ok(to_xml_with(resource, resource_type, typed))
 }
 
-/// Refuse a value holding a narrative that cannot be written as it is.
-fn check_narratives(value: &Value) -> Result<(), XmlError> {
+/// Refuse a value holding a narrative that cannot be written as it is, or a
+/// character no XML document can hold.
+fn check_writable(value: &Value) -> Result<(), XmlError> {
     match value {
-        Value::Array(items) => items.iter().try_for_each(check_narratives),
+        Value::String(text) => check_characters(text),
+        Value::Array(items) => items.iter().try_for_each(check_writable),
         Value::Object(members) => members.iter().try_for_each(|(key, child)| match child {
             Value::String(div) if key == NARRATIVE_DIV => narrative::checked(div).map(|_| ()),
             Value::Null => Ok(()),
             _ if key.strip_prefix('_') == Some(NARRATIVE_DIV) => Err(XmlError::Custom(
                 "Narrative._div has no place in FHIR XML".into(),
             )),
-            child => check_narratives(child),
+            child => check_writable(child),
         }),
         _ => Ok(()),
+    }
+}
+
+/// Refuse a character outside XML 1.0's `Char`. The text is not quoted: it is
+/// data from the document.
+fn check_characters(text: &str) -> Result<(), XmlError> {
+    match text.chars().find(|&c| !narrative::is_xml_char(c)) {
+        Some(c) => Err(XmlError::Custom(format!(
+            "character U+{:04X} is not allowed in XML",
+            u32::from(c)
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -186,7 +203,19 @@ fn order_embedded(value: &Value, order: &mut Order, typed: fn(&Value) -> Option<
 }
 
 fn write_attribute(out: &mut String, name: &str, value: &str) {
-    let attribute = Attribute::from((name, value));
+    // [`try_to_xml`] has refused these already. The writer that cannot fail
+    // replaces them, so that what it writes is still XML.
+    let value: String = value
+        .chars()
+        .map(|c| {
+            if narrative::is_xml_char(c) {
+                c
+            } else {
+                '\u{FFFD}'
+            }
+        })
+        .collect();
+    let attribute = Attribute::from((name, value.as_str()));
     out.push(' ');
     out.push_str(name);
     out.push_str("=\"");
@@ -221,7 +250,7 @@ fn write_complex(
     if write_xmlns {
         write_attribute(out, "xmlns", FHIR_NS);
     }
-    if (name == "extension" || name == "modifierExtension")
+    if is_extension(name)
         && let Some(Value::String(url)) = obj.get("url")
     {
         write_attribute(out, "url", url);
@@ -369,6 +398,13 @@ fn write_one_primitive(
     } else {
         out.push_str("/>");
     }
+}
+
+/// Whether the element is an `Extension`, which in every release is exactly the
+/// ones with these names. FHIR XML writes their `url` as an attribute; any
+/// other element's `url` is a child.
+fn is_extension(name: &str) -> bool {
+    name == "extension" || name == "modifierExtension"
 }
 
 /// The name of the element typed `xhtml`, in every release. No other element
@@ -527,6 +563,7 @@ pub fn from_xml<T: DeserializeOwned>(
 /// Returns an error if the XML is malformed.
 pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, XmlError> {
     use quick_xml::events::Event;
+    check_characters(xml)?;
     let mut reader = quick_xml::NsReader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut version = XmlVersion::Implicit1_0;
@@ -602,8 +639,11 @@ pub fn xml_to_value(table: &'static [ElementMeta], xml: &str) -> Result<Value, X
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum AttrScope {
+    /// A resource's own element, which takes no attributes of its own.
     Root,
     Element,
+    /// `extension` or `modifierExtension`, the elements with a `url` attribute.
+    Extension,
 }
 
 #[derive(Default)]
@@ -627,11 +667,13 @@ fn read_attrs(
     for attr in e.attributes() {
         let attr = attr.map_err(quick_xml::Error::from)?;
         let value = attr.normalized_value(version)?;
+        // A character reference (`&#1;`) is no way around the rule.
+        check_characters(&value)?;
         let key = attr.key.as_ref();
         match key {
-            "id" if scope == AttrScope::Element => attrs.id = Some(value.into_owned()),
-            "url" if scope == AttrScope::Element => attrs.url = Some(value.into_owned()),
-            "value" if scope == AttrScope::Element => attrs.value = Some(value.into_owned()),
+            "id" if scope != AttrScope::Root => attrs.id = Some(value.into_owned()),
+            "url" if scope == AttrScope::Extension => attrs.url = Some(value.into_owned()),
+            "value" if scope != AttrScope::Root => attrs.value = Some(value.into_owned()),
             "xmlns" => {}
             _ if key.starts_with("xmlns:") => {}
             _ => {
@@ -875,7 +917,12 @@ fn read_element(
         let value = Some(Value::String(div));
         return Ok((ReadChild::Primitive(PrimItem { value, ext: None }), false));
     }
-    let attrs = read_attrs(reader, start, version, AttrScope::Element)?;
+    let scope = if is_extension(name) {
+        AttrScope::Extension
+    } else {
+        AttrScope::Element
+    };
+    let attrs = read_attrs(reader, start, version, scope)?;
     let path = format!("{parent_context}.{name}");
     let meta = element_meta(table, &path, parent_context, name);
     let multiple = meta.is_some_and(ElementMeta::is_multiple);
@@ -890,6 +937,11 @@ fn read_element(
         if is_empty {
             return Err(XmlError::Custom(format!(
                 "empty embedded resource container <{name}/>"
+            )));
+        }
+        if attrs.id.is_some() || attrs.value.is_some() {
+            return Err(XmlError::Custom(format!(
+                "unexpected attribute on the resource container <{name}>"
             )));
         }
         let res = read_embedded_resource(table, reader, tag, depth + 1, version, require_ns)?;
@@ -1010,6 +1062,72 @@ mod tests {
         el!("Patient.name", "*", "HumanName"),
         el!("Patient.text", "1", "Narrative"),
     ];
+
+    /// XML 1.0 has no way to hold most control characters: not as themselves
+    /// and not as a reference. A document with one is not XML (audit
+    /// 2026-12-31, finding 24).
+    #[test]
+    fn characters_xml_forbids_are_refused_on_both_sides() {
+        for bad in [
+            '\u{0}', '\u{1}', '\u{8}', '\u{b}', '\u{1f}', '\u{fffe}', '\u{ffff}',
+        ] {
+            let text = format!("Secret{bad}");
+            for doc in [
+                ::serde_json::json!({ "resourceType": "Patient", "birthDate": text }),
+                ::serde_json::json!({ "resourceType": "Patient", "name": [{ "given": [text] }] }),
+                ::serde_json::json!({ "resourceType": "Patient", "name": [{ "id": text }] }),
+                ::serde_json::json!({
+                    "resourceType": "Patient",
+                    "extension": [{ "url": text, "valueString": "x" }]
+                }),
+            ] {
+                let error = try_to_xml(&doc, "Patient").expect_err("not XML");
+                assert!(!format!("{error}").contains("Secret"), "{error}");
+                // The writer that cannot fail still writes a document.
+                let written = to_xml(&doc, "Patient");
+                assert!(!written.contains(bad), "{written:?}");
+                xml_to_value(TABLE, &written).expect("well-formed");
+            }
+            let raw = format!(r#"<Patient><birthDate value="{bad}"/></Patient>"#);
+            assert!(xml_to_value(TABLE, &raw).is_err(), "{raw:?}");
+            let referenced = format!(
+                r#"<Patient><birthDate value="Secret&#{};"/></Patient>"#,
+                u32::from(bad)
+            );
+            let error = xml_to_value(TABLE, &referenced).expect_err("not XML");
+            assert!(!format!("{error}").contains("Secret"), "{error}");
+        }
+        // The three control characters XML does allow survive.
+        let doc = ::serde_json::json!({ "resourceType": "Patient", "birthDate": "a\tb\nc\rd" });
+        let written = try_to_xml(&doc, "Patient").expect("XML");
+        assert_eq!(xml_to_value(TABLE, &written).unwrap(), doc);
+    }
+
+    /// Only an extension has a `url` attribute. Elsewhere the reader used to
+    /// accept it and the value was lost when the resource was built (audit
+    /// 2026-12-31, finding 25).
+    #[test]
+    fn a_url_attribute_is_accepted_on_extensions_only() {
+        for xml in [
+            r#"<Patient><active url="urn:x" value="true"/></Patient>"#,
+            r#"<Patient><name url="urn:x"><given value="A"/></name></Patient>"#,
+            r#"<Patient><name><given url="urn:x" value="A"/></name></Patient>"#,
+            r#"<Patient><text url="urn:x"/></Patient>"#,
+            r#"<Patient><unknown url="urn:x"/></Patient>"#,
+            r#"<Bundle><entry><resource url="urn:x"><Patient/></resource></entry></Bundle>"#,
+            r#"<Bundle><entry><resource id="a"><Patient/></resource></entry></Bundle>"#,
+            r#"<Bundle><entry><resource value="a"><Patient/></resource></entry></Bundle>"#,
+        ] {
+            assert!(xml_to_value(TABLE, xml).is_err(), "{xml}");
+        }
+        for name in ["extension", "modifierExtension"] {
+            let xml = format!(r#"<Patient><{name} url="urn:x"/></Patient>"#);
+            let read = xml_to_value(TABLE, &xml).expect(&xml);
+            let member = &read[name];
+            let first = member.as_array().map_or(member, |items| &items[0]);
+            assert_eq!(first["url"], "urn:x", "{xml}");
+        }
+    }
 
     /// A prefix is spelling. These three documents say the same thing, and an
     /// explicit `false` must survive each of them.

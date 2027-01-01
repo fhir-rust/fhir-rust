@@ -3466,59 +3466,38 @@ impl MsSqlStore {
     pub async fn log_access(&self, rec: &crate::AccessRecord) -> Result<(), StoreError> {
         let mut conn = self.pool.get().await.map_err(pool_err)?;
         let s = quote_ident(&self.map.schema);
-        let cols = [
-            "[ts]",
-            "[request_id]",
-            "[actor]",
-            "[actor_source]",
-            "[client]",
-            "[interaction]",
-            "[rtype]",
-            "[id]",
-            "[version_id]",
-            "[outcome]",
-            "[result_count]",
-            "[reason]",
-        ]
-        .map(String::from)
-        .to_vec();
-        let vals = vec![
-            Bound::Str(Some(utc_micros(std::time::SystemTime::now()))),
-            Bound::Str(rec.audit.request_id.clone()),
-            Bound::Str(Some(rec.audit.actor.clone())),
-            Bound::Str(rec.audit.actor_source.clone()),
-            Bound::Str(rec.audit.client.clone()),
-            Bound::Str(Some(rec.interaction.clone())),
-            Bound::Str(rec.rtype.clone()),
-            Bound::Str(rec.id.clone()),
-            Bound::I64(rec.version_id),
-            Bound::Str(Some(rec.outcome.clone())),
-            Bound::I64(rec.result_count),
-            Bound::Str(rec.audit.reason.clone()),
-        ];
-        insert_row(&mut conn, &s, "[fhir_mssql_access_log]", &cols, &vals)
-            .await
-            .map_err(|e| StoreError::Other(format!("log_access: {e}")))?;
-        Ok(())
+        insert_access(&mut conn, &s, rec).await
     }
 
-    /// Log several disclosures at once. Test/dev convenience — there is no
-    /// batched `INSERT` underneath, just a loop.
+    /// Record several disclosures, in one transaction: a search records one for
+    /// each resource it returns, and either all of them are written or none.
     ///
     /// # Errors
     /// On a database failure.
     pub async fn log_access_batch(&self, recs: &[crate::AccessRecord]) -> Result<(), StoreError> {
-        for r in recs {
-            self.log_access(r).await?;
+        if recs.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let mut conn = self.pool.get().await.map_err(pool_err)?;
+        let s = quote_ident(&self.map.schema);
+        conn.simple_query("BEGIN TRANSACTION")
+            .await
+            .map_err(db_err)?;
+        let mut done = Ok(());
+        for rec in recs {
+            done = insert_access(&mut conn, &s, rec).await;
+            if done.is_err() {
+                break;
+            }
+        }
+        finish(&mut conn, done).await
     }
 
     /// The disclosures recorded for one resource, newest first: who looked at this
     /// patient (`PR12.5`).
     ///
-    /// A search that showed the resource is recorded for its type, without an id, so
-    /// it is not among them.
+    /// A search is among them when the caller records one disclosure for each
+    /// resource it returns, as `fhir-axum` does (`SV3.12`).
     ///
     /// # Errors
     /// On a database failure.
@@ -3901,6 +3880,48 @@ impl mssql_driver::ToSql for Bound {
     fn to_sql(&self) -> ColumnData<'_> {
         self.as_column_data()
     }
+}
+
+/// One row of the access log, on the caller's connection. `s` is the quoted
+/// schema name.
+async fn insert_access(
+    conn: &mut pool::Connection,
+    s: &str,
+    rec: &crate::AccessRecord,
+) -> Result<(), StoreError> {
+    let cols = [
+        "[ts]",
+        "[request_id]",
+        "[actor]",
+        "[actor_source]",
+        "[client]",
+        "[interaction]",
+        "[rtype]",
+        "[id]",
+        "[version_id]",
+        "[outcome]",
+        "[result_count]",
+        "[reason]",
+    ]
+    .map(String::from)
+    .to_vec();
+    let vals = vec![
+        Bound::Str(Some(utc_micros(std::time::SystemTime::now()))),
+        Bound::Str(rec.audit.request_id.clone()),
+        Bound::Str(Some(rec.audit.actor.clone())),
+        Bound::Str(rec.audit.actor_source.clone()),
+        Bound::Str(rec.audit.client.clone()),
+        Bound::Str(Some(rec.interaction.clone())),
+        Bound::Str(rec.rtype.clone()),
+        Bound::Str(rec.id.clone()),
+        Bound::I64(rec.version_id),
+        Bound::Str(Some(rec.outcome.clone())),
+        Bound::I64(rec.result_count),
+        Bound::Str(rec.audit.reason.clone()),
+    ];
+    insert_row(conn, s, "[fhir_mssql_access_log]", &cols, &vals)
+        .await
+        .map_err(|e| StoreError::Other(format!("log_access: {e}")))
 }
 
 /// One `INSERT`, one row.

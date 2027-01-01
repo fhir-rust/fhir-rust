@@ -3094,72 +3094,42 @@ impl OracleStore {
     /// # Errors
     /// On a database failure.
     pub async fn log_access(&self, rec: &crate::AccessRecord) -> Result<(), StoreError> {
+        self.log_access_batch(std::slice::from_ref(rec)).await
+    }
+
+    /// Record several disclosures, in one transaction: a search records one for
+    /// each resource it returns, and either all of them are written or none.
+    ///
+    /// # Errors
+    /// On a database failure.
+    pub async fn log_access_batch(&self, recs: &[crate::AccessRecord]) -> Result<(), StoreError> {
+        if recs.is_empty() {
+            return Ok(());
+        }
         let map = self.map.clone();
         let pool = self.pool.clone();
-        let rec = rec.clone();
+        let recs = recs.to_vec();
         tokio::task::spawn_blocking(move || {
             let conn = pool.get().map_err(db_err)?;
             let s = quote_ident(&map.schema);
-            let cols = [
-                "\"ts\"",
-                "\"request_id\"",
-                "\"actor\"",
-                "\"actor_source\"",
-                "\"client\"",
-                "\"interaction\"",
-                "\"rtype\"",
-                "\"id\"",
-                "\"version_id\"",
-                "\"outcome\"",
-                "\"result_count\"",
-                "\"reason\"",
-            ]
-            .map(String::from)
-            .to_vec();
-            let vals = vec![
-                Bound::Timestamp(parse_ts(&utc_micros(std::time::SystemTime::now()))),
-                Bound::Str(rec.audit.request_id.clone()),
-                Bound::Str(Some(rec.audit.actor.clone())),
-                Bound::Str(rec.audit.actor_source.clone()),
-                Bound::Str(rec.audit.client.clone()),
-                Bound::Str(Some(rec.interaction.clone())),
-                Bound::Str(rec.rtype.clone()),
-                Bound::Str(rec.id.clone()),
-                Bound::I64(rec.version_id),
-                Bound::Str(Some(rec.outcome.clone())),
-                Bound::I64(rec.result_count),
-                Bound::Str(rec.audit.reason.clone()),
-            ];
-            insert_row(
-                &conn,
-                &format!("{s}.\"fhir_oracle_access_log\""),
-                &cols,
-                &vals,
-            )
-            .map_err(|e| StoreError::Other(format!("log_access: {e}")))?;
-            conn.commit().map_err(db_err)?;
-            Ok(())
+            for rec in &recs {
+                if let Err(e) = insert_access(&conn, &s, rec) {
+                    // The session is pooled: leave nothing uncommitted on it.
+                    let _ = conn.rollback();
+                    return Err(e);
+                }
+            }
+            conn.commit().map_err(db_err)
         })
         .await
         .map_err(join_err)?
     }
 
-    /// Log several disclosures at once. Test/dev convenience.
-    ///
-    /// # Errors
-    /// On a database failure.
-    pub async fn log_access_batch(&self, recs: &[crate::AccessRecord]) -> Result<(), StoreError> {
-        for r in recs {
-            self.log_access(r).await?;
-        }
-        Ok(())
-    }
-
     /// The disclosures recorded for one resource, newest first: who looked at this
     /// patient (`PR12.5`).
     ///
-    /// A search that showed the resource is recorded for its type, without an id, so
-    /// it is not among them.
+    /// A search is among them when the caller records one disclosure for each
+    /// resource it returns, as `fhir-axum` does (`SV3.12`).
     ///
     /// # Errors
     /// On a database failure.
@@ -3490,6 +3460,47 @@ fn null_for_ty(ty: ColTy) -> Bound {
             Bound::Str(None)
         }
     }
+}
+
+/// One row of the access log, uncommitted. `s` is the quoted schema name.
+fn insert_access(conn: &Connection, s: &str, rec: &crate::AccessRecord) -> Result<(), StoreError> {
+    let cols = [
+        "\"ts\"",
+        "\"request_id\"",
+        "\"actor\"",
+        "\"actor_source\"",
+        "\"client\"",
+        "\"interaction\"",
+        "\"rtype\"",
+        "\"id\"",
+        "\"version_id\"",
+        "\"outcome\"",
+        "\"result_count\"",
+        "\"reason\"",
+    ]
+    .map(String::from)
+    .to_vec();
+    let vals = vec![
+        Bound::Timestamp(parse_ts(&utc_micros(std::time::SystemTime::now()))),
+        Bound::Str(rec.audit.request_id.clone()),
+        Bound::Str(Some(rec.audit.actor.clone())),
+        Bound::Str(rec.audit.actor_source.clone()),
+        Bound::Str(rec.audit.client.clone()),
+        Bound::Str(Some(rec.interaction.clone())),
+        Bound::Str(rec.rtype.clone()),
+        Bound::Str(rec.id.clone()),
+        Bound::I64(rec.version_id),
+        Bound::Str(Some(rec.outcome.clone())),
+        Bound::I64(rec.result_count),
+        Bound::Str(rec.audit.reason.clone()),
+    ];
+    insert_row(
+        conn,
+        &format!("{s}.\"fhir_oracle_access_log\""),
+        &cols,
+        &vals,
+    )
+    .map_err(|e| StoreError::Other(format!("log_access: {e}")))
 }
 
 /// One `INSERT`, one row — not batched, for the same reason `fhir-mssql`

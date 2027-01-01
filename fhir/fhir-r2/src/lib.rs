@@ -111,6 +111,10 @@ impl ::fhir_core::release::Release for R2 {
     fn elements() -> &'static [::fhir_core::meta::ElementMeta] {
         meta::elements()
     }
+
+    fn required_codes(value_set: &str) -> Option<&'static [&'static str]> {
+        meta::required_codes(value_set)
+    }
     type Resource = resources::Resource;
     type Bundle = resources::Bundle;
     // DSTU2 called it `Conformance`; R3 renamed it `CapabilityStatement`.

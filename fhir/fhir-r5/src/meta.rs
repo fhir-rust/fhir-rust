@@ -31,6 +31,7 @@
 //! ```
 
 mod generated;
+mod required_codes;
 
 pub use ::fhir_core::meta::{BindingMeta, BindingStrength, ElementMeta, TypeRef};
 
@@ -40,6 +41,14 @@ pub use ::fhir_core::meta::{BindingMeta, BindingStrength, ElementMeta, TypeRef};
 #[must_use]
 pub fn element(path: &str) -> Option<&'static ElementMeta> {
     ::fhir_core::meta::find(generated::ELEMENTS, path)
+}
+
+/// The codes a `required` binding to `value_set` accepts in R5, or `None` when
+/// the specification does not let them be listed. A `|version` suffix is
+/// ignored.
+#[must_use]
+pub fn required_codes(value_set: &str) -> Option<&'static [&'static str]> {
+    ::fhir_core::meta::codes_in(required_codes::REQUIRED_CODES, value_set)
 }
 
 /// Every extracted R5 element, sorted by path.

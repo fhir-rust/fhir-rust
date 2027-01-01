@@ -580,9 +580,13 @@ async fn date_number_quantity_and_uri_queries_honour_their_prefixes() {
         sorted(&store, "ValueSet", &[key("url", false)]).await,
         ["v2", "v1"]
     );
-    assert_eq!(
-        sorted(&store, "Observation", &[key("date", true)]).await[0],
-        "o1"
+    // `date` searches more than one element, so it is no sort key (P6.3d).
+    let by_date = store
+        .search_full("Observation", &[], 100, 0, &[key("date", true)], false)
+        .await;
+    assert!(
+        matches!(&by_date, Err(StoreError::Unsupported(m)) if m.contains("more than one element")),
+        "{by_date:?}"
     );
 
     for (rtype, name, value, needle) in [

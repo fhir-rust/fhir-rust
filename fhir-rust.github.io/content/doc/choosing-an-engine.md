@@ -74,7 +74,7 @@ writes per second and averaged 1.18 ms per read.
 The only engine with a **native array type**, so `ords` is `smallint[]` and
 PostgreSQL-only subscript idioms (`ords[1] = 1`) work here and nowhere else.
 
-Costs: a server, and `max_locks_per_transaction` means installing 7,355 tables
+Costs: a server, and `max_locks_per_transaction` means installing 7,520 tables
 needs a staged schema and a rename rather than one transaction.
 
 The hash-chain pre-image used to be derived in SQL here, so a PostgreSQL chain

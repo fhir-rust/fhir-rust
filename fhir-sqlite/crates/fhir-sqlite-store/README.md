@@ -26,7 +26,7 @@ use fhir_sqlite_store::{Audit, sqlite::SqliteStore};
 // SQLite needs no server, and the map is compiled in.
 let map = Arc::new(fhir_sqlite_map::RelMap::bundled("r5")?);   // compiled in
 let store = SqliteStore::open("clinic.sqlite", map).await?;
-store.init("r5-baseline").await?;          // ~7,400 tables, one transaction
+store.init("r5-baseline").await?;          // ~7,500 tables, one transaction
 
 let patient = serde_json::json!({
     "resourceType": "Patient", "id": "example",

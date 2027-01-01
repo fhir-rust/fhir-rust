@@ -54,7 +54,7 @@ are recorded in [`spec/trusted-publishing/index.md`](trusted-publishing/index.md
 Consequences executed the same day: the
 six inert per-port `publish.yml` workflows are deleted; the only registry
 credential is the maintainer machine's `~/.cargo/credentials.toml` (verified:
-GitHub stores no secret and no `crates-io` environment exists); and this
+GitHub stores no registry secret and no `crates-io` environment exists); and this
 document plus the "Before any release" list in
 [`agents/release.md`](../agents/release.md) are the whole of the process. The
 accepted residual — one machine, one person, an unsigned upload path — is

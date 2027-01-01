@@ -3,7 +3,7 @@
 fhir-sqlite compiles the official SearchParameter definitions against the
 generated schema at asset-build time — this compiler lives in
 `fhir-sqlite-gen`, byte-identical across all six ports (`X15.1`), so the
-figure below is not specific to SQLite. In R5, 1,824 of 1,972 parameters (**92.5%**)
+figure below is not specific to SQLite. In R5, 1,871 of 1,972 parameters (**94.9%**)
 resolve to a concrete `(table, column)` target (`P6.1`). This includes
 `Appointment.requested-period` and excludes expressions whose `where()`
 restriction cannot be preserved (**F-38**/**F-40**). Every

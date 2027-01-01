@@ -51,12 +51,22 @@ fn free_port() -> u16 {
 
 /// The status and body of one `GET`, or `None` while nothing listens.
 fn get(port: u16, path: &str) -> Option<(u16, String)> {
+    get_as(port, path, "")
+}
+
+/// [`get`], with a bearer token when `token` is not empty.
+fn get_as(port: u16, path: &str, token: &str) -> Option<(u16, String)> {
+    let credential = if token.is_empty() {
+        String::new()
+    } else {
+        format!("authorization: Bearer {token}\r\n")
+    };
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5)).ok()?;
     stream.set_read_timeout(Some(WAIT)).expect("timeout");
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nhost: localhost\r\n{credential}connection: close\r\n\r\n"
     )
     .ok()?;
     let mut answer = String::new();
@@ -261,5 +271,214 @@ fn a_setting_that_cannot_be_used_stops_the_start_by_name() {
         assert!(!out.status.success(), "{name}={value}");
         assert!(said.contains(says), "{name}={value}: {said}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The program's output once it has ended by itself. One that is still running
+/// after a while has started a server, which is what these settings must not do.
+fn ended(mut command: Command) -> std::process::Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let begun = Instant::now();
+    while child.try_wait().expect("status").is_none() {
+        if begun.elapsed() > Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("still running: {command:?}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().expect("output")
+}
+
+/// The program `name` with nothing taken from this process's environment.
+fn bare(name: &str, dir: &Path, public_key: &str) -> Command {
+    let mut command = Command::new(name);
+    command
+        .env_clear()
+        .env(fhir_axum::auth::ENV_PUBLIC_KEY, public_key)
+        .env("FHIR_AXUM_DB", dir.join("fhir.sqlite"))
+        .env("FHIR_AXUM_ASSETS", dir.join("assets"))
+        .env("FHIR_AXUM_EXPORT_DIR", dir.join("exports"))
+        .stdin(Stdio::null());
+    command
+}
+
+/// `SV4.1`: an asset directory that is not there, and a second port that would
+/// serve nothing, stop `check` and `start` and are named.
+#[test]
+fn check_and_start_refuse_a_missing_asset_directory_and_an_internal_port() {
+    let dir = scratch("refused-early");
+    let key = "00".repeat(32);
+    std::fs::write(dir.join("a-file"), "x").expect("file");
+    let missing = dir.join("no-such-assets").into_os_string();
+    let not_a_dir = dir.join("a-file").into_os_string();
+    let port = free_port().to_string();
+    for (name, value) in [
+        ("FHIR_AXUM_ASSETS", missing.as_os_str()),
+        ("FHIR_AXUM_ASSETS", not_a_dir.as_os_str()),
+        ("INTERNAL_PORT", std::ffi::OsStr::new(&port)),
+    ] {
+        for subcommand in ["check", "start"] {
+            let mut command = bare(env!("CARGO_BIN_EXE_fhir_axum-cli"), &dir, &key);
+            command.args(["-e", "production", subcommand]);
+            if subcommand == "start" {
+                command.args(["--port", &free_port().to_string()]);
+            }
+            command.env(name, value);
+            let out = ended(command);
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{subcommand} accepted {name}");
+            assert!(said.contains(name), "{subcommand} {name}: {said}");
+        }
+    }
+    // Unset in effect: `0` asks for no second port.
+    let mut command = bare(env!("CARGO_BIN_EXE_fhir_axum-cli"), &dir, &key);
+    command
+        .args(["-e", "production", "check"])
+        .env("INTERNAL_PORT", "0");
+    let out = ended(command);
+    assert!(out.status.success(), "{out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An R5 map of the named types only, written where the server reads it.
+fn write_map(dir: &Path, types: &[&str]) -> Arc<RelMap> {
+    let mut map = RelMap::bundled("r5").expect("bundled r5 map");
+    map.resources
+        .retain(|name, _| types.contains(&name.as_str()));
+    std::fs::write(
+        dir.join("assets/fhir-sqlite-relmap-r5.json.gz"),
+        map.to_gz_bytes().expect("encode"),
+    )
+    .expect("asset");
+    Arc::new(map)
+}
+
+/// Start the server, wait for it to answer, and return what `path` answers to
+/// `token`.
+fn served(dir: &Path, public_key: &str, token: &str, path: &str) -> (u16, String) {
+    let port = free_port();
+    let log = std::fs::File::create(dir.join("log")).expect("log");
+    let child = bare(env!("CARGO_BIN_EXE_fhir_axum-cli"), dir, public_key)
+        .args(["-e", "production", "start", "--port", &port.to_string()])
+        .stdout(log.try_clone().expect("log"))
+        .stderr(log)
+        .spawn()
+        .expect("start");
+    let mut server = Server(child);
+    let begun = Instant::now();
+    loop {
+        if let Some(answer) = get_as(port, path, token) {
+            return answer;
+        }
+        let ended = server.0.try_wait().expect("status");
+        let read_log = || std::fs::read_to_string(dir.join("log")).expect("log");
+        assert!(ended.is_none(), "ended early: {}", read_log());
+        assert!(begun.elapsed() < WAIT, "not up: {}", read_log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `SV1.2b`: a database made with one map is moved to another by the command
+/// the server names, which refuses to drop anything unless it is told to.
+#[tokio::test]
+async fn upgrade_moves_a_database_to_the_new_map_and_then_the_server_starts() {
+    let dir = scratch("upgrade");
+    let pair =
+        pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("key");
+    let public_key = hex::encode(pair.public.as_bytes());
+    let mut claims = pasetors::claims::Claims::new().expect("claims");
+    claims.subject("dr-upgrade").expect("subject");
+    let token = pasetors::version4::PublicToken::sign(
+        &pair.secret,
+        &claims.to_string().expect("claims json"),
+        None,
+        None,
+    )
+    .expect("sign");
+
+    let cli = |args: &[&str]| {
+        let mut command = bare(env!("CARGO_BIN_EXE_fhir_axum-cli"), &dir, &public_key);
+        command.args(args);
+        let out = ended(command);
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    };
+
+    // Before there is anything to upgrade, it says so and makes nothing.
+    write_map(&dir, &["Patient"]);
+    let (ok, said) = cli(&["upgrade"]);
+    assert!(!ok, "{said}");
+    assert!(!dir.join("fhir.sqlite").exists(), "{said}");
+
+    // Map A, with a resource in it.
+    let out = ended({
+        let mut command = bare(env!("CARGO_BIN_EXE_fhir_axum-init"), &dir, &public_key);
+        command.arg("r5");
+        command
+    });
+    assert!(out.status.success(), "{out:?}");
+    let map_a = write_map(&dir, &["Patient"]);
+    let store = SqliteStore::open(dir.join("fhir.sqlite"), map_a)
+        .await
+        .expect("open");
+    let patient = serde_json::json!({"resourceType": "Patient", "id": "kept"});
+    store
+        .put(&patient, &fhir_sqlite_store::Audit::cli())
+        .await
+        .expect("put");
+    drop(store);
+
+    // Map B: the server refuses it, and says what to run.
+    write_map(&dir, &["Patient", "Observation"]);
+    let (ok, said) = cli(&[
+        "-e",
+        "production",
+        "start",
+        "--port",
+        &free_port().to_string(),
+    ]);
+    assert!(!ok, "{said}");
+    assert!(said.contains("fhir_axum-cli upgrade"), "{said}");
+    assert!(said.to_lowercase().contains("back up"), "{said}");
+
+    let (ok, said) = cli(&["upgrade"]);
+    assert!(ok, "{said}");
+    assert!(said.to_lowercase().contains("back up"), "{said}");
+    assert!(said.contains("upgraded sqlite r5"), "{said}");
+    // Run again, it changes nothing.
+    let (ok, said) = cli(&["upgrade", "r5"]);
+    assert!(ok, "{said}");
+    assert!(said.contains("0 added, 0 dropped"), "{said}");
+
+    let (status, body) = served(&dir, &public_key, &token, "/r5/metadata");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"Observation\""), "the new type is served");
+    let (status, body) = served(&dir, &public_key, &token, "/r5/Patient/kept");
+    assert_eq!(status, 200, "{body}");
+
+    // Back to map A would drop tables.
+    write_map(&dir, &["Patient"]);
+    let (ok, said) = cli(&["upgrade"]);
+    assert!(!ok, "{said}");
+    assert!(said.contains("--allow-destructive"), "{said}");
+    let (ok, said) = cli(&["upgrade", "--no-such-flag"]);
+    assert!(!ok && said.contains("--no-such-flag"), "{said}");
+    write_map(&dir, &["Patient", "Observation"]);
+    let (status, body) = served(&dir, &public_key, &token, "/r5/Observation");
+    assert_eq!(status, 200, "nothing was dropped: {body}");
+
+    write_map(&dir, &["Patient"]);
+    let (ok, said) = cli(&["upgrade", "--allow-destructive"]);
+    assert!(ok, "{said}");
+    let (status, body) = served(&dir, &public_key, &token, "/r5/Patient/kept");
+    assert_eq!(status, 200, "{body}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -24,10 +24,6 @@ winget install fhir
 # Windows with Chocolatey
 choco install fhir
 
-# Windows with Scoop
-scoop bucket add fhir-rust https://github.com/fhir-rust/scoop-bucket
-scoop install fhir-rust/fhir
-
 # anywhere with Rust
 cargo install fhir-cli
 ```
@@ -51,17 +47,18 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
 published via `.github/workflows/fhir-cli-choco.yml` to the Chocolatey Community
 Repository (`choco install fhir`, supporting Windows x64 and Arm64).
 
-**Scoop:** the `fhir` manifest (`bucket/fhir.json`) is written by
-`scripts/release-scoop.py` and published via `.github/workflows/fhir-cli-scoop.yml`
-to `fhir-rust/scoop-bucket` (supporting Windows x64 and Arm64).
+**Scoop:** not available yet. `scripts/release-scoop.py` and
+`.github/workflows/fhir-cli-scoop.yml` are ready to write and publish the
+manifest, but the bucket, `fhir-rust/scoop-bucket`, does not exist. On Windows,
+use winget, Chocolatey or `cargo install`.
 
 To update: `brew upgrade fhir`, `winget upgrade fhir-rust.fhir`,
-`choco upgrade fhir`, `scoop update fhir`,
+`choco upgrade fhir`,
 `sudo apt update && sudo apt install --only-upgrade fhir`,
 or `cargo install fhir-cli` again.
 
 On Debian or Ubuntu (amd64 or arm64), add the project's signed repository once
-(DEB822 `.sources` format written by `bin/cargo-dist-apt`):
+(DEB822 `.sources` format):
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -70,7 +67,8 @@ sudo chmod 644 /etc/apt/keyrings/fhir.asc
 cat <<SOURCES | sudo tee /etc/apt/sources.list.d/fhir.sources >/dev/null
 Types: deb
 URIs: https://fhir-rust.github.io/apt
-Suites: ./
+Suites: stable
+Components: main
 Signed-By: /etc/apt/keyrings/fhir.asc
 SOURCES
 sudo apt update
@@ -104,7 +102,7 @@ store.
 
 | Port | Engine | Declared floor | Conformance level |
 | --- | --- | --- | --- |
-| `fhir-postgresql` | PostgreSQL | 18 | **Reference** — full store, full test suite |
+| `fhir-postgresql` | PostgreSQL | 19 | **Reference** — full store, full test suite |
 | `fhir-sqlite` | SQLite | 3.35+ | Store — embeddable, no server |
 | `fhir-mysql` | MySQL | 8.4 | Store |
 | `fhir-mariadb` | MariaDB | 11.4 | Store |
@@ -164,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let map = Arc::new(RelMap::bundled("r5")?);
 
     let store = SqliteStore::open("clinic.sqlite", map).await?;
-    store.init("r5-baseline").await?;        // ~7,400 tables, one transaction
+    store.init("r5-baseline").await?;        // ~7,500 tables, one transaction
 
     let patient = serde_json::json!({
         "resourceType": "Patient",
@@ -184,7 +182,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`store.init` creates the schema — 7,355 tables for R5 — in one transaction. It
+`store.init` creates the schema — 7,520 tables for R5 — in one transaction. It
 takes seconds, not minutes, and you do it once per database.
 
 Then query it as the relational schema it is:
@@ -241,15 +239,15 @@ against a generated relational map rather than against Rust types.
 Hyper, over any of the six databases (`FHIR_AXUM_BACKEND`, SQLite by default):
 
 ```sh
-# Debian or Ubuntu (amd64 or arm64), after adding the signed apt repository above
-sudo apt install fhir-axum
-
 # anywhere with Rust
 cargo install fhir-axum
 ```
 
-The `fhir-axum` Debian package installs `/usr/bin/fhir_axum-cli` and
-`/usr/bin/fhir_axum-init`, plus all 18 relational map files (`r3`, `r4`, and
+**Debian and Ubuntu:** a `fhir-axum` package is not available yet. The apt
+repository above holds only `fhir`.
+
+Once published, the `fhir-axum` Debian package installs
+`/usr/bin/fhir_axum-cli` and `/usr/bin/fhir_axum-init`, plus all 18 relational map files (`r3`, `r4`, and
 `r5` for all six engines) in `/usr/share/fhir-axum/assets` (set
 `FHIR_AXUM_ASSETS=/usr/share/fhir-axum/assets`). Local builds produced with
 `bin/cargo-dist-apt` link against `glibc` (`libc6`). The static `musl` archives

@@ -63,8 +63,9 @@ superseded there and kept below only so the ids resolve (`C0.5`).
 ### The one-paragraph pitch this supports
 
 > **fhir-rust stores FHIR R3/R4/R5 resources as real relational tables — typed
-> columns, child tables, foreign keys, check constraints — and gives them back
-> byte-identical, including decimal precision and partial dates. Six SQL engines
+> columns and child tables — and gives them back losslessly, including decimal
+> precision and partial dates (JSON key order is not kept). Codes are checked by
+> the library on write, not by database constraints. Six SQL engines
 > (PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle) from one normative
 > specification and one shared engine. Pure Rust, no server, no CLI: it is a
 > library you embed. Pre-release; the conformance matrix says exactly what each
@@ -88,7 +89,7 @@ anything written for an outside reader.
 | "34 crates published to crates.io" | "released 1.0" / "stable API" | Pre-release, `0.x`/`4.x` mixed; no stability promise stated. |
 | "live-verified against `azure-sql-edge` / `gvenzl/oracle-free` in CI" | "certified", "validated against SQL Server" | The container is not the product. Name the container. |
 | "the audit register lists every known divergence, currently none open" | silence about the F-67 finding's history | Volunteering that a High finding existed and how it closed is the strongest credibility signal we own — silence about the history is as misleading as silence about the finding was. |
-| "~7,355 generated tables for R5"; the PostgreSQL numbers in [`BENCHMARKS.md`](../../BENCHMARKS.md), dated and attributed to one dev machine | "scales to N million resources"; any store number for a port that did not produce it | 100k is the largest run; five ports have no harness. `W16.10`, and **F-64** is what happens when it is ignored. |
+| "~7,520 generated tables for R5"; the PostgreSQL numbers in [`BENCHMARKS.md`](../../BENCHMARKS.md), dated and attributed to one dev machine | "scales to N million resources"; any store number for a port that did not produce it | 100k is the largest run; five ports have no harness. `W16.10`, and **F-64** is what happens when it is ignored. |
 
 **PM-0.** Any external artefact — post, email, slide, pitch — cites the
 conformance matrix by link and states *pre-release* in its first three
@@ -286,7 +287,7 @@ and engine versions, and a small number of claims:
 - **the query claim, which is the important one** — a representative analytic
   query (the README's family-name/observation-count join) against the same data
   stored as a JSONB column in the same database, same hardware, same planner;
-- install cost: wall-clock and disk for `store.init` at ~7,355 R5 tables, which
+- install cost: wall-clock and disk for `store.init` at ~7,520 R5 tables, which
   is the objection every reviewer will raise first.
 
 Publish the harness, not just the numbers. A modest reproducible result beats an
@@ -296,7 +297,7 @@ of claim as **F-01**.
 
 **Blocks.** PM-30/31/33 (an op-ed on relational-vs-JSON with no measurement is
 an opinion), PM-24, PM-60/61 (JOSS and JAMIA reviewers will ask), and the
-"~7,355 tables" line in §2's claims register.
+"~7,520 tables" line in §2's claims register.
 
 ### PM-73 — A PHI statement
 

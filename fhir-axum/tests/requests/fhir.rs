@@ -1403,6 +1403,142 @@ async fn disclosure_count() -> i64 {
         .expect("access log")
 }
 
+/// The disclosure log's rows for one resource, newest first: what answers "who
+/// looked at this patient".
+async fn disclosed(rtype: &str, id: &str) -> Vec<fhir_sqlite_store::AccessRecord> {
+    let store = fhir_axum::store::versions()
+        .expect("store mounted")
+        .get("r5")
+        .expect("r5 mounted");
+    let fhir_axum::store::AnyStore::Sqlite(sqlite) = store else {
+        panic!("this suite runs on SQLite");
+    };
+    sqlite.access_log_for(rtype, id).await.expect("access log")
+}
+
+/// `SV3.12`: every resource that a list response returns has a row of its own
+/// in the disclosure log, beside the row for the request.
+#[tokio::test]
+#[serial]
+async fn every_resource_in_a_list_response_is_disclosed_by_id() {
+    store_ready().await;
+    request(|request, _ctx| async move {
+        let auth = bearer("dr-list");
+        for (path, body) in [
+            (
+                "/r5/Organization/seen-org",
+                serde_json::json!({"resourceType": "Organization", "id": "seen-org",
+                                   "name": "Seen"}),
+            ),
+            (
+                "/r5/Patient/seen-1",
+                serde_json::json!({"resourceType": "Patient", "id": "seen-1",
+                    "name": [{"family": "Seenfamily"}],
+                    "managingOrganization": {"reference": "Organization/seen-org"}}),
+            ),
+            (
+                "/r5/Patient/seen-2",
+                serde_json::json!({"resourceType": "Patient", "id": "seen-2",
+                    "name": [{"family": "Seenfamily"}],
+                    "managingOrganization": {"reference": "Organization/seen-org"}}),
+            ),
+        ] {
+            let res = request
+                .put(path)
+                .add_header("authorization", &auth)
+                .json(&body)
+                .content_type(FHIR_JSON)
+                .await;
+            assert!(res.status_code().is_success(), "{}", res.text());
+        }
+        let count_of = |rows: &[fhir_sqlite_store::AccessRecord], interaction: &str| {
+            rows.iter()
+                .filter(|r| r.interaction == interaction && r.audit.actor == "dr-list")
+                .count()
+        };
+        let get = |path: &'static str| {
+            let request = &request;
+            let auth = auth.clone();
+            async move {
+                let res = request.get(path).add_header("authorization", &auth).await;
+                assert_eq!(res.status_code(), 200, "{path}: {}", res.text());
+                res
+            }
+        };
+
+        // A search: one row for the request, and one for each match.
+        let before = disclosure_count().await;
+        get("/r5/Patient?family=Seenfamily").await;
+        assert_eq!(disclosure_count().await, before + 3);
+        for id in ["seen-1", "seen-2"] {
+            let rows = disclosed("Patient", id).await;
+            assert_eq!(count_of(&rows, "search"), 1, "{id}");
+            assert_eq!(rows[0].version_id, Some(1), "{id}");
+            assert_eq!(rows[0].outcome, "ok");
+        }
+
+        // Included and reverse-included resources are reads too.
+        get("/r5/Patient?_id=seen-1&_include=Patient:organization").await;
+        assert_eq!(
+            count_of(&disclosed("Organization", "seen-org").await, "search"),
+            1
+        );
+        get("/r5/Organization?_id=seen-org&_revinclude=Patient:organization").await;
+        assert_eq!(
+            count_of(&disclosed("Organization", "seen-org").await, "search"),
+            2
+        );
+        assert_eq!(count_of(&disclosed("Patient", "seen-2").await, "search"), 2);
+
+        // Type and system history name each resource once.
+        get("/r5/Patient/_history?_count=2").await;
+        assert_eq!(
+            count_of(&disclosed("Patient", "seen-2").await, "history"),
+            1
+        );
+        get("/r5/_history?_count=3").await;
+        assert_eq!(
+            count_of(&disclosed("Organization", "seen-org").await, "history"),
+            1
+        );
+        assert_eq!(
+            count_of(&disclosed("Patient", "seen-2").await, "history"),
+            2
+        );
+
+        // And so does a fetch of an export file.
+        let kick = request
+            .get("/r5/$export?_type=Organization")
+            .add_header("authorization", &auth)
+            .add_header("prefer", "respond-async")
+            .await;
+        assert_eq!(kick.status_code(), 202, "{}", kick.text());
+        let status = kick.headers()["content-location"].to_str().expect("text");
+        let status = status[status.find("/r5/").expect("path")..].to_string();
+        let mut file = None;
+        for _ in 0..500 {
+            let res = request
+                .get(&status)
+                .add_header("authorization", &auth)
+                .await;
+            if res.status_code() == 200 {
+                let manifest = body_of(&res.text());
+                let url = manifest["output"][0]["url"].as_str().expect("url");
+                file = Some(url[url.find("/r5/").expect("path")..].to_string());
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let file = file.expect("the export completes");
+        let res = request.get(&file).add_header("authorization", &auth).await;
+        assert_eq!(res.status_code(), 200);
+        assert!(res.text().contains("\"seen-org\""), "{}", res.text());
+        let rows = disclosed("Organization", "seen-org").await;
+        assert_eq!(count_of(&rows, "export"), 1);
+    })
+    .await;
+}
+
 /// The property Option 2 exists for: there is no way in.
 ///
 /// Mutation-verified (`T11.10`) — restoring any header fallback in
@@ -1934,7 +2070,10 @@ async fn export_serves_the_async_bulk_data_contract() {
             }
         }
         let manifest = manifest.expect("the export should complete");
-        assert_eq!(manifest["request"], kickoff);
+        // The whole address: the public base, then what was asked (SV2.15).
+        let asked = manifest["request"].as_str().expect("request");
+        assert!(asked.starts_with("http://"), "{asked}");
+        assert!(asked.ends_with(kickoff), "{asked}");
         assert_eq!(manifest["requiresAccessToken"], true);
         let output = manifest["output"].as_array().expect("output array");
         let patient_output = output

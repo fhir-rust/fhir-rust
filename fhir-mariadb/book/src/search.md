@@ -3,7 +3,7 @@
 fhir-mariadb compiles the official SearchParameter definitions against the
 generated schema at asset-build time — in the generator, shared byte-for-byte
 across all six ports (`X15.1`), so this figure is the same for every one of
-them: **92.5%** of R5's parameters resolve to concrete (table, column)
+them: **94.9%** of R5's parameters resolve to concrete (table, column)
 targets, each backed by a generated index (`P6.1`, corrected under audit
 **F-38** from a prior 94.8% that silently dropped a `where()` value
 restriction on 51 parameters). The remainder (composites, specials,

@@ -128,7 +128,7 @@ known adoption friction.
 FHIR® is a registered trademark of Health Level Seven International. The
 specification material these crates are generated from is HL7®'s, under HL7's
 terms; this licence covers the Rust source in this repository, not the standard.
-See [`fhir/spec/trademarks.md`](https://github.com/fhir-rust/fhir-rust/blob/main/fhir/spec/trademarks.md).
+See [`fhir/spec/fhir-trademarks.md`](https://github.com/fhir-rust/fhir-rust/blob/main/fhir/spec/fhir-trademarks.md).
 
 ## Trademarks
 

@@ -21,7 +21,7 @@ use fhir_mariadb_store::{Audit, mariadb::MariaDbStore};
 
 // open against MariaDB 11.4 — see the port README for the connection form
 let store = ...;
-store.init("r5-baseline").await?;          // ~7,400 tables, one transaction
+store.init("r5-baseline").await?;          // ~7,500 tables, one transaction
 
 let patient = serde_json::json!({
     "resourceType": "Patient", "id": "example",

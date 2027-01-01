@@ -48,7 +48,7 @@ store.init("r5-baseline").await?;                 // Ok(false): already current,
 `init` stages the generated DDL under a temporary schema in chunked
 transactions (200 statements per transaction) and renames it into place with
 one `ALTER SCHEMA … RENAME TO …` (`M14.14`). A single transaction for the
-whole install does not work — creating 7,355 tables at once exhausts
+whole install does not work — creating 7,520 tables at once exhausts
 `max_locks_per_transaction`, a server-wide setting a tenant often cannot
 raise — so the staged-schema route gives the same observable atomicity a
 different way. `init` refuses to touch a schema that was installed from a

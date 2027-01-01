@@ -9,8 +9,10 @@ as a hard CI gate (T28). The regenerate command this file used to give
 no longer exists; the current run is:
 
 ```sh
-bin/fetch-examples
-cargo test --test roundtrip_r5_examples   # and _r4_, _r3_
+bin/fetch-examples r5   # and r4, r3
+cargo test --test main roundtrip_r5_examples::
+cargo test --features r4 --test main roundtrip_r4_examples::
+cargo test --features r3 --test main roundtrip_r3_examples::
 ```
 
 The narrative below — the failure categories and why each was fixed — is

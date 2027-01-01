@@ -5,6 +5,27 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+- **Fixed** (`fhir-core`): `convert::strict` no longer passes a document the
+  target release refuses. A `code` outside the target's value set is reported as
+  `BindingChanged`, a value that is not legal for a changed primitive type as
+  the new `LossKind::ValueInvalid`, and an element named `resourceType` below
+  the root is converted like any other instead of being passed over.
+- **Fixed** (`fhir-fake`, and so `fhir fake`): values bound with `required`
+  strength are drawn from the value set also where the model has no enum for it.
+  The same seed now gives different output.
+- **Fixed** (`fhir-core`): the XML writer and reader refuse characters XML
+  forbids (`to_xml`, which cannot fail, writes U+FFFD), and the reader accepts a
+  `url` attribute on `extension` and `modifierExtension` only.
+- **Fixed** (release crates): `TransactionBuilder::update` fills in the entry's
+  `resourceType` correctly when the URL is a search or a full address.
+- **Fixed** (`fhir`): the crate documentation names version 6 and says which
+  primitive formats and invariants `validate()` checks.
+- **Added:** `Release::required_codes`, `meta::codes_in`,
+  `convert::resource_with_codes`, `util::resource_type_in_url`,
+  `FakeRelease::codings` and `coding_sets`.
+
 ## 6.0.0 (fhir) / 5.0.0 (fhir-r5) / 0.4.0 (fhir-fake) / 0.3.2 (fhir-cli) — 2026-12-30
 
 - **Breaking** (`fhir-r5`, `fhir`, **F-221**): typed `DataRequirement.r#type`,

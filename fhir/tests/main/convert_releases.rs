@@ -370,3 +370,74 @@ fn an_element_called_resource_type_does_not_make_its_parent_a_resource() {
     let out = convert::between::<R4, R4>(&scenario);
     assert_eq!(out.value, scenario, "{}", out.report);
 }
+
+/// `strict` hands out nothing the target release refuses (audit 2026-12-31,
+/// finding 14). The same value set holds different codes in different releases,
+/// and a string element `id` is not always a legal `id`.
+#[test]
+fn strict_refuses_a_value_the_target_does_not_allow() {
+    let questionnaire = json!({
+        "resourceType": "Questionnaire",
+        "status": "active",
+        "item": [{ "linkId": "1", "type": "choice" }],
+    });
+    let report = convert::strict::<R4, R5>(&questionnaire).expect_err("no `choice` in R5");
+    let loss = report
+        .of_kind(LossKind::BindingChanged)
+        .find(|l| l.path.ends_with(".type"))
+        .unwrap_or_else(|| panic!("the code is not reported: {report}"));
+    assert!(!loss.kind.discards_data());
+    assert!(
+        !loss.detail.contains("choice"),
+        "the code is not quoted: {loss}"
+    );
+
+    let procedure = json!({
+        "resourceType": "Procedure",
+        "status": "aborted",
+        "subject": { "reference": "Patient/1" },
+    });
+    let report = convert::strict::<R3, R4>(&procedure).expect_err("no `aborted` in R4");
+    assert_eq!(
+        report.of_kind(LossKind::BindingChanged).count(),
+        1,
+        "{report}"
+    );
+
+    // R2's element `id` is an `id`, so it holds no space; R4's is a string.
+    let patient = json!({
+        "resourceType": "Patient",
+        "name": [{ "id": "not an id", "family": ["A"] }],
+    });
+    #[cfg(feature = "r2")]
+    assert!(
+        convert::strict::<R3, fhir::r2::R2>(&patient).is_err(),
+        "an element id with spaces in R2"
+    );
+}
+
+/// Only a resource's own `resourceType` is its tag. The element of that name
+/// below it converts like any other: R5 has no
+/// `ExampleScenario.instance.resourceType`, so dropping it is a loss.
+#[test]
+fn an_element_named_resource_type_is_converted_as_an_element() {
+    let scenario = json!({
+        "resourceType": "ExampleScenario",
+        "status": "active",
+        "instance": [{ "resourceId": "a", "resourceType": "Patient" }],
+    });
+    let out = convert::between::<R4, R5>(&scenario);
+    assert!(
+        out.value["instance"][0].get("resourceType").is_none(),
+        "{}",
+        out.value
+    );
+    assert!(
+        out.report
+            .of_kind(LossKind::ElementRemoved)
+            .any(|l| l.path == "ExampleScenario.instance[0].resourceType"),
+        "{}",
+        out.report
+    );
+    assert_eq!(out.value["resourceType"], "ExampleScenario");
+}

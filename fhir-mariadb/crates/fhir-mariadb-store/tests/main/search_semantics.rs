@@ -438,7 +438,14 @@ async fn sorting_puts_missing_values_last_and_the_cursor_leaves_the_total_alone(
         sorted(&s, p, by("_lastUpdated", true)).await,
         ["d", "c", "b", "a"]
     );
-    assert_eq!(sorted(&s, "Organization", by("name", false)).await, ["o1"]);
+    // `name` searches `name` and `alias`, so it is no sort key (P6.3d).
+    let by_name = s
+        .search_full("Organization", &[], 100, 0, &[by("name", false)], false)
+        .await;
+    assert!(
+        matches!(&by_name, Err(StoreError::Unsupported(m)) if m.contains("more than one element")),
+        "{by_name:?}"
+    );
     // Reference sorts by target id; here all that is checked is nulls-last.
     assert_eq!(sorted(&s, p, by("organization", true)).await[0], "a");
     assert_eq!(

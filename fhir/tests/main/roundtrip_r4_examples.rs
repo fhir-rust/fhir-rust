@@ -21,7 +21,7 @@
 //!   with `bin/fetch-examples r4`, then run:
 //!
 //!   ```sh
-//!   cargo test --features r4 --test roundtrip_r4_examples -- --nocapture
+//!   cargo test --features r4 --test main roundtrip_r4_examples:: -- --nocapture
 //!   ```
 //!
 //!   Point it at an alternate directory with `FHIR_ROUNDTRIP_DIR_R4`.

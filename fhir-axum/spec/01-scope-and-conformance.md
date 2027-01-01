@@ -20,6 +20,16 @@
   schema that records no map is mounted with a warning. *Added 2026-12-07
   (audit **F-159**).*
 
+- **SV1.2b** *(added 2026-12-31)* `fhir_axum-cli upgrade [r3] [r4] [r5]` MUST
+  move an installed schema to the map in the asset directory, by the store's own
+  `upgrade`; with no version named, every installed one that has a map there.
+  It MUST tell the operator to back up first, and MUST refuse a change that
+  drops a table or column unless `--allow-destructive` is given.
+  `--reshred-moved` carries data that the new map keeps somewhere else
+  (`O10.4c`). It MUST NOT create a database or install a schema. A refusal to
+  serve or to install over a schema made from another map MUST name the command.
+  Until then nothing that shipped could run the upgrade the server asked for.
+
 - **SV1.3** The database ports MUST NOT depend on this crate, and MUST NOT
   acquire a web framework by depending on anything that does (`C0.17`,
   `C0.18`). A program wanting FHIR storage should not also acquire an HTTP

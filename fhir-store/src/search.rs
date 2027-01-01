@@ -222,6 +222,11 @@ pub fn num_prefix(v: &str) -> Result<(&'static str, &str), &'static str> {
         Some("gt") => (">", &v[2..]),
         Some("ge") => (">=", &v[2..]),
         Some("le") => ("<=", &v[2..]),
+        // A stored number is one point, so "starts after" is above it and
+        // "ends before" is below it. A `Range` has two, and both are asked
+        // (`range_pred`).
+        Some("sa") => (">", &v[2..]),
+        Some("eb") => ("<", &v[2..]),
         _ => ("=", v),
     };
     match num.parse::<f64>() {
@@ -355,6 +360,64 @@ pub fn numeric_pred(
         }
         _ => format!("{lhs} {op} {}", bind_rhs(num)),
     }
+}
+
+/// The predicate of a quantity or number search on a `Range` (`P6.1`), made
+/// from the predicate of one bound. `side(high, value)` compares the low bound,
+/// or the high one, with `value` as a quantity; `low` and `high` are the bound
+/// columns. `side` is called in the order its text appears in the result, so
+/// that positional binds stay in step.
+///
+/// `eq` and `ap` need the searched value to cover both bounds. A missing bound
+/// is open, so that `gt` matches a range with no high end. `sa` and `eb` ask
+/// whether the whole range is above or below the value.
+///
+/// # Errors
+/// Whatever `side` refuses.
+pub fn range_pred<E>(
+    value: &str,
+    low: &str,
+    high: &str,
+    mut side: impl FnMut(bool, &str) -> Result<String, E>,
+) -> Result<String, E> {
+    let prefix = ["eq", "ne", "gt", "lt", "ge", "le", "sa", "eb", "ap"]
+        .into_iter()
+        .find(|p| value.starts_with(p))
+        .unwrap_or("");
+    let rest = &value[prefix.len()..];
+    // The unit part of the value, which also applies to the side that is not
+    // compared: `ge0` and `lt0` together hold for every number.
+    let units = rest.find('|').map_or("", |at| &rest[at..]);
+    Ok(match prefix {
+        "ne" => {
+            let exact = format!("eq{rest}");
+            let low_eq = side(false, &exact)?;
+            let high_eq = side(true, &exact)?;
+            format!(
+                "(({low} IS NOT NULL OR {high} IS NOT NULL) AND \
+                 CASE WHEN {low_eq} AND {high_eq} THEN 0 ELSE 1 END = 1)"
+            )
+        }
+        "gt" | "ge" => {
+            let above = side(true, value)?;
+            let below = side(false, &format!("ge0{units}"))?;
+            let other = side(false, &format!("lt0{units}"))?;
+            format!("({above} OR ({high} IS NULL AND ({below} OR {other})))")
+        }
+        "lt" | "le" => {
+            let under = side(false, value)?;
+            let above = side(true, &format!("ge0{units}"))?;
+            let other = side(true, &format!("lt0{units}"))?;
+            format!("({under} OR ({low} IS NULL AND ({above} OR {other})))")
+        }
+        "sa" => side(false, &format!("gt{rest}"))?,
+        "eb" => side(true, &format!("lt{rest}"))?,
+        _ => {
+            let low_eq = side(false, value)?;
+            let high_eq = side(true, value)?;
+            format!("({low_eq} AND {high_eq})")
+        }
+    })
 }
 
 /// Parse `n` ASCII digits starting at `start` in `b`.
@@ -908,6 +971,11 @@ pub fn classify_reference<'a>(
         if !allowed_types.is_empty() && !allowed_types.iter().any(|t| t == ty) {
             return Ok(ReferenceMatch::Never);
         }
+        // More than `Type/id`, as in `Patient/p1/_history/2`, is stored whole,
+        // like an address, and matched whole.
+        if id.contains('/') {
+            return Ok(ReferenceMatch::Url(value));
+        }
         return Ok(ReferenceMatch::Typed { ty, id });
     }
 
@@ -940,6 +1008,28 @@ mod tests {
             Some("2026-12-31T22:59:59.123456")
         );
         assert_eq!(history_since("2026-12-31T23:59:59", UtcFormat::Space), None);
+    }
+
+    /// A version-specific reference is stored whole, so it is matched whole.
+    #[test]
+    fn a_version_specific_reference_is_matched_as_written() {
+        let value = "Patient/p1/_history/2";
+        assert_eq!(
+            classify_reference(None, value, &[]),
+            Ok(ReferenceMatch::Url(value))
+        );
+        assert_eq!(
+            classify_reference(Some("Patient"), value, &["Patient".into()]),
+            Ok(ReferenceMatch::Url(value))
+        );
+        assert_eq!(
+            classify_reference(Some("Group"), value, &[]),
+            Ok(ReferenceMatch::Never)
+        );
+        assert_eq!(
+            classify_reference(None, value, &["Group".into()]),
+            Ok(ReferenceMatch::Never)
+        );
     }
 
     #[test]
@@ -1232,6 +1322,8 @@ mod tests {
     #[test]
     fn num_prefix_rejects_non_finite_without_echoing_input() {
         assert_eq!(num_prefix("gt5.0"), Ok((">", "5.0")));
+        assert_eq!(num_prefix("sa5"), Ok((">", "5")));
+        assert_eq!(num_prefix("eb5"), Ok(("<", "5")));
         assert_eq!(num_prefix("42"), Ok(("=", "42")));
         let err = num_prefix("not-a-number-phi").unwrap_err();
         assert_eq!(err, "invalid number value");

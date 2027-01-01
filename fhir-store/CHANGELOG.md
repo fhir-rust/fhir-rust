@@ -11,6 +11,15 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
+## 0.5.2 — unreleased
+
+- `search::range_pred`, the predicate of a quantity search on a `Range`
+  (`P6.1b`, F-251).
+- The number prefixes `sa` and `eb` are accepted, as "above" and "below"
+  (`P6.1b`).
+- A reference with more than `Type/id`, such as `Patient/p1/_history/2`, is
+  matched by its whole text (`P6.2j`, F-267).
+
 ## 0.5.1 — 2026-12-27
 
 - Added shared history page allocation and microsecond cutoff helpers

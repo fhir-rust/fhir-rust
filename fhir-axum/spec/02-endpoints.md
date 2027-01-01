@@ -56,6 +56,11 @@
     or supplying a mismatched/non-string `"id"` MUST answer `400 Bad Request`
     with an `OperationOutcome` (`issue[0].expression = ["<Type>.id"]`).
 
+- **SV2.3b** *(added 2026-12-31)* A `POST` or `PUT` body in which one object
+  gives a key twice MUST be refused with `400`, code `structure`, and nothing
+  stored: keeping either value would drop the other without a word. The key is
+  not echoed (`SV2.7`).
+
 ## Status codes
 
 - **SV2.4** These distinctions MUST each be preserved. They are the reason this
@@ -250,10 +255,13 @@
   completion, and an `OperationOutcome` on failure; `DELETE` on the status
   URL cancels the job and removes its files; each output is
   `application/fhir+ndjson`, its line count MUST equal the manifest's count,
-  and **every fetch is disclosure-logged** — an export is the largest
-  disclosure this server can make. Jobs expire (`FHIR_AXUM_EXPORT_TTL_SECS`,
-  default one hour) and their files go with them: exported PHI on disk has a
-  lifetime. The CapabilityStatement declares the operation (`SV2.9`).
+  and **every fetch is disclosure-logged**, the file and each resource in it
+  (`SV3.12`) — an export is the largest disclosure this server can make. A job
+  that has ended, completed or failed, expires `FHIR_AXUM_EXPORT_TTL_SECS`
+  (default one hour) later, and its files go with it: exported PHI on disk has
+  a lifetime. A running job does not expire, however long it runs, so a long
+  export is not lost; one whose worker stops without finishing is failed. An
+  expiry is logged. The CapabilityStatement declares the operation (`SV2.9`).
 
   The honest edges of the slice, stated rather than implied: `_type` is the
   one supported parameter — `_since` and every other parameter are **refused
@@ -262,13 +270,17 @@
   are not served (the store has no compartment machinery); the export is a
   sequence of per-resource snapshot reads, **not one transaction-time
   snapshot** — `transactionTime` marks the kick-off, and a write racing the
-  scan may or may not appear; file URLs are host-relative, resolved against
-  whatever the fronting proxy serves.
+  scan may or may not appear.
+
+  `Content-Location`, the manifest's `request` and its file URLs are absolute,
+  built from the public base (`FHIR_AXUM_BASE_URL`, path and all) as
+  `Location` is (`SV2.21a`). *Amended 2026-12-31: they were host-relative,
+  which lost the path of a base such as `https://fhir.example.org/api`.*
 
   Omitting `_type` selects all served resource types. When supplied, each
   comma-separated entry must name a served type. An empty entry returns
-  `400` before a job starts. The manifest's `request` preserves the kick-off
-  path and query string, including the supplied filters.
+  `400` before a job starts. The manifest's `request` is the base followed by
+  the kick-off path and query string, including the supplied filters.
 
   *Served since 2026-08-09; until then this requirement recorded the gap —
   the last of **F-58**'s feature gaps.*
@@ -284,7 +296,8 @@
 - **SV2.15b** *(added 2026-12-05, audit **F-141**)* An output file MUST be
   streamed from disk, not read into memory, with its `Content-Length`, so that
   a download cut short is seen to be short. A download already under way when
-  its job is cancelled or expires runs to the end.
+  its job is cancelled or expires runs to the end. Each part is recorded before
+  it is sent (`SV3.12`); a part that cannot be recorded is not sent.
 
 - **SV2.15c** *(added 2026-12-05, audit **F-141**)* The number of exports
   running at once MUST be bounded (`FHIR_AXUM_EXPORT_MAX_JOBS`, default 4; `0`
@@ -327,8 +340,8 @@
   - More than **1,000** included resources refuses the request with `400`
     `too-costly`, naming the cap — a truncated include silently returns
     less than it claims (`C0.11`'s shape).
-  - Included resources are reads and land in the search's disclosure
-    record's count (`PR12.5`).
+  - Included resources are reads: each has a disclosure record of its own, as
+    each match does (`SV3.12`), and they count in the request's record.
   - The CapabilityStatement declares `searchInclude` per resource, exactly
     the reference parameters the map compiled (`SV2.9`).
     `searchRevInclude` is deliberately undeclared: reference columns here
@@ -348,8 +361,8 @@
   - Entries are **newest first** (`last_updated`, then `version_id`, both
     descending), deletions included as entries with no resource — history
     that hid its deletions would not be an audit trail (`H5.1`, `H5.2`).
-  - `_count` bounds the result (default 50, clamped to 1–1,000). **There
-    is no continuation link**: the response is the newest `_count` entries
+  - `_count` bounds the result: an integer from 1 to 1,000 (default 50);
+    anything else is refused. **There is no continuation link**: the response is the newest `_count` entries
     and says nothing about older ones. An honest bounded slice beats an
     approximate pager; a real cursor is future work, not an implied
     promise.
@@ -363,8 +376,9 @@
   - Every other parameter is **refused by name** (`SV2.13`'s principle) —
     `_at`, `_list`, and anything unknown. A silently dropped filter
     returns more than was asked.
-  - The scope is a disclosure-logged read (`PR12.5`): one record per
-    request, with the entry count.
+  - The scope is a disclosure-logged read (`PR12.5`): a record for the
+    request, with the entry count, and one for each resource returned
+    (`SV3.12`).
   - The CapabilityStatement declares `history-type` on every resource and
     `history-system` on the REST endpoint (`SV2.9`).
 
@@ -529,9 +543,20 @@
     and a test asserts both directions (`SV2.10`).
 
 - **SV2.22** *(added 2026-12-06)* A `GET` or `HEAD` whose `If-None-Match` holds
-  the `ETag` of the answer MUST be `304 Not Modified` with no body. The header
-  MUST NOT change the outcome of any other method: a write is never answered
-  `304`. The disclosure record (`PR12.5`) is written all the same, since the
+  the `ETag` of the answer MUST be `304 Not Modified` with no body. A write is
+  never answered `304`.
+
+  A `PUT` carrying `If-None-Match: *` MUST write only where there is no current
+  resource (RFC 9110 §13.1.2): where there is one it is `412` and nothing
+  changes, and where there is none, never existed or deleted, it is `201`. To
+  the store it is `W/"0"` (`SV2.5a`). With an `If-Match` that names a version
+  the two cannot both hold, and it is `412`. A `PUT` carrying any other
+  `If-None-Match` MUST be refused with `400` `not-supported`, as a precondition
+  that is not checked (`SV2.5b`). No other method but these reads the header.
+  *Amended 2026-12-31: until then it changed no write, so `If-None-Match: *`
+  replaced an existing resource.*
+
+  The disclosure record (`PR12.5`) is written all the same, since the
   server read the resource for the caller. The CapabilityStatement declares
   `conditionalRead: "not-match"` (`SV2.9`).
 

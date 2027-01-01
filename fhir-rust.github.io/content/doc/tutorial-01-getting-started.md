@@ -89,7 +89,7 @@ Three properties worth knowing now:
   `cargo update`.
 - **It is all-or-nothing.** SQLite's DDL is transactional, so a failed install
   leaves the schema exactly as it was. (PostgreSQL cannot do this in one
-  transaction — 7,355 tables exhaust its lock budget — so it stages the install
+  transaction — 7,520 tables exhaust its lock budget — so it stages the install
   under a temporary schema and renames it into place. Same guarantee, different
   route.)
 - **The checksum string is yours to choose**, but it should identify the

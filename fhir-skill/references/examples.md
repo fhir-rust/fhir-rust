@@ -33,8 +33,8 @@ version- or engine-specific.
   `doc/tutorial-06-porting.md`.
 - **What shredding a resource into tables looks like conceptually**:
   `doc/storage-model.md` and `doc/tutorial-02-storage-model.md` — base
-  tables, child tables for repeating elements, how a `Reference` becomes a
-  foreign key.
+  tables, child tables for repeating elements, how a `Reference` becomes
+  joinable type and id columns.
 - **The store API a program actually calls** (`put`, `get`, `search`,
   `history`, `vread`, `delete`, `verify_audit`, …): e.g.
   `fhir-postgresql/crates/fhir-postgresql-store/src/lib.rs` — every port has

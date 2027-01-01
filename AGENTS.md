@@ -91,7 +91,7 @@ were misattributed rather than unfinished.
    core — `model.rs`, `shred.rs`, `reconstruct.rs`, `value.rs`, `fold.rs`,
    `canon.rs`, `error.rs`, and all of `gen/` **including its tests** — is
    identical across all six ports and must stay that way (`X15.1`). Check with
-   `./scripts/check-shared-core.sh` — 130 files. It compares tokens rather than
+   `./scripts/check-shared-core.sh`, which prints how many. It compares tokens rather than
    lines (`X15.1a`), because rustfmt wraps by crate-name length and a line-based
    gate reports that as a divergence nobody can fix.
    **Run it yourself before pushing.** `.github/workflows/gates.yml` at the

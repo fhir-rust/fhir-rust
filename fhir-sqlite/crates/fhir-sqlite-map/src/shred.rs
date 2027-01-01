@@ -180,6 +180,13 @@ pub fn validate_contained(map: &RelMap, contained: &[(i16, Value)]) -> Result<()
                 crm
             }
         };
+        // `dom-2`: what a contained resource contains is stored unchecked.
+        if item.get("contained").is_some() {
+            return Err(ShredError::at(
+                format!("{prefix}.contained"),
+                "a contained resource may not contain another (V9.1a)",
+            ));
+        }
         if let Err(err) = shred(crm, item) {
             return Err(match err {
                 ShredError::At { path, msg } if path.is_empty() => ShredError::at(prefix, msg),
@@ -1049,14 +1056,23 @@ fn check_extension_obj(
     for (key, val) in m {
         if key == "extension" {
             let Some(nested) = val.as_array() else {
-                continue;
+                return Err(ShredError::at(
+                    format!("{ext_path}.extension"),
+                    "not an array (V9.1a)",
+                ));
             };
             for (j, sub) in nested.iter().enumerate() {
                 let Some(sub_m) = sub.as_object() else {
-                    continue;
+                    return Err(ShredError::at(
+                        format!("{ext_path}.extension[{j}]"),
+                        "not an object (V9.1a)",
+                    ));
                 };
                 let Some(sub_url) = sub_m.get("url").and_then(Value::as_str) else {
-                    continue;
+                    return Err(ShredError::at(
+                        format!("{ext_path}.extension[{j}]"),
+                        "extension without a url",
+                    ));
                 };
                 check_extension_obj(sub_m, sub_url, &format!("{ext_path}.extension[{j}]"))?;
             }

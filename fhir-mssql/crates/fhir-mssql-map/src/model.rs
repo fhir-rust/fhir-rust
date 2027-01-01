@@ -224,6 +224,28 @@ pub enum TargetKind {
         bool_col: String,
         present_cols: Vec<String>,
     },
+    /// One of the dates of a `Timing`: an `event`, or `repeat.boundsPeriod`
+    /// (`P6.1`). Compared as `Date` is, except that `sa` and `eb` are about
+    /// the outer limits of all of them together, which one row cannot answer,
+    /// so the stores refuse those two.
+    TimingDate {
+        lo: String,
+        hi: Option<String>,
+    },
+    /// A `Range` searched as a quantity or a number (`P6.1`). Either bound may
+    /// be absent, which leaves that side open.
+    Range {
+        low: String,
+        #[serde(default)]
+        low_system: Option<String>,
+        #[serde(default)]
+        low_code: Option<String>,
+        high: String,
+        #[serde(default)]
+        high_system: Option<String>,
+        #[serde(default)]
+        high_code: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

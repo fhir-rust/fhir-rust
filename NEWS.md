@@ -8,6 +8,27 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2026-12-30 — ports 0.9.0: stricter writes, and every database needs an upgrade
+
+**If you use a database port or `fhir-axum`, read this before you update.** The
+six database ports move to 0.9.0 and `fhir-axum` to 0.8.0. They refuse some
+writes that earlier versions accepted: a partial `instant`, a badly formed
+extension `url` or value, and an invalid `contained` resource. Run `upgrade`
+once on every existing database, after a backup. `fhir-axum` 0.8.0 does not
+start on a database that has not had it.
+
+Defects are known in these versions, and 0.9.1 and `fhir-axum` 0.8.1, not yet
+released, fix them. Some searches leave out matches without saying so: on R3,
+`Patient?deceased=true` leaves out patients recorded with a death date, and
+several date and quantity searches skip `Timing` or `Range` values. A program
+that installed only some resource types also sees valid `contained` resources
+of other types refused.
+
+`fhir` 6.0.0 is released the same day. This note was written on 2026-12-31,
+after the releases.
+
+---
+
 ## 2026-12-26 — MSRV 1.99, updated dependencies, and no `ring` in any build
 
 All 36 published crates move up a minor version (`fhir` 5.2.0, `fhir-cli` 0.3.0,
@@ -293,11 +314,12 @@ is a round-trip failure against their own FHIR bundles — see
 **What this project is, in one paragraph, if you need to quote it:**
 
 > fhir-rust stores HL7® FHIR® standard R3/R4/R5 resources as real relational
-> tables — typed columns, child tables, foreign keys, check constraints — and
-> gives them back byte-identical, including decimal precision and partial
-> dates. Six SQL engines (PostgreSQL, SQLite, MySQL, MariaDB, SQL Server,
-> Oracle) from one normative specification and one shared engine. Pure Rust,
-> no server, no CLI: it is a library you embed. Pre-release; the conformance
+> tables — typed columns and child tables — and gives them back losslessly,
+> including decimal precision and partial dates (JSON key order is not kept).
+> Codes are checked by the library on write, not by database constraints. Six
+> SQL engines (PostgreSQL, SQLite, MySQL, MariaDB, SQL Server, Oracle) from one
+> normative specification and one shared engine. Pure Rust, no server, no CLI:
+> it is a library you embed. Pre-release; the conformance
 > matrix says exactly what each port has been shown to do.
 
 **Three things we will not say, and would rather you did not print:** that it is

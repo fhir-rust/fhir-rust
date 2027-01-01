@@ -4,7 +4,8 @@
 # without the security fixes since (F-223).
 #
 # Checked: dependency lines for this repository's crates in every tracked
-# Markdown file. Not checked: changelogs and audits (history), `fhir/fhir.md` (a
+# Markdown file, and in the `//!` crate documentation of every tracked Rust file,
+# which is the front page on docs.rs. Not checked: changelogs and audits (history), `fhir/fhir.md` (a
 # generated transcript), the website (synced copies), and the files in EXEMPT.
 #
 #   scripts/check-readme-versions.sh
@@ -51,12 +52,18 @@ def selects(wanted, have):
     return want[:fixed] == have[:fixed] and want <= have
 
 bad = checked = 0
-for f in tracked("*.md"):
+for f in tracked("*.md") + tracked("*.rs"):
     if SKIP.search(f) or f in EXEMPT:
         continue
     with open(f, encoding="utf-8") as h:
         for number, line in enumerate(h, 1):
-            m = LINE.match(line)
+            if f.endswith(".rs"):
+                # Only crate documentation: elsewhere the text is test data.
+                if not line.startswith("//!"):
+                    continue
+                m = LINE.match(line[3:])
+            else:
+                m = LINE.match(line)
             if not m or m[1] not in versions:
                 continue
             checked += 1

@@ -16,7 +16,7 @@ let page: SearchOutcome = store.search_page("Patient", &params, 10, 0, &sort, tr
 
 The generator compiles the official SearchParameter definitions against the
 generated schema at asset-build time — shared code (`gen/`), so the same
-figure holds in every port: **1,824 of R5's 1,972 parameters (92.5%)**
+figure holds in every port: **1,871 of R5's 1,972 parameters (94.9%)**
 resolve to concrete `(table, column)` targets. The remainder (composites,
 specials, `exists()`-style expressions) are recorded with the reason and
 reported unsupported rather than guessed. An earlier 94.8% counted 51

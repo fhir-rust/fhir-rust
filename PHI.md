@@ -42,11 +42,13 @@ Four families, and their PHI posture genuinely differs:
 A Bulk Data export is the largest disclosure this software makes, and it is
 written to disk: one NDJSON file per resource type, under
 `FHIR_AXUM_EXPORT_DIR/<job-id>/` (default: `<FHIR_AXUM_DB>.exports/`, beside
-the database file). Every file fetch is disclosure-logged.
+the database file). Every file fetch is disclosure-logged, the file and each
+resource in it (`SV3.12`).
 
 - **Lifetime.** A job and its files are deleted `FHIR_AXUM_EXPORT_TTL_SECS`
-  after kick-off (default 3600), by a sweep that runs every `min(TTL, 60 s)`,
-  and on `DELETE` of the status URL.
+  after the job ends, completed or failed (default 3600), by a sweep that runs
+  every `min(TTL, 60 s)`, and on `DELETE` of the status URL. A running job does
+  not expire.
 - **Restarts.** The job registry is in memory. At boot, every job directory
   (a UUID-named subdirectory) left by a previous process is deleted, since no
   status URL can reach it any more. Other names in that directory are never
@@ -103,9 +105,10 @@ must provide every one of these:
 - **Terminology validation.** A code bound `required` is checked on write
   against the literal list of codes the generator extracted, where the release
   enumerates one: `"gender": "banana"` is refused (`M3.7a`, `V9.4b`, since
-  the 2026-12-13 releases; **F-172**). Bindings the release cannot enumerate,
-  contained resources, and anything written to the tables without the library
-  are not checked (**F-176**). No value set is
+  the 2026-12-13 releases; **F-172**), and since 0.9.0 inside a `contained`
+  resource too. Bindings the release cannot enumerate, inline resources such as
+  `Bundle.entry.resource`, and anything
+  written to the tables without the library are not checked (**F-176**). No value set is
   expanded, no subsumption computed, no `$validate-code` performed at write
   validation (`V9.4`). Separately, [`fhir-axum`](fhir-axum/) optionally serves
   read-only `$lookup`, `$subsumes`, and `$expand` terminology operations when
@@ -122,7 +125,8 @@ must provide every one of these:
 
 - **Attribution on every write** (`M3.15`, `PR12.4`) — who acted.
 - **Disclosure logging** (`PR12.5`) — who saw what. `fhir-axum` logs every
-  read before it answers. A program that uses a library directly must call
+  read before it answers, with a record for each resource that a search, a
+  history or an export file returns (`SV3.12`). A program that uses a library directly must call
   `log_access` itself: `get`, `search`, `history` and `vread` do not log on
   their own (**F-169**).
 

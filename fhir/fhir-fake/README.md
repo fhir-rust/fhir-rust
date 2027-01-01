@@ -29,11 +29,19 @@ and run `fhir fake Patient`.
 ## What it guarantees
 
 - **Valid.** Every value has been deserialized into the release's typed model
-  and passed `Validate` — cardinality, primitive formats, `required` value-set
-  codes, and the invariants the model enforces. Draws that fail are redrawn,
-  never returned. The test suite draws every resource type of every release
-  under three option presets and checks first-draw failures stay under 2%
-  (measured: under 1%).
+  and passed `Validate` — cardinality, primitive formats, the `required` value
+  sets the model has as enums, and the invariants the model enforces. Draws that
+  fail are redrawn, never returned. The test suite draws every resource type of
+  every release under three option presets and checks first-draw failures stay
+  under 2% (measured: under 1%).
+- **Bound codes.** `Validate` checks a `required` binding only where the model
+  has an enum for the value set. The generator honours the others too: a
+  `code`, `Coding`, `CodeableConcept` or `CodeableReference` bound with
+  `required` strength is drawn from the value set wherever the definitions list
+  its codes in full (for R5 and R6, a code system named and not shipped is taken
+  from R4B's definitions). Where they do not (all languages, media types and other
+  sets defined by a grammar or an outside code system), the value may not be in
+  the set.
 - **Reproducible.** Same seed + same options + same calls = the same bytes, on
   every platform. The PRNG is ChaCha8 (`rand_chacha`), whose stream is fixed by
   the algorithm and documented as portable. Within a crate version.
@@ -67,7 +75,7 @@ cargo run -p fhir-fake --features r4 --example r4_observations > obs.ndjson
 
 It walks the release's compiled-in `meta` element table (the facts the
 model's validation reads), so one implementation covers every type of every
-release. The resource-type list and the `required` value-set codes come from
+release. The resource-type list and the codes of `required` value sets come from
 tables `fhir-codegen` generates from the specification
 (`cargo run -p fhir-codegen -- r4 --fake-tables`).
 

@@ -38,6 +38,8 @@ mod store_failures;
 mod store_semantics;
 #[path = "main/support.rs"]
 mod support;
+#[path = "main/timing_range.rs"]
+mod timing_range;
 #[path = "main/transactions.rs"]
 mod transactions;
 #[path = "main/upgrade.rs"]

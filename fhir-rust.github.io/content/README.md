@@ -129,7 +129,7 @@ inverts that trade, and for a production clinical system the trade is right:
 - **Search that is just SQL** — FHIR search parameters compile to indexed
   predicates on ordinary columns.
 
-The cost is thousands of generated tables per FHIR version — 7,355 for R5. That
+The cost is thousands of generated tables per FHIR version — 7,520 for R5. That
 is fine for a database and impossible for a human, so everything is generated
 and every name is recorded in the relational map.
 

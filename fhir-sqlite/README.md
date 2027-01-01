@@ -90,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let map = Arc::new(RelMap::bundled("r5")?);   // compiled in (feature `r5`)
 
     let store = SqliteStore::open("clinic.sqlite", map).await?;
-    store.init("r5-baseline").await?;        // ~7,400 tables, one transaction
+    store.init("r5-baseline").await?;        // ~7,500 tables, one transaction
 
     let patient = serde_json::json!({
         "resourceType": "Patient",

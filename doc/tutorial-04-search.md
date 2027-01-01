@@ -35,8 +35,8 @@ resources; `search_page` returns a cursor-paged result.
 | uri | `url=http://example.org/fhir/ValueSet/x` | equality |
 
 Composite and special parameters may be deferred; the generated documentation
-records support per parameter (`P6.1`). For R5, 1,824 of 1,972 parameters compile
-(92.5%), counted in the map asset each of the six ports ships.
+records support per parameter (`P6.1`). For R5, 1,871 of 1,972 parameters compile
+(94.9%), counted in the map asset each of the six ports ships.
 
 A comma separates alternatives (`name=smith,jones`). To search for a value
 that contains a comma, escape it: `family:exact=Smith\, Jr` (`P6.2b`).

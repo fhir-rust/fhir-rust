@@ -594,7 +594,11 @@ impl SqliteStore {
                     [],
                     |r| r.get::<_, String>(0),
                 )
-                .map_err(|_| {
+                // Only a missing row says that it predates upgrades; any other
+                // failure is reported as it is.
+                .optional()
+                .store()?
+                .ok_or_else(|| {
                     StoreError::Other(
                         "installed schema predates upgrade support (no stored map asset); \
                          reinstall with `init` to make later upgrades possible"
@@ -4298,6 +4302,41 @@ impl InsertPlan {
     }
 }
 
+/// One row of the access log, on the caller's connection.
+fn insert_access(
+    c: &rusqlite::Connection,
+    schema: &str,
+    rec: &crate::AccessRecord,
+) -> Result<(), StoreError> {
+    let ts = utc_micros(std::time::SystemTime::now());
+    c.execute(
+        &format!(
+            "INSERT INTO \"{}\".\"fhir_sqlite_access_log\" \
+               (\"ts\", \"request_id\", \"actor\", \"actor_source\", \"client\", \
+                \"interaction\", \"rtype\", \"id\", \"version_id\", \"outcome\", \
+                \"result_count\", \"reason\") \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+            escape_ident(schema)
+        ),
+        rusqlite::params![
+            &ts,
+            &rec.audit.request_id,
+            &rec.audit.actor,
+            &rec.audit.actor_source,
+            &rec.audit.client,
+            &rec.interaction,
+            &rec.rtype,
+            &rec.id,
+            &rec.version_id,
+            &rec.outcome,
+            &rec.result_count,
+            &rec.audit.reason,
+        ],
+    )
+    .store()?;
+    Ok(())
+}
+
 /// One multi-row `INSERT`, chunked to stay under SQLite's bound-parameter limit.
 ///
 /// The conservative [`MAX_PARAMS`] is used because exceeding the limit is a
@@ -5163,37 +5202,10 @@ impl SqliteStore {
     pub async fn log_access(&self, rec: &crate::AccessRecord) -> Result<(), StoreError> {
         self.attach().await?;
         let schema = self.map.schema.clone();
-        let ts = utc_micros(std::time::SystemTime::now());
         let rec = rec.clone();
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || -> Result<(), StoreError> {
-            let c = conn.blocking_lock();
-            c.execute(
-                &format!(
-                    "INSERT INTO \"{}\".\"fhir_sqlite_access_log\" \
-                       (\"ts\", \"request_id\", \"actor\", \"actor_source\", \"client\", \
-                        \"interaction\", \"rtype\", \"id\", \"version_id\", \"outcome\", \
-                        \"result_count\", \"reason\") \
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-                    escape_ident(&schema)
-                ),
-                rusqlite::params![
-                    &ts,
-                    &rec.audit.request_id,
-                    &rec.audit.actor,
-                    &rec.audit.actor_source,
-                    &rec.audit.client,
-                    &rec.interaction,
-                    &rec.rtype,
-                    &rec.id,
-                    &rec.version_id,
-                    &rec.outcome,
-                    &rec.result_count,
-                    &rec.audit.reason,
-                ],
-            )
-            .store()?;
-            Ok(())
+            insert_access(&conn.blocking_lock(), &schema, &rec)
         })
         .await
         .map_err(join_err)?
@@ -5621,10 +5633,9 @@ impl SqliteStore {
     ///
     /// - current version equals `expected`: deleted, `Ok(true)`;
     /// - current version differs: [`StoreError::Conflict`];
-    /// - already deleted: `Conflict` whatever is expected, with `found` the
-    ///   delete marker's version;
-    /// - never existed: `Ok(false)` for `Some(0)` ("must not exist"), otherwise
-    ///   `Conflict` with `found: 0`.
+    /// - no current version (already deleted, or never existed): `Ok(false)`
+    ///   for `Some(0)` ("must not exist"), otherwise `Conflict`, with `found`
+    ///   the delete marker's version, or 0.
     ///
     /// A conflict deletes nothing and appends no history row.
     pub async fn delete_expected_audited(
@@ -5648,16 +5659,25 @@ impl SqliteStore {
         .await
     }
 
-    /// Record several disclosures.
+    /// Record several disclosures, in one transaction: a search records one for
+    /// each resource it returns, and either all of them are written or none.
     ///
-    /// One statement per record rather than the PostgreSQL original's single
-    /// multi-row insert: with one writer there is no round trip to amortise, and
-    /// the loop is honest about what it does.
+    /// # Errors
+    /// On a database failure.
     pub async fn log_access_batch(&self, recs: &[crate::AccessRecord]) -> Result<(), StoreError> {
-        for r in recs {
-            self.log_access(r).await?;
+        if recs.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.attach().await?;
+        let schema = self.map.schema.clone();
+        let recs = recs.to_vec();
+        self.write_transaction(move |tx| {
+            for rec in &recs {
+                insert_access(tx, &schema, rec)?;
+            }
+            Ok(())
+        })
+        .await
     }
 }
 

@@ -1059,3 +1059,30 @@ async fn insurance_plan_upgrade_indexes_existing_aliases() {
     assert_eq!(report.folded, 3);
     assert_eq!(store.upgrade("new", false).await.expect("rerun").folded, 0);
 }
+
+/// A failure to read the stored map asset is reported as it is, not as an
+/// install that predates upgrades, whose remedy is a reinstall.
+#[tokio::test]
+async fn an_unreadable_map_asset_is_not_called_an_old_install() {
+    let Some((db, full)) = seeded("badasset").await else {
+        eprintln!("skipping: no r5 relmap asset");
+        return;
+    };
+    {
+        let attached = db.with_file_name("fhir-r5.sqlite");
+        let c = rusqlite::Connection::open(&attached).expect("open attached");
+        c.execute(
+            "UPDATE fhir_sqlite_meta SET value = x'00' WHERE key = 'map_asset'",
+            [],
+        )
+        .expect("damage the asset");
+    }
+    let store = open_full(&db, &full).await;
+    let err = store
+        .upgrade("new-sum", false)
+        .await
+        .expect_err("unreadable asset");
+    let msg = err.to_string();
+    assert!(!msg.contains("predates"), "{msg}");
+    assert!(msg.contains("type"), "the cause is named: {msg}");
+}

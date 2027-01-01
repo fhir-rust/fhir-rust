@@ -51,7 +51,7 @@
   a namespace created from a different artifact (see §10 migrations).
 
   *Atomicity is a dialect problem.* Installing a FHIR version means creating
-  thousands of tables — 7,355 for R5 — and engines differ in whether that can be
+  thousands of tables — 7,520 for R5 — and engines differ in whether that can be
   one transaction. Where transactional DDL exists but the lock budget does not
   (PostgreSQL's `max_locks_per_transaction`), init stages the install under a
   temporary namespace in chunked transactions and renames it into place in a

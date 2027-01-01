@@ -350,11 +350,12 @@ pub fn named_search_indexes(schema: &str, rm: &ResourceMap) -> Vec<(String, Stri
                     Some(s) => vec![code, s],
                     None => vec![code],
                 },
-                TargetKind::Date { lo, hi } => match hi {
+                TargetKind::Date { lo, hi } | TargetKind::TimingDate { lo, hi } => match hi {
                     Some(h) => vec![lo, h],
                     None => vec![lo],
                 },
                 TargetKind::Quantity { value, .. } => vec![value],
+                TargetKind::Range { low, high, .. } => vec![low, high],
                 TargetKind::Reference { c_type, c_id, .. } => vec![c_type, c_id],
                 TargetKind::BoolPresence { bool_col, .. } => vec![bool_col],
             };

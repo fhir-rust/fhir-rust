@@ -1059,3 +1059,103 @@ async fn patient_deceased_boolean_presence_matches_choice_variants() {
     );
     assert!(ids(&store, "Patient", "deceased", "maybe").await.is_empty());
 }
+
+/// Finding 12: a date search looks at every date of a `Timing`, and `sa` and
+/// `eb` ask about all of them together (`P6.1`).
+#[tokio::test]
+async fn a_timing_is_searched_by_date() {
+    let obs = |id: &str, timing: Value| {
+        json!({"resourceType": "Observation", "id": id, "status": "final",
+            "code": {"text": "x"}, "effectiveTiming": timing})
+    };
+    let store = seeded(
+        "timing",
+        &["Observation"],
+        &[
+            obs(
+                "event",
+                json!({"event": ["2019-01-01", "2021-06-01T10:00:00Z"]}),
+            ),
+            obs(
+                "bounds",
+                json!({"repeat": {"boundsPeriod": {"start": "2021-05-01", "end": "2021-07-01"}}}),
+            ),
+            obs("other", json!({"event": ["2020-02-02"]})),
+        ],
+    )
+    .await;
+    for (value, want) in [
+        ("2021-06-01", &["bounds", "event"][..]),
+        ("2021", &["bounds", "event"]),
+        ("lt2020", &["event"]),
+        // `sa` and `eb` are about every date of the Timing.
+        ("sa2018", &["bounds", "event", "other"]),
+        ("sa2020", &["bounds"]),
+        ("eb2021", &["other"]),
+        ("eb2022", &["bounds", "event", "other"]),
+        ("2019,sa2020", &["bounds", "event"]),
+    ] {
+        assert_eq!(
+            ids(&store, "Observation", "date", value).await,
+            want,
+            "date={value}"
+        );
+    }
+    let err = store
+        .search_full(
+            "Observation",
+            &[],
+            10,
+            0,
+            &[SortKey {
+                code: "date".into(),
+                descending: false,
+            }],
+            false,
+        )
+        .await
+        .expect_err("a parameter of several elements has no one order");
+    assert!(matches!(err, StoreError::Unsupported(_)), "{err}");
+}
+
+/// Finding 12: a quantity search looks at a `Range` too. A missing bound is
+/// open (`P6.1`).
+#[tokio::test]
+async fn a_range_is_searched_as_a_quantity() {
+    let years = |v: i32| json!({"value": v, "unit": "a", "system": "http://unitsofmeasure.org", "code": "a"});
+    let condition = |id: &str, range: Value| {
+        json!({"resourceType": "Condition", "id": id,
+            "clinicalStatus": {"coding": [{"code": "active"}]},
+            "subject": {"reference": "Patient/p1"}, "onsetRange": range})
+    };
+    let store = seeded(
+        "range",
+        &["Condition"],
+        &[
+            condition("fifties", json!({"low": years(50), "high": years(54)})),
+            condition("from30", json!({"low": years(30)})),
+            condition("to10", json!({"high": years(10)})),
+        ],
+    )
+    .await;
+    for (query, want) in [
+        ("gt40", &["fifties", "from30"][..]),
+        ("ge54", &["fifties", "from30"]),
+        ("gt54", &["from30"]),
+        ("lt40", &["from30", "to10"]),
+        ("lt30", &["to10"]),
+        ("sa40", &["fifties"]),
+        ("eb40", &["to10"]),
+        ("52", &[]),
+        ("ne52", &["fifties", "from30", "to10"]),
+        ("gt40|http://unitsofmeasure.org|a", &["fifties", "from30"]),
+        ("gt40|http://unitsofmeasure.org|mo", &[]),
+        ("sa40|http://unitsofmeasure.org|a", &["fifties"]),
+    ] {
+        assert_eq!(
+            ids(&store, "Condition", "onset-age", query).await,
+            want,
+            "onset-age={query}"
+        );
+    }
+}

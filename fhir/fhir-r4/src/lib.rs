@@ -106,6 +106,10 @@ impl ::fhir_core::release::Release for R4 {
     fn elements() -> &'static [::fhir_core::meta::ElementMeta] {
         meta::elements()
     }
+
+    fn required_codes(value_set: &str) -> Option<&'static [&'static str]> {
+        meta::required_codes(value_set)
+    }
     type Resource = resources::Resource;
     type Bundle = resources::Bundle;
     type CapabilityStatement = resources::CapabilityStatement;

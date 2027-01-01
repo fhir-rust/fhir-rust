@@ -71,6 +71,13 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
             key.code
         )));
     };
+    // The order of one element is not the order of the parameter (`P6.2d`).
+    if def.targets.len() > 1 {
+        return Err(StoreError::Unsupported(format!(
+            "cannot sort by {:?}: it searches more than one element",
+            key.code
+        )));
+    }
     let Some(t) = def
         .targets
         .iter()
@@ -87,6 +94,8 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
         | TargetKind::Uri { col }
         | TargetKind::Token { code: col, .. }
         | TargetKind::Date { lo: col, .. }
+        | TargetKind::TimingDate { lo: col, .. }
+        | TargetKind::Range { low: col, .. }
         | TargetKind::Quantity { value: col, .. } => col,
         TargetKind::Reference { c_id, .. } => c_id,
         TargetKind::BoolPresence { .. } => {
@@ -99,7 +108,7 @@ fn sort_col(rm: &ResourceMap, key: &SortKey) -> Result<String, StoreError> {
     Ok(match &t.kind {
         // Decimals are stored as their lexical text (M3.6), which orders "10"
         // before "9"; sort them by magnitude, as the predicates compare them.
-        TargetKind::Number { .. } | TargetKind::Quantity { .. } => {
+        TargetKind::Number { .. } | TargetKind::Quantity { .. } | TargetKind::Range { .. } => {
             format!("CAST(p.\"{col}\" AS REAL)")
         }
         _ => format!("p.\"{col}\""),
@@ -361,27 +370,58 @@ fn param_predicate(
             def.note.as_deref().unwrap_or("no targets")
         )));
     }
+    let timing = def
+        .targets
+        .iter()
+        .any(|t| matches!(t.kind, TargetKind::TimingDate { .. }));
     let mut ors: Vec<String> = Vec::new();
     // P6.2g: left escaped, because a token or quantity splits it further.
     for v in split_or_escaped(value) {
-        for t in &def.targets {
-            let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
-            let pred = target_pred(def, t, v, modifier, cols, binds)?;
-            let filter_sql = row_filter_sql("«c»", &t.filter, cols, binds);
-            let combined = match filter_sql {
-                Some(f) => format!("({pred} AND {f})"),
-                None => pred,
-            };
-            let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
-            if t.table == 0 {
-                ors.push(combined.replace("«c»", alias));
-            } else {
-                let ca = format!("c{depth}x");
-                ors.push(format!(
+        // `sa` and `eb` are about all the dates of a Timing together, which
+        // one row cannot answer: none of them may be on the other side.
+        let other_side = v
+            .strip_prefix("sa")
+            .map(|rest| format!("le{rest}"))
+            .or_else(|| v.strip_prefix("eb").map(|rest| format!("ge{rest}")))
+            .filter(|_| timing);
+        let mut found: Vec<String> = Vec::new();
+        let mut against: Vec<String> = Vec::new();
+        for (negated, v, into) in [
+            (false, Some(v), &mut found),
+            (true, other_side.as_deref(), &mut against),
+        ] {
+            let Some(v) = v else { continue };
+            for t in &def.targets {
+                if negated && !matches!(t.kind, TargetKind::TimingDate { .. }) {
+                    continue;
+                }
+                let cols = &rm.tables[fhir_sqlite_map::model::index(t.table)].cols;
+                let pred = target_pred(def, t, v, modifier, cols, binds)?;
+                let filter_sql = row_filter_sql("«c»", &t.filter, cols, binds);
+                let combined = match filter_sql {
+                    Some(f) => format!("({pred} AND {f})"),
+                    None => pred,
+                };
+                let tname = &rm.tables[fhir_sqlite_map::model::index(t.table)].name;
+                if t.table == 0 {
+                    into.push(combined.replace("«c»", alias));
+                } else {
+                    let ca = format!("c{depth}x");
+                    into.push(format!(
                     "{alias}.\"id\" IN (SELECT {ca}.\"rid\" FROM \"{schema}\".\"{tname}\" {ca} WHERE {})",
                     combined.replace("«c»", &ca)
                 ));
+                }
             }
+        }
+        if against.is_empty() {
+            ors.append(&mut found);
+        } else {
+            ors.push(format!(
+                "({} AND CASE WHEN {} THEN 1 ELSE 0 END = 0)",
+                balanced(&found, " OR "),
+                balanced(&against, " OR ")
+            ));
         }
     }
     Ok(balanced(&ors, " OR "))
@@ -562,7 +602,7 @@ fn target_pred(
                 }
             }
         }
-        TargetKind::Date { lo, hi } => {
+        TargetKind::Date { lo, hi } | TargetKind::TimingDate { lo, hi } => {
             let raw_lo_c = format!("«c».\"{lo}\"");
             let mut lo_c = raw_lo_c.clone();
             // The generator names a Period's sort column after the column
@@ -707,6 +747,35 @@ fn target_pred(
                 ))),
             }
         }
+        TargetKind::Range {
+            low,
+            low_system,
+            low_code,
+            high,
+            high_system,
+            high_code,
+        } => fhir_store::search::range_pred(
+            raw,
+            &format!("«c».\"{low}\""),
+            &format!("«c».\"{high}\""),
+            |upper, v| {
+                let (value, system, code) = if upper {
+                    (high, high_system, high_code)
+                } else {
+                    (low, low_system, low_code)
+                };
+                let bound = fhir_sqlite_map::model::SearchTarget {
+                    table: t.table,
+                    kind: TargetKind::Quantity {
+                        value: value.clone(),
+                        system: system.clone(),
+                        code: code.clone(),
+                    },
+                    filter: Vec::new(),
+                };
+                target_pred(def, &bound, v, None, cols, binds)
+            },
+        ),
         TargetKind::BoolPresence {
             bool_col,
             present_cols,

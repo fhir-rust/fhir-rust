@@ -439,7 +439,7 @@ fn a_search_parameter_compiles_or_says_why_not() {
             "T.status.exists()",
             Err("exists() is only compiled for a boolean choice"),
         ),
-        ("token", "T.status | T.nope", Ok(1)),
+        ("token", "T.status | T.nope", Err("no element \"nope\"")),
         ("token", "Other.status", Err("does not start at T")),
         ("token", "T", Err("empty path")),
         ("token", "T.nope", Err("no element \"nope\"")),
@@ -618,4 +618,37 @@ fn the_asset_check_fails_on_drift_and_writes_nothing() {
 
     std::fs::remove_dir_all(&root).expect("remove scratch dir");
     assert_eq!(std::fs::read(&sums).expect("CHECKSUMS.txt"), before);
+}
+
+/// Finding 12: a parameter that found only part of its elements would leave
+/// matches out without saying so, so it is refused whole (`P6.1`). The parts
+/// that may be left out are those no value of the parameter's type can match.
+#[test]
+fn no_bundled_parameter_searches_only_part_of_its_elements() {
+    let benign = [
+        "path does not start at ",
+        "no choice variant ",
+        "no quantity shape in \"valueSampledData\"",
+    ];
+    for version in fhir_oracle_map::model::RelMap::bundled_versions() {
+        let map = fhir_oracle_map::model::RelMap::bundled(version).expect("bundled map");
+        for (name, rm) in &map.resources {
+            for def in rm.search.iter().filter(|d| !d.targets.is_empty()) {
+                for note in def.note.iter().flat_map(|n| n.split("; ")) {
+                    assert!(
+                        benign.iter().any(|b| note.contains(b)),
+                        "{version} {name}.{}: {note}",
+                        def.code
+                    );
+                }
+            }
+        }
+        for (name, code) in [("Observation", "date"), ("Condition", "onset-age")] {
+            let def = map.resources[name].search.iter().find(|d| d.code == code);
+            assert!(
+                def.is_some_and(|d| !d.targets.is_empty()),
+                "{version} {code}"
+            );
+        }
+    }
 }

@@ -19,9 +19,11 @@ painful, because the clinical content is inside an opaque value that SQL can
 only pick at with path expressions.
 
 This project inverts the trade. A resource is **shredded into typed relational
-tables** — one per element group, with real columns, foreign keys, check
-constraints and enum-backed value sets — and reconstructed byte-identically on
-read. The cost is thousands of generated tables (7,355 for R5) and a schema no
+tables** — one per element group, with real columns, and a foreign key from each
+child table to its parent — and reconstructed losslessly on read: the same
+values, decimal precision and partial dates included, in the same array order,
+though not the same key order. The library checks `required` codes on write; the
+database has no constraint for them. The cost is thousands of generated tables (7,520 for R5) and a schema no
 human wrote. The benefit is that `SELECT family FROM r5.patient_name` is just
 SQL, and the query planner sees real column statistics.
 

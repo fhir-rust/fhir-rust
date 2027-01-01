@@ -25,6 +25,8 @@ enum Target {
     Model,
     /// The release's lookup tables for `fhir-fake`.
     FakeTables,
+    /// The release's `meta/required_codes.rs` alone.
+    RequiredCodes,
 }
 
 /// How to run the generator.
@@ -65,6 +67,23 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Target::RequiredCodes => {
+            println!(
+                "Generating {} required code lists into {}",
+                options.version.label(),
+                options.out.display()
+            );
+            match codegen::write_required_codes(options.version, &options.out) {
+                Ok(lists) => {
+                    println!("{}: {lists} required value sets", options.version.label());
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("generation failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Target::FakeTables => {
             println!(
                 "Generating {} random-generation tables into {}",
@@ -91,18 +110,20 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "\
-Usage: cargo run -p fhir-codegen -- <release> [--out <path>] [--fake-tables]
+Usage: cargo run -p fhir-codegen -- <release> [--out <path>] [--fake-tables | --required-codes]
 
   <release>        r2, r3, r4, r4b, r5, or r6 (also accepts dstu2/stu3 and
                    version numbers like 1.0.2, 6.0.0-ballot3)
   --out <path>     where to write (default: fhir-rN/src for the model,
-                   fhir-fake/src/tables/rN.rs for --fake-tables)
+                   fhir-fake/src/tables/rN.rs for --fake-tables,
+                   fhir-rN/src/meta/required_codes.rs for --required-codes)
   --fake-tables  write the release's lookup tables for fhir-fake (its
                    resource types and required value sets) instead of its model
 
 R5 has no default output directory for its model: the shipped fhir-r5/src
 modules carry hand-written documentation that regeneration would overwrite, so
-an explicit --out is required for it. Its --fake-tables have a default.";
+an explicit --out is required for it. Its --fake-tables and --required-codes
+have a default.";
 
 /// Parse the command line, defaulting the output path where it is safe to.
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -118,6 +139,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 out = Some(PathBuf::from(dir));
             }
             "--fake-tables" => target = Target::FakeTables,
+            "--required-codes" => target = Target::RequiredCodes,
             "-h" | "--help" => return Err("Showing usage.".to_string()),
             other => {
                 version = Some(
@@ -132,6 +154,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         (Some(path), _, _) => path,
         // The tables are wholly generated, R5's included.
         (None, Target::FakeTables, _) => fake_tables_gen::default_path(version),
+        (None, Target::RequiredCodes, _) => {
+            version.source_dir().join("meta").join("required_codes.rs")
+        }
         // R5 is the one release whose modules carry hand-written prose that
         // regeneration would destroy.
         (None, Target::Model, Version::R5) => {

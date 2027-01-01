@@ -25,7 +25,7 @@ outside this workspace.
   (type cycles spill into a `*_deep` table; `contentReference` recursion
   shares one table via ordinal sign lanes, `model.rs`), and the search
   compiler (`gen/src/search.rs`) that resolves each SearchParameter's
-  FHIRPath expression by walking the map tree — 92.5% of R5's 1,972
+  FHIRPath expression by walking the map tree — 94.9% of R5's 1,972
   parameters resolve to a concrete target after **F-38**; the rest are
   recorded unsupported with a reason rather than guessed at. The output
   ships as a committed, compiled-in asset
@@ -72,7 +72,7 @@ per-type review — and the map doubles as documentation, since every table
 and column carries the FHIRPath that produced it.
 
 The cost of generating from the specification rather than hand-writing is
-scale: **7,355 tables for R5** alone (5,672 for R4, 3,827 for R3). That is
+scale: **7,520 tables for R5** alone (5,810 for R4, 3,866 for R3). That is
 routine for a database and impossible to hand-maintain, which is the actual
 argument for generation — not compile time, but that nobody could keep
 ~150 resource types' worth of hand-written shredding logic correct across

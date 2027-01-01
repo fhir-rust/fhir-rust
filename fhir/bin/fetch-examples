@@ -10,7 +10,7 @@
 # corpus is absent:
 #
 #     bin/fetch-examples r4
-#     cargo test --features r4 --test roundtrip_r4_examples -- --nocapture
+#     cargo test --features r4 --test main roundtrip_r4_examples:: -- --nocapture
 #
 # The always-on `roundtrip_curated_subset` test does NOT need this download; it
 # uses the ~50 files committed under `tests/data/roundtrip_examples_<release>/`.

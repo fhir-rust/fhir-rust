@@ -11,9 +11,43 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.8.1 — unreleased
 
-- Uses the database ports 0.9.1, which fix R3 `Patient?deceased` (F-241) and
-  accept `contained` resources whose type is not installed (F-242). An
-  existing R3 database needs the port's `upgrade` once.
+- Uses the database ports 0.9.1, which fix R3 `Patient?deceased` (F-241),
+  accept `contained` resources whose type is not installed (F-242), search
+  `Timing` and `Range` elements (F-251), and refuse a search parameter that
+  they could compile only in part (F-251).
+- Every existing database needs `fhir_axum-cli upgrade` once, because the maps
+  changed. Back it up first.
+- New `fhir_axum-cli upgrade` command: moves an installed schema to the mounted
+  map. It refuses to drop anything without `--allow-destructive` (SV1.2b).
+- **Changed:** the disclosure log has a record for every resource that a search,
+  a type or system history, or an `$export` file returns, not only for the
+  request (SV3.12). The log grows accordingly.
+- **Changed:** `PUT` with `If-None-Match: *` answers `412` where the resource
+  exists, where it replaced it; other `If-None-Match` values on `PUT` are
+  refused with `400` (SV2.22).
+- **Changed:** `$export` gives absolute addresses built from
+  `FHIR_AXUM_BASE_URL`, keeping its path; without it they begin with the
+  listener's address (SV2.15).
+- **Changed:** an export's lifetime is counted from when its job ends, so one
+  that runs longer than that is no longer lost (SV2.15).
+- **Changed:** `check` and `start` refuse a `FHIR_AXUM_ASSETS` (default
+  `assets`) that is not a directory, and `INTERNAL_PORT` (SV4.1).
+- A body that gives a key twice is refused with `400`, not stored with the
+  last value (SV2.3b).
+
+## 0.8.0 — 2026-12-30
+
+Written on 2026-12-31, after the release.
+
+- Uses the database ports 0.9.0. **Breaking:** a write refuses input that 0.7
+  accepted: a partial `instant`, an extension `url` or primitive value of the
+  wrong form, and an invalid `contained` resource (`V9.1a`, **F-190**).
+- All 18 maps changed. An existing database needs the port's `upgrade` once
+  before the server will start on it. 0.8.0 has no command that runs it.
+- `Patient?deceased` now searches on R4 and R5, and so does `deceased` on R5
+  `Person` and `Practitioner` (`P6.1`, F-38).
+- Known defect, fixed in 0.8.1: on R3, `Patient?deceased=true` misses patients
+  recorded with a death date (F-241).
 
 ## 0.7.3 — 2026-12-29
 

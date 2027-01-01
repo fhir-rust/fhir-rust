@@ -57,6 +57,7 @@ fn cli_check_succeeds_and_unsupported_or_health_subcommands_fail_loudly() {
         .args(["-e", "test", "check"])
         .env_clear()
         .env(fhir_axum::auth::ENV_PUBLIC_KEY, &pub_hex)
+        .env("FHIR_AXUM_ASSETS", env!("CARGO_MANIFEST_DIR"))
         .output()
         .expect("run check");
     assert!(
@@ -208,7 +209,9 @@ fn init_binary_initializes_idempotently_refuses_mismatch_and_cli_accepts_file_se
     cmd.args(["-e", "test", "check"])
         .env_clear()
         .env("FHIR_AXUM_PASETO_PUBLIC_KEY_FILE", &pub_file)
-        .env("FHIR_SQLITE_CHAIN_KEY_FILE", &chain_file);
+        .env("FHIR_SQLITE_CHAIN_KEY_FILE", &chain_file)
+        // Any directory: `check` asks only that there is one (SV4.1).
+        .env("FHIR_AXUM_ASSETS", env!("CARGO_MANIFEST_DIR"));
     let check = cmd.output().expect("run check");
     assert!(
         check.status.success(),
@@ -226,6 +229,7 @@ fn check_validates_service_settings_without_opening_a_store() {
     cmd.args(["-e", "production", "check"])
         .env_clear()
         .env("FHIR_AXUM_DB", "/nonexistent/no/fhir.sqlite")
+        .env("FHIR_AXUM_ASSETS", env!("CARGO_MANIFEST_DIR"))
         .env(
             fhir_axum::auth::ENV_PUBLIC_KEY,
             hex::encode(kp.public.as_bytes()),
@@ -332,5 +336,5 @@ fn help_lists_only_supported_service_commands() {
         .filter(|line| !line.starts_with(' '))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
-    assert_eq!(commands, ["start", "check", "help"]);
+    assert_eq!(commands, ["start", "check", "upgrade", "help"]);
 }

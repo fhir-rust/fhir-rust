@@ -39,7 +39,7 @@ not a nicety: the map's checksum is what a store records at `init`, and what an
 ## Scale
 
 The cost of generating from the specification rather than hand-writing is
-thousands of tables per FHIR version — **7,355 for R5**. That is fine for a
+thousands of tables per FHIR version — **7,520 for R5**. That is fine for a
 database and impossible for a human, so every name is recorded in the map and
 nothing is typed twice.
 

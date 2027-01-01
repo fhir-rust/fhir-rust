@@ -54,6 +54,18 @@ pub trait Release {
         }
     }
 
+    /// The codes a `required` binding to `value_set` accepts in this release,
+    /// or `None` when the release does not list them.
+    ///
+    /// The cross-release converter in [`crate::convert`] uses it to report a
+    /// code the target release does not have. The release crates list every
+    /// value set the specification can enumerate; the default lists none.
+    #[must_use]
+    fn required_codes(value_set: &str) -> Option<&'static [&'static str]> {
+        let _ = value_set;
+        None
+    }
+
     /// The polymorphic resource enum, tagged by `resourceType`.
     ///
     /// `Serialize` is required as well as `DeserializeOwned` because this is

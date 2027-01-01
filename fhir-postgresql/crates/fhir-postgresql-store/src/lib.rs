@@ -836,7 +836,24 @@ impl Store {
                 &[],
             )
             .await;
-        if let Ok(Some(row)) = existing {
+        // Only a missing schema or table means that nothing is installed yet.
+        // Any other failure is reported, not answered with a new installation.
+        let existing = match existing {
+            Ok(row) => row,
+            Err(e)
+                if matches!(
+                    e.code(),
+                    Some(
+                        &tokio_postgres::error::SqlState::UNDEFINED_TABLE
+                            | &tokio_postgres::error::SqlState::INVALID_SCHEMA_NAME
+                    )
+                ) =>
+            {
+                None
+            }
+            Err(e) => return Err(StoreError::Pg(e)),
+        };
+        if let Some(row) = existing {
             let v: String = row.get(0);
             if v == checksum {
                 self.ready_on(&client).await?;
@@ -1031,7 +1048,12 @@ impl Store {
                 &[],
             )
             .await
-            .map_err(|_| StoreError::Other(format!("schema {s} is not installed")))?
+            .map_err(|e| match e.code() {
+                Some(&tokio_postgres::error::SqlState::UNDEFINED_TABLE) => {
+                    StoreError::Other(format!("schema {s} is not installed"))
+                }
+                _ => StoreError::Pg(e),
+            })?
             .ok_or_else(|| {
                 StoreError::Other(
                     "installed schema predates upgrade support (no stored map asset)".into(),

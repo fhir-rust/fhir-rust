@@ -74,6 +74,7 @@ pub mod primitives;
 pub mod reference_gen;
 pub mod render;
 pub mod spec;
+pub mod terminology;
 pub mod version;
 
 pub use version::Version;
@@ -202,6 +203,7 @@ pub fn generate_into(version: Version, out_root: &Path) -> std::io::Result<Summa
     )?;
 
     let elements = write_meta_table(&root, version)?;
+    write_required_codes(version, &root.join("meta").join("required_codes.rs"))?;
 
     Ok(Summary {
         version,
@@ -223,6 +225,22 @@ pub(crate) fn write_meta_table(root: &Path, version: Version) -> std::io::Result
         &meta_gen::render(&table, version),
     )?;
     Ok(table.len())
+}
+
+/// Write a release's `meta/required_codes.rs` to `path`, returning how many
+/// value sets it lists. The one writer of that file, R5's included: it holds
+/// no hand-written prose.
+///
+/// # Errors
+///
+/// Any error reading the specification or writing the file.
+pub fn write_required_codes(version: Version, path: &Path) -> std::io::Result<usize> {
+    let lists = fake_tables_gen::code_lists(version)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_if_changed(path, &meta_gen::render_required_codes(&lists, version))?;
+    Ok(lists.len())
 }
 
 /// Plan every code enum for a release.

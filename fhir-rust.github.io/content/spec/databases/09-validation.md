@@ -80,10 +80,12 @@
   enumerate: one drawing on an external grammar (BCP-47 language tags, MIME
   types, ISO 4217 currencies, UCUM), on a filter, or, in R5, on a code system
   published by terminology.hl7.org rather than in the R5 package
-  (`Condition.clinicalStatus` among them). Nor does it check anything the
-  shredder stores as JSON rather than walks: a contained resource, an inline
-  resource such as `Bundle.entry.resource`, or a subtree past the recursion
-  cut. These are **F-176**. *Added 2026-12-13.*
+  (`Condition.clinicalStatus` among them). A resource in `contained` is checked
+  as a resource of its type (`V9.1a`). Nor does the check cover anything else
+  the shredder stores as JSON rather than walks: a resource contained in a
+  contained one, an inline resource such as `Bundle.entry.resource`, or a
+  subtree past the recursion cut. These are **F-176**. *Added 2026-12-13;
+  `contained` resources checked since `0.9.0`.*
 
 ---
 

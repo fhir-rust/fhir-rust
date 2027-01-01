@@ -26,7 +26,7 @@ Two claims define the project, and both are enforced by tests:
    model](storage-model.md)), and anonymous contained resources — never data
    the schema claims to model directly.
 
-The trade fhir-oracle makes is generation over convention: the schema (7,358
+The trade fhir-oracle makes is generation over convention: the schema (7,520
 tables for R5) is generated from the FHIR specification itself, and a single
 generic engine shreds and reconstructs every resource type by walking the
 generated map. Nothing about a specific resource is hand-written.

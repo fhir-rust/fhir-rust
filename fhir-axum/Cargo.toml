@@ -76,6 +76,8 @@ tokio = { version = "1.55", default-features = false, features = [
 # Streams an export file out in chunks (SV2.15b). Already in the tree.
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 async-trait = { version = "0.1" }
+# The export file's body, which records what it sends as it goes (SV3.12).
+futures-util = { version = "0.3", default-features = false }
 axum = { version = "0.8" }
 tracing = { version = "0.1" }
 # Never named in the source: declared to select features. Its defaults bring

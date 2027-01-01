@@ -66,7 +66,7 @@ actually been measured on this engine versus what that page still owes
 here — the previous version of this page carried `fhir-postgresql`'s own
 figures with the crate name substituted, including a `bench.rs` harness this
 port does not have. What *is* measured: schema scale (7,520 tables for R5),
-search-parameter compilation (92.5% of R5's SearchParameters, 1,824 of 1,972
+search-parameter compilation (94.9% of R5's SearchParameters, 1,871 of 1,972
 in the shipped asset — see [Search](search.md)), and [in-memory example results](fhir-versions.md).
 
 ## Trademarks

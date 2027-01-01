@@ -621,7 +621,7 @@ Stated explicitly, because `X15.6` treats silence as a defect rather than as
 "nothing to say".
 
 - **M14.27** **Install atomicity at scale (`G2.5`) is untested.** SQL Server has
-  transactional DDL; whether ~7,400 tables in one transaction is workable, and
+  transactional DDL; whether ~7,500 tables in one transaction is workable, and
   what the staged-schema equivalent would be, is unknown.
 - **M14.28** *Resolved 2026-08-04 (**F-65**).* This said that there was no store
   crate implementation and that the port was **Scaffold** level. There is one, and

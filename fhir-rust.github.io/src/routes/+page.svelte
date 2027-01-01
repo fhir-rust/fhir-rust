@@ -94,8 +94,8 @@
 	<p class="home-hero-lead">
 		Model <a href="https://hl7.org/fhir/" rel="noopener noreferrer">HL7® FHIR®</a> in typed Rust —
 		five releases, R2 through R6 — and store it in a SQL database as
-		<strong>real relational tables</strong> — typed columns, child tables, foreign keys, check
-		constraints — not JSON blobs. Get it back losslessly.
+		<strong>real relational tables</strong> — typed columns, child tables, foreign keys —
+		not JSON blobs. Get it back losslessly.
 	</p>
 	<p class="home-hero-actions">
 		<a class="button-primary" href="/docs/tutorial-01-getting-started/">Start the tutorial</a>

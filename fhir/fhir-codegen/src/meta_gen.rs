@@ -74,6 +74,28 @@ pub fn render(table: &BTreeMap<String, ElementDefinition>, version: Version) -> 
     out
 }
 
+/// Render `src/<release>/meta/required_codes.rs`: the codes of each `required`
+/// value set the release's definitions can list, sorted by value-set URL.
+#[must_use]
+pub fn render_required_codes(lists: &BTreeMap<String, Vec<String>>, version: Version) -> String {
+    let label = version.label();
+    let module = version.module();
+    let mut out = format!(
+        "//! Generated code lists — DO NOT EDIT.\n\
+         //!\n\
+         //! Produced from the FHIR {label} specification JSON by `fhir_codegen::meta_gen`.\n\
+         //! Regenerate with `cargo run -p fhir-codegen -- {module} --required-codes`.\n\
+         \n\
+         pub(super) static REQUIRED_CODES: &[(&str, &[&str])] = &[\n"
+    );
+    for (url, codes) in lists {
+        let codes: Vec<String> = codes.iter().map(|c| format!("{c:?}")).collect();
+        let _ = writeln!(out, "    ({url:?}, &[{}]),", codes.join(", "));
+    }
+    out.push_str("];\n");
+    out
+}
+
 /// Render an element's binding as a Rust literal.
 fn render_binding(element: &ElementDefinition) -> String {
     let Some(binding) = &element.binding else {

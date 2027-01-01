@@ -28,11 +28,11 @@ What it records, against the `X15.6` checklist:
 
 | `X15.6` item | PostgreSQL |
 | --- | --- |
-| Engine floor (`S1.4`) | 18 |
+| Engine floor (`S1.4`) | 19 |
 | Namespace (`S1.2`) | `CREATE SCHEMA r5` |
 | `ColTy` binding (`M3.6`) | `boolean`, `integer`, `bigint`, `numeric`, `text`, `text COLLATE "C"`, `date`, `timestamptz`, `jsonb` |
 | `ords` binding (`M3.4a`) | `smallint[]`, the only port with a native array type |
-| Install atomicity (`G2.5`) | staged schema `r5__init` in chunked transactions, renamed into place — 7,355 tables exceed `max_locks_per_transaction` in one transaction |
+| Install atomicity (`G2.5`) | staged schema `r5__init` in chunked transactions, renamed into place — 7,520 tables exceed `max_locks_per_transaction` in one transaction |
 | Snapshot isolation (`R4.5`) | `REPEATABLE READ READ ONLY` |
 | Write serialization (`H5.4`) | `SELECT … FOR UPDATE` on the base row before the history append |
 | Append-only (`M3.17`) | `BEFORE UPDATE OR DELETE` trigger raising an exception |

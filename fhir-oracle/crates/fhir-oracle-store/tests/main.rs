@@ -28,6 +28,8 @@ mod search;
 mod search_cursor;
 #[path = "main/store_failures.rs"]
 mod store_failures;
+#[path = "main/timing_range.rs"]
+mod timing_range;
 #[path = "main/transactions.rs"]
 mod transactions;
 #[path = "main/upgrade.rs"]

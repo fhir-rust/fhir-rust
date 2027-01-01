@@ -27,7 +27,7 @@ rows, contained resources, and elements typed `Resource`. See
 
 ## Seven thousand tables? Really?
 
-7,355 for R5. Every repeating element of every resource type gets one.
+7,520 for R5. Every repeating element of every resource type gets one.
 
 That is fine for a database and impossible for a human, which is why
 **everything is generated** — the DDL, the relational map, the search

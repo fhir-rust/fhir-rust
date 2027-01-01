@@ -37,9 +37,9 @@
 //!
 //! ```toml
 //! [dependencies]
-//! fhir = "5"                                                # R5 only
-//! # fhir = { version = "5", features = ["r2", "r3", "r4", "r6"] }  # every release
-//! # fhir = { version = "5", default-features = false, features = ["r3"] }  # R3 only
+//! fhir = "6"                                                # R5 only
+//! # fhir = { version = "6", features = ["r2", "r3", "r4", "r6"] }  # every release
+//! # fhir = { version = "6", default-features = false, features = ["r3"] }  # R3 only
 //! serde_json = "1" # or any other serde data format
 //! ```
 //!
@@ -143,19 +143,23 @@
 //! ## Validation
 //!
 //! The [`Validate`](r5::validate::Validate) trait reports every problem it
-//! finds as a [`ValidationIssue`](r5::validate::ValidationIssue). Primitive
-//! types check their FHIR regex constraints; `#[derive(Validate)]` makes
-//! complex types and resources validate recursively, prefixing each nested
-//! issue's `path` with the field name.
+//! finds as a [`ValidationIssue`](r5::validate::ValidationIssue). `code`,
+//! `id`, `oid`, `uuid`, `uri`, `url`, `canonical`, `positiveInt` and
+//! `unsignedInt` check their format; `date`, `dateTime`, `instant`, `time`,
+//! `base64Binary`, `string` and `markdown` are **not** checked.
+//! `#[derive(Validate)]` makes complex types and resources validate
+//! recursively, prefixing each nested issue's `path` with the field name.
 //!
 //! ```
 //! use fhir::r5::resources::Patient;
-//! use fhir::r5::types::{Id, Uri};
+//! use fhir::r5::types::{Date, Id, Uri};
 //! use fhir::r5::validate::Validate;
 //!
 //! // Primitive format checks:
 //! assert!(Id("patient-1".to_string()).is_valid());
 //! assert!(!Id("has spaces".to_string()).is_valid());
+//! // A date is not one of the checked formats.
+//! assert!(Date("not-a-date".to_string()).is_valid());
 //!
 //! // Recursive validation of a whole resource:
 //! let mut patient = Patient::default();
@@ -172,12 +176,13 @@
 //! ### What validation does not cover
 //!
 //! "Validation" here means *structural* validation — element existence,
-//! types, cardinality, primitive lexical rules, choice exclusivity, required
-//! bindings — plus three FHIR invariants (`ext-1`, `dom-2`, `dom-4`) of the
-//! 314 that R5 states. It does **not** check FHIRPath invariants (the other
-//! 311 keys, including `ele-1`), profile conformance (US Core, IPS, or any
-//! implementation guide), terminology membership beyond the required-binding
-//! enums, or whether a `Reference` resolves to anything.
+//! types, cardinality, the primitive formats named above, choice exclusivity,
+//! required bindings — plus eight FHIR invariants (`ele-1`, `ext-1`, `dom-2`,
+//! `dom-4`, `qty-3`, `att-1`, `inv-1`, `drq-1`) of the 314 that R5 states. It
+//! does **not** check the other 306, which need a FHIRPath evaluator, profile
+//! conformance (US Core, IPS, or any implementation guide), terminology
+//! membership beyond the required-binding enums, or whether a `Reference`
+//! resolves to anything.
 //!
 //! A resource this crate calls valid may still be rejected by a conformant
 //! FHIR server. `spec/10-invariants-coverage.md` enumerates every unenforced

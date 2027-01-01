@@ -119,15 +119,16 @@ The two release models are tested the same way, from the same harness:
 | --- | --- | --- | --- |
 | Per-module unit tests | generated into every module | ditto | ditto |
 | Curated round-trip | `tests/data/roundtrip_examples_r5/` | `…_r4/` | `…_r3/` |
-| Full official round-trip | `tests/roundtrip_r5_examples.rs` | `…_r4_…` | `…_r3_…` |
+| Full official round-trip | `tests/main/roundtrip_r5_examples.rs` | `…_r4_…` | `…_r3_…` |
 
 All three round-trip tests share `tests/common/mod.rs` and differ only in which
 `Resource` enum they parse into. The curated subsets are committed and always
-run; the full official sets are large, are not committed, and are `#[ignore]`:
+run; the full official sets are large and are not committed, so their test skips
+itself when the set is absent:
 
 ```sh
 bin/fetch-examples r4
-cargo test --features r4 --test roundtrip_r4_examples -- --ignored --nocapture
+cargo test --features r4 --test main roundtrip_r4_examples:: -- --nocapture
 ```
 
 Note that R3's archive holds only the definitional resources

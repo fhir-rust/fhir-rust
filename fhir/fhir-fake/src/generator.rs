@@ -14,7 +14,9 @@
 //!    walked, because a random walk would violate one of the invariants the
 //!    model enforces (spec `R10`): `Extension` (`ext-1`), the `Quantity`
 //!    family (`qty-3`), `Attachment` (`att-1`), `Parameters.parameter`
-//!    (`inv-1`) and `DataRequirement` filters (`drq-1`). `Reference` targets a
+//!    (`inv-1`) and `DataRequirement` filters (`drq-1`). A `Coding` or
+//!    `CodeableConcept` with a `required` binding takes a code from its value
+//!    set. `Reference` targets a
 //!    type its element allows, `Narrative` carries real XHTML, and a `Period`
 //!    ends after it starts. An object the walk left empty gets one child, so
 //!    `ele-1` (a value or children) holds.
@@ -30,7 +32,7 @@
 
 use std::marker::PhantomData;
 
-use fhir_core::meta::{self, ElementMeta, TypeRef};
+use fhir_core::meta::{self, BindingStrength, ElementMeta, TypeRef};
 use serde_json::{Map, Value, json};
 
 use crate::primitive::{self, Context, EXAMPLE_BASE};
@@ -578,8 +580,31 @@ impl<R: FakeRelease> Generator<R> {
                     &Context { leaf, codes },
                 ))
             }
-            Kind::Datatype(code, ty) => self.datatype(code, ty, depth),
+            Kind::Datatype(code, ty) => match self.bound_coding(element, code) {
+                Some(value) => Some(value),
+                None => self.datatype(code, ty, depth),
+            },
         }
+    }
+
+    /// A `Coding`, `CodeableConcept` or `CodeableReference` holding a code
+    /// from the element's `required` value set. `None` when the element has
+    /// no such binding, or its codes cannot be listed.
+    fn bound_coding(&mut self, element: &ElementMeta, datatype: &str) -> Option<Value> {
+        let binding = element
+            .binding
+            .filter(|b| b.strength == BindingStrength::Required)?;
+        let codings = R::codings(binding.value_set?)?;
+        if !matches!(datatype, "Coding" | "CodeableConcept" | "CodeableReference") {
+            return None;
+        }
+        let (system, code) = self.rng.pick(codings).copied()?;
+        let coding = json!({ "system": system, "code": code });
+        Some(match datatype {
+            "Coding" => coding,
+            "CodeableConcept" => json!({ "coding": [coding] }),
+            _ => json!({ "concept": { "coding": [coding] } }),
+        })
     }
 
     /// The object at `path` one level down, unless it is already being

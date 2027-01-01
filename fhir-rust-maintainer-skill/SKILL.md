@@ -41,7 +41,7 @@ cargo clippy --all-targets -- -D warnings && cargo fmt --check
 # repo root gates and local CI
 ./bin/ci-local --changed                # scoped smoke run for modified paths
 ./bin/ci-local --smoke                  # fast repo gates, fmt, clippy, --lib tests
-./scripts/check-shared-core.sh --diff   # six-port identity of shared files (130 files)
+./scripts/check-shared-core.sh --diff   # six-port identity of shared files
 ./scripts/check-cross-port-conformance.sh
 ./scripts/check-doc-examples.sh         # doc samples compile/match
 ./scripts/check-doc-links.sh            # relative markdown links and anchors

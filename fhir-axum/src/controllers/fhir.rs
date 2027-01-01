@@ -95,8 +95,10 @@ pub fn set_base_url(base: String) {
     let _ = BASE_URL.set(base);
 }
 
+/// The public address every address handed to a client is built from
+/// (`SV2.21a`).
 #[derive(Clone)]
-struct ServiceBase(std::sync::Arc<str>);
+pub(crate) struct ServiceBase(pub(crate) std::sync::Arc<str>);
 
 /// The `Location` of the version a write created (SV2.21a).
 fn insert_location(
@@ -738,6 +740,68 @@ fn if_match(headers: &HeaderMap) -> Result<Option<i64>, AxumResponse> {
     })
 }
 
+/// A JSON value in which no object gives a key twice (`SV2.3b`).
+/// `serde_json` keeps the last of the two and says nothing, so a body is read
+/// once more to look.
+struct UniqueKeys;
+
+impl<'de> serde::Deserialize<'de> for UniqueKeys {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_any(UniqueKeys)
+    }
+}
+
+// Every kind of JSON value has a visitor: one without would be refused as if it
+// were a repeated key. `arbitrary_precision` hands some numbers over as an
+// object of one key.
+impl<'de> serde::de::Visitor<'de> for UniqueKeys {
+    type Value = UniqueKeys;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(UniqueKeys)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<UniqueKeys>()?.is_some() {}
+        Ok(UniqueKeys)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key) {
+                return Err(serde::de::Error::custom("duplicate key"));
+            }
+            map.next_value::<UniqueKeys>()?;
+        }
+        Ok(UniqueKeys)
+    }
+}
+
 /// Parse a request body as a FHIR resource of the expected type.
 #[allow(clippy::result_large_err)]
 fn parse_body(bytes: &Bytes, rtype: &str) -> Result<serde_json::Value, AxumResponse> {
@@ -753,6 +817,20 @@ fn parse_body(bytes: &Bytes, rtype: &str) -> Result<serde_json::Value, AxumRespo
             ),
         )
     })?;
+    // It parsed, so the only thing left to refuse is a repeated key. The key is
+    // not named: it is the client's text (`SV2.7`).
+    if let Err(e) = serde_json::from_slice::<UniqueKeys>(bytes) {
+        return Err(outcome(
+            StatusCode::BAD_REQUEST,
+            "error",
+            "structure",
+            &format!(
+                "body gives a key twice in one object (line {}, column {})",
+                e.line(),
+                e.column()
+            ),
+        ));
+    }
     match v.get("resourceType").and_then(serde_json::Value::as_str) {
         Some(t) if t == rtype => Ok(v),
         Some(_) => Err(outcome_at(
@@ -822,16 +900,61 @@ pub(crate) async fn disclose(
         outcome: outcome.to_string(),
         result_count,
     };
-    if let Err(e) = store.log_access(&rec).await {
-        tracing::error!(error = %e, interaction, "failed to record a disclosure");
-        if !disclosure_fails_open() {
-            return Err(store_unavailable(
-                "error",
-                "the disclosure could not be recorded, so nothing is returned (PR12.5)",
-            ));
-        }
+    match store.log_access(&rec).await {
+        Ok(()) => Ok(()),
+        Err(e) => unrecorded(&e, interaction),
     }
-    Ok(())
+}
+
+/// Record the disclosure of a list: the row for the request and one for each
+/// resource it returns (`SV3.12`), in one call to the store. It fails as
+/// [`disclose`] does.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn disclose_all(
+    store: &store::AnyStore,
+    records: &[fhir_sqlite_store::AccessRecord],
+) -> Result<(), AxumResponse> {
+    let Some(first) = records.first() else {
+        return Ok(());
+    };
+    match store.log_access_batch(records).await {
+        Ok(()) => Ok(()),
+        Err(e) => unrecorded(&e, &first.interaction),
+    }
+}
+
+/// What a request whose disclosure was not recorded gets (`PR12.5`).
+#[allow(clippy::result_large_err)]
+fn unrecorded(e: &dyn std::fmt::Display, interaction: &str) -> Result<(), AxumResponse> {
+    tracing::error!(error = %e, interaction, "failed to record a disclosure");
+    if disclosure_fails_open() {
+        return Ok(());
+    }
+    Err(store_unavailable(
+        "error",
+        "the disclosure could not be recorded, so nothing is returned (PR12.5)",
+    ))
+}
+
+/// A disclosure row of a request that was answered: for the request itself,
+/// or for one resource returned by it.
+pub(crate) fn disclosed(
+    audit: &Audit,
+    interaction: &str,
+    rtype: Option<&str>,
+    id: Option<&str>,
+    version_id: Option<i64>,
+    result_count: usize,
+) -> fhir_sqlite_store::AccessRecord {
+    fhir_sqlite_store::AccessRecord {
+        audit: audit.clone(),
+        interaction: interaction.to_string(),
+        rtype: rtype.map(str::to_string),
+        id: id.map(str::to_string),
+        version_id,
+        outcome: "ok".to_string(),
+        result_count: i64::try_from(result_count).ok(),
+    }
 }
 
 static DISCLOSURE_FAIL_OPEN: std::sync::atomic::AtomicBool =
@@ -1041,10 +1164,25 @@ async fn update(
             );
         }
     }
-    let expected = match if_match(&headers) {
+    let mut expected = match if_match(&headers) {
         Ok(v) => v,
         Err(r) => return r,
     };
+    match create_only(&headers) {
+        Ok(false) => {}
+        // To the store, version 0 means that there is no current resource.
+        Ok(true) if expected.is_none_or(|v| v == 0) => expected = Some(0),
+        // A version must match, and nothing may be there (`SV2.22`).
+        Ok(true) => {
+            return outcome(
+                StatusCode::PRECONDITION_FAILED,
+                "error",
+                "conflict",
+                "If-Match names a version and If-None-Match: * forbids any",
+            )
+        }
+        Err(r) => return r,
+    }
     match store.put_audited(&resource, expected, &audit).await {
         Ok(out) => {
             stamp_version(&mut resource, out.version_id, &out.last_updated);
@@ -1067,6 +1205,26 @@ async fn update(
         }
         Err(e) => refused_write(store, &audit, "update", &rtype, &id, e).await,
     }
+}
+
+/// Whether a `PUT` says `If-None-Match: *`: write only where there is no
+/// current resource (`SV2.22`). No other value is served, and one that is not
+/// checked is refused rather than ignored.
+#[allow(clippy::result_large_err)]
+fn create_only(headers: &HeaderMap) -> Result<bool, AxumResponse> {
+    let mut values = headers.get_all(header::IF_NONE_MATCH).iter();
+    let Some(raw) = values.next() else {
+        return Ok(false);
+    };
+    if values.next().is_none() && raw.to_str().is_ok_and(|v| v.trim() == "*") {
+        return Ok(true);
+    }
+    Err(outcome(
+        StatusCode::BAD_REQUEST,
+        "error",
+        "not-supported",
+        "PUT serves no If-None-Match but * (SV2.22)",
+    ))
 }
 
 /// Refuse `If-Match` on a write that cannot check it (`SV2.5b`).
@@ -1956,28 +2114,34 @@ async fn search(
         Err(e) => return store_error(e),
     };
     let release_url = format!("{base}/{version}");
-    let mut entries = Vec::with_capacity(wanted.len() + included.len());
-    for ((t, id), got) in wanted.into_iter().zip(found) {
-        // A match can disappear between the search and this read.
-        if let Some(got) = got {
-            entries.push(search_entry(&release_url, &t, &id, "match", got));
-        }
-    }
-    for ((t, id), got) in included {
-        entries.push(search_entry(&release_url, &t, &id, "include", got));
-    }
-    if let Err(r) = disclose(
-        store,
+    // A match can disappear between the search and this read.
+    let matches = wanted.into_iter().zip(found);
+    let returned: Vec<_> = matches
+        .filter_map(|(key, got)| Some((key, "match", got?)))
+        .chain(included.into_iter().map(|(key, got)| (key, "include", got)))
+        .collect();
+    let mut records = Vec::with_capacity(returned.len() + 1);
+    records.push(disclosed(
         &audit,
         "search",
         Some(&rtype),
         None,
         None,
-        "ok",
-        i64::try_from(entries.len()).ok(),
-    )
-    .await
-    {
+        returned.len(),
+    ));
+    let mut entries = Vec::with_capacity(returned.len());
+    for ((t, id), mode, got) in returned {
+        records.push(disclosed(
+            &audit,
+            "search",
+            Some(&t),
+            Some(&id),
+            Some(got.version_id),
+            1,
+        ));
+        entries.push(search_entry(&release_url, &t, &id, mode, got));
+    }
+    if let Err(r) = disclose_all(store, &records).await {
         return r;
     }
     let mut body = bundle("searchset", entries, page.total);
@@ -2180,25 +2344,31 @@ async fn scoped_history(
         Ok(r) => r,
         Err(e) => return store_error(e),
     };
-    let out: Vec<serde_json::Value> = rows
-        .into_iter()
-        .map(|(t, id, e)| history_entry(&release_url, &t, &id, e))
-        .collect();
-    let total = i64::try_from(out.len()).ok();
-    if let Err(r) = disclose(
-        store,
+    // Each resource once, with how many of its versions are returned.
+    let mut versions = std::collections::BTreeMap::new();
+    for (t, id, _) in &rows {
+        *versions.entry((t.clone(), id.clone())).or_insert(0_usize) += 1;
+    }
+    let mut records = vec![disclosed(
         &audit,
         "history",
         rtype.as_deref(),
         None,
         None,
-        "ok",
-        total,
-    )
-    .await
-    {
+        rows.len(),
+    )];
+    records.extend(
+        versions
+            .into_iter()
+            .map(|((t, id), n)| disclosed(&audit, "history", Some(&t), Some(&id), None, n)),
+    );
+    if let Err(r) = disclose_all(store, &records).await {
         return r;
     }
+    let out: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(t, id, e)| history_entry(&release_url, &t, &id, e))
+        .collect();
     // `Bundle.total` is omitted when unknown: `out.len()` is only the page
     // slice capped by `_count`, not the total matching history (`SV2.17`).
     fhir_json(StatusCode::OK, &bundle("history", out, None), None)
@@ -2595,13 +2765,16 @@ pub(crate) fn guarded(mut routes: Routes) -> Routes {
     routes
 }
 
+/// The base for routes built without one: what [`set_base_url`] said.
+pub(crate) fn default_base() -> String {
+    BASE_URL
+        .get()
+        .cloned()
+        .unwrap_or_else(|| "http://127.0.0.1:5150".into())
+}
+
 pub fn routes() -> Routes {
-    routes_with_base(
-        BASE_URL
-            .get()
-            .cloned()
-            .unwrap_or_else(|| "http://127.0.0.1:5150".into()),
-    )
+    routes_with_base(default_base())
 }
 
 pub(crate) fn routes_with_base(base: String) -> Routes {

@@ -21,6 +21,10 @@ mod private {
     pub trait Sealed {}
 }
 
+/// One entry of [`FakeRelease::coding_sets`]: a value-set URL and the
+/// `(system, code)` pairs it lists.
+pub type CodingSet = (&'static str, &'static [(&'static str, &'static str)]);
+
 /// A FHIR release the generator can produce resources for.
 ///
 /// Name one by its marker type when creating a
@@ -49,12 +53,12 @@ pub trait FakeRelease: Release + private::Sealed + Sized {
     /// cannot be instantiated.
     fn resource_types() -> &'static [&'static str];
 
-    /// The codes a binding to `value_set` accepts, when the release models it
-    /// as a code enum.
+    /// The codes a `required` binding to `value_set` accepts.
     ///
     /// `value_set` is a canonical URL as the `meta` table carries it; a
-    /// `|version` suffix is ignored. `None` means the value set has no
-    /// generated enum, so any lexically valid `code` satisfies `Validate`.
+    /// `|version` suffix is ignored. `None` means the codes cannot be listed
+    /// from the release's definitions (`all-languages`, MIME types), or that
+    /// no element is bound to the value set.
     ///
     /// ```
     /// use fhir_fake::r5::R5;
@@ -79,6 +83,24 @@ pub trait FakeRelease: Release + private::Sealed + Sized {
     /// [`codes`](Self::codes) for lookups.
     fn value_sets() -> &'static [(&'static str, &'static [&'static str])];
 
+    /// The `(system, code)` pairs a `required` binding on a `Coding` or
+    /// `CodeableConcept` to `value_set` accepts, when they can be listed. A
+    /// `|version` suffix is ignored.
+    #[must_use]
+    fn codings(value_set: &str) -> Option<&'static [(&'static str, &'static str)]> {
+        let url = value_set.split('|').next().unwrap_or(value_set);
+        let table = Self::coding_sets();
+        table
+            .binary_search_by(|(key, _)| (*key).cmp(url))
+            .ok()
+            .and_then(|i| table.get(i))
+            .map(|(_, codings)| *codings)
+    }
+
+    /// The release's whole table of bound codings, sorted by URL. Prefer
+    /// [`codings`](Self::codings) for lookups.
+    fn coding_sets() -> &'static [CodingSet];
+
     /// Run the model's `Validate` on a typed resource.
     fn validate(resource: &Self::Resource) -> Vec<ValidationIssue>;
 }
@@ -99,6 +121,10 @@ macro_rules! random_release {
 
             fn value_sets() -> &'static [(&'static str, &'static [&'static str])] {
                 crate::tables::$module::VALUE_SETS
+            }
+
+            fn coding_sets() -> &'static [CodingSet] {
+                crate::tables::$module::CODINGS
             }
 
             fn validate(resource: &Self::Resource) -> Vec<ValidationIssue> {

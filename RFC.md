@@ -33,10 +33,10 @@ element shape is enough to act on.
 
 ## What else we want to learn
 
-### 1. Is a 7,355-table schema actually usable?
+### 1. Is a 7,520-table schema actually usable?
 
 The whole argument for this project is that a relational schema beats a JSON
-blob for anything analytical. R5 generates 7,355 tables and 58,405 data columns.
+blob for anything analytical. R5 generates 7,520 tables and 59,432 data columns.
 Nobody outside this project has sat down with that schema and tried to answer a
 real clinical question.
 
@@ -72,9 +72,9 @@ reasoning, not by demand.
 
 ### 4. Which of the uncompiled search parameters matter?
 
-1,824 of 1,972 R5 `SearchParameter`s compile — 92.5% (down from a claimed
-94.8% after **F-38** found 51 of them silently dropping a `where()` value
-restriction). The rest are composites, specials, and `exists()`-style
+1,871 of 1,972 R5 `SearchParameter`s compile — 94.9% (an earlier claim
+of 94.8% counted 51 that silently dropped a `where()` value restriction,
+**F-38**). The rest are composites, specials, and `exists()`-style
 expressions, and each records its reason in the map asset. We do not know
 which of them you would actually miss.
 

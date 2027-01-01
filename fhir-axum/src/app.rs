@@ -104,6 +104,23 @@ fn validate_settings(config: &Config) -> Result<(BackendSettings, bool)> {
     crate::admin::configured_bind().map_err(Error::Message)?;
     crate::terminology::validate_env().map_err(Error::Message)?;
     let settings = BackendSettings::from_env().map_err(Error::Message)?;
+    // A wrong path would mount nothing, and say so only in a warning (SV4.1).
+    let backend = settings.as_config();
+    let assets = backend.assets_dir();
+    if !std::path::Path::new(assets).is_dir() {
+        return Err(Error::Message(format!(
+            "FHIR_AXUM_ASSETS: {assets:?} is not a directory"
+        )));
+    }
+    // `axa` would open it for its own health routes, which are not the ones
+    // this service has (SV4.3): a port that answers nothing.
+    if config.server.internal_port.is_some() {
+        return Err(Error::Message(
+            "INTERNAL_PORT: nothing is served there; the health, readiness and metrics \
+             routes are on FHIR_AXUM_ADMIN_BIND (SV4.3)"
+                .to_string(),
+        ));
+    }
     let prefix = format!("FHIR_{}", settings.engine().to_ascii_uppercase());
     crate::config::chain_keys(&prefix).map_err(|e| {
         Error::Message(format!("{prefix}_CHAIN_KEY / {prefix}_CHAIN_KEY_FILE: {e}"))
@@ -372,8 +389,8 @@ pub fn router_with_max_in_flight(ctx: &AppContext, max_in_flight: usize) -> Resu
     };
     AppRoutes::empty()
         .add_route(controllers::home::routes())
-        .add_route(controllers::fhir::routes_with_base(base))
-        .add_route(controllers::export::routes())
+        .add_route(controllers::fhir::routes_with_base(base.clone()))
+        .add_route(controllers::export::routes_with_base(base))
         .add_route(controllers::terminology::routes())
         .into_app_with(ctx.clone(), |router| {
             Ok(router

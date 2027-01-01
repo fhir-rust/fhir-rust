@@ -11,7 +11,7 @@
 
 use fhir_oracle_map::error::ShredError;
 use fhir_oracle_map::model::RelMap;
-use fhir_oracle_map::shred::{shred, shred_stored};
+use fhir_oracle_map::shred::{shred, shred_in_map, shred_stored};
 use serde_json::{Value, json};
 
 fn map(release: &str) -> Option<RelMap> {
@@ -213,4 +213,74 @@ fn a_stored_resource_is_not_rechecked_on_upgrade() {
     // Every other check still applies.
     let malformed = json!({"resourceType": "Patient", "id": "p", "gender": 5});
     assert!(shred_stored(rm, &malformed).is_err());
+}
+
+#[test]
+fn a_contained_resource_is_checked_for_required_bindings() {
+    let Some(map) = map("r5") else {
+        eprintln!("skipping: no R5 definitions");
+        return;
+    };
+    // V9.4b: a resource in `contained` is checked as a resource of its type.
+    let rm = &map.resources["Observation"];
+    let observation = |gender: &str| {
+        json!({"resourceType": "Observation", "id": "o", "status": "final",
+        "code": {"text": "x"},
+        "contained": [{"resourceType": "Patient", "id": "p", "gender": gender}]})
+    };
+    shred_in_map(&map, rm, &observation("female")).expect("a code in the set");
+
+    let bad = observation("banana");
+    let err = shred_in_map(&map, rm, &bad).expect_err("a code outside the set");
+    assert!(
+        matches!(&err, ShredError::At { path, msg }
+            if path == "contained[0].gender" && msg.contains("(V9.4)") && !msg.contains("banana")),
+        "got {err:?}"
+    );
+    shred_stored(rm, &bad).expect("a stored resource is carried");
+}
+
+/// `V9.1a`: what would be stored unchecked is refused (audit of 2026-12-31).
+#[test]
+fn nesting_that_no_check_reaches_is_refused() {
+    let Some(map) = map("r5") else {
+        eprintln!("skipping: no R5 definitions");
+        return;
+    };
+    let rm = &map.resources["Patient"];
+    let patient = |key: &str, value: Value| {
+        let mut p = json!({"resourceType": "Patient", "id": "p"});
+        p[key] = value;
+        p
+    };
+    for (doc, path) in [
+        (
+            patient(
+                "contained",
+                json!([{"resourceType": "Patient", "id": "a",
+                    "contained": [{"resourceType": "Patient", "id": "b", "gender": "banana"}]}]),
+            ),
+            "contained[0].contained",
+        ),
+        (
+            patient(
+                "extension",
+                json!([{"url": "http://ex/a", "extension": [{"valueString": "x"}]}]),
+            ),
+            "extension[0].extension[0]",
+        ),
+        (
+            patient(
+                "extension",
+                json!([{"url": "http://ex/a", "extension": {"url": "http://ex/b"}}]),
+            ),
+            "extension[0].extension",
+        ),
+    ] {
+        match shred_in_map(&map, rm, &doc) {
+            Err(ShredError::At { path: at, .. }) => assert_eq!(at, path, "{doc}"),
+            other => panic!("{doc} must be refused, got {other:?}"),
+        }
+        shred_stored(rm, &doc).expect("a stored resource is carried");
+    }
 }

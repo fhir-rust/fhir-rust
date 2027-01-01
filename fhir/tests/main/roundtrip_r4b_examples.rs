@@ -21,7 +21,7 @@
 //!   with `bin/fetch-examples r4b`, then run:
 //!
 //!   ```sh
-//!   cargo test --features r4b --test roundtrip_r4b_examples -- --nocapture
+//!   cargo test --features r4b --test main roundtrip_r4b_examples:: -- --nocapture
 //!   ```
 //!
 //!   Point it at an alternate directory with `FHIR_ROUNDTRIP_DIR_R4B`.

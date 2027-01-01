@@ -419,6 +419,18 @@ impl AnyStore {
         forward!(self, log_access(rec))
     }
 
+    pub async fn log_access_batch(&self, recs: &[AccessRecord]) -> Result<(), StoreFailure> {
+        forward!(self, log_access_batch(recs))
+    }
+
+    async fn upgrade_with(
+        &self,
+        checksum: &str,
+        opts: fhir_sqlite_store::UpgradeOpts,
+    ) -> Result<fhir_sqlite_store::UpgradeReport, StoreFailure> {
+        forward!(self, upgrade_with(checksum, opts))
+    }
+
     pub async fn installed_checksum(&self) -> Result<Option<String>, StoreFailure> {
         forward!(self, installed_checksum())
     }
@@ -533,7 +545,7 @@ impl BackendConfig<'_> {
         }
     }
 
-    fn assets_dir(&self) -> &str {
+    pub(crate) fn assets_dir(&self) -> &str {
         match self {
             Self::Sqlite { assets_dir, .. }
             | Self::Postgres { assets_dir, .. }
@@ -738,7 +750,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -764,7 +776,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -789,7 +801,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -815,7 +827,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -840,7 +852,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -882,7 +894,7 @@ pub async fn init_schemas(
                     Some(existing) if existing == checksum => false,
                     Some(existing) => {
                         return Err(format!(
-                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}"
+                            "{version}: installed schema checksum {existing} differs from asset checksum {checksum}; {HOW_TO_UPGRADE}"
                         ));
                     }
                     None => {
@@ -898,6 +910,182 @@ pub async fn init_schemas(
         results.push((version.to_string(), checksum, created));
     }
     Ok(results)
+}
+
+/// Open `version`'s store with the map in `bytes`, or `None` for an Oracle
+/// version that has no password.
+async fn open_version(
+    cfg: &BackendConfig<'_>,
+    pg_cfg: &tokio_postgres::Config,
+    version: &str,
+    bytes: &[u8],
+    mut map: RelMap,
+) -> Result<Option<AnyStore>, String> {
+    let unusable = |e| format!("version {version} map: {e}");
+    // A chain key that cannot be used stops the boot (M3.16b). Both env vars
+    // and `*_FILE` secret mounts are accepted for every backend.
+    let store = match cfg {
+        BackendConfig::Sqlite { db_path, .. } => {
+            let keys = crate::config::chain_keys("FHIR_SQLITE")?;
+            let store = SqliteStore::open(db_path, Arc::new(map))
+                .await
+                .map_err(|e| format!("opening {db_path}: {e}"))?
+                .with_chain_keys(keys);
+            store
+                .set_busy_timeout(SQLITE_BUSY_WAIT)
+                .await
+                .map_err(|e| format!("opening {db_path}: {e}"))?;
+            AnyStore::Sqlite(Arc::new(store))
+        }
+        BackendConfig::Postgres { .. } => {
+            let keys = crate::config::chain_keys("FHIR_POSTGRESQL")?;
+            let own = fhir_postgresql_map::model::RelMap::from_gz_bytes(bytes).map_err(unusable)?;
+            let store = fhir_postgresql_store::Store::connect(pg_cfg.clone(), Arc::new(own))
+                .await
+                .map_err(|e| format!("connecting postgres: {e}"))?
+                .with_chain_keys(keys);
+            AnyStore::Postgres(Arc::new(store), Arc::new(map))
+        }
+        BackendConfig::MySql { dsn, .. } => {
+            let keys = crate::config::chain_keys("FHIR_MYSQL")?;
+            let own = fhir_mysql_map::model::RelMap::from_gz_bytes(bytes).map_err(unusable)?;
+            let store = fhir_mysql_store::mysql::MySqlStore::connect(dsn, Arc::new(own))
+                .await
+                .map_err(|e| format!("connecting mysql: {e}"))?
+                .with_chain_keys(keys);
+            AnyStore::MySql(Arc::new(store), Arc::new(map))
+        }
+        BackendConfig::MariaDb { dsn, .. } => {
+            let keys = crate::config::chain_keys("FHIR_MARIADB")?;
+            let own = fhir_mariadb_map::model::RelMap::from_gz_bytes(bytes).map_err(unusable)?;
+            let store = fhir_mariadb_store::mariadb::MariaDbStore::connect(dsn, Arc::new(own))
+                .await
+                .map_err(|e| format!("connecting mariadb: {e}"))?
+                .with_chain_keys(keys);
+            AnyStore::MariaDb(Arc::new(store), Arc::new(map))
+        }
+        BackendConfig::MsSql { dsn, .. } => {
+            let keys = crate::config::chain_keys("FHIR_MSSQL")?;
+            let own = fhir_mssql_map::model::RelMap::from_gz_bytes(bytes).map_err(unusable)?;
+            let store = fhir_mssql_store::mssql::MsSqlStore::connect(dsn, Arc::new(own))
+                .await
+                .map_err(|e| format!("connecting mssql: {e}"))?
+                .with_chain_keys(keys);
+            AnyStore::MsSql(Arc::new(store), Arc::new(map))
+        }
+        BackendConfig::Oracle {
+            connect, passwords, ..
+        } => {
+            tracing::warn!(
+                version,
+                "the Oracle connection is encrypted only if the connect string or \
+                 sqlnet.ora says so (M14.22)"
+            );
+            let Some((_, password)) = passwords.iter().find(|(v, _)| *v == version) else {
+                tracing::info!(version, "no Oracle password is set; not mounting");
+                return Ok(None);
+            };
+            let keys = crate::config::chain_keys("FHIR_ORACLE")?;
+            let mut own = fhir_oracle_map::model::RelMap::from_gz_bytes(bytes).map_err(unusable)?;
+            // The schema is the user, and Oracle names users in capitals (M14.5).
+            own.schema = version.to_uppercase();
+            map.schema.clone_from(&own.schema);
+            let user = own.schema.clone();
+            let store = fhir_oracle_store::oracle::OracleStore::connect(
+                &user,
+                password,
+                connect,
+                Arc::new(own),
+            )
+            .await
+            .map_err(|e| format!("connecting oracle as {user}: {e}"))?
+            .with_chain_keys(keys);
+            AnyStore::Oracle(Arc::new(store), Arc::new(map))
+        }
+    };
+    Ok(Some(store))
+}
+
+/// What a schema made from another map needs (`SV1.2b`).
+const HOW_TO_UPGRADE: &str = "back up the database, then run `fhir_axum-cli upgrade`";
+
+/// Move installed schemas to the maps in the asset directory (`SV1.2b`), with
+/// the store's `upgrade`: the versions in `requested`, or, when that is empty,
+/// every installed version that has a map there. `done` is told of each as it
+/// ends, so that a later failure does not hide what has already changed.
+///
+/// # Errors
+///
+/// A version that was asked for and cannot be upgraded, a change the store
+/// refuses without the option that permits it, or nothing to upgrade.
+pub async fn upgrade_schemas(
+    cfg: BackendConfig<'_>,
+    requested: &[&str],
+    opts: fhir_sqlite_store::UpgradeOpts,
+    mut done: impl FnMut(&str, &fhir_sqlite_store::UpgradeReport),
+) -> Result<(), String> {
+    let pg_cfg = match &cfg {
+        BackendConfig::Postgres { dsn, .. } => dsn
+            .parse::<tokio_postgres::Config>()
+            .map_err(|e| format!("FHIR_AXUM_PG_DSN: {e}"))?,
+        _ => tokio_postgres::Config::new(),
+    };
+    // Opening a SQLite file that is not there would make an empty one.
+    if let BackendConfig::Sqlite { db_path, .. } = &cfg {
+        if !std::path::Path::new(db_path).is_file() {
+            return Err(format!("FHIR_AXUM_DB: there is no database at {db_path:?}"));
+        }
+    }
+    let named = !requested.is_empty();
+    let versions = if named {
+        requested
+    } else {
+        &["r3", "r4", "r5"][..]
+    };
+    let mut upgraded = false;
+    for &version in versions {
+        if !matches!(version, "r3" | "r4" | "r5") {
+            return Err(format!("unknown FHIR version {version:?} (r3 | r4 | r5)"));
+        }
+        let asset = std::path::Path::new(cfg.assets_dir())
+            .join(format!("fhir-{}-relmap-{version}.json.gz", cfg.engine()));
+        let bytes = match std::fs::read(&asset) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !named => continue,
+            Err(e) => return Err(format!("reading {}: {e}", asset.display())),
+        };
+        let map = RelMap::from_gz_bytes(&bytes).map_err(|e| format!("{}: {e}", asset.display()))?;
+        check_release(&map, version, &asset)?;
+        let failed = |what: &str| format!("{version}: {what}");
+        let store = open_version(&cfg, &pg_cfg, version, &bytes, map).await?;
+        let installed = match &store {
+            Some(store) => store
+                .installed_checksum()
+                .await
+                .map_err(|e| failed(&e.to_string()))?
+                .is_some(),
+            None => false,
+        };
+        let Some(store) = store.filter(|_| installed) else {
+            if named {
+                return Err(failed(
+                    "no installed schema can be opened, so nothing to upgrade",
+                ));
+            }
+            continue;
+        };
+        let report = store
+            .upgrade_with(&map_bytes_checksum(&bytes), opts)
+            .await
+            .map_err(|e| failed(&e.to_string()))?;
+        upgraded = true;
+        done(version, &report);
+    }
+    if upgraded {
+        Ok(())
+    } else {
+        Err("no installed schema was found to upgrade".to_string())
+    }
 }
 
 /// Open every installed version the configured backend holds.
@@ -930,91 +1118,10 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
         };
         // Any port's map parses as the sqlite one (X15.1): this is the copy
         // `AnyStore::map` serves.
-        let mut map = RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
+        let map = RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
         check_release(&map, version, &asset)?;
-        // A chain key that cannot be used stops the boot (M3.16b). Both env vars
-        // and `*_FILE` secret mounts are accepted for every backend.
-        let store = match &cfg {
-            BackendConfig::Sqlite { db_path, .. } => {
-                let keys = crate::config::chain_keys("FHIR_SQLITE")?;
-                let store = SqliteStore::open(db_path, Arc::new(map))
-                    .await
-                    .map_err(|e| format!("opening {db_path}: {e}"))?
-                    .with_chain_keys(keys);
-                store
-                    .set_busy_timeout(SQLITE_BUSY_WAIT)
-                    .await
-                    .map_err(|e| format!("opening {db_path}: {e}"))?;
-                AnyStore::Sqlite(Arc::new(store))
-            }
-            BackendConfig::Postgres { .. } => {
-                let keys = crate::config::chain_keys("FHIR_POSTGRESQL")?;
-                let own =
-                    fhir_postgresql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
-                let store = fhir_postgresql_store::Store::connect(pg_cfg.clone(), Arc::new(own))
-                    .await
-                    .map_err(|e| format!("connecting postgres: {e}"))?
-                    .with_chain_keys(keys);
-                AnyStore::Postgres(Arc::new(store), Arc::new(map))
-            }
-            BackendConfig::MySql { dsn, .. } => {
-                let keys = crate::config::chain_keys("FHIR_MYSQL")?;
-                let own = fhir_mysql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
-                let store = fhir_mysql_store::mysql::MySqlStore::connect(dsn, Arc::new(own))
-                    .await
-                    .map_err(|e| format!("connecting mysql: {e}"))?
-                    .with_chain_keys(keys);
-                AnyStore::MySql(Arc::new(store), Arc::new(map))
-            }
-            BackendConfig::MariaDb { dsn, .. } => {
-                let keys = crate::config::chain_keys("FHIR_MARIADB")?;
-                let own =
-                    fhir_mariadb_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
-                let store = fhir_mariadb_store::mariadb::MariaDbStore::connect(dsn, Arc::new(own))
-                    .await
-                    .map_err(|e| format!("connecting mariadb: {e}"))?
-                    .with_chain_keys(keys);
-                AnyStore::MariaDb(Arc::new(store), Arc::new(map))
-            }
-            BackendConfig::MsSql { dsn, .. } => {
-                let keys = crate::config::chain_keys("FHIR_MSSQL")?;
-                let own = fhir_mssql_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
-                let store = fhir_mssql_store::mssql::MsSqlStore::connect(dsn, Arc::new(own))
-                    .await
-                    .map_err(|e| format!("connecting mssql: {e}"))?
-                    .with_chain_keys(keys);
-                AnyStore::MsSql(Arc::new(store), Arc::new(map))
-            }
-            BackendConfig::Oracle {
-                connect, passwords, ..
-            } => {
-                tracing::warn!(
-                    version,
-                    "the Oracle connection is encrypted only if the connect string or \
-                     sqlnet.ora says so (M14.22)"
-                );
-                let Some((_, password)) = passwords.iter().find(|(v, _)| *v == version) else {
-                    tracing::info!(version, "no Oracle password is set; not mounting");
-                    continue;
-                };
-                let keys = crate::config::chain_keys("FHIR_ORACLE")?;
-                let mut own =
-                    fhir_oracle_map::model::RelMap::from_gz_bytes(&bytes).map_err(unusable)?;
-                // The schema is the user, and Oracle names users in capitals (M14.5).
-                own.schema = version.to_uppercase();
-                map.schema.clone_from(&own.schema);
-                let user = own.schema.clone();
-                let store = fhir_oracle_store::oracle::OracleStore::connect(
-                    &user,
-                    password,
-                    connect,
-                    Arc::new(own),
-                )
-                .await
-                .map_err(|e| format!("connecting oracle as {user}: {e}"))?
-                .with_chain_keys(keys);
-                AnyStore::Oracle(Arc::new(store), Arc::new(map))
-            }
+        let Some(store) = open_version(&cfg, &pg_cfg, version, &bytes, map).await? else {
+            continue;
         };
         match store.installed_checksum().await {
             Ok(Some(_)) => {
@@ -1030,8 +1137,8 @@ pub async fn init(cfg: BackendConfig<'_>) -> Result<&'static Versions, String> {
                         if installed != mounted {
                             return Err(format!(
                                 "{version}: the installed schema was generated from a different \
-                                 map than the one in FHIR_AXUM_ASSETS; run the store's upgrade, \
-                                 or point at the assets it was installed from"
+                                 map than the one in FHIR_AXUM_ASSETS; {HOW_TO_UPGRADE}, or point \
+                                 at the assets it was installed from"
                             ));
                         }
                     }

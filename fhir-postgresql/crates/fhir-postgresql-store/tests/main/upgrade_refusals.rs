@@ -5,7 +5,7 @@ use fhir_postgresql_map::model::ColTy;
 use fhir_postgresql_store::UpgradeOpts;
 use serde_json::json;
 
-use crate::support::{connect, fresh, reduced_map};
+use crate::support::{connect, fresh, raw, reduced_map};
 use crate::upgrade::with_multiple_birth_moved;
 
 async fn refusal(store: &fhir_postgresql_store::Store, why: &str) {
@@ -184,4 +184,40 @@ async fn a_reshred_that_reads_back_differently_is_undone() {
     let got = store.get("Patient", "p").await.expect("get").expect("kept");
     assert_eq!(got.resource, doc);
     store.drop_schema().await.expect("drop");
+}
+
+/// Finding 32: a failure to read what is installed is reported as it is. It is
+/// neither "not installed" nor a reason to install again.
+#[tokio::test]
+async fn an_unreadable_meta_table_is_reported_as_it_is() {
+    const SCHEMA: &str = "refuse_no_access";
+    let Some(_owner) = fresh(SCHEMA, &["Basic"]).await else {
+        return;
+    };
+    let map = reduced_map(SCHEMA, &["Basic"]).expect("a database is there");
+    let admin = raw().await;
+    admin
+        .batch_execute(&format!(
+            "DO $$ BEGIN \
+               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fhir_no_access') THEN \
+                 CREATE ROLE fhir_no_access LOGIN PASSWORD 'fhir-no-access'; \
+               END IF; \
+             END $$; \
+             GRANT USAGE ON SCHEMA \"{SCHEMA}\" TO fhir_no_access"
+        ))
+        .await
+        .expect("a role with no right to read");
+    let mut cfg = fhir_postgresql_store::pg_config(None).expect("cfg");
+    cfg.user("fhir_no_access").password("fhir-no-access");
+    let store = fhir_postgresql_store::Store::connect(cfg, std::sync::Arc::new(map))
+        .await
+        .expect("connect");
+    for (what, err) in [
+        ("init", store.init("reduced-checksum").await.err()),
+        ("upgrade", store.upgrade("next", false).await.err()),
+    ] {
+        let err = format!("{:?}", err.expect(what));
+        assert!(err.contains("permission denied"), "{what}: {err}");
+        assert!(!err.contains("is not installed"), "{what}: {err}");
+    }
 }

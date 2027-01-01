@@ -117,8 +117,9 @@ impl TransactionBuilder {
     /// Add a `PUT` (update) entry at `url` (e.g. `"Patient/123"`).
     #[must_use]
     pub fn update<T: Serialize>(mut self, resource: &T, url: &str) -> Self {
-        // The type is the first segment of the URL: `Patient/123` is a Patient.
-        let resource_type = url.split('/').next().unwrap_or_default();
+        // `url` may be `Patient/123`, a search (`Patient?identifier=…`) or a
+        // full address.
+        let resource_type = ::fhir_core::util::resource_type_in_url(url);
         let value = serialize_entry(resource, resource_type);
         self.push(HttpVerb::Put, url, value);
         self
@@ -222,5 +223,30 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(bundle.next_link(), Some("http://x/page2"));
+    }
+
+    #[test]
+    fn update_takes_the_resource_type_from_any_form_of_address() {
+        // A conditional update whose value holds a slash, a full address and a
+        // version-specific one (audit 2026-12-31, finding 26).
+        let patient = Patient::default();
+        for url in [
+            "Patient/p1",
+            "Patient?identifier=http://example.org/mrn|1",
+            "Patient?identifier=a/b",
+            "Patient?_id=p1",
+            "http://example.org/fhir/Patient/p1",
+            "https://example.org/fhir/r/Patient?identifier=http://example.org/mrn|1",
+            "http://example.org/fhir/Patient/p1/_history/2",
+        ] {
+            let bundle = Bundle::transaction().update(&patient, url).build();
+            let entry = &bundle.entry[0];
+            assert_eq!(
+                entry.resource.as_ref().expect(url)["resourceType"],
+                "Patient",
+                "{url}"
+            );
+            assert_eq!(entry.request.as_ref().expect(url).url.0, url);
+        }
     }
 }

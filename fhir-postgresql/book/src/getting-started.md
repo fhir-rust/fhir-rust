@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = pg_config(Some("host=localhost user=you dbname=clinic"))?;
     let store = Store::connect(cfg, map).await?;
 
-    // Applies the generated DDL — 7,355 tables for R5 — staged under a
+    // Applies the generated DDL — 7,520 tables for R5 — staged under a
     // temporary schema and renamed into place in one statement (`M14.14`).
     // The checksum names *this* install; re-running it with the same
     // checksum is a no-op, and installing over a schema built from a

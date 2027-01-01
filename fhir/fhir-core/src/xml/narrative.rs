@@ -259,7 +259,7 @@ pub(super) fn is_white_space(text: &str) -> bool {
 }
 
 /// XML 1.0's `Char`. A `char` is never a surrogate.
-fn is_xml_char(c: char) -> bool {
+pub(super) fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | ' '..='\u{FFFD}' | '\u{10000}'..)
 }
 

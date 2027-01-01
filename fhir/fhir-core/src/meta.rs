@@ -157,6 +157,24 @@ impl ElementMeta {
     }
 }
 
+/// The codes a binding to `value_set` accepts, from a release's table of
+/// `(value-set URL, codes)` sorted by URL. A `|version` suffix is ignored.
+///
+/// `None` means the table does not list the value set: its codes cannot be
+/// enumerated from the specification.
+#[must_use]
+pub fn codes_in(
+    table: &'static [(&'static str, &'static [&'static str])],
+    value_set: &str,
+) -> Option<&'static [&'static str]> {
+    let url = value_set.split('|').next().unwrap_or(value_set);
+    table
+        .binary_search_by(|(key, _)| (*key).cmp(url))
+        .ok()
+        .and_then(|i| table.get(i))
+        .map(|(_, codes)| *codes)
+}
+
 /// Look up an element by full FHIR path in a release's table.
 ///
 /// The table is generated sorted by path, so this is a binary search.

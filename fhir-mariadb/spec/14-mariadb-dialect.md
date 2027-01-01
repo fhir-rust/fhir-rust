@@ -336,7 +336,7 @@ This project began as a fork of the sibling `fhir-mysql` port, but the two are
   MariaDB DDL implicitly commits, so the staged install the PostgreSQL original
   performs — build under a temporary schema, then `DROP SCHEMA … CASCADE` and
   `ALTER SCHEMA … RENAME TO` in one transaction — has no MariaDB equivalent.
-  `RENAME TABLE` is atomic per statement but cannot practically carry 7,355
+  `RENAME TABLE` is atomic per statement but cannot practically carry 7,520
   tables.
 
   `init` installs into the target database in place and records `map_checksum` in

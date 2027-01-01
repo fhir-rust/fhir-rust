@@ -151,7 +151,7 @@ were diverging, and its absence is why they did.
 - **X15.12** A **cross-engine conformance test** SHOULD exist: shred a corpus
   under two ports and diff the logical rows. Both `X15.1` and `X15.12` are now
   tested and CI-gated in `gates.yml` — `scripts/check-shared-core.sh` compares
-  130 files token-wise across all six ports on every push (**F-10** fixed,
+  the shared files token-wise across all six ports on every push (**F-10** fixed,
   **F-49** closed), and `scripts/check-cross-port-conformance.sh` shreds 158
   R3/R4/R5 corpus and edge fixtures across all six map crates, strips and checks
   `U1`–`U5` adjunct columns, diffs logical rows, cross-reconstructs across ports,

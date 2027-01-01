@@ -60,7 +60,7 @@ Conditional create and delete, and `transact_audited`, exist since 0.7.5. So do 
 
 `doc/benchmarks.md` states plainly what is and is not measured for this
 engine specifically: schema scale (7,520 tables for R5) and search-parameter
-compilation (**92.5%** of R5 resolve, `P6.1`, corrected under audit **F-38**
+compilation (**94.9%** of R5 resolve, `P6.1`, corrected under audit **F-38**
 from an earlier 94.8%) come from the generator, which is
 byte-identical across all six ports, so those figures apply here too. Install
 timing, bulk-load throughput, and per-read latency numbers do **not** exist
