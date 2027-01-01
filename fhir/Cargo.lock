@@ -977,7 +977,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "fhir-axum",
  "fhir-codegen",
@@ -1032,6 +1032,7 @@ dependencies = [
  "fhir-postgresql-store",
  "fhir-sqlite-map",
  "fhir-sqlite-store",
+ "futures-util",
  "hex",
  "jiff 1.1.1",
  "pasetors",
@@ -1049,7 +1050,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-cli"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "clap",
  "fhir",
@@ -1074,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-core"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "convert_case",
  "fhir",
@@ -1099,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-fake"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "fhir-core",
  "fhir-r2",
@@ -1294,7 +1295,7 @@ version = "0.0.6"
 
 [[package]]
 name = "fhir-r2"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -1307,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -1320,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -1333,7 +1334,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4b"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir",
  "fhir-core",
@@ -1346,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "convert_case",
  "fhir",
@@ -1360,7 +1361,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r6"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "convert_case",
  "fhir",
@@ -1418,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-store"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "getrandom 0.4.4",
  "hmac",

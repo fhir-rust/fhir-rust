@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 6.1.0 (fhir) / 5.1.0 (fhir-r5) / 4.5.0 (fhir-r2, r3, r4, r4b, r6) / 3.6.0 (fhir-core) / 0.5.0 (fhir-fake) / 0.3.3 (fhir-cli) — unreleased
 
 - **Fixed** (`fhir-core`): `convert::strict` no longer passes a document the
   target release refuses. A `code` outside the target's value set is reported as

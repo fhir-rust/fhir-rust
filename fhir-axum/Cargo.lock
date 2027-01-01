@@ -1066,7 +1066,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-core"
-version = "3.5.0"
+version = "3.6.0"
 dependencies = [
  "convert_case",
  "num-bigint 0.5.1",
@@ -1157,7 +1157,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-fake"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "fhir-core",
  "fhir-r3",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r3"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1353,7 +1353,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r4"
-version = "4.4.0"
+version = "4.5.0"
 dependencies = [
  "fhir-core",
  "fhir-derive-macros",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-r5"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "convert_case",
  "fhir-core",

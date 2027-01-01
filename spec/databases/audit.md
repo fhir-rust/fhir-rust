@@ -22,7 +22,9 @@ the dated report `docs/audits/2026-12-25.md`, deleted 2026-12-30; in git history
 Follow-up testing found **F-233** through **F-235**.
 **Third audit:** 2026-12-31 (`docs/audits/2026-12-31.md`). Its findings 1, 2
 and 10, and the stale tests of findings 3 and 9, are **F-241** to **F-244**.
-The others are listed in that report and are not yet filed here.
+Findings 4 to 38 are **F-245** to **F-277**, in order but for 9 and 10, and the
+rest of finding 3 is **F-278**. Still open in part: **F-245**, **F-254**,
+**F-267**, **F-278**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -267,6 +269,40 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-242](#f-242) | **High** | 0.9.0 refused a valid `contained` resource whose type was not installed | **fixed** 2026-12-31; it is checked against the release's bundled map (`V9.1a`) |
 | [F-243](#f-243) | Medium | Tests left behind by two decisions kept `main` red, one asserting the opposite of `H5.4e` | **fixed** 2026-12-31 |
 | [F-244](#f-244) | Medium | Five ports ran 500 property cases in CI, not 10,000 | **fixed** 2026-12-31; the shared-core gate refuses another port's variable name |
+| [F-245](#f-245) | Medium | Release tags pushed in batches started no release workflow | **partly fixed**; tags are pushed one at a time and a script checks the release; releases still missing |
+| [F-246](#f-246) | Medium | Three of the documented ways to install did not work | **fixed** 2027-01-01 |
+| [F-247](#f-247) | Medium | The Chocolatey script installed the x64 program on Windows Arm64 | **fixed** 2027-01-01 in the script; not verified on Windows |
+| [F-248](#f-248) | Medium | The breaking releases had no changelog entry | **fixed** 2027-01-01 |
+| [F-249](#f-249) | Medium | `fhir-axum` asked for an upgrade that nothing it shipped could run | **fixed** 2027-01-01 |
+| [F-250](#f-250) | Medium | The SQL Server job set a full-install switch that nothing read | **fixed** 2027-01-01; not yet run on SQL Server 2022 |
+| [F-251](#f-251) | **High** | A search parameter compiled in part left out matches without saying so | **fixed** 2027-01-01; `Timing` and `Range` are searched, and a parameter still missing a part is refused |
+| [F-252](#f-252) | Medium | `_sort` by a parameter with several elements ordered by the first only | **fixed** 2027-01-01; refused |
+| [F-253](#f-253) | Medium | `convert::strict` accepted documents that were not valid in the target release | **fixed** 2027-01-01 for `code` values |
+| [F-254](#f-254) | Medium | `fhir fake` invented status codes that the stores refuse | **partly fixed** 2027-01-01; the generated models still type these as plain codes |
+| [F-255](#f-255) | Medium | The disclosure log could not say who saw a patient in a search | **fixed** 2027-01-01 |
+| [F-256](#f-256) | Low | Four pages said contained codes are not checked | **fixed** 2027-01-01 |
+| [F-257](#f-257) | Medium | The list of publishing credentials was wrong | **fixed** 2027-01-01 |
+| [F-258](#f-258) | Medium | Public descriptions promised check constraints, exact bytes and foreign keys between resources | **fixed** 2027-01-01 in the repository; the GitHub description is not changed |
+| [F-259](#f-259) | Low | The pre-push hook tested the checked-out files, not the commit pushed | **fixed** 2027-01-01 |
+| [F-260](#f-260) | Low | Three gates missed what they are for | **fixed** 2027-01-01 |
+| [F-261](#f-261) | Low | A change of toolchain or of the FHIR definitions ran no port workflow | **fixed** 2027-01-01 |
+| [F-262](#f-262) | Low | Workflows and pages set variables that nothing read | **fixed** 2027-01-01 |
+| [F-263](#f-263) | Low | The XML writer produced characters that XML forbids | **fixed** 2027-01-01 |
+| [F-264](#f-264) | Low | The XML reader accepted `url` on any element and dropped it | **fixed** 2027-01-01 |
+| [F-265](#f-265) | Low | `TransactionBuilder::update` wrote a wrong `resourceType` for a search or a full address | **fixed** 2027-01-01 |
+| [F-266](#f-266) | Low | The front page of `fhir` named the wrong version and wrong checks | **fixed** 2027-01-01 |
+| [F-267](#f-267) | Low | A versioned reference could not be found by search | **partly fixed** 2027-01-01 |
+| [F-268](#f-268) | Low | `deceased=false` matches a patient whose death date is marked unknown | **documented** 2027-01-01 (`P6.2k`); behaviour unchanged |
+| [F-269](#f-269) | Low | `identifier=\|` matched every identifier without a system (Oracle) | **fixed** 2027-01-01 |
+| [F-270](#f-270) | Low | A contained resource inside another, and a malformed nested extension, were stored unchecked | **fixed** 2027-01-01 for new writes |
+| [F-271](#f-271) | Low | `upgrade` and `init` hid the database error and advised a new installation | **fixed** 2027-01-01 |
+| [F-272](#f-272) | Low | `$export` addresses lost the path of the base URL | **fixed** 2027-01-01 |
+| [F-273](#f-273) | Medium | `PUT` with `If-None-Match: *` replaced an existing resource | **fixed** 2027-01-01 |
+| [F-274](#f-274) | Low | An export that ran longer than its lifetime was lost | **fixed** 2027-01-01 |
+| [F-275](#f-275) | Low | A wrong `FHIR_AXUM_ASSETS` passed `check` and served nothing | **fixed** 2027-01-01 |
+| [F-276](#f-276) | Low | A body with a key given twice was stored with the last value | **fixed** 2027-01-01 |
+| [F-277](#f-277) | Low | Old facts in documents | **fixed** 2027-01-01, except licence links in published crates |
+| [F-278](#f-278) | **High** | Versions were published before CI had run, and the hook does not run the suites that failed | **partly fixed**; publishing now needs a green commit; the hook is unchanged in what it runs |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -9133,6 +9169,256 @@ written to.
 shared `proptest_roundtrip.rs` read `FHIR_SQLITE_PROPTEST_CASES` in all six
 ports. The shared-core gate reads every engine name as the same token, so it
 could not see it. It now refuses a port that names another port's variable.
+
+## F-245
+
+**Release tags pushed in batches started no release workflow.** Medium; finding
+4 of the 2026-12-31 report. GitHub creates no event when more than three tags
+are pushed at once, and the release tags went out in batches of 5 to 11.
+`agents/release.md` now says to push each `fhir-cli-v*` and `fhir-axum-v*` tag
+by itself, and `scripts/check-release-assets.py` fails for a tag with no GitHub
+release or no `SHA256SUMS`. Open: `fhir-axum` 0.7.2, 0.7.3 and 0.8.0 and
+`fhir-cli` 0.3.1 and 0.3.2 still have no GitHub release.
+
+## F-246
+
+**Three of the documented ways to install did not work.** Medium; finding 5 of
+the 2026-12-31 report. The apt source block now says `Suites: stable`, and the
+pages say that the `fhir-axum` apt package and the Scoop bucket are not
+available yet. `scripts/check-install-apt.sh` reads the published index and
+fails unless each package the pages name is in it. It needs the network, so it
+is a release step, and CI runs only its self-test.
+
+## F-247
+
+**The Chocolatey script installed the x64 program on Windows Arm64.** Medium;
+finding 6 of the 2026-12-31 report. `scripts/release-choco.py` now reads the
+machine's architecture from the registry, and the workflow checks the machine
+type of the installed file (`scripts/check-pe-machine.py`). Neither has run on
+Windows. The published 0.3.0 package still installs the x64 program on Arm64,
+which runs it under emulation.
+
+## F-248
+
+**The breaking releases had no changelog entry.** Medium; finding 7 of the
+2026-12-31 report. Entries for the ports' 0.9.0 and `fhir-axum` 0.8.0 were
+written after the release, and say so. `scripts/check-changelog-versions.sh`
+refuses a crate version with no heading.
+
+## F-249
+
+**`fhir-axum` asked for an upgrade that nothing it shipped could run.** Medium;
+finding 8 of the 2026-12-31 report. `fhir_axum-cli upgrade` runs the mounted
+store's own `upgrade` (`SV1.2b`). It was run live against SQLite and
+PostgreSQL. It has not been run through `fhir-axum` against MySQL, MariaDB, SQL
+Server or Oracle, and `--reshred-moved` has no test.
+
+## F-250
+
+**The SQL Server job set a full-install switch that nothing read.** Medium;
+finding 11 of the 2026-12-31 report. `mssql_ddl.rs` now installs the whole map
+when `FHIR_MSSQL_DDL_FULL` is set. It passed on Azure SQL Edge, where it takes
+about 17 minutes. Hosted CI, which uses SQL Server 2022, has not run it yet.
+
+## F-251
+
+**A search parameter compiled in part left out matches without saying so.**
+High; finding 12 of the 2026-12-31 report. The owner decided: compile `Timing`
+and `Range`, and refuse any parameter that still has a missing part (`P6.1a`,
+`P6.1b`). All 18 maps changed, so every existing database needs `upgrade`. A
+parameter that answered before, with matches missing, may now answer "not
+supported".
+
+## F-252
+
+**`_sort` by a parameter with several elements ordered by the first only.**
+Medium; finding 13 of the 2026-12-31 report. `_sort` by a parameter that
+searches more than one element is now refused (`P6.3d`). That is 26 to 27
+resource and parameter pairs in each release, most of them dates with several
+forms, and also `name` on `Organization`, `identifier` and `event`. Ordering by
+all the elements together would remove the refusal and is not done.
+
+## F-253
+
+**`convert::strict` accepted documents that were not valid in the target
+release.** Medium; finding 14 of the 2026-12-31 report. A code that the
+target's value set does not list is `BindingChanged`, and a value that is not
+legal for a changed primitive type is `LossKind::ValueInvalid`. Fixing it found
+two more faults: an element named `resourceType` below the root was passed
+over, and illegal `id` and `integer64` values passed `strict`. Both are fixed.
+A `Coding` or `CodeableConcept` is still not compared, nor is a value set that
+cannot be listed.
+
+## F-254
+
+**`fhir fake` invented status codes that the stores refuse.** Medium; finding
+15 of the 2026-12-31 report. `fhir-fake` now draws from the required value
+sets, so a seed gives different output. Open: a required value set with no code
+system of the same name is still a plain `Code` in the release crates, so
+`validate()` does not check it. Making enums for them is a breaking change.
+
+## F-255
+
+**The disclosure log could not say who saw a patient in a search.** Medium;
+finding 16 of the 2026-12-31 report. The owner decided: one record for each
+resource returned (`SV3.12`). A search with 1,000 matches now writes more than
+1,000 records. `log_access_batch` is one transaction in SQLite, MySQL, MariaDB,
+SQL Server and Oracle, as it already was in PostgreSQL. An export download is
+cut short if a part of it cannot be recorded.
+
+## F-256
+
+**Four pages said contained codes are not checked.** Low; finding 17 of the
+2026-12-31 report. The pages are corrected (`V9.4b`), and
+`required_bindings.rs` in each port now expects a contained code outside its
+binding to be refused.
+
+## F-257
+
+**The list of publishing credentials was wrong.** Medium; finding 18 of the
+2026-12-31 report. `MAINTAINERS.md` lists the Chocolatey key, `AI_STATEMENT.md`
+is corrected (1.2.1), and `scripts/check-secrets-listed.sh` refuses a workflow
+secret that the table leaves out.
+
+## F-258
+
+**Public descriptions promised check constraints, exact bytes and foreign keys
+between resources.** Medium; finding 19 of the 2026-12-31 report. The pages now
+say that the library checks codes on write, that output is lossless but does
+not keep key order, and that there are no foreign keys between resources.
+`check-map-sizes.py --coverage-claims` refuses the old phrases. The description
+on GitHub is a repository setting, not a file.
+
+## F-259
+
+**The pre-push hook tested the checked-out files, not the commit pushed.** Low;
+finding 20 of the 2026-12-31 report. The hook refuses to push a commit that is
+not the one checked out. Uncommitted changes to tracked files still only draw a
+warning.
+
+## F-260
+
+**Three gates missed what they are for.** Low; finding 21 of the 2026-12-31
+report. The container, input substitution and link gates have the missing
+patterns, each with a self-test.
+
+## F-261
+
+**A change of toolchain or of the FHIR definitions ran no port workflow.** Low;
+finding 22 of the 2026-12-31 report. The path filters and `bin/ci-changes`
+cover both. A workflow that a filter skips has to be started by hand on a
+release commit.
+
+## F-262
+
+**Workflows and pages set variables that nothing read.** Low; finding 23 of the
+2026-12-31 report. The settings are removed, and
+`scripts/check-workflow-env.py` refuses a `FHIR_*` variable in a workflow that
+no code reads.
+
+## F-263
+
+**The XML writer produced characters that XML forbids.** Low; finding 24 of the
+2026-12-31 report. The writer and the reader refuse them. `to_xml`, which
+cannot fail, writes U+FFFD.
+
+## F-264
+
+**The XML reader accepted `url` on any element and dropped it.** Low; finding
+25 of the 2026-12-31 report. It is accepted on `extension` and
+`modifierExtension` only.
+
+## F-265
+
+**`TransactionBuilder::update` wrote a wrong `resourceType` for a search or a
+full address.** Low; finding 26 of the 2026-12-31 report. The type is read from
+the right part of the address, in `util::resource_type_in_url`.
+
+## F-266
+
+**The front page of `fhir` named the wrong version and wrong checks.** Low;
+finding 27 of the 2026-12-31 report. The text is corrected, and the version
+gate reads `//!` lines.
+
+## F-267
+
+**A versioned reference could not be found by search.** Low; finding 28 of the
+2026-12-31 report. A stored `Patient/p1/_history/2` is now matched by its whole
+text (`P6.2j`). A search for `Patient/p1` still does not find it, and the
+specification says so.
+
+## F-268
+
+**`deceased=false` matches a patient whose death date is marked unknown.** Low;
+finding 29 of the 2026-12-31 report. A boolean token on a `boolean` or
+`dateTime` choice reads values only. The limit is now stated.
+
+## F-269
+
+**`identifier=|` matched every identifier without a system (Oracle).** Low;
+finding 30 of the 2026-12-31 report. Both parts empty now matches nothing, as
+in the other ports.
+
+## F-270
+
+**A contained resource inside another, and a malformed nested extension, were
+stored unchecked.** Low; finding 31 of the 2026-12-31 report. A write of either
+is refused (`V9.1a`). Rows stored before are not checked, and `upgrade` does
+not refuse them.
+
+## F-271
+
+**`upgrade` and `init` hid the database error and advised a new installation.**
+Low; finding 32 of the 2026-12-31 report. Only "no such table" is translated
+now.
+
+## F-272
+
+**`$export` addresses lost the path of the base URL.** Low; finding 33 of the
+2026-12-31 report. They are absolute and built from `FHIR_AXUM_BASE_URL`, path
+and all. Without it they name the listener's address.
+
+## F-273
+
+**`PUT` with `If-None-Match: *` replaced an existing resource.** Medium;
+finding 34 of the 2026-12-31 report. The owner decided: `412` where the
+resource exists (`SV2.22`, amended). Any other `If-None-Match` on `PUT` is
+`400`.
+
+## F-274
+
+**An export that ran longer than its lifetime was lost.** Low; finding 35 of
+the 2026-12-31 report. The lifetime is counted from when the job ends, and an
+expiry is logged. A running job does not expire.
+
+## F-275
+
+**A wrong `FHIR_AXUM_ASSETS` passed `check` and served nothing.** Low; finding
+36 of the 2026-12-31 report. `check` and `start` refuse a directory that does
+not exist, including the default, and `INTERNAL_PORT`.
+
+## F-276
+
+**A body with a key given twice was stored with the last value.** Low; finding
+37 of the 2026-12-31 report. It is refused with `400` (`SV2.3b`).
+
+## F-277
+
+**Old facts in documents.** Low; finding 38 of the 2026-12-31 report. The
+figures, floors, commands and statements are corrected. `fhir-derive-macros`,
+`fhir-r1` and `fhir-r7` to `fhir-r10` still carry the old trademark link in
+`LICENSE.md`: their versions are published, so it changes with their next
+release.
+
+## F-278
+
+**Versions were published before CI had run, and the hook does not run the
+suites that failed.** High; finding 3 of the 2026-12-31 report.
+`scripts/check-ci-green.py` refuses a commit whose workflows have not all
+passed (`agents/release.md` 0f). Open: the pre-push hook runs `--smoke`, which
+has neither the SQLite store suite nor the `fhir-axum` suites. They take too
+long to run on every push; `CI_PRE_PUSH_MODE=fast git push` runs them. The
+stale tests are **F-243**.
 
 ## Withheld 2026-12-22
 
