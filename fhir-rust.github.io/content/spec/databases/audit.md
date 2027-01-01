@@ -24,7 +24,8 @@ Follow-up testing found **F-233** through **F-235**.
 and 10, and the stale tests of findings 3 and 9, are **F-241** to **F-244**.
 Findings 4 to 38 are **F-245** to **F-277**, in order but for 9 and 10, and the
 rest of finding 3 is **F-278**. Still open in part: **F-245**, **F-254**,
-**F-267**, **F-278**.
+**F-267**, **F-278**. The three findings withheld from that report, published
+once fixed versions were out on 2027-01-01, are **F-279** to **F-281**.
 **Scope:** all six ports at the tree's current state. **Method:** cross-port diff
 of every shared file under a name-substituting normalization; read of every spec,
 README, `Cargo.toml`, CI config, and `col_sql` binding; a repo-wide markdown link
@@ -271,10 +272,10 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-244](#f-244) | Medium | Five ports ran 500 property cases in CI, not 10,000 | **fixed** 2026-12-31; the shared-core gate refuses another port's variable name |
 | [F-245](#f-245) | Medium | Release tags pushed in batches started no release workflow | **partly fixed**; tags are pushed one at a time and a script checks the release; releases still missing |
 | [F-246](#f-246) | Medium | Three of the documented ways to install did not work | **fixed** 2027-01-01 |
-| [F-247](#f-247) | Medium | The Chocolatey script installed the x64 program on Windows Arm64 | **fixed** 2027-01-01 in the script; not verified on Windows |
+| [F-247](#f-247) | Medium | The Chocolatey script installed the x64 program on Windows Arm64 | **fixed** 2027-01-01; verified on Windows Arm64 by the 0.3.3 package run |
 | [F-248](#f-248) | Medium | The breaking releases had no changelog entry | **fixed** 2027-01-01 |
 | [F-249](#f-249) | Medium | `fhir-axum` asked for an upgrade that nothing it shipped could run | **fixed** 2027-01-01 |
-| [F-250](#f-250) | Medium | The SQL Server job set a full-install switch that nothing read | **fixed** 2027-01-01; not yet run on SQL Server 2022 |
+| [F-250](#f-250) | Medium | The SQL Server job set a full-install switch that nothing read | **fixed** 2027-01-01; the full R3, R4 and R5 installs passed on SQL Server 2022 the same day |
 | [F-251](#f-251) | **High** | A search parameter compiled in part left out matches without saying so | **fixed** 2027-01-01; `Timing` and `Range` are searched, and a parameter still missing a part is refused |
 | [F-252](#f-252) | Medium | `_sort` by a parameter with several elements ordered by the first only | **fixed** 2027-01-01; refused |
 | [F-253](#f-253) | Medium | `convert::strict` accepted documents that were not valid in the target release | **fixed** 2027-01-01 for `code` values |
@@ -303,6 +304,9 @@ type-/system-level history, multi-port wiring, is tracked in that crate's
 | [F-276](#f-276) | Low | A body with a key given twice was stored with the last value | **fixed** 2027-01-01 |
 | [F-277](#f-277) | Low | Old facts in documents | **fixed** 2027-01-01, except licence links in published crates |
 | [F-278](#f-278) | **High** | Versions were published before CI had run, and the hook does not run the suites that failed | **partly fixed**; publishing now needs a green commit; the hook is unchanged in what it runs |
+| [F-279](#f-279) | **High** | The audit chain and its keyed tag covered one of the five audit columns | **fixed** 2027-01-01 (`fhir-store` 0.6.0) for rows written from then on |
+| [F-280](#f-280) | Medium | `fhir-postgresql` logged the resource id and the free-text reason of an erasure | **fixed** 2027-01-01 |
+| [F-281](#f-281) | Low | `fhir-axum` did not say that a token made for another service is accepted | **fixed** 2027-01-01; documented and warned, behaviour unchanged |
 | [F-234](#f-234) | Medium | Two clinical 503 responses omit the retry delay (fhir-axum) | **fixed** 2026-12-25 |
 | [F-233](#f-233) | Medium | A timeout opening a pooled Oracle session appears permanent | **fixed** 2026-12-25 |
 | [F-232](#f-232) | Medium | Five checks could pass without checking (Tests, CI) | **fixed** 2026-12-25 |
@@ -9194,9 +9198,9 @@ is a release step, and CI runs only its self-test.
 **The Chocolatey script installed the x64 program on Windows Arm64.** Medium;
 finding 6 of the 2026-12-31 report. `scripts/release-choco.py` now reads the
 machine's architecture from the registry, and the workflow checks the machine
-type of the installed file (`scripts/check-pe-machine.py`). Neither has run on
-Windows. The published 0.3.0 package still installs the x64 program on Arm64,
-which runs it under emulation.
+type of the installed file (`scripts/check-pe-machine.py`). Both passed on
+Windows x64 and Arm64 for the 0.3.3 package on 2027-01-01. The published 0.3.0
+package still installs the x64 program on Arm64, which runs it under emulation.
 
 ## F-248
 
@@ -9218,7 +9222,8 @@ Server or Oracle, and `--reshred-moved` has no test.
 **The SQL Server job set a full-install switch that nothing read.** Medium;
 finding 11 of the 2026-12-31 report. `mssql_ddl.rs` now installs the whole map
 when `FHIR_MSSQL_DDL_FULL` is set. It passed on Azure SQL Edge, where it takes
-about 17 minutes. Hosted CI, which uses SQL Server 2022, has not run it yet.
+about 17 minutes. Hosted CI, on SQL Server 2022, passed it on 2027-01-01
+(run 53179117853).
 
 ## F-251
 
@@ -9419,6 +9424,38 @@ passed (`agents/release.md` 0f). Open: the pre-push hook runs `--smoke`, which
 has neither the SQLite store suite nor the `fhir-axum` suites. They take too
 long to run on every push; `CI_PRE_PUSH_MODE=fast git push` runs them. The
 stale tests are **F-243**.
+
+## F-279
+
+**The audit chain and its keyed tag covered one of the five audit columns.**
+High; withheld from the 2026-12-31 report under
+[SECURITY.md](../../SECURITY.md). The pre-image held the actor but not the actor
+source, client, request id or reason, so a person who could write to the
+database could change those four, the reason of an erasure among them, without a
+break, also with a signing key. Reproduced on a keyed SQLite store. It applied
+to all six ports and to `fhir-store` up to 0.5.1. Fixed by a new version of the
+pre-image that covers every audit column, length-prefixed (`M3.16`). A row
+written before still verifies, and its four columns stay unprotected unless it
+is re-signed. A program built on `fhir-store` 0.5 or earlier reports new rows as
+breaks.
+
+## F-280
+
+**`fhir-postgresql` logged the resource id and the free-text reason of an
+erasure.** Medium; withheld from the 2026-12-31 report. The line was at `warn`,
+which is on by default, and a reason can hold anything (`O10.2`). It applied to
+`fhir-postgresql` 0.9.0; the other five ports logged nothing for an erasure. All
+six now log the resource type and the number of versions erased, and no more.
+
+## F-281
+
+**`fhir-axum` did not say that a token made for another service is accepted.**
+Low; withheld from the 2026-12-31 report. With
+`FHIR_AXUM_PASETO_AUDIENCE` unset, a validly signed token with another service's
+`aud` read a resource. No document named that setting or the issuer's, and
+nothing was logged. It applied to `fhir-axum` 0.8.0 and earlier. Both are now in
+the README, and `start` warns when the audience is unset (`SV3.5a`). Set it
+where the signing key also signs for another service.
 
 ## Withheld 2026-12-22
 

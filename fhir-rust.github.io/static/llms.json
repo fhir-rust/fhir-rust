@@ -20,7 +20,7 @@
 		"scoop_note": "Not available yet: the bucket fhir-rust/scoop-bucket does not exist.",
 		"cargo": "cargo install fhir-cli",
 		"apt": "apt install fhir, after adding the signed repository as INSTALL.md says",
-		"apt_note": "A fhir-axum package is not available yet; use cargo install fhir-axum.",
+		"apt_note": "apt install fhir-axum installs the server, from 0.8.1.",
 		"cargo_dist": "dist-workspace.toml + .github/workflows/release.yml (cargo-dist 0.33.1) for fhir-cli and fhir-axum shell/PowerShell installers and platform archives; bin/cargo-dist-apt (make dist-apt) builds and signs Debian APT packages via cargo-dist + cargo-deb"
 	},
 	"sections": [
