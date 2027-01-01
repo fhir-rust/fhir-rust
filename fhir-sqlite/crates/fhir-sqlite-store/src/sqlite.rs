@@ -1558,7 +1558,7 @@ mod tests {
         assert!(query_countersigns(&mut statement).is_err());
 
         let valid_audit = "SELECT 'p1', 1, 'ts', 'C', NULL, 'actor', NULL, NULL, \
-                           NULL, NULL, NULL";
+                           NULL, NULL, NULL, NULL, NULL, NULL, NULL";
         let mut statement = connection.prepare(valid_audit).unwrap();
         assert_eq!(query_audit_rows(&mut statement).unwrap().len(), 1);
         let mut statement = connection
@@ -1566,7 +1566,10 @@ mod tests {
             .unwrap();
         assert!(query_audit_rows(&mut statement).is_err());
         let mut statement = connection
-            .prepare("SELECT 'p1', X'00', 'ts', 'C', NULL, 'actor', NULL, NULL, NULL, NULL, NULL")
+            .prepare(
+                "SELECT 'p1', X'00', 'ts', 'C', NULL, 'actor', NULL, NULL, NULL, NULL, NULL, \
+                 NULL, NULL, NULL, NULL",
+            )
             .unwrap();
         assert!(query_audit_rows(&mut statement).is_err());
 
@@ -3643,7 +3646,7 @@ fn put_in_tx(
     // version as an update would lose the distinction, and the op is part
     // of the hashed preimage, so it cannot be corrected later.
     let op = if existed > 0 { "U" } else { "C" };
-    let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), &audit.actor);
+    let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), audit.into());
     let (row_hash, row_hash_sha3) =
         crate::chain::link(prev_sha256.as_deref(), prev_sha3.as_deref(), &pre);
     let row_mac = signing
@@ -3741,7 +3744,7 @@ fn delete_in_tx(
     // No resource in the preimage: there is no content to commit to, and
     // an empty string is what `preimage` substitutes for `None`, so a
     // tombstone still extends the chain.
-    let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+    let pre = crate::chain::preimage(id, version_id, &ts, "D", None, audit.into());
     let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
     let row_mac = signing
         .as_ref()
@@ -4853,7 +4856,8 @@ impl SqliteStore {
                     let mut st = tx
                         .prepare(&format!(
                             "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
-                                    \"actor\", \"prev_hash\" \
+                                    \"actor\", \"prev_hash\", \"actor_source\", \"client\", \
+                                    \"request_id\", \"reason\" \
                              FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
                             hist.name
                         ))
@@ -4868,6 +4872,12 @@ impl SqliteStore {
                                 row.get::<_, Option<String>>(4)?,
                                 row.get::<_, String>(5)?,
                                 row.get::<_, Option<Vec<u8>>>(6)?,
+                                (
+                                    row.get::<_, Option<String>>(7)?,
+                                    row.get::<_, Option<String>>(8)?,
+                                    row.get::<_, Option<String>>(9)?,
+                                    row.get::<_, Option<String>>(10)?,
+                                ),
                             ))
                         })
                         .store()?;
@@ -4876,14 +4886,21 @@ impl SqliteStore {
                         collect.push(row.store()?);
                     }
                     drop(st);
-                    for (id, version_id, ts, op, resource, row_actor, prev_256) in collect {
+                    for (id, version_id, ts, op, resource, row_actor, prev_256, rest) in collect {
+                        let (actor_source, client, request_id, reason) = rest;
                         let pre = crate::chain::preimage(
                             &id,
                             version_id,
                             &ts,
                             &op,
                             resource.as_deref(),
-                            &row_actor,
+                            crate::chain::Envelope {
+                                actor: &row_actor,
+                                actor_source: actor_source.as_deref(),
+                                client: client.as_deref(),
+                                request_id: request_id.as_deref(),
+                                reason: reason.as_deref(),
+                            },
                         );
                         let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
                         tx.execute(
@@ -4969,7 +4986,8 @@ fn verify_audit_in(
             .prepare(&format!(
                 "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \"resource\", \
                         \"actor\", \"prev_hash\", \"row_hash\", \"prev_hash_sha3\", \
-                        \"row_hash_sha3\", \"row_mac\" \
+                        \"row_hash_sha3\", \"row_mac\", \"actor_source\", \"client\", \
+                        \"request_id\", \"reason\" \
                  FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
                 hist.name
             ))
@@ -4978,9 +4996,11 @@ fn verify_audit_in(
         let rows = query_audit_rows(&mut st)?;
         let mut verifier = crate::chain::ChainVerifier::new(keys);
 
-        for (id, version_id, ts, op, resource, actor, prev_256, row_256, prev_3, row_3, row_mac) in
-            rows
-        {
+        for row in rows {
+            let (id, version_id, ts, op, resource, actor, prev_256, row_256, prev_3, row_3, ..) =
+                row;
+            let (row_mac, actor_source, client, request_id, reason) =
+                (row.10, row.11, row.12, row.13, row.14);
             let countersign = countersigns
                 .get(&(rm.name.clone(), id.clone(), version_id))
                 .map(String::as_str);
@@ -4992,7 +5012,13 @@ fn verify_audit_in(
                     last_updated: &ts,
                     op: &op,
                     resource: resource.as_deref(),
-                    actor: &actor,
+                    by: crate::chain::Envelope {
+                        actor: &actor,
+                        actor_source: actor_source.as_deref(),
+                        client: client.as_deref(),
+                        request_id: request_id.as_deref(),
+                        reason: reason.as_deref(),
+                    },
                     prev_sha256: prev_256.as_deref(),
                     row_sha256: row_256.as_deref(),
                     prev_sha3: prev_3.as_deref(),
@@ -5358,7 +5384,7 @@ fn purge_in(
         prev_sha256: tip_256,
         prev_sha3: tip_3,
     } = next_version(Some(tip))?;
-    let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
+    let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, audit.into());
     let (row_hash, row_sha3) = crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
     let row_mac = signing
         .as_ref()
@@ -5884,6 +5910,10 @@ type AuditRow = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 fn query_countersigns(
@@ -5922,6 +5952,10 @@ fn query_audit_rows(statement: &mut rusqlite::Statement<'_>) -> Result<Vec<Audit
                 row.get::<_, Option<Vec<u8>>>(8)?,
                 row.get::<_, Option<Vec<u8>>>(9)?,
                 row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, Option<String>>(12)?,
+                row.get::<_, Option<String>>(13)?,
+                row.get::<_, Option<String>>(14)?,
             ))
         })
         .store()?;

@@ -154,13 +154,17 @@ async fn a_foreign_verifier_can_recompute_the_chain() {
             let v: serde_json::Value = serde_json::from_str(stored).expect("stored row is JSON");
             fhir_postgresql_map::canon::canonicalize(&v)
         });
+        let written = fhir_postgresql_store::Audit::default();
         let pre = chain::preimage(
             &r.id,
             r.version_id,
             &r.ts_utc,
             &r.op,
             canon.as_deref(),
-            &r.actor,
+            chain::Envelope {
+                actor: &r.actor,
+                ..chain::Envelope::from(&written)
+            },
         );
         let (want_256, want_3) = chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
 
@@ -240,19 +244,35 @@ async fn foreign_verifier_checks_keyed_mac_and_isolates_each_algorithm() {
     let key = chain::ChainKey::from_hex("ci", &"4f".repeat(32)).expect("key");
     let store = base.with_chain_keys(chain::KeyRing::new(vec![key.clone()]));
 
+    let mut audit = fhir_postgresql_store::Audit::principal("clinician-1", "test");
+    audit.client = Some("10.0.0.9".into());
+    audit.request_id = Some("req-7".into());
+    audit.reason = Some("annual review".into());
     store
-        .put(&json!({"resourceType": "Patient", "id": "p1",
-                     "name": [{"family": "Ámélie"}], "active": true}))
+        .put_audited(
+            &json!({"resourceType": "Patient", "id": "p1",
+                     "name": [{"family": "Ámélie"}], "active": true}),
+            None,
+            &audit,
+        )
         .await
         .expect("p1 v1");
     store
-        .put(&json!({"resourceType": "Patient", "id": "p1",
-                     "name": [{"family": "Zoë"}], "active": false}))
+        .put_audited(
+            &json!({"resourceType": "Patient", "id": "p1",
+                     "name": [{"family": "Zoë"}], "active": false}),
+            None,
+            &audit,
+        )
         .await
         .expect("p1 v2");
     store
-        .put(&json!({"resourceType": "Patient", "id": "p2",
-                     "name": [{"family": "Plain"}], "active": true}))
+        .put_audited(
+            &json!({"resourceType": "Patient", "id": "p2",
+                     "name": [{"family": "Plain"}], "active": true}),
+            None,
+            &audit,
+        )
         .await
         .expect("p2 v1");
 
@@ -278,7 +298,10 @@ async fn foreign_verifier_checks_keyed_mac_and_isolates_each_algorithm() {
             &r.ts_utc,
             &r.op,
             canon.as_deref(),
-            &r.actor,
+            chain::Envelope {
+                actor: &r.actor,
+                ..chain::Envelope::from(&audit)
+            },
         );
         let (want_256, want_3) = chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
         let want_mac = chain::mac(&key, prior_256.as_deref(), &pre);

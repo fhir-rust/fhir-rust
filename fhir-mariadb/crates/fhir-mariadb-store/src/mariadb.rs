@@ -2237,7 +2237,7 @@ impl MariaDbStore {
         // 'C' and 'U' are distinct in the op column, and the op is part of the
         // hashed preimage, so it cannot be corrected later.
         let op = if existed { "U" } else { "C" };
-        let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), &audit.actor);
+        let pre = crate::chain::preimage(id, version_id, &ts, op, Some(canon), audit.into());
         let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
         let row_mac = self
             .keys
@@ -2818,7 +2818,7 @@ impl MariaDbStore {
 
         // No resource in the preimage: there is no content to commit to, but a
         // tombstone still extends the chain.
-        let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+        let pre = crate::chain::preimage(id, version_id, &ts, "D", None, audit.into());
         let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
         let row_mac = self
             .keys
@@ -3160,7 +3160,8 @@ async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
         let rows: Vec<mysql_async::Row> = conn
             .query(format!(
                 "SELECT `id`,`version_id`,DATE_FORMAT(`last_updated`, '%Y-%m-%d %H:%i:%s.%f'),`op`,`resource`,`actor`,\
-                        `prev_hash`,`row_hash`,`prev_hash_sha3`,`row_hash_sha3`,`row_mac` \
+                        `prev_hash`,`row_hash`,`prev_hash_sha3`,`row_hash_sha3`,`row_mac`,\
+                        `actor_source`,`client`,`request_id`,`reason` \
                  FROM {s}.{table} ORDER BY `id`, `version_id`"
             ))
             .await
@@ -3179,6 +3180,17 @@ async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
             let prev_3: Option<Vec<u8>> = col(&r, 8, "prev_hash_sha3")?;
             let row_3: Option<Vec<u8>> = col(&r, 9, "row_hash_sha3")?;
             let row_mac: Option<String> = col(&r, 10, "row_mac")?;
+            let actor_source: Option<String> = col(&r, 11, "actor_source")?;
+            let client: Option<String> = col(&r, 12, "client")?;
+            let request_id: Option<String> = col(&r, 13, "request_id")?;
+            let reason: Option<String> = col(&r, 14, "reason")?;
+            let by = crate::chain::Envelope {
+                actor: &actor,
+                actor_source: actor_source.as_deref(),
+                client: client.as_deref(),
+                request_id: request_id.as_deref(),
+                reason: reason.as_deref(),
+            };
 
             let countersign = countersigns
                 .get(&(rm.name.clone(), id.clone(), version_id))
@@ -3191,7 +3203,7 @@ async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
                     last_updated: &ts,
                     op: &op,
                     resource: resource.as_deref(),
-                    actor: &actor,
+                    by,
                     prev_sha256: prev_256.as_deref(),
                     row_sha256: row_256.as_deref(),
                     prev_sha3: prev_3.as_deref(),
@@ -3205,7 +3217,7 @@ async fn verify_audit_in<Q: mysql_async::prelude::Queryable + Send>(
             log_mac_warning(&rm.name, &id, version_id, verdict);
             if let Some(key) = sign {
                 let pre =
-                    crate::chain::preimage(&id, version_id, &ts, &op, resource.as_deref(), &actor);
+                    crate::chain::preimage(&id, version_id, &ts, &op, resource.as_deref(), by);
                 tags.push(CounterTag {
                     rtype: rm.name.clone(),
                     mac: crate::chain::mac(key, prev_256.as_deref(), &pre),
@@ -3863,7 +3875,7 @@ impl MariaDbStore {
                     prev_256: tip_256,
                     prev_3: tip_3,
                 } = next_version(Some(tip))?;
-                let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, &audit.actor);
+                let pre = crate::chain::preimage(id, tomb_version, &ts, "X", None, audit.into());
                 let (row_hash, row_sha3) =
                     crate::chain::link(tip_256.as_deref(), tip_3.as_deref(), &pre);
                 let row_mac = self

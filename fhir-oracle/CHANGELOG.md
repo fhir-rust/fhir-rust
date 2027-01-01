@@ -27,6 +27,11 @@
 
 ## 0.9.1 — unreleased
 
+- The audit chain covers every audit column (`M3.16`, `fhir-store` 0.6.0).
+  Rows written before still verify. Upgrade every program that verifies the
+  chain together with those that write it: an older one reports the new rows
+  as breaks.
+
 - R3 `Patient?deceased` now counts `deceasedDateTime`. `deceased=true`
   missed every patient recorded with a death date (`P6.1`, F-241).
   `deceasedBoolean: false` does not count, as from R4. Run `upgrade` once on

@@ -312,7 +312,35 @@ pub const GENESIS: [u8; 32] = [0u8; 32];
 /// Merkle–Damgård — cannot take both. Both are FIPS-approved (180-4, 202).
 pub const ALGORITHMS: [&str; 2] = ["sha256", "sha3-256"];
 
-/// The bytes a history row commits to.
+/// Who and why, as a history row records it (`M3.15`). An empty string is the
+/// same as an absent one: Oracle stores one as the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Envelope<'a> {
+    pub actor: &'a str,
+    pub actor_source: Option<&'a str>,
+    pub client: Option<&'a str>,
+    pub request_id: Option<&'a str>,
+    pub reason: Option<&'a str>,
+}
+
+impl<'a> From<&'a crate::Audit> for Envelope<'a> {
+    fn from(a: &'a crate::Audit) -> Self {
+        Self {
+            actor: &a.actor,
+            actor_source: a.actor_source.as_deref(),
+            client: a.client.as_deref(),
+            request_id: a.request_id.as_deref(),
+            reason: a.reason.as_deref(),
+        }
+    }
+}
+
+/// What starts a version 2 pre-image. A version 1 pre-image starts with the id,
+/// which cannot hold a NUL, so neither can be read as the other.
+const PREIMAGE_V2: &[u8] = b"\0fhir-history-2";
+
+/// The bytes a history row commits to (`M3.16`): the row and its whole audit
+/// envelope, each field with its length, so that no two rows share them.
 ///
 /// `resource` MUST be the **stored** normalized form (`jsonb::text`), not the
 /// submitted text: `jsonb` reorders keys and rewrites number spellings, so
@@ -323,6 +351,44 @@ pub const ALGORITHMS: [&str; 2] = ["sha256", "sha3-256"];
 /// cannot drift into disagreeing about what was signed.
 #[must_use]
 pub fn preimage(
+    id: &str,
+    version_id: i64,
+    last_updated: &str,
+    op: &str,
+    resource: Option<&str>,
+    by: Envelope<'_>,
+) -> Vec<u8> {
+    let version_id = version_id.to_string();
+    let mut out = PREIMAGE_V2.to_vec();
+    for field in [
+        Some(id),
+        Some(version_id.as_str()),
+        Some(last_updated),
+        Some(op),
+        resource,
+        Some(by.actor),
+        by.actor_source,
+        by.client,
+        by.request_id,
+        by.reason,
+    ] {
+        // Absent is a zero byte; present is a one byte, the length, the bytes.
+        match field.filter(|f| !f.is_empty()) {
+            None => out.push(0),
+            Some(f) => {
+                out.push(1);
+                out.extend_from_slice(&(f.len() as u64).to_be_bytes());
+                out.extend_from_slice(f.as_bytes());
+            }
+        }
+    }
+    out
+}
+
+/// The version 1 pre-image, which rows written before version 2 carry. It
+/// covers the actor but no other audit column. For verification only.
+#[must_use]
+pub fn preimage_v1(
     id: &str,
     version_id: i64,
     last_updated: &str,
@@ -692,7 +758,7 @@ pub struct AuditRow<'a> {
     pub last_updated: &'a str,
     pub op: &'a str,
     pub resource: Option<&'a str>,
-    pub actor: &'a str,
+    pub by: Envelope<'a>,
     pub prev_sha256: Option<&'a [u8]>,
     pub row_sha256: Option<&'a [u8]>,
     pub prev_sha3: Option<&'a [u8]>,
@@ -727,6 +793,15 @@ impl<'a> ChainVerifier<'a> {
         }
     }
 
+    /// Whether what the row stores, a digest or its tag, is over `pre`.
+    fn written_over(&self, row: &AuditRow<'_>, pre: &[u8]) -> bool {
+        let (a, b) = link(row.prev_sha256, row.prev_sha3, pre);
+        row.row_sha256
+            .is_some_and(|stored| digests_equal(stored, &a))
+            || row.row_sha3.is_some_and(|stored| digests_equal(stored, &b))
+            || self.keys.check(row.row_mac, row.prev_sha256, pre) == MacCheck::Ok
+    }
+
     /// Verify one row and return its [`MacCheck`] verdict so callers can log
     /// non-finding warnings (`Unverifiable`, `Malformed`) with their own logger.
     pub fn check_row(
@@ -743,23 +818,45 @@ impl<'a> ChainVerifier<'a> {
             self.prior_3 = None;
         }
 
-        let pre = preimage(
+        let current = preimage(
             row.id,
             row.version_id,
             row.last_updated,
             row.op,
             row.resource,
-            row.actor,
+            row.by,
         );
+        let old = preimage_v1(
+            row.id,
+            row.version_id,
+            row.last_updated,
+            row.op,
+            row.resource,
+            row.by.actor,
+        );
+        let written_as_v1 = self.written_over(row, &old);
+        let pre = if written_as_v1 { old } else { current.clone() };
 
         // Check the keyed tag even for tombstones and pre-hash rows, against
         // the row's stored `prev_sha256` (link mismatches are reported
         // independently below; tombstones have no surviving predecessor row
         // in the walk, so their stored `prev_sha256` is the only link they
         // were signed over).
-        let verdict =
+        let mut verdict =
             self.keys
                 .check_with_countersign(row.row_mac, row.countersign, row.prev_sha256, &pre);
+        // A counter-signature made since covers the whole envelope.
+        if written_as_v1 && verdict != MacCheck::Ok && row.countersign.is_some() {
+            let resigned = self.keys.check_with_countersign(
+                row.row_mac,
+                row.countersign,
+                row.prev_sha256,
+                &current,
+            );
+            if resigned == MacCheck::Ok {
+                verdict = resigned;
+            }
+        }
         if verdict == MacCheck::Mismatch {
             breaks.push(crate::ChainBreak::new(
                 row.rtype,
@@ -888,6 +985,13 @@ pub fn digests_equal(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    fn by(actor: &str) -> Envelope<'_> {
+        Envelope {
+            actor,
+            ..Envelope::default()
+        }
+    }
+
     #[test]
     fn from_settings_absent_is_unkeyed_and_unusable_is_an_error() {
         use std::ffi::OsString;
@@ -923,15 +1027,23 @@ mod tests {
 
     #[test]
     fn a_changed_preimage_changes_both() {
-        let (a1, b1) = link(None, None, &preimage("p", 1, "t", "C", Some("{}"), "who"));
-        let (a2, b2) = link(None, None, &preimage("p", 1, "t", "C", Some("{}"), "other"));
+        let (a1, b1) = link(
+            None,
+            None,
+            &preimage("p", 1, "t", "C", Some("{}"), by("who")),
+        );
+        let (a2, b2) = link(
+            None,
+            None,
+            &preimage("p", 1, "t", "C", Some("{}"), by("other")),
+        );
         assert_ne!(a1, a2, "sha256 must notice the actor");
         assert_ne!(b1, b2, "sha3 must notice the actor");
     }
 
     #[test]
     fn a_changed_predecessor_changes_both() {
-        let pre = preimage("p", 2, "t", "U", Some("{}"), "who");
+        let pre = preimage("p", 2, "t", "U", Some("{}"), by("who"));
         let (a1, b1) = link(Some(&[1u8; 32]), Some(&[1u8; 32]), &pre);
         let (a2, b2) = link(Some(&[2u8; 32]), Some(&[2u8; 32]), &pre);
         assert_ne!(a1, a2);
@@ -1037,7 +1149,7 @@ mod tests {
     fn a_forged_row_with_its_tag_cleared_is_counted_and_refused() {
         let ring = KeyRing::new(vec![key()]);
         let resource = r#"{"resourceType":"Patient","id":"p"}"#;
-        let pre = preimage("p", 1, "t", "C", Some(resource), "who");
+        let pre = preimage("p", 1, "t", "C", Some(resource), by("who"));
         let (h256, h3) = link(None, None, &pre);
         let tag = mac(&key(), None, &pre);
         let verdicts = |tag: Option<&str>| {
@@ -1049,7 +1161,7 @@ mod tests {
                 last_updated: "t",
                 op: "C",
                 resource: Some(resource),
-                actor: "who",
+                by: by("who"),
                 prev_sha256: None,
                 row_sha256: Some(&h256),
                 prev_sha3: None,
@@ -1104,7 +1216,7 @@ mod tests {
     /// MAC is not.
     #[test]
     fn digests_are_reproducible_but_the_mac_is_not() {
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
 
         // Anyone with the row can recompute the digests. That is by design:
         // it is what lets an outside auditor check the chain unaided.
@@ -1122,7 +1234,7 @@ mod tests {
     /// key-distribution problem as tampering would burn an incident response.
     #[test]
     fn absent_unverifiable_and_malformed_are_not_findings() {
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
         let ring = KeyRing::new(vec![key()]);
         assert_eq!(ring.check(None, None, &pre), MacCheck::Absent);
         assert_eq!(
@@ -1152,7 +1264,7 @@ mod tests {
     fn a_retired_key_still_verifies_its_rows() {
         let old = ChainKey::from_hex("k1", &"11".repeat(32)).expect("key");
         let new = ChainKey::from_hex("k2", &"22".repeat(32)).expect("key");
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
         let signed_with_old = mac(&old, None, &pre);
         let ring = KeyRing::new(vec![new, old]);
         assert_eq!(ring.signing().map(ChainKey::id), Some("k2"), "newest signs");
@@ -1161,7 +1273,7 @@ mod tests {
 
     #[test]
     fn a_different_key_yields_a_different_digest() {
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
         let other = ChainKey::from_hex("kt", &"cd".repeat(32)).expect("key");
         assert_ne!(mac(&key(), None, &pre), mac(&other, None, &pre));
     }
@@ -1289,7 +1401,7 @@ mod tests {
         // F-162: a verify-only ring carrying retired keys must verify old rows
         // without promoting a retired key to active signer.
         let r1 = ChainKey::from_hex("r1", &a).expect("r1");
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
         let old_tag = mac(&r1, None, &pre);
         let retired_only =
             KeyRing::push_retired(Vec::new(), false, Some(&format!("r1={a}"))).expect("retired");
@@ -1349,7 +1461,7 @@ mod tests {
         let k1 = ChainKey::from_hex("k1", &"11".repeat(32)).unwrap();
         let k2 = ChainKey::from_hex("k2", &"22".repeat(32)).unwrap();
         let k3 = ChainKey::from_hex("k3", &"33".repeat(32)).unwrap();
-        let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+        let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
         let cs_k2 = mac(&k2, None, &pre);
 
         // Ring rotated twice (k1 -> k2 -> k3): k3 signs, k2 is retired, k1 is gone.
@@ -1380,7 +1492,7 @@ mod tests {
     #[test]
     fn chain_verifier_catches_partial_and_mid_chain_null_hashes() {
         let ring = KeyRing::new(vec![key()]);
-        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), "who");
+        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), by("who"));
         let (h1_256, h1_3) = link(None, None, &pre1);
         let mac1 = mac(&key(), None, &pre1);
 
@@ -1395,7 +1507,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "who",
+                by: by("who"),
                 prev_sha256: None,
                 row_sha256: Some(&h1_256),
                 prev_sha3: None,
@@ -1419,7 +1531,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "who",
+                by: by("who"),
                 prev_sha256: None,
                 row_sha256: Some(&h1_256),
                 prev_sha3: None,
@@ -1438,7 +1550,7 @@ mod tests {
                 last_updated: "t2",
                 op: "U",
                 resource: Some("{}"),
-                actor: "who",
+                by: by("who"),
                 prev_sha256: None,
                 row_sha256: None,
                 prev_sha3: None,
@@ -1468,7 +1580,7 @@ mod tests {
     #[test]
     fn preimage_format_is_stable() {
         assert_eq!(
-            preimage(
+            preimage_v1(
                 "p1",
                 3,
                 "2026-01-01 00:00:00+00",
@@ -1479,8 +1591,135 @@ mod tests {
             b"p1|3|2026-01-01 00:00:00+00|U|{\"a\": 1}|clinician".to_vec()
         );
         assert_eq!(
-            preimage("p1", 1, "t", "D", None, "who"),
+            preimage_v1("p1", 1, "t", "D", None, "who"),
             b"p1|1|t|D||who".to_vec()
+        );
+        let mut want = b"\0fhir-history-2".to_vec();
+        for field in [
+            Some("p1"),
+            Some("1"),
+            Some("t"),
+            Some("D"),
+            None,
+            Some("who"),
+            None,
+            None,
+            Some("r|1"),
+            None,
+        ] {
+            match field {
+                None => want.push(0),
+                Some(f) => {
+                    want.push(1);
+                    want.extend_from_slice(&(f.len() as u64).to_be_bytes());
+                    want.extend_from_slice(f.as_bytes());
+                }
+            }
+        }
+        let envelope = Envelope {
+            actor: "who",
+            actor_source: Some(""),
+            request_id: Some("r|1"),
+            ..Envelope::default()
+        };
+        assert_eq!(preimage("p1", 1, "t", "D", None, envelope), want);
+    }
+
+    /// Every audit column of a row is covered, and a row written in version 1
+    /// still verifies.
+    #[test]
+    fn a_change_to_any_audit_column_breaks_the_row() {
+        let ring = KeyRing::new(vec![
+            ChainKey::from_hex("k1", &"11".repeat(32)).expect("key"),
+        ]);
+        let written = Envelope {
+            actor: "who",
+            actor_source: Some("cli"),
+            client: Some("10.0.0.1"),
+            request_id: Some("r1"),
+            reason: Some("asked"),
+        };
+        let pre = preimage("p", 1, "t", "C", Some("{}"), written);
+        let (h256, h3) = link(None, None, &pre);
+        let tag = mac(ring.signing().expect("key"), None, &pre);
+        let row = AuditRow {
+            rtype: "Patient",
+            id: "p",
+            version_id: 1,
+            last_updated: "t",
+            op: "C",
+            resource: Some("{}"),
+            by: written,
+            prev_sha256: None,
+            row_sha256: Some(&h256),
+            prev_sha3: None,
+            row_sha3: Some(&h3),
+            row_mac: Some(&tag),
+            countersign: None,
+        };
+        let breaks_of = |row: &AuditRow<'_>| {
+            let mut breaks = Vec::new();
+            ChainVerifier::new(&ring).check_row(row, &mut breaks);
+            breaks
+        };
+        assert!(breaks_of(&row).is_empty());
+        for by in [
+            Envelope {
+                actor: "x",
+                ..written
+            },
+            Envelope {
+                actor_source: Some("x"),
+                ..written
+            },
+            Envelope {
+                client: Some("x"),
+                ..written
+            },
+            Envelope {
+                request_id: Some("x"),
+                ..written
+            },
+            Envelope {
+                reason: Some("x"),
+                ..written
+            },
+            Envelope {
+                reason: None,
+                ..written
+            },
+        ] {
+            assert!(!breaks_of(&AuditRow { by, ..row }).is_empty(), "{by:?}");
+        }
+
+        let old = preimage_v1("p", 1, "t", "C", Some("{}"), "who");
+        let (h256, h3) = link(None, None, &old);
+        let tag = mac(ring.signing().expect("key"), None, &old);
+        let row = AuditRow {
+            row_sha256: Some(&h256),
+            row_sha3: Some(&h3),
+            row_mac: Some(&tag),
+            ..row
+        };
+        assert!(breaks_of(&row).is_empty());
+        // Once counter-signed over every column, an old row is covered too.
+        let countersign = mac(ring.signing().expect("key"), None, &pre);
+        let resigned = AuditRow {
+            row_mac: None,
+            countersign: Some(&countersign),
+            ..row
+        };
+        assert!(breaks_of(&resigned).is_empty());
+        let changed = Envelope {
+            reason: Some("x"),
+            ..written
+        };
+        assert!(
+            !breaks_of(&AuditRow {
+                by: changed,
+                ..resigned
+            })
+            .is_empty()
         );
     }
 
@@ -1489,7 +1728,7 @@ mod tests {
         let ring = KeyRing::new(vec![]);
         let prev256 = [0xaa_u8; 32];
         let prev3 = [0xbb_u8; 32];
-        let pre = preimage("p1", 5, "t5", "X", None, "dpo");
+        let pre = preimage("p1", 5, "t5", "X", None, by("dpo"));
         let (h256, h3) = link(Some(&prev256), Some(&prev3), &pre);
 
         // Lawful erasure tombstone: its `prev_*` points to an erased row not
@@ -1504,7 +1743,7 @@ mod tests {
                 last_updated: "t5",
                 op: "X",
                 resource: None,
-                actor: "dpo",
+                by: by("dpo"),
                 prev_sha256: Some(&prev256),
                 row_sha256: Some(&h256),
                 prev_sha3: Some(&prev3),
@@ -1527,7 +1766,7 @@ mod tests {
                 last_updated: "t5",
                 op: "X",
                 resource: None,
-                actor: "attacker",
+                by: by("attacker"),
                 prev_sha256: Some(&prev256),
                 row_sha256: Some(&h256),
                 prev_sha3: Some(&prev3),
@@ -1550,7 +1789,7 @@ mod tests {
                 last_updated: "t5",
                 op: "P",
                 resource: None,
-                actor: "dpo",
+                by: by("dpo"),
                 prev_sha256: None,
                 row_sha256: None,
                 prev_sha3: None,
@@ -1579,7 +1818,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: None,
                 row_sha256: None,
                 prev_sha3: None,
@@ -1594,9 +1833,9 @@ mod tests {
         assert_eq!(breaks[0].algorithm, "hmac-sha256");
 
         // 2. Normal row: content-only mismatch, link-only mismatch, and both.
-        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), "a");
+        let pre1 = preimage("p1", 1, "t1", "C", Some("{}"), by("a"));
         let (h1_256, h1_3) = link(None, None, &pre1);
-        let pre2 = preimage("p1", 2, "t2", "U", Some(r#"{"a":1}"#), "a");
+        let pre2 = preimage("p1", 2, "t2", "U", Some(r#"{"a":1}"#), by("a"));
         let (h2_256, h2_3) = link(Some(&h1_256), Some(&h1_3), &pre2);
 
         // 2a. Both hash and prev link differ.
@@ -1610,7 +1849,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: None,
                 row_sha256: Some(&h1_256),
                 prev_sha3: None,
@@ -1631,7 +1870,7 @@ mod tests {
                 last_updated: "t2",
                 op: "U",
                 resource: Some(r#"{"a":1}"#),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: Some(&bogus_prev),
                 row_sha256: Some(&bogus_hash),
                 prev_sha3: Some(&bogus_prev),
@@ -1655,7 +1894,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: None,
                 row_sha256: Some(&h1_256),
                 prev_sha3: None,
@@ -1673,7 +1912,7 @@ mod tests {
                 last_updated: "t2",
                 op: "U",
                 resource: Some(r#"{"a":2}"#),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: Some(&h1_256),
                 row_sha256: Some(&h2_256),
                 prev_sha3: Some(&h1_3),
@@ -1697,7 +1936,7 @@ mod tests {
                 last_updated: "t1",
                 op: "C",
                 resource: Some("{}"),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: None,
                 row_sha256: Some(&h1_256),
                 prev_sha3: None,
@@ -1715,7 +1954,7 @@ mod tests {
                 last_updated: "t2",
                 op: "U",
                 resource: Some(r#"{"a":1}"#),
-                actor: "a",
+                by: by("a"),
                 prev_sha256: Some(&bogus_prev),
                 row_sha256: Some(&h2_256),
                 prev_sha3: Some(&bogus_prev),

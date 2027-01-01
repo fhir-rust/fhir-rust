@@ -1871,7 +1871,7 @@ fn put_in_tx(
     write_shredded(conn, s, base, rm, id, version_id, ts, out)?;
 
     let op = if existed { "U" } else { "C" };
-    let pre = crate::chain::preimage(id, version_id, ts, op, Some(canon), &audit.actor);
+    let pre = crate::chain::preimage(id, version_id, ts, op, Some(canon), audit.into());
     let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
     let row_mac = keys
         .signing()
@@ -2409,7 +2409,7 @@ fn delete_in_tx(
     conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
         .map_err(db_err)?;
 
-    let pre = crate::chain::preimage(id, version_id, &ts, "D", None, &audit.actor);
+    let pre = crate::chain::preimage(id, version_id, &ts, "D", None, audit.into());
     let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
     let row_mac = keys
         .signing()
@@ -2631,7 +2631,8 @@ impl OracleStore {
                             .query(
                                 &format!(
                                     "SELECT \"id\", \"version_id\", \"last_updated\", \"op\", \
-                                            \"resource\", \"actor\", \"prev_hash\" \
+                                            \"resource\", \"actor\", \"prev_hash\", \"actor_source\", \
+                                            \"client\", \"request_id\", \"reason\" \
                                      FROM {s}.{hist} ORDER BY \"id\", \"version_id\""
                                 ),
                                 &[],
@@ -2650,13 +2651,23 @@ impl OracleStore {
                             let resource: Option<String> = col_opt(&row, 4, "resource")?;
                             let row_actor: String = col(&row, 5, "actor")?;
                             let prev_256: Option<Vec<u8>> = col_opt(&row, 6, "prev_hash")?;
+                            let actor_source: Option<String> = col_opt(&row, 7, "actor_source")?;
+                            let client: Option<String> = col_opt(&row, 8, "client")?;
+                            let request_id: Option<String> = col_opt(&row, 9, "request_id")?;
+                            let reason: Option<String> = col_opt(&row, 10, "reason")?;
                             let pre = crate::chain::preimage(
                                 &id,
                                 version_id,
                                 &ts,
                                 &op,
                                 resource.as_deref(),
-                                &row_actor,
+                                crate::chain::Envelope {
+                                    actor: &row_actor,
+                                    actor_source: actor_source.as_deref(),
+                                    client: client.as_deref(),
+                                    request_id: request_id.as_deref(),
+                                    reason: reason.as_deref(),
+                                },
                             );
                             let tag = crate::chain::mac(&signing_key, prev_256.as_deref(), &pre);
                             match conn.execute(
@@ -2804,7 +2815,8 @@ fn verify_audit_in(
             .query(
                 &format!(
                     "SELECT \"id\",\"version_id\",\"last_updated\",\"op\",\"resource\",\"actor\",\
-                            \"prev_hash\",\"row_hash\",\"prev_hash_sha3\",\"row_hash_sha3\",\"row_mac\" \
+                            \"prev_hash\",\"row_hash\",\"prev_hash_sha3\",\"row_hash_sha3\",\"row_mac\",\
+                            \"actor_source\",\"client\",\"request_id\",\"reason\" \
                      FROM {s}.{hist} ORDER BY \"id\", \"version_id\""
                 ),
                 &[],
@@ -2834,6 +2846,10 @@ fn verify_audit_in(
             let prev_3: Option<Vec<u8>> = col_opt(&row, 8, "prev_hash_sha3")?;
             let row_3: Option<Vec<u8>> = col_opt(&row, 9, "row_hash_sha3")?;
             let row_mac: Option<String> = col_opt(&row, 10, "row_mac")?;
+            let actor_source: Option<String> = col_opt(&row, 11, "actor_source")?;
+            let client: Option<String> = col_opt(&row, 12, "client")?;
+            let request_id: Option<String> = col_opt(&row, 13, "request_id")?;
+            let reason: Option<String> = col_opt(&row, 14, "reason")?;
 
             let countersign = countersigns
                 .get(&(rm.name.clone(), id.clone(), version_id))
@@ -2846,7 +2862,13 @@ fn verify_audit_in(
                     last_updated: &last_updated,
                     op: &op,
                     resource: resource.as_deref(),
-                    actor: &actor,
+                    by: crate::chain::Envelope {
+                        actor: &actor,
+                        actor_source: actor_source.as_deref(),
+                        client: client.as_deref(),
+                        request_id: request_id.as_deref(),
+                        reason: reason.as_deref(),
+                    },
                     prev_sha256: prev_256.as_deref(),
                     row_sha256: row_256.as_deref(),
                     prev_sha3: prev_3.as_deref(),
@@ -3010,7 +3032,8 @@ impl OracleStore {
                 conn.execute(&format!("DELETE FROM {s}.{base} WHERE \"id\" = :1"), &[&id])
                     .map_err(db_err)?;
 
-                let pre = crate::chain::preimage(&id, tomb_version, &ts, "P", None, &audit.actor);
+                let pre =
+                    crate::chain::preimage(&id, tomb_version, &ts, "P", None, (&audit).into());
                 let (row_hash, row_sha3) =
                     crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);
                 let row_mac = keys

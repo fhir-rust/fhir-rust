@@ -215,6 +215,14 @@ is engine-independent by construction.
   stay concurrent. The `verify-audit` operation MUST recompute every chain in
   every algorithm and report the first break in each.
 
+  The row's canonical serialization MUST cover the id, version, time,
+  operation, resource, actor, actor source, client, request id and reason,
+  each length-prefixed, so that a change to any of them is a break. A row
+  written in the earlier form, which covered the first six, MUST still verify,
+  and a re-signing MUST countersign it over the current form. A program that
+  predates this form reports rows written in it as breaks, so writers and
+  verifiers are upgraded together. *Amended 2027-01-01.*
+
 - **M3.16a** The chain MUST be computed under **at least two hash algorithms of
   different design families**, and MUST include **SHA-256** (Merkle–Damgård,
   FIPS 180-4) and **SHA3-256** (sponge, FIPS 202).

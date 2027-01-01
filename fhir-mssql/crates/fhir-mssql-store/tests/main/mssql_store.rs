@@ -892,7 +892,10 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
         return;
     };
     store.init("foreign").await.expect("init");
-    let audit = fhir_mssql_store::Audit::principal("clinician-1", "test");
+    let mut audit = fhir_mssql_store::Audit::principal("clinician-1", "test");
+    audit.client = Some("10.0.0.9".into());
+    audit.request_id = Some("req-7".into());
+    audit.reason = Some("annual review".into());
     store
         .put(&observation("obs-1", "final"), &audit)
         .await
@@ -962,8 +965,11 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
             let v: serde_json::Value = serde_json::from_str(stored).expect("history json");
             fhir_mssql_map::canon::canonicalize(&v)
         });
-        let pre =
-            fhir_mssql_store::chain::preimage(&id, version_id, &ts, op, canon.as_deref(), actor);
+        let by = fhir_mssql_store::chain::Envelope {
+            actor,
+            ..fhir_mssql_store::chain::Envelope::from(&audit)
+        };
+        let pre = fhir_mssql_store::chain::preimage(&id, version_id, &ts, op, canon.as_deref(), by);
         let (want_256, want_3) =
             fhir_mssql_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
         let want_mac = fhir_mssql_store::chain::mac(&key, prior_256.as_deref(), &pre);

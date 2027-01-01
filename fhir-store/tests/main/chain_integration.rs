@@ -2,8 +2,18 @@
 //! write a chain of history rows, then verify it, including after tampering,
 //! truncation, reordering and key rotation. Pure; no database, no environment.
 
-use fhir_store::chain::{ChainKey, GENESIS, KeyRing, MacCheck, digests_equal, link, mac, preimage};
+use fhir_store::chain::{
+    ChainKey, Envelope, GENESIS, KeyRing, MacCheck, digests_equal, link, mac, preimage,
+};
 use fhir_store::{Audit, ChainBreak};
+
+/// An envelope that says only who.
+fn by(actor: &str) -> Envelope<'_> {
+    Envelope {
+        actor,
+        ..Envelope::default()
+    }
+}
 
 /// One stored history row, as a port would persist it.
 struct Row {
@@ -22,7 +32,7 @@ fn write_chain(signing: Option<&ChainKey>, bodies: &[&str]) -> Vec<Row> {
             "2026-01-01T00:00:00Z",
             "U",
             Some(body),
-            "alice",
+            by("alice"),
         );
         let prev256 = rows.last().map(|r| r.sha256.as_slice());
         let prev3 = rows.last().map(|r| r.sha3.as_slice());
@@ -90,7 +100,7 @@ fn editing_a_middle_row_is_found_at_that_row() {
         "2026-01-01T00:00:00Z",
         "U",
         Some("{\"a\":99}"),
-        "alice",
+        by("alice"),
     );
     assert_eq!(first_break(&ring, &rows), Some(2));
 }
@@ -125,7 +135,7 @@ fn recomputed_digests_without_the_key_fail_the_mac() {
         "2026-01-01T00:00:00Z",
         "U",
         Some("{\"a\":7}"),
-        "alice",
+        by("alice"),
     );
     let (a, b) = link(None, None, &forged);
     rows[0] = Row {
@@ -172,7 +182,7 @@ fn key_files_round_trip_and_refuse_overwrite() {
     );
 
     let loaded = ChainKey::from_file("g1", &path).unwrap();
-    let pre = preimage("p", 1, "t", "C", Some("{}"), "a");
+    let pre = preimage("p", 1, "t", "C", Some("{}"), by("a"));
     assert_eq!(mac(&generated, None, &pre), mac(&loaded, None, &pre));
 
     let ring = KeyRing::from_files(Some(("g1", &path)), &[]).unwrap();
@@ -226,7 +236,7 @@ fn keyring_from_env_loads_signing_and_retired_keys_in_subprocess() {
     let prefix = "FHIR_TEST_SUB";
     let active_hex = "22".repeat(32);
     let retired_hex = "11".repeat(32);
-    let pre = preimage("p", 1, "t", "C", Some("{}"), "who");
+    let pre = preimage("p", 1, "t", "C", Some("{}"), by("who"));
     let active_key = ChainKey::from_hex("active-2", &active_hex).expect("active key");
     let retired_key = ChainKey::from_hex("old-1", &retired_hex).expect("retired key");
     let active_tag = mac(&active_key, None, &pre);

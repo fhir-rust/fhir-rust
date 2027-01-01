@@ -343,7 +343,7 @@ async fn tags_that_cannot_be_checked_are_warned_about_and_countersigns_count() {
         &row.last_updated,
         "C",
         Some(&fhir_mariadb_map::canon::canonicalize(&body)),
-        &Audit::default().actor,
+        fhir_mariadb_store::chain::Envelope::from(&Audit::default()),
     );
     let ring = keys("old");
     let tag = fhir_mariadb_store::chain::mac(ring.signing().expect("key"), None, &pre);

@@ -588,6 +588,48 @@ async fn verify_audit_accepts_an_untouched_chain() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The chain covers who and why, not only what: a change to any audit column
+/// of a history row is reported (`M3.15`, `M3.16`).
+#[tokio::test]
+async fn verify_audit_detects_a_change_to_any_audit_column() {
+    let Some((dir, store)) = fresh_keyed("verify-envelope", "r5", test_keys("ci")).await else {
+        return;
+    };
+    let mut audit = fhir_sqlite_store::Audit::principal("clinician-1", "test");
+    audit.client = Some("10.0.0.9".into());
+    audit.request_id = Some("req-7".into());
+    audit.reason = Some("annual review".into());
+    store.put(&observation(), &audit).await.expect("v1");
+    assert!(store.verify_audit().await.expect("verify").is_empty());
+
+    let att = dir.join(format!("fhir-{}.sqlite", store.schema()));
+    let conn = rusqlite::Connection::open(&att).expect("open attached db");
+    let trg: String = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='observation_history' AND name LIKE '%upd%'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("find the append-only update trigger");
+    conn.execute_batch(&format!("DROP TRIGGER \"{trg}\""))
+        .expect("drop trigger");
+    for column in ["actor", "actor_source", "client", "request_id", "reason"] {
+        let was: String = conn
+            .query_row(
+                &format!("SELECT {column} FROM observation_history"),
+                [],
+                |r| r.get(0),
+            )
+            .expect("read");
+        let set = format!("UPDATE observation_history SET {column} = ?1");
+        conn.execute(&set, ["forged"]).expect("tamper");
+        let breaks = store.verify_audit().await.expect("verify");
+        assert!(!breaks.is_empty(), "a change to {column} went undetected");
+        conn.execute(&set, [&was]).expect("restore");
+        assert!(store.verify_audit().await.expect("verify").is_empty());
+    }
+}
+
 #[tokio::test]
 async fn verify_audit_detects_a_tampered_history_row() {
     // The whole point of the chain. Edit a stored resource behind the store's
@@ -3036,7 +3078,10 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
     else {
         return;
     };
-    let audit = fhir_sqlite_store::Audit::principal("clinician-1", "test");
+    let mut audit = fhir_sqlite_store::Audit::principal("clinician-1", "test");
+    audit.client = Some("10.0.0.9".into());
+    audit.request_id = Some("req-7".into());
+    audit.reason = Some("annual review".into());
     store.put(&observation(), &audit).await.expect("v1");
     let mut v2 = observation();
     v2["status"] = serde_json::json!("amended");
@@ -3098,8 +3143,11 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
             let v: serde_json::Value = serde_json::from_str(stored).expect("history json");
             fhir_sqlite_map::canon::canonicalize(&v)
         });
-        let pre =
-            fhir_sqlite_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), actor);
+        let by = fhir_sqlite_store::chain::Envelope {
+            actor,
+            ..fhir_sqlite_store::chain::Envelope::from(&audit)
+        };
+        let pre = fhir_sqlite_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), by);
         let (want_256, want_3) =
             fhir_sqlite_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
         let want_mac = fhir_sqlite_store::chain::mac(&key, prior_256.as_deref(), &pre);

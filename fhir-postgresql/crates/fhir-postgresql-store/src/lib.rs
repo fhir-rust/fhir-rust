@@ -237,7 +237,7 @@ async fn append_history(
         }
     };
 
-    let pre = crate::chain::preimage(id, version, &tip.stamp, op, canon.as_deref(), &audit.actor);
+    let pre = crate::chain::preimage(id, version, &tip.stamp, op, canon.as_deref(), audit.into());
     let (row_hash, row_hash_sha3) =
         crate::chain::link(tip.sha256.as_deref(), tip.sha3.as_deref(), &pre);
     let row_mac = keys
@@ -2946,7 +2946,8 @@ impl Store {
                                         'YYYY-MM-DD HH24:MI:SS.US'), \
                                 \"op\", (\"resource\")::text, \"actor\", \
                                 \"prev_hash\", \"row_hash\", \
-                                \"prev_hash_sha3\", \"row_hash_sha3\", \"row_mac\" \
+                                \"prev_hash_sha3\", \"row_hash_sha3\", \"row_mac\", \
+                                \"actor_source\", \"client\", \"request_id\", \"reason\" \
                          FROM \"{s}\".\"{}\" ORDER BY \"id\", \"version_id\"",
                         hist.name
                     ),
@@ -2983,6 +2984,17 @@ impl Store {
                 let prev_sha3: Option<Vec<u8>> = row.get(8);
                 let row_sha3: Option<Vec<u8>> = row.get(9);
                 let row_mac: Option<String> = row.get(10);
+                let actor_source: Option<String> = row.get(11);
+                let client: Option<String> = row.get(12);
+                let request_id: Option<String> = row.get(13);
+                let reason: Option<String> = row.get(14);
+                let by = crate::chain::Envelope {
+                    actor: &actor,
+                    actor_source: actor_source.as_deref(),
+                    client: client.as_deref(),
+                    request_id: request_id.as_deref(),
+                    reason: reason.as_deref(),
+                };
 
                 // Canonicalized in Rust, exactly as the writer did (`M14.12`).
                 let canon = resource.as_deref().map(canon_of);
@@ -2997,7 +3009,7 @@ impl Store {
                         last_updated: &ts_utc,
                         op: &op,
                         resource: canon.as_deref(),
-                        actor: &actor,
+                        by,
                         prev_sha256: prev_hash.as_deref(),
                         row_sha256: row_hash.as_deref(),
                         prev_sha3: prev_sha3.as_deref(),
@@ -3009,14 +3021,8 @@ impl Store {
                 );
                 counts.record(&verdict);
                 if let Some(key) = sign_with {
-                    let pre = crate::chain::preimage(
-                        &id,
-                        version_id,
-                        &ts_utc,
-                        &op,
-                        canon.as_deref(),
-                        &actor,
-                    );
+                    let pre =
+                        crate::chain::preimage(&id, version_id, &ts_utc, &op, canon.as_deref(), by);
                     signatures.push(Signature {
                         rtype: &rm.name,
                         tag: crate::chain::mac(key, prev_hash.as_deref(), &pre),

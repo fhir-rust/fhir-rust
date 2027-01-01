@@ -7,7 +7,15 @@
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use fhir_store::chain::{ChainKey, KeyRing, link, mac, preimage};
+use fhir_store::chain::{ChainKey, Envelope, KeyRing, link, mac, preimage};
+
+/// An envelope that says only who.
+fn by(actor: &str) -> Envelope<'_> {
+    Envelope {
+        actor,
+        ..Envelope::default()
+    }
+}
 
 fn resource(bytes: usize) -> String {
     format!(
@@ -25,7 +33,14 @@ fn link_one_row(c: &mut Criterion) {
     let mut g = c.benchmark_group("link_one_row");
     for size in [256usize, 4 * 1024, 64 * 1024] {
         let body = resource(size);
-        let pre = preimage("p1", 1, "2026-01-01T00:00:00Z", "U", Some(&body), "alice");
+        let pre = preimage(
+            "p1",
+            1,
+            "2026-01-01T00:00:00Z",
+            "U",
+            Some(&body),
+            by("alice"),
+        );
         g.throughput(Throughput::Bytes(pre.len() as u64));
         g.bench_with_input(BenchmarkId::new("sha256+sha3", size), &pre, |b, pre| {
             b.iter(|| link(None, None, black_box(pre)));
@@ -48,7 +63,7 @@ fn check_one_row(c: &mut Criterion) {
         "2026-01-01T00:00:00Z",
         "U",
         Some(&resource(4096)),
-        "alice",
+        by("alice"),
     );
     let tag = mac(&k, None, &pre);
     c.bench_function("keyring_check_ok", |b| {
@@ -66,7 +81,9 @@ fn verify_history(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     (0..rows)
-                        .map(|i| preimage("p1", i as i64 + 1, "t", "U", Some(&resource(1024)), "a"))
+                        .map(|i| {
+                            preimage("p1", i as i64 + 1, "t", "U", Some(&resource(1024)), by("a"))
+                        })
                         .collect::<Vec<_>>()
                 },
                 |pres| {

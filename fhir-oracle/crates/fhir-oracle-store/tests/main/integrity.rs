@@ -679,9 +679,13 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
         return;
     };
     let signed = keyed("11").await;
-    put(&signed, &patient("p1", "Ámélie")).await;
-    put(&signed, &patient("p1", "Zoë")).await;
-    put(&signed, &patient("p2", "Plain")).await;
+    let mut audit = fhir_oracle_store::Audit::principal("clinician-1", "test");
+    audit.client = Some("10.0.0.9".into());
+    audit.request_id = Some("req-7".into());
+    audit.reason = Some("annual review".into());
+    for (id, name) in [("p1", "Ámélie"), ("p1", "Zoë"), ("p2", "Plain")] {
+        signed.put(&patient(id, name), &audit).await.expect("put");
+    }
 
     let conn = raw();
     type HistRow = (
@@ -722,8 +726,11 @@ async fn foreign_verifier_recomputes_chain_and_isolates_each_algorithm() {
             let v: Value = serde_json::from_str(stored).expect("history json");
             fhir_oracle_map::canon::canonicalize(&v)
         });
-        let pre =
-            fhir_oracle_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), actor);
+        let by = fhir_oracle_store::chain::Envelope {
+            actor,
+            ..fhir_oracle_store::chain::Envelope::from(&audit)
+        };
+        let pre = fhir_oracle_store::chain::preimage(id, *version_id, ts, op, canon.as_deref(), by);
         let (want_256, want_3) =
             fhir_oracle_store::chain::link(prior_256.as_deref(), prior_3.as_deref(), &pre);
         let want_mac = fhir_oracle_store::chain::mac(&key, prior_256.as_deref(), &pre);

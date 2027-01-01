@@ -559,7 +559,7 @@ async fn signatures_under_other_keys_are_reported_unchecked_or_countersigned() {
         .await
         .expect("query")
         .expect("row");
-    let pre = chain::preimage("p", 1, &ts, "C", Some(&canon), "dr-who");
+    let pre = chain::preimage("p", 1, &ts, "C", Some(&canon), (&audit()).into());
     let tag = chain::mac(&key("new", "22"), None, &pre);
     raw.exec_drop(
         "INSERT INTO `fhir_mysql_countersign` \

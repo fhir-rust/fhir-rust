@@ -51,7 +51,7 @@ cat > "$WORK/src/main.rs" <<'RUST'
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use fhir_store::chain::{ChainKey, link, mac, preimage};
+use fhir_store::chain::{ChainKey, Envelope, link, mac, preimage};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -595,7 +595,15 @@ fn check_chain_portability(ports: &[&dyn PortAdapter]) {
         let mut prev_3: Option<Vec<u8>> = None;
         for (e_idx, (id, ver, ts, op, res, actor)) in events.iter().enumerate() {
             let c = res.map(|r| p.canonicalize(r)).unwrap_or_default();
-            let pre = preimage(id, *ver, ts, op, res.map(|_| c.as_str()), actor);
+            // Every audit column set, so that all of them are in the digest.
+            let by = Envelope {
+                actor,
+                actor_source: Some("bearer-token"),
+                client: Some("10.0.0.9"),
+                request_id: Some("req-7"),
+                reason: Some("annual review"),
+            };
+            let pre = preimage(id, *ver, ts, op, res.map(|_| c.as_str()), by);
             let (h256, h3) = link(prev_256.as_deref(), prev_3.as_deref(), &pre);
             let tag = mac(&key, prev_256.as_deref(), &pre);
             if p_idx == 0 {

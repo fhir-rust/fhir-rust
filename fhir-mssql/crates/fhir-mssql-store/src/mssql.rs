@@ -2072,7 +2072,7 @@ impl MsSqlStore {
         write_shredded(conn, s, base, rm, id, version_id, ts, out).await?;
 
         let op = if existed { "U" } else { "C" };
-        let pre = crate::chain::preimage(id, version_id, ts, op, Some(canon), &audit.actor);
+        let pre = crate::chain::preimage(id, version_id, ts, op, Some(canon), audit.into());
         let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
         let row_mac = self
             .keys
@@ -2825,7 +2825,7 @@ impl MsSqlStore {
 
         // No resource in the pre-image: there is nothing to commit to, but a
         // tombstone still extends the chain.
-        let pre = crate::chain::preimage(id, version_id, ts, "D", None, &audit.actor);
+        let pre = crate::chain::preimage(id, version_id, ts, "D", None, audit.into());
         let (row_hash, row_sha3) = crate::chain::link(prev_256.as_deref(), prev_3.as_deref(), &pre);
         let row_mac = self
             .keys
@@ -2935,7 +2935,8 @@ impl MsSqlStore {
                 .query(
                     format!(
                         "SELECT [id],[version_id],[last_updated],[op],[resource],[actor],\
-                                [prev_hash],[row_hash],[prev_hash_sha3],[row_hash_sha3],[row_mac] \
+                                [prev_hash],[row_hash],[prev_hash_sha3],[row_hash_sha3],[row_mac],\
+                                [actor_source],[client],[request_id],[reason] \
                          FROM {s}.{hist} ORDER BY [id], [version_id]"
                     ),
                     &[],
@@ -2964,6 +2965,10 @@ impl MsSqlStore {
                 let stored_prev_3: Option<&[u8]> = col_opt(r, 8, "prev_hash_sha3")?;
                 let stored_row_3: Option<&[u8]> = col_opt(r, 9, "row_hash_sha3")?;
                 let row_mac: Option<&str> = col_opt(r, 10, "row_mac")?;
+                let actor_source: Option<&str> = col_opt(r, 11, "actor_source")?;
+                let client: Option<&str> = col_opt(r, 12, "client")?;
+                let request_id: Option<&str> = col_opt(r, 13, "request_id")?;
+                let reason: Option<&str> = col_opt(r, 14, "reason")?;
 
                 let countersign = countersigns
                     .get(&(rm.name.clone(), id.to_string(), version_id))
@@ -2976,7 +2981,13 @@ impl MsSqlStore {
                         last_updated: &last_updated,
                         op,
                         resource,
-                        actor,
+                        by: crate::chain::Envelope {
+                            actor,
+                            actor_source,
+                            client,
+                            request_id,
+                            reason,
+                        },
                         prev_sha256: stored_prev_256,
                         row_sha256: stored_row_256,
                         prev_sha3: stored_prev_3,
@@ -3128,7 +3139,8 @@ impl MsSqlStore {
                     .query(
                         format!(
                             "SELECT [id], [version_id], [last_updated], [op], [resource], \
-                                    [actor], [prev_hash] \
+                                    [actor], [prev_hash], [actor_source], [client], \
+                                    [request_id], [reason] \
                              FROM {s}.{hist} ORDER BY [id], [version_id]"
                         ),
                         &[],
@@ -3146,8 +3158,14 @@ impl MsSqlStore {
                     let resource: Option<&str> = col_opt(r, 4, "resource")?;
                     let row_actor: &str = col(r, 5, "actor")?;
                     let prev_256: Option<&[u8]> = col_opt(r, 6, "prev_hash")?;
-                    let pre =
-                        crate::chain::preimage(id, version_id, &ts, op, resource, row_actor);
+                    let by = crate::chain::Envelope {
+                        actor: row_actor,
+                        actor_source: col_opt(r, 7, "actor_source")?,
+                        client: col_opt(r, 8, "client")?,
+                        request_id: col_opt(r, 9, "request_id")?,
+                        reason: col_opt(r, 10, "reason")?,
+                    };
+                    let pre = crate::chain::preimage(id, version_id, &ts, op, resource, by);
                     let tag = crate::chain::mac(&signing_key, prev_256, &pre);
                     let binds = [
                         Bound::Str(Some(rm.name.clone())),
@@ -3374,7 +3392,7 @@ impl MsSqlStore {
                 .await
                 .map_err(db_err)?;
 
-            let pre = crate::chain::preimage(id, tomb_version, &ts, "P", None, &audit.actor);
+            let pre = crate::chain::preimage(id, tomb_version, &ts, "P", None, audit.into());
             let (row_hash, row_sha3) =
                 crate::chain::link(prev_hash.as_deref(), prev_sha3.as_deref(), &pre);
             let row_mac = self
