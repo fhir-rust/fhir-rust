@@ -7,7 +7,9 @@
 #
 # The gates test the files checked out. A pushed ref that brings new content and
 # is not the checked-out commit is therefore refused: check it out (for example
-# with `git worktree add`) and push from there.
+# with `git worktree add`) and push from there. The one exception is a commit
+# whose tree is the checked-out fhir-rust.github.io/, which is how
+# bin/make-github-pages deploys the site.
 #
 # Environment:
 #   CI_PRE_PUSH_MODE=changed|smoke|fast|full|off  (default: changed)
@@ -66,6 +68,14 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
   [ -n "${local_sha:-}" ] || continue
   all_zero "$local_sha" && continue
   saw_ref=yes
+  # bin/make-github-pages pushes a commit whose whole tree is the site folder.
+  # When that is the checked-out folder, its files are the ones to test.
+  site_tree="$(git rev-parse -q --verify HEAD:fhir-rust.github.io || true)"
+  if [ -n "$site_tree" ] && [ "$(git rev-parse -q --verify "$local_sha^{tree}" || true)" = "$site_tree" ]; then
+    changed_files="$changed_files
+fhir-rust.github.io/export"
+    continue
+  fi
   if all_zero "$remote_sha"; then
     base="$(git merge-base "$local_sha" origin/main 2>/dev/null || git merge-base "$local_sha" main 2>/dev/null || true)"
   else

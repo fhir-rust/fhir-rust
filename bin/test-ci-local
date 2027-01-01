@@ -363,4 +363,23 @@ git -C "$hook_repo" update-ref refs/remotes/origin/main "$base_sha"
 CI_PRE_PUSH_NO_CACHE=1 push_hook "$(git -C "$hook_repo" rev-parse new-tag)" "$zero" refs/tags/new-tag 2>/dev/null ||
   { echo "FAIL: an annotated tag on HEAD should be tested and allowed" >&2; exit 1; }
 
+# 11. bin/make-github-pages pushes a commit that holds only the site folder. Its
+# files are the checked-out ones when the trees match, and no others.
+mkdir -p "$hook_repo/fhir-rust.github.io/content"
+printf 'page\n' >"$hook_repo/fhir-rust.github.io/content/a.md"
+git -C "$hook_repo" add fhir-rust.github.io
+git -C "$hook_repo" commit -qm "site"
+export_sha="$(git -C "$hook_repo" commit-tree HEAD:fhir-rust.github.io -m export)"
+before="$(runs)"
+CI_PRE_PUSH_NO_CACHE=1 push_hook "$export_sha" "$zero" 2>/dev/null ||
+  { echo "FAIL: an export of the checked-out site should be allowed" >&2; exit 1; }
+assert_eq "$(runs)" "$((before + 1))" "an export of the site runs the gates"
+assert_contains "$(tail -n 1 "$runs_log")" "site=true" "and they are the site gates"
+printf 'newer\n' >"$hook_repo/fhir-rust.github.io/content/a.md"
+git -C "$hook_repo" commit -qam "newer site"
+if push_hook "$export_sha" "$zero" 2>/dev/null; then
+  echo "FAIL: an export of another version of the site should be refused" >&2
+  exit 1
+fi
+
 echo "OK: test-ci-local passed all assertions."
