@@ -208,3 +208,38 @@ async fn a_rejected_write_names_the_path_without_echoing_the_value() {
 
     store.drop_schema().await.expect("drop");
 }
+
+/// An erasure is logged, without the erased id or the reason given for it
+/// (`A7.11`, `O10.2`).
+#[tokio::test]
+async fn an_erasure_logs_neither_the_id_nor_the_reason() {
+    let Some(store) = fresh("fhir_mssql_redact_erasure").await else {
+        eprintln!("skipping: set FHIR_MSSQL_TEST_DSN to run");
+        return;
+    };
+    let audit = fhir_mssql_store::Audit::default();
+    let patient = json!({"resourceType": "Patient", "id": MARKER});
+    store.put(&patient, &audit).await.expect("create");
+
+    let sink = Captured::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .finish();
+    let _guard = capture_log(subscriber);
+    let mut why = audit.clone();
+    why.reason = Some(format!("{MARKER} asked for it"));
+    let report = store.purge("Patient", MARKER, &why).await.expect("purge");
+    assert!(report.existed);
+
+    let logged = sink.text();
+    assert!(
+        logged.contains("erased a resource and its history"),
+        "the erasure is not in the log:\n{logged}"
+    );
+    assert!(
+        !logged.contains(MARKER),
+        "a log line carried the erased id or the reason:\n{logged}"
+    );
+}

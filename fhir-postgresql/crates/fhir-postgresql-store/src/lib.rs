@@ -2679,11 +2679,10 @@ impl Store {
         )
         .await?;
         tx.commit().await?;
+        // The type and a count only: an id and a free-text reason can identify a
+        // person (`A7.11`, `O10.2`). The tombstone holds who and why.
         tracing::warn!(
             rtype,
-            id,
-            actor = %audit.actor,
-            reason = audit.reason.as_deref().unwrap_or("(none)"),
             versions = erased,
             "erased a resource and its history (GDPR Art. 17)"
         );

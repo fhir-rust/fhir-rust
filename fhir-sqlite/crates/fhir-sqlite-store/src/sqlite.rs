@@ -5288,6 +5288,13 @@ impl SqliteStore {
         // M3.16c: a witness right after a sanctioned erasure. Not a full
         // checkpoint: verifying all history for one erasure is out of proportion.
         if report.existed {
+            // The type and a count only: an id and a free-text reason can
+            // identify a person (`A7.11`, `O10.2`).
+            tracing::warn!(
+                rtype,
+                versions = report.versions_erased,
+                "erased a resource and its history (GDPR Art. 17)"
+            );
             self.emit_witness("after-purge").await;
         }
         Ok(report)

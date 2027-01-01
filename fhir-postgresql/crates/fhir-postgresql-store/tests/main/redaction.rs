@@ -137,3 +137,38 @@ async fn phi_reaches_neither_the_log_nor_the_error() {
         "a rejected resource is a shred error, which the API renders as 400"
     );
 }
+
+/// An erasure is logged, without the erased id or the reason given for it
+/// (`A7.11`, `O10.2`).
+#[tokio::test]
+async fn an_erasure_logs_neither_the_id_nor_the_reason() {
+    let Some(store) = test_store("redaction_erasure").await else {
+        eprintln!("skipping: FHIR_POSTGRESQL_TEST_DB not set or spec missing");
+        return;
+    };
+    let patient = json!({"resourceType": "Patient", "id": MARKER});
+    store.put(&patient).await.expect("create");
+
+    let sink = Captured::default();
+    let writer = sink.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let _ = crate::audit::arm_test_tracing();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut why = fhir_postgresql_store::Audit::cli();
+    why.reason = Some(format!("{MARKER} asked for it"));
+    let report = store.purge("Patient", MARKER, &why).await.expect("purge");
+    assert!(report.existed);
+
+    let logged = sink.text();
+    assert!(
+        logged.contains("erased a resource and its history"),
+        "the erasure is not in the log:\n{logged}"
+    );
+    assert!(
+        !logged.contains(MARKER),
+        "a log line carried the erased id or the reason:\n{logged}"
+    );
+}

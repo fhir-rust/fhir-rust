@@ -3916,6 +3916,13 @@ impl MySqlStore {
         .await?;
 
         if report.existed {
+            // The type and a count only: an id and a free-text reason can
+            // identify a person (`A7.11`, `O10.2`).
+            tracing::warn!(
+                rtype,
+                versions = report.versions_erased,
+                "erased a resource and its history (GDPR Art. 17)"
+            );
             self.emit_witness("after-purge").await;
         }
         Ok(report)
