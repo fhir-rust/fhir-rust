@@ -254,6 +254,20 @@ fn types_and_releases_list_what_is_built_in() {
     assert!(releases.lines().any(|l| l.starts_with("r5\t")));
 }
 
+/// With nothing asked for, there is nothing to get wrong: help, and success.
+/// An installer's check runs the command this way.
+#[test]
+fn a_bare_command_prints_help_and_succeeds() {
+    let bare = fhir(&[]);
+    let help = stdout(&bare);
+    assert!(help.contains("Usage: fhir"), "{help}");
+    for command in ["fake", "types", "releases"] {
+        assert!(help.contains(command), "{command}: {help}");
+    }
+    assert_eq!(help, stdout(&fhir(&["--help"])));
+    assert!(bare.stderr.is_empty(), "{:?}", bare.stderr);
+}
+
 #[test]
 fn errors_are_one_line_and_exit_non_zero() {
     let unknown = fhir(&["fake", "NotAResource"]);

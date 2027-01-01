@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 6.1.0 (fhir) / 5.1.0 (fhir-r5) / 4.5.0 (fhir-r2, r3, r4, r4b, r6) / 3.6.0 (fhir-core) / 0.5.0 (fhir-fake) / 0.3.3 (fhir-cli) — 2027-01-01
 
+- **Changed** (`fhir-cli`): `fhir` with no command prints the help to stdout
+  and exits 0. It printed the help to stderr and exited 2.
 - **Fixed** (`fhir-core`): `convert::strict` no longer passes a document the
   target release refuses. A `code` outside the target's value set is reported as
   `BindingChanged`, a value that is not legal for a changed primitive type as

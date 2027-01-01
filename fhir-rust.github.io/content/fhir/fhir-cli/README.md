@@ -41,7 +41,7 @@ fhir fake --help                        # every option
 | `-q, --quiet` | don't print the random seed |
 
 Exit status: `0` success (also when `head` closes the pipe), `1` failure, `2`
-usage error.
+usage error. `fhir` with no command prints the help and exits `0`.
 
 ### Repeat a run
 

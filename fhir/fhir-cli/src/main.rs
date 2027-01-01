@@ -33,8 +33,8 @@
 //!
 //! ## Exit status
 //!
-//! `0` on success (including when a downstream reader such as `head` closes
-//! the pipe early), `1` when generation or writing fails, `2` for a usage
+//! `0` on success (including `fhir` alone, which prints the help, and when a
+//! downstream reader such as `head` closes the pipe early), `1` when generation or writing fails, `2` for a usage
 //! error.
 //!
 //! ## Trademarks
@@ -50,7 +50,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 use fhir_fake::{FakeRelease, Generator, Options};
 
 /// Generate fake, valid FHIR® test data.
@@ -60,8 +60,9 @@ use fhir_fake::{FakeRelease, Generator, Options};
 #[derive(Debug, Parser)]
 #[command(name = "fhir", version, about, long_about = None, propagate_version = true)]
 struct Cli {
+    /// With none, print the help.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -176,9 +177,10 @@ type Failure = Box<dyn std::error::Error>;
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
-        Command::Fake(args) => fake(&args),
-        Command::Types { release } => types(release),
-        Command::Releases => releases(),
+        Some(Command::Fake(args)) => fake(&args),
+        Some(Command::Types { release }) => types(release),
+        Some(Command::Releases) => releases(),
+        None => help(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -190,6 +192,12 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `fhir` with no subcommand: what `fhir --help` prints, and success.
+fn help() -> Result<(), Failure> {
+    Cli::command().print_help()?;
+    Ok(())
 }
 
 /// Run `$body` with `$R` bound to the marker type of `$release`, or fail
