@@ -245,10 +245,13 @@ Hyper, over any of the six databases (`FHIR_AXUM_BACKEND`, SQLite by default):
 cargo install fhir-axum
 ```
 
-**Debian and Ubuntu:** a `fhir-axum` package is not available yet. The apt
-repository above holds only `fhir`.
+**Debian and Ubuntu:** from the apt repository above (from 0.8.1):
 
-Once published, the `fhir-axum` Debian package installs
+```sh
+sudo apt install fhir-axum
+```
+
+The `fhir-axum` Debian package installs
 `/usr/bin/fhir_axum-cli` and `/usr/bin/fhir_axum-init`, plus all 18 relational map files (`r3`, `r4`, and
 `r5` for all six engines) in `/usr/share/fhir-axum/assets` (set
 `FHIR_AXUM_ASSETS=/usr/share/fhir-axum/assets`). Local builds produced with
