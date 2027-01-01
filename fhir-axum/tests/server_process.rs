@@ -383,6 +383,23 @@ fn served(dir: &Path, public_key: &str, token: &str, path: &str) -> (u16, String
     }
 }
 
+/// `SV3.5a`: a server that does not look at a token's audience says so when it
+/// starts.
+#[tokio::test]
+async fn start_warns_when_the_audience_is_not_checked() {
+    let dir = scratch("audience-warning");
+    let pair =
+        pasetors::keys::AsymmetricKeyPair::<pasetors::version4::V4>::generate().expect("key");
+    let public_key = hex::encode(pair.public.as_bytes());
+    write_map(&dir, &["Patient"]);
+    let (status, _) = served(&dir, &public_key, "none", "/fhir/r5/metadata");
+    let log = std::fs::read_to_string(dir.join("log")).expect("log");
+    assert!(
+        log.contains("FHIR_AXUM_PASETO_AUDIENCE is not set"),
+        "answered {status} and did not warn:\n{log}"
+    );
+}
+
 /// `SV1.2b`: a database made with one map is moved to another by the command
 /// the server names, which refuses to drop anything unless it is told to.
 #[tokio::test]

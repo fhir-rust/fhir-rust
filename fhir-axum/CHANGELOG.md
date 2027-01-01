@@ -11,6 +11,11 @@ surface — it inherited the name `fhir-store` briefly before being renamed
 
 ## 0.8.1 — unreleased
 
+- `start` logs a warning when `FHIR_AXUM_PASETO_AUDIENCE` is not set, and the
+  README documents it and `FHIR_AXUM_PASETO_ISSUER` (SV3.5a).
+- The history rows it writes are chained in a new form (`M3.16`). Rows written
+  before still verify; an older program reports the new rows as breaks.
+
 - Uses the database ports 0.9.1, which fix R3 `Patient?deceased` (F-241),
   accept `contained` resources whose type is not installed (F-242), search
   `Timing` and `Range` elements (F-251), and refuse a search parameter that

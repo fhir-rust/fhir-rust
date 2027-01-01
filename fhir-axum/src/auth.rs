@@ -94,6 +94,12 @@ fn parse_ed25519_public_key(var_name: &str, raw: &str) -> Result<AsymmetricPubli
 }
 
 impl Verifier {
+    /// Whether a token's `aud` claim is compared with an expected one.
+    #[must_use]
+    pub fn checks_audience(&self) -> bool {
+        self.audience.is_some()
+    }
+
     /// Read the configuration once, at boot.
     ///
     /// # Errors

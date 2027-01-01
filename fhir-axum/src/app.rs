@@ -157,7 +157,16 @@ pub async fn prepare(ctx: &AppContext) -> Result<()> {
     // so a misconfigured deployment stops here rather than starting and
     // trusting whoever calls it.
     match crate::auth::init() {
-        Ok(_) => tracing::info!("authentication: PASETO v4.public required on every request"),
+        Ok(verifier) => {
+            tracing::info!("authentication: PASETO v4.public required on every request");
+            if !verifier.checks_audience() {
+                tracing::warn!(
+                    "{} is not set, so a token made for another service that the same key \
+                     signs is accepted",
+                    crate::auth::ENV_AUDIENCE
+                );
+            }
+        }
         Err(e) => return Err(Error::Message(format!("authentication: {e}"))),
     }
 

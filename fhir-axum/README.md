@@ -134,7 +134,18 @@ ships here.
 export FHIR_AXUM_PASETO_PUBLIC_KEY=<64 hex chars>
 # Or mount it from a file (e.g. a Podman secret mount):
 # export FHIR_AXUM_PASETO_PUBLIC_KEY_FILE=/run/secrets/paseto_public_key
+# Accept only tokens made for this server:
+export FHIR_AXUM_PASETO_AUDIENCE=https://fhir.example.org
+# Optional: accept only one issuer.
+export FHIR_AXUM_PASETO_ISSUER=https://issuer.example.org
 ```
+
+Set `FHIR_AXUM_PASETO_AUDIENCE` to a value that names this server, and have the
+issuer put it in each token's `aud` claim. Without it the `aud` claim is not
+looked at, so a token made for another service that the same key signs is
+accepted here, and `start` logs a warning. With
+`FHIR_AXUM_PASETO_ISSUER` set, a token's `iss` claim must match it. A token
+that lacks a claim the server expects is refused.
 
 Connection strings, Oracle passwords, PASETO public keys, and audit-chain HMAC
 keys can all be supplied via `*_FILE` secret mounts instead of environment
@@ -266,7 +277,7 @@ implemented: HTTP `POST /{version}` `transaction` and `batch` Bundle dispatch
 | `mysql` | `FHIR_AXUM_MYSQL_DSN=mysql://fhir:…@db:3306/` |
 | `mariadb` | `FHIR_AXUM_MARIADB_DSN=mysql://fhir:…@db:3306/` |
 | `mssql` | `FHIR_AXUM_MSSQL_DSN="server=tcp:db,1433;user=fhir;password=…;database=fhir"` |
-| `oracle` | `FHIR_AXUM_ORACLE_CONNECT=db:1521/FHIR`, and `FHIR_AXUM_ORACLE_R5_PASSWORD` for user `R5` (also `R3`, `R4`) |
+| `oracle` | `FHIR_AXUM_ORACLE_CONNECT=db:1521/FHIR`, and `FHIR_AXUM_ORACLE_R5_PASSWORD` for user `R5` (also `R3`, `R4`: `FHIR_AXUM_ORACLE_R3_PASSWORD`, `FHIR_AXUM_ORACLE_R4_PASSWORD`) |
 
 MySQL, MariaDB, SQL Server and Oracle can be used since 0.6.0. Oracle needs Oracle
 Instant Client, and encrypts the connection only if you configure it to.

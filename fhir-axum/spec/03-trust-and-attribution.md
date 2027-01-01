@@ -40,6 +40,13 @@ terminates a request, so it is the only one that can turn a credential into an
   was the default: a deployment that forgot the variable ran unauthenticated
   while looking configured, and the only signal was a log line at boot.
 
+- **SV3.5a** The expected issuer (`FHIR_AXUM_PASETO_ISSUER`) and audience
+  (`FHIR_AXUM_PASETO_AUDIENCE`) are optional. Where one is set, a token whose
+  claim is missing or differs MUST be refused. `start` MUST log a warning
+  when the audience is not set: a token made for another service that the same
+  key signs is then accepted. Every setting the server reads MUST be in its
+  README. *Added 2027-01-01 (audit 2026-12-31).*
+
 - **SV3.6** A trusted header MUST NOT be reintroduced as an alternative. Such a
   header is only as trustworthy as the guarantee that nothing else can reach the
   port — a guarantee that lives in network configuration this service cannot
