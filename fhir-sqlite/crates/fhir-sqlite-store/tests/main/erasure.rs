@@ -104,8 +104,6 @@ impl std::io::Write for Captured {
 /// another patient's chain is for `verify_audit` to find.
 #[tokio::test]
 async fn a_purge_logs_the_witness_without_verifying_history() {
-    use tracing::instrument::WithSubscriber as _;
-
     let (dir, store) = fresh("witness").await;
     let audit = Audit::cli();
     for n in 0..2 {
@@ -131,11 +129,12 @@ async fn a_purge_logs_the_witness_without_verifying_history() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
+    let guard = crate::redaction::capture_log(subscriber);
     let report = store
         .purge("Patient", "p0000", &audit)
-        .with_subscriber(subscriber)
         .await
         .expect("purge");
+    drop(guard);
     assert!(report.existed);
     let logged = String::from_utf8_lossy(&sink.0.lock().expect("lock")).into_owned();
     let witness = store.chain_witness().await.expect("witness");

@@ -279,7 +279,7 @@ async fn a_witness_that_cannot_be_taken_is_logged_as_an_error() {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
+    let guard = crate::redaction::capture_log(subscriber);
     store.emit_witness("not-installed").await;
     drop(guard);
     let text = String::from_utf8(log.0.lock().expect("log").clone()).expect("utf-8");

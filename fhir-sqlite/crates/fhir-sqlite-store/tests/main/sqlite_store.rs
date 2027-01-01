@@ -857,18 +857,14 @@ fn test_keys(id: &str) -> fhir_sqlite_store::chain::KeyRing {
 }
 
 async fn record_recovery_checkpoint(store: &SqliteStore, path: &std::path::Path) {
-    use tracing::instrument::WithSubscriber;
-
     let log = std::fs::File::create(path).expect("checkpoint log");
     let subscriber = tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
         .with_writer(move || log.try_clone().expect("clone checkpoint log"))
         .finish();
-    store
-        .emit_checkpoint("recovery-drill")
-        .with_subscriber(subscriber)
-        .await;
+    let _guard = crate::redaction::capture_log(subscriber);
+    store.emit_checkpoint("recovery-drill").await;
 }
 
 #[tokio::test]
