@@ -82,8 +82,6 @@ When inputs are missing, tests skip loudly (`T11.12`); set
 | `FHIR_ORACLE_ADMIN_PASSWORD` | `SYSTEM` password used by `provision` and DDL live tests. |
 | `FHIR_ORACLE_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_ORACLE_CORPUS_DIR` | Example corpus directory. |
-| `FHIR_ORACLE_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
-| `FHIR_ORACLE_BENCH` | Set to a row count to enable the benchmark test. |
 
 ## Troubleshooting
 

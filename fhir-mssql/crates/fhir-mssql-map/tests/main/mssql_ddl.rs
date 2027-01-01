@@ -6,6 +6,11 @@
 //! engine — which is the only way the SQLite and MySQL ports found their real
 //! bugs, and this DDL was written without a server to try it on.
 //!
+//! All three releases are installed. The default run installs two resource
+//! types of each; `FHIR_MSSQL_DDL_FULL=1`, which CI sets, installs the whole
+//! map. Either way every table and history trigger of the installed map must
+//! exist afterwards.
+//!
 //! Needs `FHIR_MSSQL_TEST_DSN`, e.g.
 //! `server=tcp:127.0.0.1,11433;user=sa;password=…;TrustServerCertificate=true`.
 //! Skips silently without one.
@@ -74,39 +79,35 @@ fn sampled(version: &str, schema: &str, want: &[&str]) -> Option<Arc<RelMap>> {
     Some(Arc::new(m))
 }
 
-async fn connect() -> Option<Client<tokio_util::compat::Compat<TcpStream>>> {
-    let cfg = Config::from_ado_string(&dsn()?).expect("DSN parses");
+type Db = Client<tokio_util::compat::Compat<TcpStream>>;
+
+async fn connect() -> Option<Db> {
+    let mut cfg = Config::from_ado_string(&dsn()?).expect("DSN parses");
+    // The driver gives a command 30s of silence. Dropping a full schema is one
+    // batch of thousands of statements and takes longer; bound it anyway, so
+    // that a hang fails.
+    cfg.command_timeout(Some(std::time::Duration::from_secs(1800)));
     let tcp = TcpStream::connect(cfg.get_addr()).await.ok()?;
     tcp.set_nodelay(true).ok()?;
     Client::connect(cfg, tcp.compat_write()).await.ok()
 }
 
-#[tokio::test]
-async fn generated_ddl_installs_on_sql_server() {
-    if dsn().is_none() {
-        skip_or_fail!("set FHIR_MSSQL_TEST_DSN to run");
-    }
-    let Some(mut client) = connect().await else {
-        skip_or_fail!("cannot reach the server named by FHIR_MSSQL_TEST_DSN");
-    };
-    let schema = "fhir_mssql_ddltest";
-    let Some(map) = sampled("r5", schema, &["Observation", "Patient"]) else {
-        skip_or_fail!("no r5 relmap asset");
-    };
-
-    // Start clean. Dropping a schema means dropping what is in it first, which
-    // T-SQL will not do for you.
-    //
-    // **Foreign keys must go first.** A base table cannot be dropped while a
-    // child table's FK still references it, so a flat `DROP TABLE` batch aborts
-    // at the first such table and silently leaves the rest. `sys.tables` has no
-    // guaranteed order, so whether that happened varied run to run: this test
-    // failed roughly two runs in three with "There is already an object named
-    // 'observation'" — reported against statement 8 of 131, eight statements
-    // away from the cleanup that actually failed.
-    //
-    // A flaky live gate is worse than a failing one, because the habit it
-    // teaches is to re-run it.
+/// Drop `schema` and everything in it, and prove that it is empty.
+///
+/// Dropping a schema means dropping what is in it first, which T-SQL will not
+/// do for you.
+///
+/// **Foreign keys must go first.** A base table cannot be dropped while a
+/// child table's FK still references it, so a flat `DROP TABLE` batch aborts
+/// at the first such table and silently leaves the rest. `sys.tables` has no
+/// guaranteed order, so whether that happened varied run to run: this test
+/// failed roughly two runs in three with "There is already an object named
+/// 'observation'" — reported against statement 8 of 131, eight statements
+/// away from the cleanup that actually failed.
+///
+/// A flaky live gate is worse than a failing one, because the habit it
+/// teaches is to re-run it.
+async fn drop_schema(client: &mut Db, schema: &str) {
     let cleanup_sql = format!(
         "DECLARE @sql NVARCHAR(MAX) = N'';
              SELECT @sql = @sql + N'ALTER TABLE [{schema}].['
@@ -121,75 +122,122 @@ async fn generated_ddl_installs_on_sql_server() {
              IF SCHEMA_ID('{schema}') IS NOT NULL EXEC('DROP SCHEMA [{schema}]');"
     );
     if let Err(e) = client.simple_query(&cleanup_sql).await {
-        panic!("could not clear schema [{schema}] before installing: {e}");
+        panic!("could not clear schema [{schema}]: {e}");
     }
 
     // And prove it worked, rather than discovering it downstream. This is the
     // assertion whose absence turned a cleanup bug into a misattributed DDL
     // failure.
-    let left: i32 = client
-        .query(
-            "SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID(@P1)",
-            &[&schema],
-        )
-        .await
-        .expect("count leftover tables")
-        .into_row()
-        .await
-        .expect("a row")
-        .and_then(|r| r.get(0))
-        .unwrap_or(0);
+    let left = count(
+        client,
+        &format!("SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID('{schema}')"),
+    )
+    .await;
     assert_eq!(left, 0, "cleanup left {left} table(s) in [{schema}]");
+}
 
-    let statements = fhir_mssql_map::ddl::ddl(&map);
-    assert!(
-        statements.len() > 20,
-        "only {} statements — the asset looks wrong",
-        statements.len()
-    );
-
-    let mut applied = 0usize;
-    for s in &statements {
-        if let Err(e) = client.simple_query(s.as_str()).await {
-            panic!(
-                "statement {} of {} was rejected by SQL Server:\n{e}\n\n{s}",
-                applied + 1,
-                statements.len()
-            );
-        }
-        applied += 1;
-    }
-
+async fn count(client: &mut Db, sql: &str) -> usize {
     let rows = client
-        .simple_query(format!(
-            "SELECT count(*) FROM sys.tables WHERE schema_id = SCHEMA_ID('{schema}')"
-        ))
+        .simple_query(sql)
         .await
         .expect("count query")
         .into_first_result()
         .await
         .expect("rows");
-    let tables: i32 = rows[0].get(0).unwrap_or(0);
-    assert!(
-        tables > 10,
-        "schema installed but only {tables} tables exist"
-    );
+    let n: i32 = rows[0].get(0).expect("a count");
+    usize::try_from(n).expect("a count is not negative")
+}
 
+async fn install(version: &str) {
+    if dsn().is_none() {
+        skip_or_fail!("set FHIR_MSSQL_TEST_DSN to run");
+    }
+    let Some(mut client) = connect().await else {
+        skip_or_fail!("cannot reach the server named by FHIR_MSSQL_TEST_DSN");
+    };
+    // A throwaway schema name, so a run cannot disturb a real database.
+    let schema = format!("fhir_mssql_ddltest_{version}");
+    let full = std::env::var("FHIR_MSSQL_DDL_FULL").is_ok();
+    let map = if full {
+        relmap(version).map(|m| {
+            let mut m = (*m).clone();
+            m.schema.clone_from(&schema);
+            Arc::new(m)
+        })
+    } else {
+        sampled(version, &schema, &["Observation", "Patient"])
+    };
+    let Some(map) = map else {
+        skip_or_fail!("no {version} relmap asset");
+    };
+    assert!(!map.resources.is_empty(), "{version}: empty resource map");
+
+    // Each schema adds metadata, access log and countersign tables. Each
+    // resource has a history table with UPDATE and DELETE guards (M3.17).
+    let expected_tables = map
+        .resources
+        .values()
+        .try_fold(3usize, |n, r| n.checked_add(r.tables.len()))
+        .expect("table count overflow");
+    let expected_triggers = map
+        .resources
+        .len()
+        .checked_mul(2)
+        .expect("trigger count overflow");
+    drop_schema(&mut client, &schema).await;
+
+    let statements = fhir_mssql_map::ddl::ddl(&map);
+    for (applied, s) in statements.iter().enumerate() {
+        if let Err(e) = client.simple_query(s.as_str()).await {
+            panic!(
+                "{version}: statement {} of {} was rejected by SQL Server:\n{e}\n\n{s}",
+                applied + 1,
+                statements.len()
+            );
+        }
+    }
+
+    let tables = count(
+        &mut client,
+        &format!("SELECT COUNT(*) FROM sys.tables WHERE schema_id = SCHEMA_ID('{schema}')"),
+    )
+    .await;
     // Triggers are the enforcement behind M3.17; a schema with tables but no
     // triggers would look healthy while guaranteeing nothing.
-    let rows = client
-        .simple_query(format!(
-            "SELECT count(*) FROM sys.triggers t
+    let triggers = count(
+        &mut client,
+        &format!(
+            "SELECT COUNT(*) FROM sys.triggers t
                JOIN sys.tables tb ON t.parent_id = tb.object_id
               WHERE tb.schema_id = SCHEMA_ID('{schema}')"
-        ))
-        .await
-        .expect("trigger query")
-        .into_first_result()
-        .await
-        .expect("rows");
-    let triggers: i32 = rows[0].get(0).unwrap_or(0);
-    assert!(triggers > 0, "no append-only triggers were installed");
+        ),
+    )
+    .await;
 
-    eprintln!("{applied} statements, {tables} tables, {triggers} triggers");
+    drop_schema(&mut client, &schema).await;
+    assert_eq!(tables, expected_tables, "{version}: installed table count");
+    assert_eq!(
+        triggers, expected_triggers,
+        "{version}: history trigger count"
+    );
+    eprintln!(
+        "{version}: {} statements, {tables} tables, {triggers} triggers ({})",
+        statements.len(),
+        if full { "full" } else { "sampled" }
+    );
+}
+
+#[tokio::test]
+async fn r5_schema_installs_on_sql_server() {
+    install("r5").await;
+}
+
+#[tokio::test]
+async fn r4_schema_installs_on_sql_server() {
+    install("r4").await;
+}
+
+#[tokio::test]
+async fn r3_schema_installs_on_sql_server() {
+    install("r3").await;
 }

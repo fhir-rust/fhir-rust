@@ -45,7 +45,9 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo install fhir-cli --jobs 1
 
 **Chocolatey:** the `fhir` package is built by `scripts/release-choco.py` and
 published via `.github/workflows/fhir-cli-choco.yml` to the Chocolatey Community
-Repository (`choco install fhir`, supporting Windows x64 and Arm64).
+Repository (`choco install fhir`, supporting Windows x64 and Arm64). The published
+0.3.0 package installs the x64 program on Arm64 too, which Windows runs by
+emulation.
 
 **Scoop:** not available yet. `scripts/release-scoop.py` and
 `.github/workflows/fhir-cli-scoop.yml` are ready to write and publish the

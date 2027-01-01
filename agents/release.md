@@ -177,6 +177,14 @@ that exists only inside a session.
 0e. `scripts/check-tutorial-runs.sh` — tutorial 1, assembled from the page, runs
    twice in one directory. A second run that fails is what a newcomer meets
    first (**F-166**, `G2.5`).
+0f. `scripts/check-ci-green.py` — every workflow that runs on a branch push has
+   passed on the commit about to be published. Push the release commit first and
+   wait for the runs. A workflow that its path filter skipped has not passed:
+   start it with `gh workflow run <file> --ref <branch at that commit>`. On
+   2026-12-30 the ports and `fhir-axum` were published about a minute before
+   hosted CI started, and six workflows then failed; the next commit looked green
+   only because it changed files those workflows ignore. §5 does not start until
+   this passes.
 
 ### §2. Build, lint, and tests
 
@@ -218,6 +226,38 @@ publish verification accepts the freshly published lower layer while still
 enforcing the committed lockfile. This is still the laptop step
 [`spec/publishing.md`](../spec/publishing.md) documents, not a CI job; §5
 changes who may run it, not where it runs.
+
+### §6. Tag, release binaries, and check them
+
+GitHub documents that "events will not be created for tags when more than three
+tags are pushed at once". A batch of release tags therefore starts no workflow,
+and says nothing. The tags of 2026-12-29 and 30 went up five to eleven at a time,
+and none of `fhir-axum` 0.7.2 to 0.8.0 or `fhir-cli` 0.3.1 and 0.3.2 got a
+GitHub release.
+
+Push each `fhir-cli-v*` and `fhir-axum-v*` tag by itself, one `git push` per
+tag, because `release.yml`, `fhir-cli-release.yml` and `fhir-axum-release.yml`
+start from it. Do not use `git push --tags` or `--follow-tags` for them:
+
+```sh
+git push origin fhir-cli-v<version>
+git push origin fhir-axum-v<version>
+```
+
+The library tags start no workflow, so they may go together. When the workflows
+have finished, check what they made:
+
+```sh
+scripts/check-release-assets.py fhir-cli-v<version> fhir-axum-v<version>
+```
+
+It fails for a tag with no GitHub release, or a release without `SHA256SUMS`.
+With no argument it checks the newest tag of each of the two. The release is not
+finished until it passes.
+
+After publishing to the apt repository, or changing the install instructions,
+run `scripts/check-install-apt.sh`. It reads the published repository and fails
+unless every package the pages name is in it.
 
 Step 6 no longer blocks every port. **F-49** — no workflow in this repository
 ran, because they all sat under `<family>/.github/workflows/` and GitHub reads

@@ -110,7 +110,7 @@ The bundled R4 and R5 maps restrict `Observation?patient=shared` to
 ### Compiled search parameters
 
 Each cell counts resource and parameter pairs with at least one compiled
-target, out of all pairs of that kind in the bundled map. On 2026-12-29
+target, out of all pairs of that kind in the bundled map. On 2027-01-01
 the parameter names, kinds and compilation status agreed across PostgreSQL,
 SQLite, MySQL, MariaDB, SQL Server and Oracle for each release. The
 server adds `_id` and `_lastUpdated` separately (`SV2.9`). Run
@@ -121,16 +121,16 @@ root to list the uncompiled pairs for R5. Use `r3` or `r4` for older releases.
 
 | Kind | R3 | R4 | R5 |
 | --- | ---: | ---: | ---: |
-| Token | 519/522 | 668/668 | 810/814 |
+| Token | 518/522 | 668/668 | 810/814 |
 | Reference | 464/466 | 515/517 | 592/595 |
-| String | 172/172 | 199/199 | 214/214 |
+| String | 172/172 | 199/199 | 212/214 |
 | Date | 126/126 | 139/139 | 149/151 |
 | URI | 46/46 | 55/55 | 61/63 |
 | Quantity | 9/10 | 40/40 | 43/44 |
 | Number | 7/8 | 6/6 | 4/4 |
 | Composite | 0/12 | 0/72 | 0/84 |
 | Special | — | 0/1 | 0/3 |
-| **Total** | **1,343/1,362** | **1,622/1,697** | **1,873/1,972** |
+| **Total** | **1,342/1,362** | **1,622/1,697** | **1,871/1,972** |
 
 <!-- /search-coverage -->
 

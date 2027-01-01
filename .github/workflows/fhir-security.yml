@@ -45,6 +45,9 @@ on:
       - 'fhir-mssql/**'
       - 'fhir-oracle/**'
       - '.github/workflows/fhir-security.yml'
+  # So that a release commit the path filter skipped can still be checked
+  # (scripts/check-ci-green.py).
+  workflow_dispatch:
   schedule:
     # Weekly, Monday 02:00 UTC — catches advisories filed after merge.
     - cron: '0 2 * * 1'

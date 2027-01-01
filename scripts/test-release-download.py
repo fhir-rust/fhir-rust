@@ -303,9 +303,35 @@ for platform, digest in (("windows-x86_64", "ab" * 32), ("windows-arm64", "cd" *
     if url not in install_ps1 or digest not in install_ps1:
         raise SystemExit(f"FAIL: choco install script missing {platform} url or checksum")
     print(f"ok    the choco package names the {platform} zip and its checksum")
+# Chocolatey can be an emulated x64 process on Arm64 Windows, so what the
+# process says about its architecture is not the machine's (audit 2026-12-31,
+# finding 6).
+if (r"HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" not in install_ps1
+        or "$env:PROCESSOR_ARCHITECTURE" in install_ps1
+        or "RuntimeInformation" in install_ps1):
+    raise SystemExit("FAIL: choco install script must read the machine architecture from the registry")
+print("ok    the choco package asks the registry for the machine architecture")
 if "tools/VERIFICATION.txt" not in choco_files or "tools/LICENSE.txt" not in choco_files:
     raise SystemExit("FAIL: choco package missing VERIFICATION.txt or LICENSE.txt")
 print("ok    the choco nuspec XML, VERIFICATION.txt, and LICENSE.txt are valid")
+
+import struct
+import sys
+pe = pathlib.Path(__file__).with_name("check-pe-machine.py")
+with tempfile.TemporaryDirectory() as scratch:
+    exe = pathlib.Path(scratch) / "fhir.exe"
+    for label, content, arch, want in [
+        ("an Arm64 program on Arm64", 0xAA64, "ARM64", True),
+        ("an x64 program on x64", 0x8664, "X64", True),
+        ("an x64 program on Arm64", 0x8664, "ARM64", False),
+        ("a file that is not a program", None, "X64", False),
+    ]:
+        header = b"MZ" + b"\0" * 58 + struct.pack("<I", 64)
+        exe.write_bytes(b"text" if content is None else header + b"PE\0\0" + struct.pack("<H", content))
+        done = subprocess.run([sys.executable, str(pe), str(exe), arch], capture_output=True)
+        if (done.returncode == 0) != want:
+            raise SystemExit(f"FAIL: check-pe-machine.py on {label}: {done.stderr!r}")
+        print(f"ok    check-pe-machine.py on {label}")
 
 import json
 scoop = runpy.run_path(str(pathlib.Path(__file__).with_name("release-scoop.py")))

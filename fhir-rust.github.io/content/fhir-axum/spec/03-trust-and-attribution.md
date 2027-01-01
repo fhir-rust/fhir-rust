@@ -77,6 +77,20 @@ terminates a request, so it is the only one that can turn a credential into an
   per `SV4.1` and logged as a warning at boot), under which the failure is
   logged and the response is served.
 
+  *Amended 2026-12-31.* Each resource that a list response returns MUST also
+  have a record of its own, with its type, its id and, for a search or an
+  export, its version: every match and every `_include` or `_revinclude` entry
+  of a search; each resource in a type or system history, once, with the number
+  of its versions returned; and each resource in an `$export` file. A search or
+  a history writes these in one store call with the record of the request
+  (`log_access_batch`). An export file is recorded in parts, each before it is
+  sent, and a part that cannot be recorded cuts the download short of its
+  `Content-Length`. Fail-closed applies to them as to the record of the request.
+  Not every store writes a batch in one transaction, so a failure part way can
+  leave records of resources that were then not sent. Until then a search
+  recorded only the type it searched and a count, and the log could not say who
+  had seen a given patient.
+
 ## What this crate does not do
 
 - **SV3.10** **No authorization.** This crate verifies *who* is calling and

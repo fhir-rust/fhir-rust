@@ -6,10 +6,12 @@ on:
     paths:
       - 'fhir/**'
       - '.github/workflows/fhir-ci.yml'
+      - 'rust-toolchain.toml'
   pull_request:
     paths:
       - 'fhir/**'
       - '.github/workflows/fhir-ci.yml'
+      - 'rust-toolchain.toml'
   workflow_dispatch:
   schedule:
     # 03:00 UTC daily, for the per-release fuzzing matrix below.

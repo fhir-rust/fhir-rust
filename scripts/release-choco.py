@@ -77,12 +77,11 @@ HL7 and FHIR are the registered trademarks of Health Level Seven International a
 
 $toolsDir = "$(Split-Path -Parent $MyInvocation.MyCommand.Definition)"
 
-$isArm64 = (
-  $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or
-  [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64'
-)
+# Chocolatey can run as an emulated x64 process on Arm64 Windows, where the
+# process environment and .NET both say x64. The machine's own value is here.
+$machine = (Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment' -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
 
-if ($isArm64) {{
+if ($machine -eq 'ARM64') {{
   $url = '{arm64_url}'
   $checksum = '{arm64_sum}'
 }} else {{

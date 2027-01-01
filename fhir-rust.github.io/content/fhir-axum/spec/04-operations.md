@@ -10,7 +10,10 @@
   configuration files. With nothing set, production MUST start with: port 5150
   on loopback, a 32 MB body limit, a 30 second request limit, no CORS headers,
   no compression and JSON logs (`tests/config.rs`). A setting that is set and
-  unreadable MUST stop a production start. A `FHIR_LOCO_*` variable, the name
+  unreadable MUST stop a production start. `FHIR_AXUM_ASSETS` (default
+  `assets`) MUST be a directory, and `INTERNAL_PORT`, which would open a second
+  port with none of this service's routes on it, MUST NOT be set: either stops
+  `check` and `start`, and is named. A `FHIR_LOCO_*` variable, the name
   this crate read before 2026-12-06, MUST stop any start and be named: ignoring
   it would use a default in its place, an empty database among them.
 

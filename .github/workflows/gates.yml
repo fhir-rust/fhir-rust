@@ -48,10 +48,24 @@ jobs:
       # bash, python3, and diff only. Deliberately no Rust toolchain: this
       # compares text and must stay fast enough that nobody is tempted to skip
       # it, and it must keep working if a port stops compiling.
+      - name: Test unread workflow setting detection (T11.10)
+        run: python3 scripts/test-check-workflow-env.py
+      - name: Every FHIR_* setting in a workflow is read
+        run: python3 scripts/check-workflow-env.py
+      - name: Test changelog heading detection (T11.10)
+        run: ./scripts/test-check-changelog-versions.sh
+      - name: Every crate version has a changelog heading
+        run: ./scripts/check-changelog-versions.sh
+      - name: Test unlisted secret detection (T11.10)
+        run: ./scripts/test-check-secrets-listed.sh
+      - name: Every workflow secret is listed
+        run: ./scripts/check-secrets-listed.sh
+      - name: Test apt source checking, without the network (T11.10)
+        run: ./scripts/test-check-install-apt.sh
       - name: Test search inventory drift detection (T11.10)
         run: python3 scripts/test-check-map-sizes.py
       - name: Check map sizes and search inventories (W16.10, P6.1)
-        run: python3 scripts/check-map-sizes.py
+        run: python3 scripts/check-map-sizes.py --coverage-claims
       - name: Test store throughput comparisons (T11.5)
         run: python3 scripts/check-store-throughput.py self-test
       - name: Check both coverage thresholds (F-212)
@@ -135,6 +149,11 @@ jobs:
         run: ./scripts/test-cargo-dist-apt.sh
       - name: Reject stale builds during Woodpecker packaging
         run: ./scripts/test-woodpecker-package.sh
+      # Stubbed gh: no network. Both run before and after a release.
+      - name: Self-test the pre-publish CI check
+        run: python3 scripts/test-check-ci-green.py
+      - name: Self-test the after-release asset check
+        run: python3 scripts/test-check-release-assets.py
 
   actions-pinned:
     name: every action is pinned to a commit SHA
@@ -175,6 +194,8 @@ jobs:
 
       # Eight links pointed at a directory renamed five days earlier
       # (2026-12-11). Files and heading anchors; no network.
+      - name: Self-test the link check
+        run: ./scripts/test-check-doc-links.sh
       - name: Relative links in Markdown resolve
         run: ./scripts/check-doc-links.sh
 

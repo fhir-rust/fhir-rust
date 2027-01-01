@@ -37,8 +37,8 @@ and `SV4.2` edge load shedding are all served: `SV2.14` and `SV4.3` since
 `FHIR_AXUM_MAX_IN_FLIGHT` defaulting to 512. Set `FHIR_AXUM_ADMIN_BIND`
 for `/health`, `/ready`, and `/metrics` on their own listener;
 `FHIR_AXUM_EXPORT_DIR`/`FHIR_AXUM_EXPORT_TTL_SECS` govern where export
-files live and how long, and `FHIR_AXUM_EXPORT_MAX_JOBS` how many exports run
-at once, default 4.)
+files live and how long after their job ends, and `FHIR_AXUM_EXPORT_MAX_JOBS`
+how many exports run at once, default 4.)
 
 ## What belongs where
 
@@ -74,6 +74,23 @@ serves nothing.
 
 Backends are selected by configuration rather than by Cargo feature, so a
 deployment can change engine without a rebuild.
+
+### Upgrading
+
+A release can change the map a schema was made from. The server then refuses to
+start, and `fhir_axum-init` refuses the schema. Stop the server, **back up the
+database** (every version's file or schema; an upgrade cannot be undone), and
+run the upgrade with the same settings and the new release's assets:
+
+```sh
+fhir_axum-cli upgrade          # every installed version
+fhir_axum-cli upgrade r3 r5    # or those named
+```
+
+A change that would drop a table or a column is refused, naming the first, unless
+you add `--allow-destructive`: what they hold is then lost. A change that moves
+data is refused unless you add `--reshred-moved`. The database account needs the
+right to create and alter tables (`SV1.2b`).
 
 For container deployments, the repository root [`Containerfile`](../Containerfile)
 builds static `musl` `fhir_axum-cli` and `fhir_axum-init` binaries into a
@@ -198,7 +215,8 @@ a search parameter. `If-Match` takes a weak ETag (`W/"3"`); a header that is
 present but unparseable is an error rather than being ignored, because a client
 asking for optimistic concurrency and not getting it is worse than one told no.
 For the same reason create and conditional delete, which cannot check it, refuse
-the header (`SV2.5b`). A search that has more matches than the page carries a
+the header (`SV2.5b`). A `PUT` with `If-None-Match: *` creates, and answers
+`412` where the resource exists (`SV2.22`). A search that has more matches than the page carries a
 `next` link, relative to the service base (`SV2.12a`).
 
 Reads are recorded in the store's disclosure log — "who looked at this patient"
@@ -207,6 +225,11 @@ to forget. By default disclosure logging fails closed (`PR12.5`, `SV3.12`): if
 the access record cannot be written, the request returns `503` with an
 `OperationOutcome` and no stored content, unless `FHIR_AXUM_DISCLOSURE_FAIL_OPEN=true`
 is explicitly configured at boot.
+
+Each resource that a search, a history or an export file returns has its own
+record, so that the store's `access_log_for(type, id)` finds everyone who was
+shown it, not only those who read it by id (`SV3.12`). A search of 1,000
+matches therefore writes 1,001 rows: allow for that in the size of the log.
 
 `{version}` is `r3`, `r4`, or `r5`. Responses are `application/fhir+json` —
 plain `application/json` is wrong enough that conformance tooling rejects it —
@@ -285,13 +308,13 @@ Axum with [`axa`](https://crates.io/crates/axa). `src/app.rs` reads in the
 order things happen: settings, startup checks (`prepare`), router, serve.
 
 Behind a proxy, set `FHIR_AXUM_BASE_URL` to the URL clients use, such as
-`https://fhir.example.org/api`: `Location` and `fullUrl` are built from it
-(`SV2.21a`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or the same with your engine's name, to sign the history (`M3.16b`); the start logs a warning when no key is set.
+`https://fhir.example.org/api`: `Location`, `fullUrl` and the addresses an
+export gives out are built from it (`SV2.21a`, `SV2.15`). Set `FHIR_SQLITE_CHAIN_KEY` (hex), or the same with your engine's name, to sign the history (`M3.16b`); the start logs a warning when no key is set.
 
 There are no configuration files. `APP_ENV` names the environment, and a release
 build without it is production. `fhir_axum-cli check` validates listener settings,
 the authentication key, backend selection, configured chain keys, limits and
-admin address. It prints the framework settings with secrets redacted. Opening
+admin address, and that `FHIR_AXUM_ASSETS` is a directory. It prints the framework settings with secrets redacted. Opening
 the database, loading terminology and binding sockets happen only at startup.
 Defaults that matter: port 5150, loopback (`BINDING` changes
 it; a non-loopback bind requires `FHIR_AXUM_TLS_TERMINATED_UPSTREAM=true`,

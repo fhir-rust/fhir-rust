@@ -21,7 +21,10 @@
   extensions) and `contained` resources are also checked on write only. A
   `contained` resource whose type the installed map does not hold MUST be
   checked against the release's bundled map, and MUST NOT be refused because
-  that type is not installed (*2026-12-31*, **F-242**). *Added
+  that type is not installed (*2026-12-31*, **F-242**). A `contained` resource
+  that contains another, and a nested `extension` that is not an array of
+  objects each with a `url`, MUST be refused on write: nothing checks what is
+  inside them (*2026-12-31*, **F-270**). *Added
   2026-12-22 (**F-190**); extended to `instant`, extensions, and contained
   resources 2026-12-30 (`0.9.0`).*
 - **V9.1b** Where the releases' published regexes differ, a value is accepted if
@@ -82,9 +85,9 @@
   published by terminology.hl7.org rather than in the R5 package
   (`Condition.clinicalStatus` among them). A resource in `contained` is checked
   as a resource of its type (`V9.1a`). Nor does the check cover anything else
-  the shredder stores as JSON rather than walks: a resource contained in a
-  contained one, an inline resource such as `Bundle.entry.resource`, or a
-  subtree past the recursion cut. These are **F-176**. *Added 2026-12-13;
+  the shredder stores as JSON rather than walks: an inline resource such as
+  `Bundle.entry.resource`, or a subtree past the recursion cut. These are
+  **F-176**. A resource contained in a contained one is refused (`V9.1a`). *Added 2026-12-13;
   `contained` resources checked since `0.9.0`.*
 
 ---

@@ -33,7 +33,7 @@ Routine local verification previously suffered from four bottlenecks:
 
 | Tier | Entry point | Scope | Stop behaviour |
 | --- | --- | --- | --- |
-| Pre-push | [`.githooks/pre-push`](../../../.githooks/pre-push) | Classifies `remote_sha..local_sha` via [`bin/ci-changes`](../../../bin/ci-changes); runs `bin/ci-local` (`CI_PRE_PUSH_MODE=changed\|smoke\|fast\|full\|off`, default `changed`) with 4-mirror SHA-256 stamp deduplication | Fail-fast in `--smoke` |
+| Pre-push | [`.githooks/pre-push`](../../../.githooks/pre-push) | Classifies `remote_sha..local_sha` via [`bin/ci-changes`](../../../bin/ci-changes); runs `bin/ci-local` (`CI_PRE_PUSH_MODE=changed\|smoke\|fast\|full\|off`, default `changed`) with 4-mirror SHA-256 stamp deduplication; refuses a ref with new content whose commit is not the checked-out one, since the gates test the checked-out files | Fail-fast in `--smoke` |
 | `--changed [BASE]` | [`bin/ci-local`](../../../bin/ci-local) `--changed [BASE]` | Inspects uncommitted worktree when dirty, else `HEAD~1..HEAD`, else `BASE..HEAD` + worktree; docs/site-only changes run 0 Cargo invocations | Fail-fast (`--keep-going` overrides) |
 | `--smoke` | `./bin/ci-local --smoke` (`make smoke`) | Stage 1: fast `scripts/check-*.sh` gates, `bin/test-ci-local`, and `cargo fmt --all --check`; Stage 2: single-pass `cargo clippy ... -- -D warnings`; Stage 3: `--lib` unit suites via `cargo nextest --config-file .config/nextest.toml --profile smoke` | Fail-fast (`--keep-going` overrides) |
 | `--fast` | `./bin/ci-local --fast` (`make ci-fast`) | Adds script self-tests (`test-check-no-saturation.sh`, `test-check-published-match.sh`), `fhir/bin/check-llms`, multi-release `fhir` clippy, full non-DB workspace tests (honoring workspace `.config/nextest.toml` `live-db`/`loco-scratch` groups), doctests, and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` | Keep-going (`--fail-fast` overrides) |
@@ -56,6 +56,7 @@ By default (`CI_KEEP_CACHE` unset), `bin/ci-local` strips `kache/shims` from `PA
 - `fhir-axum/` -> only that single workspace.
 - `fhir-<engine>/` -> `fhir-axum` and that port (`fhir-axum` path-depends on every port's `-map` and `-store`).
 - `fhir/` -> `fhir fhir-axum` (`fhir-axum` dev-depends on `../fhir`).
+- `fhir/doc/fhir-specifications/` -> those two and all 6 database ports, which generate their maps from the definitions and test against them.
 - `fhir-store/` -> `fhir-store` plus all 6 database ports and `fhir-axum`.
 - `doc/fhir-feature-support.md` -> `docs=true`, `rust=true`, `crates='fhir-axum'` (read by `CapabilityStatement` tests).
 - `fhir/README.md`, `fhir/fhir-r*/README.md` -> `docs=true`, `rust=true`, `crates='fhir'` (`include_str!` doctests).

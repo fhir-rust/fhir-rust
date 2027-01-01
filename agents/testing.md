@@ -157,8 +157,8 @@ another task writes. The Oracle transport policy remains open (`M14.22`).
 
 ```rust
 // Skips without a DSN — and says so, per T11.12.
-let Some(dsn) = std::env::var("FHIR_SQLITE_TEST_DB").ok() else {
-    eprintln!("skipping: FHIR_SQLITE_TEST_DB not set");
+let Some(dsn) = std::env::var("FHIR_MSSQL_TEST_DSN").ok() else {
+    eprintln!("skipping: FHIR_MSSQL_TEST_DSN not set");
     return;
 };
 ```

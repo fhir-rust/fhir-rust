@@ -5,6 +5,10 @@
 # `bin/ci-changes` and invokes `bin/ci-local` (default mode: `changed`, which
 # runs `--smoke` scoped to the affected crates/docs/site/scripts).
 #
+# The gates test the files checked out. A pushed ref that brings new content and
+# is not the checked-out commit is therefore refused: check it out (for example
+# with `git worktree add`) and push from there.
+#
 # Environment:
 #   CI_PRE_PUSH_MODE=changed|smoke|fast|full|off  (default: changed)
 #   CI_PRE_PUSH_NO_CACHE=1                        ignore/refresh stamp cache
@@ -44,10 +48,21 @@ all_zero() {
   esac
 }
 
+head_commit="$(git rev-parse HEAD)"
+
+# Refuse a ref whose new content the gates would not look at.
+require_checked_out() { # local sha or annotated tag, local ref
+  commit="$(git rev-parse -q --verify "$1^{commit}")" || commit="$1"
+  [ "$commit" != "$head_commit" ] || return 0
+  echo "pre-push: $2 ($commit) is not the checked-out commit (HEAD is $head_commit)." >&2
+  echo "pre-push: the gates test the checked-out files, so they would not test this push. Check it out first, or test it and use git push --no-verify." >&2
+  exit 1
+}
+
 changed_files=""
 everything=no
 saw_ref=no
-while read -r _local_ref local_sha _remote_ref remote_sha; do
+while read -r local_ref local_sha _remote_ref remote_sha; do
   [ -n "${local_sha:-}" ] || continue
   all_zero "$local_sha" && continue
   saw_ref=yes
@@ -59,10 +74,12 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
     diff_out="$(git diff --name-only "$base" "$local_sha")"
     if [ -n "$diff_out" ]; then
+      require_checked_out "$local_sha" "$local_ref"
       changed_files="$changed_files
 $diff_out"
     fi
   else
+    require_checked_out "$local_sha" "$local_ref"
     everything=yes
   fi
 done

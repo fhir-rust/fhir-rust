@@ -25,6 +25,7 @@ on:
       # Metadata is checked against this table (U11a, FerroTERM task 2).
       - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
+      - 'rust-toolchain.toml'
       - '!fhir/Cargo.lock'
       - '!fhir/fuzz/Cargo.lock'
       - '!fhir-store/Cargo.lock'
@@ -49,6 +50,7 @@ on:
       # Metadata is checked against this table (U11a, FerroTERM task 2).
       - 'doc/fhir-feature-support.md'
       - '.github/workflows/fhir-axum-ci.yml'
+      - 'rust-toolchain.toml'
       - '!fhir/Cargo.lock'
       - '!fhir/fuzz/Cargo.lock'
       - '!fhir-store/Cargo.lock'

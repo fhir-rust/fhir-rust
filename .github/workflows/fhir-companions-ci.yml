@@ -17,6 +17,7 @@ on:
       - 'fhir-mssql/**'
       - 'fhir-oracle/**'
       - '.github/workflows/fhir-companions-ci.yml'
+      - 'rust-toolchain.toml'
       - '!fhir-store/Cargo.lock'
       - '!fhir-axum/Cargo.lock'
       - '!fhir-sqlite/Cargo.lock'

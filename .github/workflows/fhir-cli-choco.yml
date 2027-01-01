@@ -59,6 +59,12 @@ jobs:
           choco install fhir --version $env:V --source (Resolve-Path choco/out).Path --yes --no-progress
           $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('PATH', 'User')
           (Get-Command fhir).Source
+          # `fhir` on PATH is Chocolatey's shim. The program the package chose
+          # is under lib, and Windows on Arm would run the x64 one without
+          # complaint, so ask the file which it is.
+          $exe = @(Get-ChildItem -Path "$env:ChocolateyInstall\lib\fhir\tools" -Recurse -Filter fhir.exe)
+          if ($exe.Count -ne 1) { throw "expected one installed fhir.exe, found $($exe.Count)" }
+          python scripts/check-pe-machine.py $exe[0].FullName $env:RUNNER_ARCH
           $found = fhir --version
           if ($found -notmatch [regex]::Escape($env:V)) { throw "fhir --version printed '$found'" }
           fhir fake -q -s 1 -f ndjson Patient

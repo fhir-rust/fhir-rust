@@ -93,10 +93,10 @@ Stated rather than papered over, per §13:
   checked where the release cannot enumerate the set (BCP-47 language tags,
   MIME types, and in R5 the terminology.hl7.org code systems such as
   `Condition.clinicalStatus`'s), inside an inline resource such as
-  `Bundle.entry.resource` or a resource contained in a contained one, or for
+  `Bundle.entry.resource`, or for
   SQL written to the tables directly; and a resource stored earlier is not
   re-checked (`V9.4a`, `V9.4b`, **F-176**). Since 0.9.0 a `contained` resource
-  is checked like any other.
+  is checked like any other, and one contained in another is refused.
   The `fhir` model crate does report such a code; see
   [typed resources](examples.md#typed-resources-the-model-and-a-store-together).
   No code system is expanded, no subsumption computed, no `$validate-code`

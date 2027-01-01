@@ -547,6 +547,11 @@ tree — that flag is what kept this defect invisible.
 
 ## Order of publication
 
+Before the first upload, `scripts/check-ci-green.py` must pass on the commit
+being published: every workflow that runs on a branch push has passed on it
+([`agents/release.md`](../agents/release.md) §1). Binary release tags go up one
+at a time, and `scripts/check-release-assets.py` checks them (§6).
+
 Dependencies first. The order below was derived from the manifests on
 2026-12-25, versioned dev-dependencies included, since `cargo publish` resolves
 those from the registry too. Crates within one step do not depend on each

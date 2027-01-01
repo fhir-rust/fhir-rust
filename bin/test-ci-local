@@ -87,6 +87,27 @@ classify "rust-toolchain.toml"
 assert_eq "$rust" "true" "rust-toolchain rust"
 assert_eq "$crates" "fhir fhir-store fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "rust-toolchain crates"
 
+# 3b. The ports generate from, and test against, the FHIR definitions in the
+# model family, and the toolchain pin changes every build (audit 2026-12-31,
+# finding 22).
+classify "fhir/doc/fhir-specifications/r5/fhir-definitions-json/valuesets.json"
+assert_eq "$rust" "true" "definitions rust"
+assert_eq "$crates" "fhir fhir-axum fhir-sqlite fhir-postgresql fhir-mysql fhir-mariadb fhir-mssql fhir-oracle" "definitions crates"
+
+# The hosted workflows must start on the same two.
+for wf in sqlite postgresql mysql mariadb mssql oracle; do
+  for path in rust-toolchain.toml 'fhir/doc/fhir-specifications/**'; do
+    n="$(grep -cxF "      - '$path'" "$root/.github/workflows/fhir-$wf-ci.yml" || true)"
+    assert_eq "$n" "2" "fhir-$wf-ci.yml lists $path for push and pull_request"
+  done
+done
+for wf in fhir-ci fhir-store-ci fhir-axum-ci; do
+  n="$(grep -cxF "      - 'rust-toolchain.toml'" "$root/.github/workflows/$wf.yml" || true)"
+  assert_eq "$n" "2" "$wf.yml lists rust-toolchain.toml for push and pull_request"
+done
+grep -qxF "      - 'rust-toolchain.toml'" "$root/.github/workflows/fhir-companions-ci.yml" ||
+  { echo "FAIL: fhir-companions-ci.yml does not list rust-toolchain.toml" >&2; exit 1; }
+
 # 4. Docs-only and site-only (rust=false)
 classify "README.md
 spec/index.md
@@ -146,6 +167,9 @@ assert_not_contains "$smoke_list" "doc-fhir" "smoke omits rustdoc"
 fast_list="$(sh "$root/bin/ci-local" --fast --list)"
 assert_contains "$fast_list" "doc-fhir" "fast includes rustdoc"
 assert_contains "$fast_list" "check-llms" "fast includes check-llms"
+# The suites that need no database server, and that --lib does not see.
+assert_contains "$fast_list" "test-fhir-sqlite" "fast runs the SQLite store suite"
+assert_contains "$fast_list" "test-fhir-axum" "fast runs the fhir-axum suites"
 
 full_list="$(sh "$root/bin/ci-local" --full --list)"
 assert_contains "$full_list" "check-doc-examples" "full includes doc-examples"
@@ -170,11 +194,12 @@ cp "$root/bin/ci-changes" "$docs_repo/bin/ci-changes"
 cp "$root/bin/ci-local" "$docs_repo/bin/ci-local"
 cp "$root/.config/nextest.toml" "$docs_repo/.config/nextest.toml"
 chmod +x "$docs_repo/bin/ci-changes" "$docs_repo/bin/ci-local"
-for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-containers.sh check-doc-links.sh check-readme-versions.sh check-site-sync.sh; do
+for s in check-forbid-unsafe.sh check-trademarks.sh check-crypto-inventory.sh check-no-saturation.sh check-no-input-substitution.sh check-actions-pinned.sh check-containers.sh check-doc-links.sh check-readme-versions.sh check-site-sync.sh check-changelog-versions.sh check-secrets-listed.sh; do
   printf '#!/bin/sh\nexit 0\n' >"$docs_repo/scripts/$s"
   chmod +x "$docs_repo/scripts/$s"
 done
-touch "$docs_repo/scripts/check-map-sizes.py" "$docs_repo/scripts/check-store-throughput.py"
+touch "$docs_repo/scripts/check-map-sizes.py" "$docs_repo/scripts/check-store-throughput.py" \
+  "$docs_repo/scripts/check-workflow-env.py"
 printf '#!/bin/sh\necho "UNEXPECTED CARGO CALL" >&2\nexit 99\n' >"$tmpdir/stub-bin/cargo"
 chmod +x "$tmpdir/stub-bin/cargo"
 
@@ -281,5 +306,61 @@ stamp_file="$hook_repo/.git/ci-local-pre-push.stamp"
 # Mode off skips cleanly.
 CI_PRE_PUSH_MODE=off CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh -c "cd '$hook_repo' && printf 'refs/heads/main %s refs/heads/main %s\n' '$head_sha' '$base_sha' | sh .githooks/pre-push github '$tmpdir/github.git'" 2>/dev/null
 assert_eq "$(wc -l <"$runs_log" | tr -d ' ')" "5" "mode=off skips runner"
+
+# 10. The gates test the files checked out, so a push of any other commit with
+# new content is refused (audit 2026-12-31, finding 20).
+push_hook() {
+  # local sha, remote sha, local ref
+  printf '%s %s refs/heads/main %s\n' "${3:-refs/heads/main}" "$1" "$2" |
+    (cd "$hook_repo" && CI_PRE_PUSH_RUNNER="$tmpdir/fake-runner" sh .githooks/pre-push github "$tmpdir/github.git")
+}
+zero=0000000000000000000000000000000000000000
+runs() { wc -l <"$runs_log" | tr -d ' '; }
+
+git -C "$hook_repo" checkout -q -b broken
+printf 'pub fn broken( {}\n' >"$hook_repo/fhir-mssql/src/lib.rs"
+git -C "$hook_repo" commit -qam "broken"
+broken_sha="$(git -C "$hook_repo" rev-parse HEAD)"
+git -C "$hook_repo" checkout -q main
+
+# HEAD passes and is stamped.
+push_hook "$head_sha" "$base_sha" 2>/dev/null
+before="$(runs)"
+
+# Pushing the other branch must fail, not run the gates on main and not be
+# waved through by the stamp that main left.
+if out="$(push_hook "$broken_sha" "$head_sha" refs/heads/broken 2>&1)"; then
+  echo "FAIL: a push of a commit that is not checked out should be refused" >&2
+  exit 1
+fi
+assert_contains "$out" "is not the checked-out commit" "refusal says why"
+# The same for a branch that the remote does not have yet.
+if push_hook "$broken_sha" "$zero" refs/heads/broken 2>/dev/null; then
+  echo "FAIL: a new branch that is not checked out should be refused" >&2
+  exit 1
+fi
+# And when the remote's commit is unknown here.
+if push_hook "$broken_sha" 1111111111111111111111111111111111111111 refs/heads/broken 2>/dev/null; then
+  echo "FAIL: an unknown remote commit that is not checked out should be refused" >&2
+  exit 1
+fi
+assert_eq "$(runs)" "$before" "a refused push runs no gates"
+
+# Checked out, the same commit is tested.
+git -C "$hook_repo" checkout -q broken
+push_hook "$broken_sha" "$head_sha" refs/heads/broken 2>/dev/null
+assert_eq "$(runs)" "$((before + 1))" "the checked-out commit is tested"
+git -C "$hook_repo" checkout -q main
+
+# A tag on a commit the remote already has brings nothing new to test, and an
+# annotated tag on HEAD is HEAD.
+git -C "$hook_repo" tag -a -m old old-tag "$base_sha"
+git -C "$hook_repo" tag -a -m new new-tag "$head_sha"
+git -C "$hook_repo" update-ref refs/remotes/origin/main "$head_sha"
+push_hook "$(git -C "$hook_repo" rev-parse old-tag)" "$zero" refs/tags/old-tag 2>/dev/null ||
+  { echo "FAIL: a tag on an already pushed commit should be allowed" >&2; exit 1; }
+git -C "$hook_repo" update-ref refs/remotes/origin/main "$base_sha"
+CI_PRE_PUSH_NO_CACHE=1 push_hook "$(git -C "$hook_repo" rev-parse new-tag)" "$zero" refs/tags/new-tag 2>/dev/null ||
+  { echo "FAIL: an annotated tag on HEAD should be tested and allowed" >&2; exit 1; }
 
 echo "OK: test-ci-local passed all assertions."

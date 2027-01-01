@@ -7,11 +7,17 @@ on:
       - 'fhir-mysql/**'
       - '.github/workflows/fhir-mysql-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   pull_request:
     paths:
       - 'fhir-mysql/**'
       - '.github/workflows/fhir-mysql-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   workflow_dispatch:
 
 permissions:

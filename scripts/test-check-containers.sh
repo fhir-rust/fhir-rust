@@ -435,6 +435,28 @@ make_fixture "$TMP/m26"
 sed -i.bak 's/FHIR_AXUM_BACKEND=oracle/FHIR_AXUM_ORACLE_R5_PASSWORD=bad/' "$TMP/m26/containers/oracle/Containerfile"
 expect_fail "embedded Oracle password" "$TMP/m26" "secret-like ARG or ENV"
 
+# 27–31. A base nobody listed, a builder argument that replaces the pinned
+# stage, and a database published to every interface by default.
+make_fixture "$TMP/m27"
+sed -i.bak 's|^FROM registry.fedoraproject.org/fedora:43@sha256:[0-9a-f]*|FROM quay.io/example/unlisted:1@sha256:0000000000000000000000000000000000000000000000000000000000000000|' "$TMP/m27/Containerfile"
+expect_fail "unlisted Containerfile base" "$TMP/m27" "not listed in containers/images.lock"
+
+make_fixture "$TMP/m28"
+sed -i.bak 's|^ARG BUILDER_BASE=toolchain$|ARG BUILDER_BASE=quay.io/example/rust:latest|' "$TMP/m28/Containerfile"
+expect_fail "unpinned BUILDER_BASE default" "$TMP/m28" "BUILDER_BASE default must be an earlier stage"
+
+make_fixture "$TMP/m29"
+sed -i.bak '/^ARG BUILDER_BASE=toolchain$/d' "$TMP/m29/Containerfile"
+expect_fail "BUILDER_BASE without a default" "$TMP/m29" "BUILDER_BASE default must be an earlier stage"
+
+make_fixture "$TMP/m30"
+sed -i.bak 's|FHIR_POSTGRESQL_BIND:-127.0.0.1|FHIR_POSTGRESQL_BIND:-0.0.0.0|' "$TMP/m30/fhir-postgresql/scripts/db.sh"
+expect_fail "public default bind" "$TMP/m30" "BIND must default to loopback"
+
+make_fixture "$TMP/m31"
+sed -i.bak '/^BIND=/d' "$TMP/m31/fhir-postgresql/scripts/db.sh"
+expect_fail "publish through an unset BIND" "$TMP/m31" "BIND must default to loopback"
+
 # Both MySQL pins are valid lock entries. A swap would pass the digest
 # check but run the wrong CPU architecture. Exercise db.sh without a daemon.
 mkdir "$TMP/bin"
@@ -542,4 +564,4 @@ fi
 grep -Fq 'native Bookworm base' "$TMP/mismatch.log"
 test ! -e "$TMP/mismatch.pull"
 test ! -e "$TMP/mismatch.build"
-echo "OK: 26 mutation assertions, database launchers and Oracle image build checks passed."
+echo "OK: 31 mutation assertions, database launchers and Oracle image build checks passed."

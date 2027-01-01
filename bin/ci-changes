@@ -150,6 +150,19 @@ IFS='
 for path in $classified_lines; do
   IFS="$OLD_IFS"
   case "$path" in
+    # Every port generates its map from the FHIR definitions in the model
+    # family, and its tests read them.
+    fhir/doc/fhir-specifications/*)
+      rust=true
+      c_fhir=true
+      c_axum=true
+      c_sqlite=true
+      c_postgresql=true
+      c_mysql=true
+      c_mariadb=true
+      c_mssql=true
+      c_oracle=true
+      ;;
     # Crate-independent documentation and metadata: zero Cargo invocations.
     README.md | index.md | CHANGELOG.md | NEWS.md | CONTRIBUTING.md | CODE_OF_CONDUCT.md | \
     SECURITY.md | PHI.md | GOVERNANCE.md | MAINTAINERS.md | BENCHMARKS.md | COMPARISONS.md | \

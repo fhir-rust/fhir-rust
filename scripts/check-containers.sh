@@ -98,6 +98,8 @@ declared_args = {}
 last_from = None
 stage_user = None
 stage_entrypoint = None
+stage_names = []
+builder_default = None
 for lineno, raw in enumerate(cf_text.splitlines(), 1):
     line = raw.strip()
     if not line or line.startswith("#"):
@@ -106,6 +108,9 @@ for lineno, raw in enumerate(cf_text.splitlines(), 1):
     if m_arg:
         aname = m_arg.group(1)
         declared_args[aname] = m_arg.group(2) or ""
+        # Only an ARG before the first FROM is substituted into a FROM line.
+        if aname == "BUILDER_BASE" and last_from is None:
+            builder_default = m_arg.group(2)
         if re.search(r"(SECRET|PASSWORD|TOKEN|PRIVATE_KEY|API_KEY)", aname, re.I):
             errors.append(f"Containerfile:{lineno}: secret-like build ARG {aname} is forbidden")
     m_env = re.match(r"^ENV\s+(.+)$", line)
@@ -122,15 +127,28 @@ for lineno, raw in enumerate(cf_text.splitlines(), 1):
         last_from = img
         stage_user = None
         stage_entrypoint = None
-        if img != "scratch" and img not in ("${BUILDER_BASE}", "$BUILDER_BASE"):
+        if img in ("${BUILDER_BASE}", "$BUILDER_BASE"):
+            # The argument can be overridden for an offline rebuild. What it
+            # is by default must still be pinned.
+            pinned = builder_default in lock_refs.values() and not is_google_or_docker(builder_default)
+            if builder_default not in stage_names and not pinned:
+                errors.append(
+                    f"Containerfile:{lineno}: BUILDER_BASE default must be an earlier stage "
+                    f"or an image in containers/images.lock, got {builder_default!r}"
+                )
+        elif img != "scratch":
             if not DIGEST_RE.match(img):
                 errors.append(f"Containerfile:{lineno}: FROM image must be fully qualified and @sha256-pinned: {img}")
             elif is_google_or_docker(img):
                 errors.append(f"Containerfile:{lineno}: FROM image must not depend on Docker Hub or Google: {img}")
             else:
                 tag_part = img.split("@", 1)[0]
-                if tag_part in lock_refs and lock_refs[tag_part] != img:
+                if tag_part not in lock_refs:
+                    errors.append(f"Containerfile:{lineno}: FROM image {tag_part} not listed in containers/images.lock")
+                elif lock_refs[tag_part] != img:
                     errors.append(f"Containerfile:{lineno}: digest does not match containers/images.lock: {img}")
+        if stage_name:
+            stage_names.append(stage_name)
         continue
     m_user = re.match(r"^USER\s+([^\s]+)$", line, re.I)
     if m_user:
@@ -200,10 +218,18 @@ db_scripts = sorted(root.glob("fhir-*/scripts/db.sh"))
 for script in db_scripts:
     rel = script.relative_to(root)
     text = script.read_text(encoding="utf-8")
+    # A published port is only as private as the default of ${BIND}.
+    loopback_bind = False
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             continue
+        m_bind = re.match(r"^(?:export\s+)?BIND=(.*)$", stripped)
+        if m_bind:
+            if re.fullmatch(r'"?(?:\$\{[A-Z0-9_]+:-(?:127\.0\.0\.1|\[::1\])\}|127\.0\.0\.1|\[::1\])"?', m_bind.group(1)):
+                loopback_bind = True
+            else:
+                errors.append(f"{rel}:{lineno}: BIND must default to loopback, got {m_bind.group(1)}")
         m_img = re.fullmatch(r'IMAGE="\$\{[A-Z_]+:-([^"}]+)\}"', stripped)
         if not m_img:
             m_img = re.fullmatch(r'IMAGE="([^$"]+)"', stripped)
@@ -223,8 +249,10 @@ for script in db_scripts:
                 elif lock_refs[tag_part] != ref:
                     errors.append(f"{rel}:{lineno}: IMAGE digest differs from containers/images.lock")
         # Check -p port publishing binds to loopback / ${BIND} (which defaults to 127.0.0.1).
-        for m_port in re.finditer(r'(?:^|\s)-p\s+"?([^"\s]+:[^"\s]+)"?', stripped):
+        for m_port in re.finditer(r'(?:^|\s)(?:-p|--publish)[\s=]+"?([^"\s]+:[^"\s]+)"?', stripped):
             spec = m_port.group(1)
+            if spec.startswith("${BIND}:") and not loopback_bind:
+                errors.append(f"{rel}:{lineno}: BIND must default to loopback; no BIND= precedes '-p {spec}'")
             if not (spec.startswith("127.0.0.1:") or spec.startswith("${BIND}:") or spec.startswith("[::1]:")):
                 errors.append(f"{rel}:{lineno}: non-loopback port publish '-p {spec}' (bind to 127.0.0.1 or ${{BIND}})")
 

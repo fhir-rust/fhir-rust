@@ -23,21 +23,21 @@ pats = [
     (
         "parse-fallback",
         re.compile(
-            r"\.parse(?:<[^>]+>|::<[^>]+>)?\(\)[^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else)\b",
+            r"\.parse(?:<[^>]+>|::<[^>]+>)?\(\)[^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else|map_or|map_or_else)\b",
             re.S,
         ),
     ),
     (
         "lookup-ok-fallback",
         re.compile(
-            r"(?:env::var|var_os|get|get_param|query)\([^;{}]*?\.ok\(\)[^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else)\b",
+            r"(?:env::var|var_os|get|get_param|query)\([^;{}]*?\.ok\(\)[^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else|map_or|map_or_else)\b",
             re.S,
         ),
     ),
     (
         "env-var-fallback",
         re.compile(
-            r"env::var\([^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else)\b",
+            r"env::var\([^;{}]*?\.(?:unwrap_or|unwrap_or_default|unwrap_or_else|map_or|map_or_else)\b",
             re.S,
         ),
     ),

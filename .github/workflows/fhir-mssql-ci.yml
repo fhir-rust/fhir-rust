@@ -7,11 +7,17 @@ on:
       - 'fhir-mssql/**'
       - '.github/workflows/fhir-mssql-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   pull_request:
     paths:
       - 'fhir-mssql/**'
       - '.github/workflows/fhir-mssql-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   workflow_dispatch:
 
 permissions:
@@ -119,9 +125,9 @@ jobs:
             mkdir -p "corpus/$cdir"
             unzip -qo ex.zip -d "corpus/$cdir"
           done
-      # Installs the generated T-SQL on a real server and proves the append-only
-      # triggers refuse writes. This is the job's whole claim today: the store is
-      # not written yet (M14.28), so nothing else here touches a database.
+      # Installs the whole generated schema of R3, R4 and R5 on a real server,
+      # and requires every table and history trigger of each map. The store
+      # suite below is the job's other live step.
       #
       # Note the target name: `mssql_ddl`, which is the file that exists.
       - name: Generated T-SQL installs on a live SQL Server
@@ -132,7 +138,6 @@ jobs:
         env:
           FHIR_MSSQL_SPEC_DIR: ${{ github.workspace }}/fhir-mssql/spec-cache
           FHIR_MSSQL_CORPUS_DIR: ${{ github.workspace }}/fhir-mssql/corpus
-          FHIR_MSSQL_TEST_CORPUS_LIMIT: "400"
           FHIR_MSSQL_PROPTEST_CASES: "10000"
           FHIR_MSSQL_REQUIRE_CORPUS: "1"
         run: |

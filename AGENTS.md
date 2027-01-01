@@ -174,7 +174,7 @@ Run cross-workspace local checks with [`bin/ci-local`](bin/ci-local) (or `make s
 - `./bin/ci-local --changed` classifies modified files via [`bin/ci-changes`](bin/ci-changes) and runs `--smoke` only on affected workspaces (docs/site-only edits run zero Cargo invocations).
 - `./bin/ci-local --smoke` runs cheap-first repo gates (`scripts/check-*.sh`, `bin/test-ci-local`), `cargo fmt --all --check`, single-pass `cargo clippy -- -D warnings`, and `--lib` unit tests via `cargo nextest --config-file .config/nextest.toml --profile smoke`.
 - `./bin/ci-local --fast` and `--full` add multi-release `fhir` checks, integration/request suites, doctests, `rustdoc` (`-D warnings`), doc-example/tutorial checks, and live server DB suites (when the variable the port's tests read is set).
-- `./bin/install-hooks` (`make install-hooks`) enables [`.githooks/pre-push`](.githooks/pre-push), which runs `bin/ci-local` for pushed changes (`CI_PRE_PUSH_MODE=changed|smoke|fast|full|off`) with SHA-256 stamp deduplication across `origin`'s four mirrors.
+- `./bin/install-hooks` (`make install-hooks`) enables [`.githooks/pre-push`](.githooks/pre-push), which runs `bin/ci-local` for pushed changes (`CI_PRE_PUSH_MODE=changed|smoke|fast|full|off`) with SHA-256 stamp deduplication across `origin`'s four mirrors. It refuses to push new content from a commit that is not checked out, because the gates test the checked-out files. Its default mode runs no integration tests. The SQLite store and `fhir-axum` suites need no database server, and `CI_PRE_PUSH_MODE=fast git push` runs them; they are not in the default because they took 30 and 72 minutes on a loaded machine.
 
 ## Commit conventions
 

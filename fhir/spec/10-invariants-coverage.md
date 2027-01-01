@@ -59,7 +59,7 @@ Compare the *keys* column when reading this as coverage.
 
 These are the structurally checkable invariants: each is a presence, absence, or
 exclusive-choice test that needs no FHIRPath evaluator. Between them they cover
-**8,363 of R5's 10,992 constraint occurrences**. `ele-1` is almost all of that;
+**10,256 of R5's 10,992 constraint occurrences**. `ele-1` is 8,363 of those;
 `ext-1` covers 1,637 R5 elements; the two `dom-*` rules apply to every domain
 resource's `contained` list; `qty-3` applies to `Quantity` and each of its six
 specializations.
@@ -122,7 +122,7 @@ style, and nothing about this crate's coverage.
 What is left here is the *tail*, not the bulk: `ele-1` accounted for the large
 majority of all constraint occurrences and is now enforced (R10.5). The keys
 below appear once or twice each. Of the 360 distinct keys in R6, 314 in R5, 240
-in R4, 187 in R3 and 147 in R2, the enforced eight cover 8,363 of R5's 10,992
+in R4, 187 in R3 and 147 in R2, the enforced eight cover 10,256 of R5's 10,992
 occurrences and the remainder are long and flat. Regenerate these tables with
 `bin/invariant-counts` when coverage changes.
 

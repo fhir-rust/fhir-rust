@@ -268,27 +268,31 @@ through `serde_json` (or any serde format).
 ## Validation
 
 `Validate` reports every problem as a `ValidationIssue { path, message }`.
-Primitive types check their FHIR regex constraints; `#[derive(Validate)]` makes
-complex types and resources validate recursively, prefixing each nested issue's
-`path` with the field name.
+`code`, `id`, `oid`, `uuid`, `uri`, `url`, `canonical`, `positiveInt` and
+`unsignedInt` check their format; `date`, `dateTime`, `instant`, `time`,
+`base64Binary`, `string` and `markdown` are **not** checked.
+`#[derive(Validate)]` makes complex types and resources validate recursively,
+prefixing each nested issue's `path` with the field name.
 
 ```rust
-use fhir::r5::types::Id;
+use fhir::r5::types::{Date, Id};
 use fhir::r5::validate::Validate;
 
 assert!(Id("patient-1".to_string()).is_valid());
 assert!(!Id("has spaces".to_string()).is_valid());
+// A date is not one of the checked formats.
+assert!(Date("not-a-date".to_string()).is_valid());
 ```
 
 ### What validation does *not* cover
 
 "Validation" here means structural validation — element existence, types,
-cardinality, primitive lexical rules, choice exclusivity, required bindings —
-plus three FHIR invariants (`ext-1`, `dom-2`, `dom-4`) of the 314 that R5
-states. It does **not** check:
+cardinality, the primitive formats named above, choice exclusivity, required
+bindings — plus eight FHIR invariants (`ele-1`, `ext-1`, `dom-2`, `dom-4`,
+`qty-3`, `att-1`, `inv-1`, `drq-1`) of the 314 that R5 states. It does **not**
+check:
 
-- **FHIRPath invariants** — the remaining 311 keys, including `ele-1`, need a
-  FHIRPath evaluator (see [`spec/10-invariants-coverage.md`](spec/10-invariants-coverage.md),
+- **FHIRPath invariants** — the remaining 306 keys need a FHIRPath evaluator (see [`spec/10-invariants-coverage.md`](spec/10-invariants-coverage.md),
   which enumerates every unenforced rule rather than leaving it implicit).
 - **Profile conformance** — US Core, IPS, or any implementation guide.
 - **Terminology** — that a code is a member of a value set, beyond the

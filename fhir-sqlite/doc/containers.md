@@ -93,7 +93,6 @@ that finishes in 0.00s did not run.
 | `FHIR_SQLITE_SQLITE3` | Set by `dsn`. Without it the live tests skip. |
 | `FHIR_SQLITE_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_SQLITE_CORPUS_DIR` | Example corpus directory. |
-| `FHIR_SQLITE_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
 | `FHIR_SQLITE_BENCH` | Set to a row count to enable the benchmark test. |
 
 There is no `FHIR_SQLITE_CHAIN_KEY` **read by this crate's own tests** —

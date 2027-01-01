@@ -86,8 +86,6 @@ that finishes in 0.00s did not run.
 | `FHIR_MSSQL_TEST_DSN` | Set by `dsn`. The store suite also detects the local container on port 11433. |
 | `FHIR_MSSQL_SPEC_DIR` | FHIR definitions directory. |
 | `FHIR_MSSQL_CORPUS_DIR` | Example corpus directory. |
-| `FHIR_MSSQL_TEST_CORPUS_LIMIT` | Examples per version (default 400; use 10–25 for a fast loop). |
-| `FHIR_MSSQL_BENCH` | Set to a row count to enable the benchmark test. |
 
 There is no `FHIR_MSSQL_CHAIN_KEY` — an earlier revision of this table
 claimed one "enabling the keyed-MAC audit tests", which was never true: this

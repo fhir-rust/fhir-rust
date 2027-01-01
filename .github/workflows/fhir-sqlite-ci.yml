@@ -7,11 +7,17 @@ on:
       - 'fhir-sqlite/**'
       - '.github/workflows/fhir-sqlite-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   pull_request:
     paths:
       - 'fhir-sqlite/**'
       - '.github/workflows/fhir-sqlite-ci.yml'
       - 'fhir-store/**'
+      - 'rust-toolchain.toml'
+      # The map is generated from these, and the tests read them.
+      - 'fhir/doc/fhir-specifications/**'
   workflow_dispatch:
 
 permissions:
@@ -70,8 +76,6 @@ jobs:
     # instead is the sqlite3 *version*, because SQLite's DDL features move
     # between releases and "passed on the runner's default" is a weaker claim
     # than "passed on a known version". doc/containers.md does the same locally.
-    env:
-      FHIR_SQLITE_TEST_DB: ${{ github.workspace }}/target/ci.sqlite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space (unused preinstalled runner bloat)
@@ -114,7 +118,6 @@ jobs:
         env:
           FHIR_SQLITE_SPEC_DIR: ${{ github.workspace }}/fhir-sqlite/spec-cache
           FHIR_SQLITE_CORPUS_DIR: ${{ github.workspace }}/fhir-sqlite/corpus
-          FHIR_SQLITE_TEST_CORPUS_LIMIT: "400"
           FHIR_SQLITE_PROPTEST_CASES: "10000"
           FHIR_SQLITE_REQUIRE_CORPUS: "1"
         run: |
