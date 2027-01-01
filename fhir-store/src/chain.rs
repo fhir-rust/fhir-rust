@@ -985,6 +985,28 @@ pub fn digests_equal(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_envelope_takes_every_column_from_the_audit() {
+        let audit = crate::Audit {
+            actor: "a".into(),
+            actor_source: Some("s".into()),
+            client: Some("c".into()),
+            request_id: Some("r".into()),
+            reason: Some("why".into()),
+        };
+        let by = Envelope::from(&audit);
+        assert_eq!(
+            (
+                by.actor,
+                by.actor_source,
+                by.client,
+                by.request_id,
+                by.reason
+            ),
+            ("a", Some("s"), Some("c"), Some("r"), Some("why"))
+        );
+    }
+
     fn by(actor: &str) -> Envelope<'_> {
         Envelope {
             actor,

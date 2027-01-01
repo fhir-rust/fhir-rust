@@ -1160,6 +1160,61 @@ mod tests {
         }
     }
 
+    /// A `Range` predicate asks the caller for each bound it compares, in the
+    /// order the text appears, so that positional binds stay in step (P6.1b).
+    #[test]
+    fn a_range_predicate_compares_the_bounds_its_prefix_needs() {
+        let run = |value: &str| {
+            let mut asked = Vec::new();
+            let sql = range_pred(value, "lo", "hi", |high, v| {
+                asked.push((high, v.to_string()));
+                Ok::<_, ()>(format!("#{}", asked.len()))
+            })
+            .expect("no side refuses");
+            (sql, asked)
+        };
+        let (lo, hi) = (false, true);
+        let sides = |list: &[(bool, &str)]| -> Vec<(bool, String)> {
+            list.iter().map(|(h, v)| (*h, (*v).to_string())).collect()
+        };
+
+        for value in ["5|u", "eq5|u", "ap5|u"] {
+            let (sql, asked) = run(value);
+            assert_eq!(sql, "(#1 AND #2)", "{value}");
+            assert_eq!(asked, sides(&[(lo, value), (hi, value)]));
+        }
+
+        let (sql, asked) = run("ne5|u");
+        assert_eq!(
+            sql,
+            "((lo IS NOT NULL OR hi IS NOT NULL) AND CASE WHEN #1 AND #2 THEN 0 ELSE 1 END = 1)"
+        );
+        assert_eq!(asked, sides(&[(lo, "eq5|u"), (hi, "eq5|u")]));
+
+        // A missing high end is open, and the unit still has to match.
+        for value in ["gt5|u", "ge5|u"] {
+            let (sql, asked) = run(value);
+            assert_eq!(sql, "(#1 OR (hi IS NULL AND (#2 OR #3)))", "{value}");
+            assert_eq!(asked, sides(&[(hi, value), (lo, "ge0|u"), (lo, "lt0|u")]));
+        }
+        for value in ["lt5|u", "le5|u"] {
+            let (sql, asked) = run(value);
+            assert_eq!(sql, "(#1 OR (lo IS NULL AND (#2 OR #3)))", "{value}");
+            assert_eq!(asked, sides(&[(lo, value), (hi, "ge0|u"), (hi, "lt0|u")]));
+        }
+
+        assert_eq!(run("sa5"), ("#1".into(), sides(&[(lo, "gt5")])));
+        assert_eq!(run("eb5"), ("#1".into(), sides(&[(hi, "lt5")])));
+    }
+
+    #[test]
+    fn a_range_predicate_passes_on_a_refusal() {
+        for value in ["5", "ne5", "gt5", "lt5", "sa5", "eb5"] {
+            let refused = range_pred(value, "lo", "hi", |_, _| Err::<String, _>("no"));
+            assert_eq!(refused, Err("no"), "{value}");
+        }
+    }
+
     /// An unused bind shifts every later placeholder on the same query (P6.2e).
     #[test]
     fn an_endless_range_binds_only_the_values_in_its_sql() {
