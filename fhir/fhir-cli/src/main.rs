@@ -58,7 +58,9 @@ use fhir_fake::{FakeRelease, Generator, Options};
 /// Every resource passes the fhir crate's validation and is labelled as test
 /// data (meta.security HTEST). Structurally valid; not clinically plausible.
 #[derive(Debug, Parser)]
-#[command(name = "fhir", version, about, long_about = None, propagate_version = true)]
+// `bin_name`: the help says `fhir` on Windows too, not `fhir.exe`, whichever
+// way it was asked for.
+#[command(name = "fhir", bin_name = "fhir", version, about, long_about = None, propagate_version = true)]
 struct Cli {
     /// With none, print the help.
     #[command(subcommand)]
