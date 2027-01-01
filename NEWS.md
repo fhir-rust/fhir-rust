@@ -8,6 +8,25 @@ Press and analyst enquiries: see [Press contacts](#press-contacts) below.
 
 ---
 
+## 2027-01-01 — ports 0.9.1: run `upgrade` again, and upgrade together
+
+**If you use a database port or `fhir-axum`, read this before you update.** The
+six database ports move to 0.9.1, `fhir-axum` to 0.8.1 and `fhir-store` to
+0.6.0. They fix the defects described below and others found by the
+[audit of 2026-12-31](docs/audits/2026-12-31.md). Run `upgrade` once on every
+existing database, after a backup: `fhir-axum` now has
+`fhir_axum-cli upgrade` for it.
+
+Upgrade every program that writes or verifies the audit chain at the same time.
+Rows written before still verify. A program built on an earlier version reports
+rows written by these versions as breaks.
+
+Two behaviours are stricter: a search parameter that cannot be searched in full
+is refused, and so is `_sort` by a parameter that covers several elements. The
+disclosure log now has a record for every resource returned, so it grows faster.
+
+---
+
 ## 2026-12-30 — ports 0.9.0: stricter writes, and every database needs an upgrade
 
 **If you use a database port or `fhir-axum`, read this before you update.** The
@@ -17,8 +36,7 @@ extension `url` or value, and an invalid `contained` resource. Run `upgrade`
 once on every existing database, after a backup. `fhir-axum` 0.8.0 does not
 start on a database that has not had it.
 
-Defects are known in these versions, and 0.9.1 and `fhir-axum` 0.8.1, not yet
-released, fix them. Some searches leave out matches without saying so: on R3,
+Defects are known in these versions, and 0.9.1 and `fhir-axum` 0.8.1 fix them. Some searches leave out matches without saying so: on R3,
 `Patient?deceased=true` leaves out patients recorded with a death date, and
 several date and quantity searches skip `Timing` or `Range` values. A program
 that installed only some resource types also sees valid `contained` resources

@@ -12,7 +12,7 @@
 > releases, and because a changelog is a historical record. What is specific to
 > this port is stated where it differs.
 
-## 0.9.1 — unreleased
+## 0.9.1 — 2027-01-01
 
 - The audit chain covers every audit column (`M3.16`, `fhir-store` 0.6.0).
   Rows written before still verify. Upgrade every program that verifies the

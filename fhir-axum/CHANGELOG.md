@@ -9,7 +9,7 @@ This file did not exist before 2026-08-29. This crate is the FHIR® REST
 surface — it inherited the name `fhir-store` briefly before being renamed
 (**F-37**), and had no changelog under either name.
 
-## 0.8.1 — unreleased
+## 0.8.1 — 2027-01-01
 
 - `start` logs a warning when `FHIR_AXUM_PASETO_AUDIENCE` is not set, and the
   README documents it and `FHIR_AXUM_PASETO_ISSUER` (SV3.5a).

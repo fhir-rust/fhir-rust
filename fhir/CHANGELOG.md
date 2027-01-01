@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 6.1.0 (fhir) / 5.1.0 (fhir-r5) / 4.5.0 (fhir-r2, r3, r4, r4b, r6) / 3.6.0 (fhir-core) / 0.5.0 (fhir-fake) / 0.3.3 (fhir-cli) — unreleased
+## 6.1.0 (fhir) / 5.1.0 (fhir-r5) / 4.5.0 (fhir-r2, r3, r4, r4b, r6) / 3.6.0 (fhir-core) / 0.5.0 (fhir-fake) / 0.3.3 (fhir-cli) — 2027-01-01
 
 - **Fixed** (`fhir-core`): `convert::strict` no longer passes a document the
   target release refuses. A `code` outside the target's value set is reported as
@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resourceType` correctly when the URL is a search or a full address.
 - **Fixed** (`fhir`): the crate documentation names version 6 and says which
   primitive formats and invariants `validate()` checks.
+- **Changed** (`fhir`): the companion features require the database ports
+  0.9.1 and `fhir-axum` 0.8.1.
 - **Added:** `Release::required_codes`, `meta::codes_in`,
   `convert::resource_with_codes`, `util::resource_type_in_url`,
   `FakeRelease::codings` and `coding_sets`.

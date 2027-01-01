@@ -24,7 +24,7 @@
 > matrix](../spec/databases/conformance-matrix.md) and this port's own
 > `tasks.md` — not in any entry below, including *Unreleased*.
 
-## 0.9.1 — unreleased
+## 0.9.1 — 2027-01-01
 
 - The audit chain covers every audit column (`M3.16`, `fhir-store` 0.6.0).
   Rows written before still verify. Upgrade every program that verifies the

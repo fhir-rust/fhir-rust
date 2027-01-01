@@ -11,7 +11,7 @@ had a changelog of its own. It starts here rather than being backfilled,
 since the extraction predates this file and reconstructing that history
 would be guessing at dates this crate itself has no record of.
 
-## 0.6.0 — unreleased
+## 0.6.0 — 2027-01-01
 
 - **Breaking:** `chain::preimage` takes an `Envelope` (actor, actor source,
   client, request id, reason), and `AuditRow` carries it in `by`.
@@ -23,7 +23,7 @@ would be guessing at dates this crate itself has no record of.
 
 Also contains what was prepared as 0.5.2, which was not published:
 
-## 0.5.2 — unreleased
+## 0.5.2 — not published
 
 - `search::range_pred`, the predicate of a quantity search on a `Range`
   (`P6.1b`, F-251).

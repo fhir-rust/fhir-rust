@@ -13,6 +13,25 @@ keeps its own changelog with the detail this one summarises:
 | Databases | [postgresql](fhir-postgresql/CHANGELOG.md) · [sqlite](fhir-sqlite/CHANGELOG.md) · [mysql](fhir-mysql/CHANGELOG.md) · [mariadb](fhir-mariadb/CHANGELOG.md) · [mssql](fhir-mssql/CHANGELOG.md) · [oracle](fhir-oracle/CHANGELOG.md) |
 | HTTP surface | [`fhir-axum/CHANGELOG.md`](fhir-axum/CHANGELOG.md) |
 
+## 2027-01-01 — ports 0.9.1, `fhir-axum` 0.8.1, `fhir-store` 0.6.0 and `fhir` 6.1.0
+
+Fixes from the [audit of 2026-12-31](docs/audits/2026-12-31.md).
+
+- **Run `upgrade` once on every existing database**, after a backup: all 18
+  maps changed. `fhir-axum` now has a command for it, `fhir_axum-cli upgrade`.
+- R3 `Patient?deceased=true` includes patients recorded with a death date, and
+  `Timing` and `Range` elements are searched.
+- A search parameter that cannot be searched in full is refused, and so is
+  `_sort` by a parameter that covers several elements.
+- `fhir-axum`: the disclosure log has a record for each resource returned, and
+  `PUT` with `If-None-Match: *` answers `412` where the resource exists.
+- **Upgrade the programs that write and verify the audit chain together.**
+  `fhir-store` 0.6.0 writes a new form of the history pre-image. Rows written
+  before still verify, and older programs report new rows as breaks.
+- `convert::strict` refuses more of what the target release refuses, and
+  `fhir fake` draws codes from required value sets, so a seed gives different
+  output (`fhir` 6.1.0, `fhir-cli` 0.3.3).
+
 ## 2026-12-30 — ports 0.9.0 and `fhir-axum` 0.8.0: stricter writes, new maps
 
 Written on 2026-12-31, after the release. These versions were published before
@@ -29,7 +48,7 @@ hosted CI ran on their commit, and six workflows then failed
   and `Practitioner` (P6.1, F-38).
 - `fhir` 6.0.0 and `fhir-r5` 5.0.0 were released the same day. See
   [`fhir/CHANGELOG.md`](fhir/CHANGELOG.md).
-- Known defects, fixed in the unreleased 0.9.1 and `fhir-axum` 0.8.1: R3
+- Known defects, fixed in 0.9.1 and `fhir-axum` 0.8.1: R3
   `Patient?deceased` (F-241), and `contained` types outside a narrowed map
   (F-242).
 
